@@ -1,142 +1,136 @@
 # database/expense_manager.py
 
-import mysql.connector
 import logging
-from typing import List, Dict, Optional
 from datetime import datetime
 
 class ExpenseManager:
-    """
-    Gère les dépenses et sorties d'argent (Table Expenses).
-    Permet de distinguer les frais opérationnels (électricité, repas) 
-    des retraits personnels (Masrouf) et de la Zakat.
-    """
-
     def __init__(self, db_instance):
         self.db = db_instance
 
-    def add_expense(self, amount: float, category: str, 
-                    description: str = "", 
-                    expense_type: str = 'OPERATIONAL', 
-                    beneficiary_name: str = None) -> Optional[int]:
-        """
-        Enregistre une nouvelle dépense.
-        
-        Args:
-            amount: Montant en DZD.
-            category: Catégorie (ex: 'Transport', 'Loyer', 'Maison').
-            expense_type: 'OPERATIONAL' (Frais magasin), 'PERSONAL_DRAWING' (Masrouf), 'ZAKAT'.
-            beneficiary_name: Obligatoire si PERSONAL_DRAWING (ex: 'Soheib', 'Père').
-        """
-        # Validation du type
-        valid_types = ['OPERATIONAL', 'PERSONAL_DRAWING', 'ZAKAT']
-        if expense_type not in valid_types:
-            logging.error(f"Type de dépense invalide: {expense_type}")
-            return None
+    # database/expense_manager.py
 
+import logging
+
+class ExpenseManager:
+    def __init__(self, db_instance):
+        self.db = db_instance
+
+    def add_expense(self, amount, category_id, description, expense_type, beneficiary=None, location_id=None, currency_id=1):
+        """
+        إضافة مصروف جديد.
+        تم تصحيح خطأ Unread result found عبر تنظيف المؤشر بعد القراءة.
+        """
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
+                
+                # 1. إدراج المصروف
                 query = """
-                    INSERT INTO Expenses 
-                    (expense_date, category, amount, description, expense_type, beneficiary_name)
-                    VALUES (NOW(), %s, %s, %s, %s, %s)
+                    INSERT INTO Expenses (amount, expense_category_id, description, expense_type, 
+                                          beneficiary_name, location_id, currency_id, expense_date)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
                 """
-                params = (category, amount, description, expense_type, beneficiary_name)
+                cursor.execute(query, (amount, category_id, description, expense_type, beneficiary, location_id, currency_id))
+                exp_id = cursor.lastrowid
                 
-                cursor.execute(query, params)
-                conn.commit()
-                
-                new_id = cursor.lastrowid
-                logging.info(f"Dépense de {amount} ({expense_type}) ajoutée. ID: {new_id}")
-                return new_id
+                # 2. جلب اسم التصنيف للسجل (هنا كان يحدث الخطأ)
+                cat_name = "?"
+                try:
+                    cursor.execute("SELECT name FROM ExpenseCategories WHERE id=%s", (category_id,))
+                    result = cursor.fetchone()
+                    
+                    # --- [FIX] تفريغ أي نتائج عالقة لتجنب Unread result found ---
+                    cursor.fetchall() 
+                    # -----------------------------------------------------------
+                    
+                    if result:
+                        cat_name = result[0]
+                except Exception as sub_e:
+                    logging.warning(f"Non-critical error fetching category name: {sub_e}")
 
-        except mysql.connector.Error as e:
-            logging.error(f"Erreur ajout dépense : {e}")
+                # 3. تسجيل في سجل النظام
+                log_msg = f"Ajout Dépense: {cat_name} - {amount:,.2f}"
+                cursor.execute("INSERT INTO SystemLogs (module, action, details, log_date) VALUES ('Finance', 'ADD_EXPENSE', %s, NOW())", (log_msg,))
+                
+                conn.commit()
+                return exp_id
+
+        except Exception as e:
+            logging.error(f"Erreur ajout dépense: {e}")
             return None
 
-    def delete_expense(self, expense_id: int) -> bool:
-        """Supprime une dépense (Correction)."""
-        try:
-            with self.db.get_db_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute("DELETE FROM Expenses WHERE id = %s", (expense_id,))
-                conn.commit()
-                logging.info(f"Dépense {expense_id} supprimée.")
-                return True
-        except Exception as e:
-            logging.error(f"Erreur suppression dépense {expense_id}: {e}")
-            return False
-
-    def update_expense(self, expense_id: int, amount: float, category: str, description: str, expense_type: str, beneficiary_name: str) -> bool:
-        """Met à jour une dépense existante."""
+    def update_expense(self, expense_id, amount, category_id, description, expense_type, beneficiary=None, location_id=None, currency_id=1):
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
                 query = """
                     UPDATE Expenses 
-                    SET amount = %s, category = %s, description = %s, 
-                        expense_type = %s, beneficiary_name = %s
-                    WHERE id = %s
+                    SET amount=%s, expense_category_id=%s, description=%s, expense_type=%s, 
+                        beneficiary_name=%s, location_id=%s, currency_id=%s
+                    WHERE id=%s
                 """
-                cursor.execute(query, (amount, category, description, expense_type, beneficiary_name, expense_id))
+                cursor.execute(query, (amount, category_id, description, expense_type, beneficiary, location_id, currency_id, expense_id))
                 conn.commit()
                 return True
         except Exception as e:
-            logging.error(f"Erreur modification dépense {expense_id}: {e}")
+            logging.error(f"Erreur update dépense: {e}")
             return False
 
-    def get_expenses_history(self, start_date=None, end_date=None, expense_type=None) -> List[Dict]:
-        """
-        Récupère l'historique des dépenses avec filtres.
-        """
-        try:
-            with self.db.get_db_connection() as conn:
-                cursor = conn.cursor(dictionary=True)
-                
-                query = "SELECT * FROM Expenses WHERE 1=1"
-                params = []
-                
-                if start_date and end_date:
-                    query += " AND expense_date BETWEEN %s AND %s"
-                    params.append(start_date)
-                    params.append(end_date)
-                
-                if expense_type and expense_type != "All":
-                    query += " AND expense_type = %s"
-                    params.append(expense_type)
-                
-                query += " ORDER BY expense_date DESC"
-                
-                cursor.execute(query, tuple(params))
-                return cursor.fetchall()
-        except Exception as e:
-            logging.error(f"Erreur historique dépenses : {e}")
-            return []
-
-    def get_total_expenses_by_type(self, start_date, end_date) -> Dict[str, float]:
-        """
-        Récupère les totaux groupés par type (Utile pour le Dashboard).
-        Retourne : {'OPERATIONAL': 50000, 'PERSONAL_DRAWING': 20000, ...}
-        """
-        totals = {'OPERATIONAL': 0.0, 'PERSONAL_DRAWING': 0.0, 'ZAKAT': 0.0}
+    def delete_expense(self, expense_id):
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
-                query = """
-                    SELECT expense_type, SUM(amount) 
-                    FROM Expenses 
-                    WHERE expense_date BETWEEN %s AND %s
-                    GROUP BY expense_type
-                """
-                cursor.execute(query, (start_date, end_date))
-                rows = cursor.fetchall()
-                
-                for row in rows:
-                    if row[0] in totals:
-                        totals[row[0]] = float(row[1])
-                
-                return totals
+                query = "DELETE FROM Expenses WHERE id=%s"
+                cursor.execute(query, (expense_id,))
+                conn.commit()
+                return True
         except Exception as e:
-            logging.error(f"Erreur totaux dépenses : {e}")
-            return totals
+            logging.error(f"Erreur delete dépense: {e}")
+            return False
+
+    def get_expenses_history(self, start_date, end_date, expense_type="All", location_id=None, currency_id=None):
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                # عمل JOIN لجلب اسم التصنيف (category_name)
+                query = """
+                    SELECT e.*, 
+                           ec.name as category_name,
+                           l.name as location_name, 
+                           c.code as currency_code
+                    FROM Expenses e
+                    LEFT JOIN ExpenseCategories ec ON e.expense_category_id = ec.id
+                    LEFT JOIN TreasuryLocations l ON e.location_id = l.id
+                    LEFT JOIN Currencies c ON e.currency_id = c.id
+                    WHERE DATE(e.expense_date) >= %s 
+                    AND DATE(e.expense_date) <= %s
+                """
+                params = [start_date, end_date]
+
+                if expense_type != "All":
+                    query += " AND e.expense_type = %s"
+                    params.append(expense_type)
+                if location_id:
+                    query += " AND e.location_id = %s"
+                    params.append(location_id)
+                if currency_id:
+                    query += " AND e.currency_id = %s"
+                    params.append(currency_id)
+                
+                query += " ORDER BY e.expense_date DESC"
+                cursor.execute(query, tuple(params))
+                return cursor.fetchall()
+        except Exception as e:
+            logging.error(f"Erreur get expenses: {e}")
+            return []
+        
+    def get_unique_categories(self):
+        """جلب قائمة التصنيفات الفريدة (Autocomplete)"""
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("SELECT DISTINCT category FROM Expenses WHERE category IS NOT NULL AND category != '' ORDER BY category")
+                return [row[0] for row in cursor.fetchall()]
+        except Exception as e:
+            logging.error(f"Erreur get categories: {e}")
+            return []

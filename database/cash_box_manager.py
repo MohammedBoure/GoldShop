@@ -4,145 +4,383 @@ import mysql.connector
 import logging
 from typing import List, Dict, Optional
 from datetime import datetime
+from decimal import Decimal
 
 class CashBoxManager:
     """
-    Gère le flux de trésorerie physique (Caisse).
-    Enregistre toutes les entrées (Ventes, Apports) et sorties (Achats, Dépenses, Retraits).
-    Permet de calculer le solde réel de la caisse à tout moment.
+    Gestionnaire avancé de la trésorerie (Multi-Devises & Multi-Emplacements).
+    Gère la table 'MoneyTransactions'.
     """
 
     def __init__(self, db_instance):
         self.db = db_instance
 
-    def add_transaction(self, t_type: str, amount: float, description: str,
+    def add_transaction(self, 
+                        location_id: int,
+                        currency_id: int,
+                        amount: float,
+                        transaction_type: str,
+                        description: str,
+                        session_id: int = None,
                         related_sale_id: int = None,
                         related_payment_id: int = None,
                         related_expense_id: int = None,
-                        related_supplier_transaction_id: int = None) -> Optional[int]:
+                        related_supplier_transaction_id: int = None,
+                        transfer_related_id: int = None) -> Optional[int]:
         """
-        Enregistre un mouvement de caisse.
-        
-        Args:
-            t_type: 'IN' (Entrée) ou 'OUT' (Sortie).
-            amount: Montant en DZD.
-            description: Libellé de l'opération.
-            related_*: IDs optionnels pour lier l'opération à sa source.
+        Enregistre une transaction financière.
+        NOTE: 'amount' doit être POSITIF pour les entrées, NÉGATIF pour les sorties.
         """
-        if t_type not in ['IN', 'OUT']:
-            logging.error(f"Type de transaction caisse invalide: {t_type}")
-            return None
-
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
                 query = """
-                    INSERT INTO CashBox 
-                    (transaction_date, type, amount, description, 
-                     related_sale_id, related_payment_id, 
-                     related_expense_id, related_supplier_transaction_id)
-                    VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s)
+                    INSERT INTO MoneyTransactions 
+                    (transaction_date, location_id, currency_id, amount, transaction_type, 
+                     description, session_id, related_sale_id, related_payment_id, 
+                     related_expense_id, related_supplier_transaction_id, transfer_related_id)
+                    VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """
-                params = (t_type, amount, description, 
-                          related_sale_id, related_payment_id, 
-                          related_expense_id, related_supplier_transaction_id)
+                params = (location_id, currency_id, amount, transaction_type, 
+                          description, session_id, related_sale_id, related_payment_id, 
+                          related_expense_id, related_supplier_transaction_id, transfer_related_id)
                 
                 cursor.execute(query, params)
+                trans_id = cursor.lastrowid
                 conn.commit()
                 
-                new_id = cursor.lastrowid
-                logging.info(f"Mouvement Caisse {t_type} : {amount} DZD (ID: {new_id})")
-                return new_id
+                logging.info(f"💰 Transaction [{transaction_type}] Loc:{location_id} Cur:{currency_id} Amt:{amount}")
+                return trans_id
 
         except mysql.connector.Error as e:
-            logging.error(f"Erreur ajout transaction caisse : {e}")
+            logging.error(f"❌ Erreur transaction financière : {e}")
             return None
 
-    def get_current_balance(self) -> float:
+    def transfer_funds(self, from_location_id: int, to_location_id: int, 
+                       currency_id: int, amount: float, user_id: int, description: str = "") -> bool:
         """
-        Calcule le solde actuel de la caisse (Total Entrées - Total Sorties).
+        Transférer de l'argent entre deux emplacements (ex: Caisse -> Coffre).
+        Crée deux transactions liées.
+        """
+        if amount <= 0:
+            logging.warning("Tentative de transfert d'un montant négatif ou nul.")
+            return False
+
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                
+                # 1. Transaction de SORTIE (Source)
+                query_out = """
+                    INSERT INTO MoneyTransactions 
+                    (location_id, currency_id, amount, transaction_type, description)
+                    VALUES (%s, %s, %s, 'TRANSFER_OUT', %s)
+                """
+                cursor.execute(query_out, (from_location_id, currency_id, -amount, f"Transfert vers Loc #{to_location_id}: {description}"))
+                out_id = cursor.lastrowid
+                
+                # 2. Transaction d'ENTRÉE (Destination)
+                query_in = """
+                    INSERT INTO MoneyTransactions 
+                    (location_id, currency_id, amount, transaction_type, description, transfer_related_id)
+                    VALUES (%s, %s, %s, 'TRANSFER_IN', %s, %s)
+                """
+                cursor.execute(query_in, (to_location_id, currency_id, amount, f"Reçu de Loc #{from_location_id}: {description}", out_id))
+                in_id = cursor.lastrowid
+                
+                # 3. Mettre à jour la transaction de sortie pour la lier à l'entrée
+                cursor.execute("UPDATE MoneyTransactions SET transfer_related_id = %s WHERE id = %s", (in_id, out_id))
+                
+                conn.commit()
+                logging.info(f"🔄 Transfert réussi: {amount} (Cur: {currency_id}) de {from_location_id} vers {to_location_id}")
+                return True
+                
+        except mysql.connector.Error as e:
+            logging.error(f"❌ Erreur transfert de fonds : {e}")
+            return False
+
+    def get_balance(self, location_id: int, currency_id: int) -> float:
+        """
+        Récupère le solde actuel d'un emplacement pour une devise donnée.
         """
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
                 query = """
-                    SELECT 
-                        SUM(CASE WHEN type = 'IN' THEN amount ELSE 0 END) - 
-                        SUM(CASE WHEN type = 'OUT' THEN amount ELSE 0 END)
-                    FROM CashBox
+                    SELECT COALESCE(SUM(amount), 0)
+                    FROM MoneyTransactions
+                    WHERE location_id = %s AND currency_id = %s
                 """
-                cursor.execute(query)
+                cursor.execute(query, (location_id, currency_id))
                 result = cursor.fetchone()
-                return float(result[0]) if result and result[0] is not None else 0.0
+                return float(result[0]) if result else 0.0
         except Exception as e:
-            logging.error(f"Erreur calcul solde caisse : {e}")
+            logging.error(f"Erreur calcul solde : {e}")
             return 0.0
-
-    def get_transactions(self, start_date=None, end_date=None, limit=100) -> List[Dict]:
+    
+    def get_current_balance(self, location_id: int = 2, currency_id: int = 1) -> float:
         """
-        Récupère l'historique des mouvements de caisse.
+        Wrapper pour compatibilité avec l'ancien code.
+        Par défaut: Caisse 01 (ID 2) et DZD (ID 1).
         """
-        try:
-            with self.db.get_db_connection() as conn:
-                cursor = conn.cursor(dictionary=True)
-                
-                query = "SELECT * FROM CashBox WHERE 1=1"
-                params = []
+        return self.get_balance(location_id, currency_id)
 
-                if start_date and end_date:
-                    query += " AND transaction_date BETWEEN %s AND %s"
-                    params.append(start_date)
-                    params.append(end_date)
-                
-                query += " ORDER BY transaction_date DESC LIMIT %s"
-                params.append(limit)
-
-                cursor.execute(query, tuple(params))
-                return cursor.fetchall()
-        except Exception as e:
-            logging.error(f"Erreur historique caisse : {e}")
-            return []
-
-    def get_daily_summary(self, date_obj) -> Dict:
+    def get_daily_summary(self, date_obj, location_id: int = None, currency_id: int = 1) -> Dict:
         """
-        Récupère le résumé (Total IN, Total OUT) pour une journée spécifique.
+        Récupère le résumé journalier (Entrées/Sorties) pour une date donnée.
+        Par défaut pour la devise DZD (1).
         """
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
                 query = """
                     SELECT 
-                        SUM(CASE WHEN type = 'IN' THEN amount ELSE 0 END) as total_in,
-                        SUM(CASE WHEN type = 'OUT' THEN amount ELSE 0 END) as total_out
-                    FROM CashBox
-                    WHERE DATE(transaction_date) = %s
+                        COALESCE(SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END), 0) as total_in,
+                        COALESCE(SUM(CASE WHEN amount < 0 THEN amount ELSE 0 END), 0) as total_out
+                    FROM MoneyTransactions
+                    WHERE DATE(transaction_date) = %s AND currency_id = %s
                 """
-                cursor.execute(query, (date_obj,))
+                params = [date_obj, currency_id]
+                
+                if location_id:
+                    query += " AND location_id = %s"
+                    params.append(location_id)
+                
+                cursor.execute(query, tuple(params))
                 result = cursor.fetchone()
                 
+                total_in = float(result['total_in'] or 0)
+                total_out = abs(float(result['total_out'] or 0)) # تحويل السالب لموجب للعرض
+                
                 return {
-                    'total_in': float(result['total_in'] or 0),
-                    'total_out': float(result['total_out'] or 0),
-                    'net': float(result['total_in'] or 0) - float(result['total_out'] or 0)
+                    'total_in': total_in,
+                    'total_out': total_out,
+                    'net': total_in - total_out
                 }
         except Exception as e:
             logging.error(f"Erreur résumé journalier : {e}")
             return {'total_in': 0.0, 'total_out': 0.0, 'net': 0.0}
 
-    # --- Wrappers spécifiques pour faciliter l'intégration ---
+    def get_transactions(self, start_date=None, end_date=None, limit=100, location_id=None) -> List[Dict]:
+        """
+        Historique détaillé des transactions.
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                
+                query = """
+                    SELECT mt.*, c.code as currency_code, loc.name as location_name
+                    FROM MoneyTransactions mt
+                    JOIN Currencies c ON mt.currency_id = c.id
+                    JOIN TreasuryLocations loc ON mt.location_id = loc.id
+                    WHERE 1=1
+                """
+                params = []
 
+                if location_id:
+                    query += " AND mt.location_id = %s"
+                    params.append(location_id)
+
+                if start_date and end_date:
+                    query += " AND DATE(mt.transaction_date) >= %s AND DATE(mt.transaction_date) <= %s"
+                    params.append(start_date)
+                    params.append(end_date)
+                
+                query += " ORDER BY mt.transaction_date DESC LIMIT %s"
+                params.append(limit)
+
+                cursor.execute(query, tuple(params))
+                # إضافة حقل 'type' للتوافق مع العرض القديم
+                results = cursor.fetchall()
+                for row in results:
+                    row['type'] = 'IN' if row['amount'] > 0 else 'OUT'
+                return results
+                
+        except Exception as e:
+            logging.error(f"Erreur historique : {e}")
+            return []
+    
+    def get_history(self, location_id=None, currency_id=None, start_date=None, end_date=None, limit=100):
+        """Alias pour get_transactions avec filtrage devise"""
+        return self.get_transactions(start_date, end_date, limit, location_id)
+
+    # --- WRAPPERS (Helpers pour faciliter l'usage) ---
+
+    def register_sale(self, location_id: int, currency_id: int, amount: float, sale_id: int):
+        """Encaissement Vente (Montant POSITIF)"""
+        return self.add_transaction(
+            location_id, currency_id, abs(amount), 'SALE', 
+            f"Vente #{sale_id}", related_sale_id=sale_id
+        )
+        
     def register_sale_cash(self, sale_id: int, amount: float):
-        """Helper pour enregistrer une entrée issue d'une vente (Vente Comptant)."""
-        return self.add_transaction('IN', amount, f"Vente #{sale_id}", related_sale_id=sale_id)
+        """Wrapper compatible legacy (DZD, Caisse Default)"""
+        # افتراضياً: Caisse 01 (2), DZD (1)
+        return self.register_sale(2, 1, amount, sale_id)
 
-    def register_payment_in(self, payment_id: int, amount: float, client_name: str):
-        """Helper pour enregistrer un paiement client (Dette)."""
-        return self.add_transaction('IN', amount, f"Paiement Client: {client_name}", related_payment_id=payment_id)
+    def register_payment_in(self, location_id: int, currency_id: int, amount: float, 
+                            client_name: str, payment_id: int):
+        """Encaissement dette client (Montant POSITIF)"""
+        return self.add_transaction(
+            location_id, currency_id, abs(amount), 'DEBT_PAYMENT', 
+            f"Paiement Client: {client_name}", related_payment_id=payment_id
+        )
 
+    def register_expense(self, location_id: int, currency_id: int, amount: float, 
+                         category: str, expense_id: int):
+        """Décaissement Dépense (Montant NÉGATIF automatiquement)"""
+        return self.add_transaction(
+            location_id, currency_id, -abs(amount), 'EXPENSE', 
+            f"Dépense: {category}", related_expense_id=expense_id
+        )
+        
     def register_expense_out(self, expense_id: int, amount: float, category: str):
-        """Helper pour enregistrer une sortie (Dépense)."""
-        return self.add_transaction('OUT', amount, f"Dépense: {category}", related_expense_id=expense_id)
+        """Wrapper compatible legacy"""
+        return self.register_expense(2, 1, amount, category, expense_id)
 
-    def register_supplier_payment(self, trans_id: int, amount: float, supplier_name: str):
-        """Helper pour enregistrer un paiement fournisseur."""
-        return self.add_transaction('OUT', amount, f"Paiement Fournisseur: {supplier_name}", related_supplier_transaction_id=trans_id)
+    def register_supplier_payment(self, location_id: int, currency_id: int, amount: float, 
+                                  supplier_name: str, trans_id: int):
+        """Décaissement Fournisseur (Montant NÉGATIF automatiquement)"""
+        return self.add_transaction(
+            location_id, currency_id, -abs(amount), 'SUPPLIER_PAYMENT', 
+            f"Paiement Fournisseur: {supplier_name}", related_supplier_transaction_id=trans_id
+        )
+    
+    def get_treasury_status(self) -> List[Dict]:
+        """
+        جلب ملخص شامل لكل مواقع الخزينة (صناديق وخزنات) مع أرصدتها بكل العملات.
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                
+                # 1. جلب كل المواقع
+                cursor.execute("SELECT id, name, type FROM TreasuryLocations WHERE is_active=1")
+                locations = cursor.fetchall()
+                
+                # 2. جلب كل العملات
+                cursor.execute("SELECT id, code, symbol FROM Currencies")
+                currencies = {c['id']: c for c in cursor.fetchall()}
+                
+                result = []
+                for loc in locations:
+                    loc_data = {
+                        'id': loc['id'],
+                        'name': loc['name'],
+                        'type': loc['type'],
+                        'balances': {} # {currency_code: amount}
+                    }
+                    
+                    # لكل موقع، نحسب الرصيد لكل عملة
+                    for curr_id, curr_info in currencies.items():
+                        query_bal = """
+                            SELECT COALESCE(SUM(amount), 0) as balance 
+                            FROM MoneyTransactions 
+                            WHERE location_id = %s AND currency_id = %s
+                        """
+                        cursor.execute(query_bal, (loc['id'], curr_id))
+                        res = cursor.fetchone()
+                        balance = float(res['balance'])
+                        loc_data['balances'][curr_info['code']] = balance
+                    
+                    result.append(loc_data)
+                    
+                return result
+        except Exception as e:
+            logging.error(f"❌ خطأ في جلب حالة الخزينة: {e}")
+            return []
+
+    def transfer_funds(self, from_loc_id: int, to_loc_id: int, currency_id: int, 
+                       amount: float, description: str, user_id: int) -> bool:
+        """
+        تحويل الأموال من موقع لآخر (مثلاً من الخزنة للصندوق).
+        """
+        if amount <= 0: return False
+        
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                
+                # 1. تسجيل الخروج (من المصدر)
+                query_out = """
+                    INSERT INTO MoneyTransactions 
+                    (transaction_date, location_id, currency_id, amount, transaction_type, description)
+                    VALUES (NOW(), %s, %s, %s, 'TRANSFER_OUT', %s)
+                """
+                desc_out = f"Transfert vers Loc#{to_loc_id}: {description}"
+                cursor.execute(query_out, (from_loc_id, currency_id, -amount, desc_out))
+                out_id = cursor.lastrowid
+                
+                # 2. تسجيل الدخول (إلى الوجهة)
+                query_in = """
+                    INSERT INTO MoneyTransactions 
+                    (transaction_date, location_id, currency_id, amount, transaction_type, description, transfer_related_id)
+                    VALUES (NOW(), %s, %s, %s, 'TRANSFER_IN', %s, %s)
+                """
+                desc_in = f"Reçu de Loc#{from_loc_id}: {description}"
+                cursor.execute(query_in, (to_loc_id, currency_id, amount, desc_in, out_id))
+                in_id = cursor.lastrowid
+                
+                # ربط العملية الأولى بالثانية
+                cursor.execute("UPDATE MoneyTransactions SET transfer_related_id=%s WHERE id=%s", (in_id, out_id))
+                
+                conn.commit()
+                return True
+        except Exception as e:
+            logging.error(f"❌ خطأ في التحويل: {e}")
+            return False
+        
+
+    def process_batch_transfer(self, transfer_list, user_id, notes=""):
+        """
+        تنفيذ مجموعة تحويلات دفعة واحدة (Batch Transfer) في معاملة واحدة.
+        تستخدمها نافذة TransferDialog الجديدة.
+        """
+        conn = None
+        try:
+            # نستخدم get_raw_connection للتحكم اليدوي في الـ Transaction
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor()
+
+            for item in transfer_list:
+                from_loc = item['from_id']
+                to_loc = item['to_id']
+                curr_id = item['currency_id']
+                amount = float(item['amount'])
+                
+                # 1. تسجيل الخروج من المصدر (Debit)
+                query_out = """
+                    INSERT INTO MoneyTransactions 
+                    (location_id, currency_id, amount, transaction_type, description, transaction_date)
+                    VALUES (%s, %s, %s, 'TRANSFER_OUT', %s, NOW())
+                """
+                desc_out = f"Transfert VERS loc #{to_loc}. {notes}"
+                cursor.execute(query_out, (from_loc, curr_id, -abs(amount), desc_out))
+                id_out = cursor.lastrowid
+
+                # 2. تسجيل الدخول في الوجهة (Credit)
+                query_in = """
+                    INSERT INTO MoneyTransactions 
+                    (location_id, currency_id, amount, transaction_type, description, transaction_date, transfer_related_id)
+                    VALUES (%s, %s, %s, 'TRANSFER_IN', %s, NOW(), %s)
+                """
+                desc_in = f"Transfert DEPUIS loc #{from_loc}. {notes}"
+                cursor.execute(query_in, (to_loc, curr_id, abs(amount), desc_in, id_out))
+                id_in = cursor.lastrowid
+                
+                # ربط السجل الخارج بالسجل الداخل
+                cursor.execute("UPDATE MoneyTransactions SET transfer_related_id = %s WHERE id = %s", (id_in, id_out))
+
+            conn.commit()
+            logging.info(f"✅ Transfert en lot effectué par user {user_id}")
+            return True, "Transfert en lot effectué avec succès."
+
+        except Exception as e:
+            if conn: conn.rollback()
+            logging.error(f"❌ Erreur Batch Transfer: {e}")
+            return False, f"Erreur: {e}"
+        finally:
+            if conn: cursor.close()
+            if conn: conn.close()

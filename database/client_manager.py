@@ -1,4 +1,4 @@
-# database/client_manager.py
+# database/managers/client_manager.py
 
 import mysql.connector
 import logging
@@ -15,9 +15,7 @@ class ClientManager:
         self.db = db_instance
 
     def add_client(self, name: str, phone: str = None, address: str = None, notes: str = None) -> Optional[int]:
-        """
-        Ajoute un nouveau client.
-        """
+        """Ajoute un nouveau client."""
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
@@ -27,102 +25,53 @@ class ClientManager:
                 """
                 cursor.execute(query, (name, phone, address, notes))
                 conn.commit()
-                
-                new_id = cursor.lastrowid
-                logging.info(f"Client '{name}' ajouté avec succès (ID: {new_id}).")
-                return new_id
-
+                return cursor.lastrowid
         except mysql.connector.Error as e:
-            logging.error(f"Erreur lors de l'ajout du client '{name}': {e}")
+            logging.error(f"Erreur ajout client: {e}")
             return None
 
     def update_client(self, client_id: int, name: str, phone: str = None, address: str = None, notes: str = None) -> bool:
-        """
-        Met à jour les informations d'un client existant.
-        """
+        """Met à jour les informations d'un client."""
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
                 query = """
-                    UPDATE Clients 
-                    SET name = %s, phone = %s, address = %s, notes = %s
-                    WHERE id = %s
+                    UPDATE Clients SET name=%s, phone=%s, address=%s, notes=%s WHERE id=%s
                 """
                 cursor.execute(query, (name, phone, address, notes, client_id))
                 conn.commit()
-                
-                logging.info(f"Client {client_id} mis à jour avec succès.")
                 return True
-
         except mysql.connector.Error as e:
-            logging.error(f"Erreur lors de la mise à jour du client {client_id}: {e}")
+            logging.error(f"Erreur update client: {e}")
             return False
 
     def delete_client(self, client_id: int) -> bool:
-        """
-        Supprime un client.
-        ATTENTION : Échouera si le client a des ventes (Sales) ou des paiements (ClientPayments).
-        """
+        """Supprime un client si pas de dettes."""
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
-                
-                # 1. Vérifier s'il a des achats (Sales)
                 cursor.execute("SELECT COUNT(*) FROM Sales WHERE client_id = %s", (client_id,))
-                if cursor.fetchone()[0] > 0:
-                    logging.warning(f"Impossible de supprimer le client {client_id}: Il a effectué des achats.")
-                    return False
-
-                # 2. Vérifier s'il a des paiements enregistrés
-                cursor.execute("SELECT COUNT(*) FROM ClientPayments WHERE client_id = %s", (client_id,))
-                if cursor.fetchone()[0] > 0:
-                    logging.warning(f"Impossible de supprimer le client {client_id}: Il a des historiques de paiements.")
-                    return False
-
-                query = "DELETE FROM Clients WHERE id = %s"
-                cursor.execute(query, (client_id,))
+                if cursor.fetchone()[0] > 0: return False
+                cursor.execute("DELETE FROM Clients WHERE id = %s", (client_id,))
                 conn.commit()
-                
-                logging.info(f"Client {client_id} supprimé avec succès.")
                 return True
-
         except mysql.connector.Error as e:
-            logging.error(f"Erreur technique lors de la suppression du client {client_id}: {e}")
+            logging.error(f"Erreur delete client: {e}")
             return False
 
     def get_all_clients(self) -> List[Dict]:
-        """
-        Récupère tous les clients triés par nom.
-        """
+        """Récupère tous les clients."""
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
-                query = "SELECT * FROM Clients ORDER BY name ASC"
-                cursor.execute(query)
+                cursor.execute("SELECT * FROM Clients ORDER BY name ASC")
                 return cursor.fetchall()
         except Exception as e:
-            logging.error(f"Erreur lors de la récupération des clients: {e}")
+            logging.error(f"Erreur get clients: {e}")
             return []
 
-    def get_client_by_id(self, client_id: int) -> Optional[Dict]:
-        """
-        Récupère un client spécifique par son ID.
-        """
-        try:
-            with self.db.get_db_connection() as conn:
-                cursor = conn.cursor(dictionary=True)
-                query = "SELECT * FROM Clients WHERE id = %s"
-                cursor.execute(query, (client_id,))
-                return cursor.fetchone()
-        except Exception as e:
-            logging.error(f"Erreur lors de la récupération du client {client_id}: {e}")
-            return None
-
     def get_client_total_debt(self, client_id: int) -> float:
-        """
-        Calcule la dette totale restante (Crédit) pour ce client.
-        Somme des 'remaining_amount' de toutes ses ventes non soldées.
-        """
+        """Calcule la dette totale restante."""
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
@@ -135,5 +84,81 @@ class ClientManager:
                 result = cursor.fetchone()
                 return float(result[0]) if result else 0.0
         except Exception as e:
-            logging.error(f"Erreur lors du calcul de la dette du client {client_id}: {e}")
+            logging.error(f"Erreur calcul dette: {e}")
             return 0.0
+
+    # =========================================================================
+    #  NOUVEAU: Gestion des Paiements (تسديد الديون)
+    # =========================================================================
+    def add_payment(self, client_id: int, amount: float, notes: str = "") -> bool:
+        """
+        تسجيل دفعة من الزبون وتوزيعها على الفواتير القديمة.
+        1. إضافة سجل في ClientPayments.
+        2. إضافة المبلغ للصندوق (CashBox).
+        3. توزيع المبلغ لغلق الفواتير القديمة (FIFO).
+        """
+        if amount <= 0: return False
+        
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                
+                # 1. تسجيل الدفعة
+                cursor.execute("""
+                    INSERT INTO ClientPayments (client_id, amount, notes, payment_date)
+                    VALUES (%s, %s, %s, NOW())
+                """, (client_id, amount, notes))
+                payment_id = cursor.lastrowid
+
+                # 2. تسجيل دخول المال للصندوق
+                # نجلب اسم العميل للوصف
+                cursor.execute("SELECT name FROM Clients WHERE id=%s", (client_id,))
+                c_name = cursor.fetchone()[0]
+                
+                cursor.execute("""
+                    INSERT INTO CashBox (type, amount, description, transaction_date, related_payment_id)
+                    VALUES ('IN', %s, %s, NOW(), %s)
+                """, (amount, f"Paiement Client: {c_name}", payment_id))
+
+                # 3. توزيع المبلغ على الفواتير غير المدفوعة (الأقدم فالأحدث)
+                # نجلب الفواتير التي فيها دين
+                cursor.execute("""
+                    SELECT id, final_amount, paid_amount 
+                    FROM Sales 
+                    WHERE client_id = %s AND payment_status != 'Paid'
+                    ORDER BY sale_date ASC
+                """, (client_id,))
+                
+                unpaid_sales = cursor.fetchall()
+                remaining_payment = amount
+
+                for sale in unpaid_sales:
+                    if remaining_payment <= 0: break
+                    
+                    sale_id = sale[0]
+                    total_bill = float(sale[1])
+                    already_paid = float(sale[2])
+                    debt_on_bill = total_bill - already_paid
+                    
+                    # كم سندفع في هذه الفاتورة؟
+                    to_pay = min(remaining_payment, debt_on_bill)
+                    
+                    new_paid = already_paid + to_pay
+                    new_status = 'Paid' if new_paid >= total_bill else 'Partial'
+                    
+                    # تحديث الفاتورة
+                    cursor.execute("""
+                        UPDATE Sales 
+                        SET paid_amount = %s, payment_status = %s 
+                        WHERE id = %s
+                    """, (new_paid, new_status, sale_id))
+                    
+                    remaining_payment -= to_pay
+
+                conn.commit()
+                logging.info(f"Paiement de {amount} DA enregistré pour le client {client_id}")
+                return True
+
+        except Exception as e:
+            logging.error(f"Erreur lors du paiement client: {e}")
+            return False
