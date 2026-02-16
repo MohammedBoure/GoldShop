@@ -2,8 +2,8 @@
 
 import mysql.connector
 import logging
-from typing import List, Dict, Optional, Tuple
-from decimal import Decimal
+from typing import List, Dict, Tuple, Optional
+from datetime import datetime
 
 class SalesManager:
     """
@@ -14,152 +14,104 @@ class SalesManager:
     def __init__(self, db_instance):
         self.db = db_instance
 
-    def create_sale_transaction(self, client_id: int, items: List[Dict], 
-                                discount: float = 0.0, paid_amount: float = 0.0, 
-                                payment_method: str = "Cash") -> Tuple[bool, str]:
+    def create_sale_transaction(self, client_id, items, discount, paid_amount):
         """
-        Crée une vente complète en une seule transaction atomique.
-        
-        Args:
-            client_id: ID du client.
-            items: Liste de dicts [{'inventory_id': 1, 'sold_price': 10000, 'weight': 5.2}, ...]
-            discount: Remise globale.
-            paid_amount: Montant payé immédiatement (Acompte ou Total).
-            payment_method: Méthode de paiement (pour info, non stocké dans Sales mais utile pour le CashBox plus tard).
-        
-        Returns:
-            (Success (bool), Message ou ID (str))
+        إنشاء عملية بيع كاملة (Transaction).
+        مصححة للتعامل مع القيم الفارغة ومسميات المفاتيح المختلفة.
         """
-        conn = None
         try:
-            # 1. Démarrer la transaction manuelle
-            conn = self.db.get_raw_connection()
-            conn.start_transaction()
-            cursor = conn.cursor()
-
-            # Calculs préliminaires
-            total_price = sum(item['sold_price'] for item in items)
-            total_weight = sum(item['weight'] for item in items)
-            final_price = total_price - discount
-            
-            # Validation de base
-            if paid_amount > final_price:
-                conn.rollback()
-                return False, "Erreur: Le montant payé est supérieur au prix final."
-
-            payment_status = 'Unpaid'
-            if paid_amount >= final_price:
-                payment_status = 'Paid'
-            elif paid_amount > 0:
-                payment_status = 'Partial'
-
-            # 2. Créer l'entête de la vente (Sales Header)
-            query_sale = """
-                INSERT INTO Sales 
-                (client_id, sale_date, total_weight, total_price, discount, final_price, paid_amount, payment_status)
-                VALUES (%s, NOW(), %s, %s, %s, %s, %s, %s)
-            """
-            cursor.execute(query_sale, (client_id, total_weight, total_price, discount, final_price, paid_amount, payment_status))
-            sale_id = cursor.lastrowid
-
-            # 3. Traiter chaque article (Items)
-            for item in items:
-                inv_id = item['inventory_id']
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
                 
-                # Vérifier si l'article est toujours disponible (Locking)
-                cursor.execute("SELECT status FROM Inventory WHERE id = %s FOR UPDATE", (inv_id,))
-                status_row = cursor.fetchone()
+                # 1. حساب الإجماليات بأمان
+                # نستخدم .get() مع قيمة افتراضية 0 لضمان عدم حدوث خطأ NoneType
+                total_amount = sum(float(item.get('selling_price') or item.get('sold_price') or 0) for item in items)
                 
-                if not status_row or status_row[0] != 'Available':
-                    conn.rollback()
-                    return False, f"Erreur: L'article ID {inv_id} n'est plus disponible (Déjà vendu ?)."
+                # ضمان أن الخصم والمبلغ المدفوع أرقام وليست None
+                discount = float(discount or 0)
+                paid_amount = float(paid_amount or 0)
+                
+                final_amount = total_amount - discount
+                
+                # تحديد حالة الدفع
+                payment_status = 'Paid' if paid_amount >= (final_amount - 0.01) else 'Partial'
+                if paid_amount <= 0 and final_amount > 0:
+                    payment_status = 'Unpaid'
 
-                # Ajouter dans SaleItems
-                query_item = """
-                    INSERT INTO SaleItems (sale_id, inventory_id, sold_price, sold_weight)
-                    VALUES (%s, %s, %s, %s)
+                # 2. إدخال رأس الفاتورة
+                query_sale = """
+                    INSERT INTO Sales (client_id, total_amount, discount, final_amount, paid_amount, payment_status, sale_date)
+                    VALUES (%s, %s, %s, %s, %s, %s, NOW())
                 """
-                cursor.execute(query_item, (sale_id, inv_id, item['sold_price'], item['weight']))
+                cursor.execute(query_sale, (client_id, total_amount, discount, final_amount, paid_amount, payment_status))
+                sale_id = cursor.lastrowid
 
-                # Mettre à jour le statut de l'inventaire -> 'Sold'
-                cursor.execute("UPDATE Inventory SET status = 'Sold' WHERE id = %s", (inv_id,))
+                # 3. إدخال العناصر وتحديث المخزون
+                for item in items:
+                    # التحقق من مفتاح المعرف (قد يكون 'id' أو 'inventory_id')
+                    inventory_id = item.get('id') or item.get('inventory_id')
+                    price = float(item.get('selling_price') or item.get('sold_price') or 0)
+                    weight = float(item.get('weight') or item.get('sold_weight') or 0)
 
-            # 4. Enregistrer le paiement initial dans l'historique (ClientPayments)
-            if paid_amount > 0:
-                query_payment = """
-                    INSERT INTO ClientPayments (client_id, payment_date, amount, notes)
-                    VALUES (%s, NOW(), %s, %s)
-                """
-                note = f"Paiement initial pour Vente #{sale_id}"
-                cursor.execute(query_payment, (client_id, paid_amount, note))
-                
-                # Optionnel: Si vous gérez le CashBox ici, insérez aussi dans CashBox
-                # cursor.execute("INSERT INTO CashBox ...")
+                    # أ. إضافة للسجل SaleItems
+                    query_item = """
+                        INSERT INTO SaleItems (sale_id, inventory_id, sold_price, sold_weight)
+                        VALUES (%s, %s, %s, %s)
+                    """
+                    cursor.execute(query_item, (sale_id, inventory_id, price, weight))
 
-            conn.commit()
-            logging.info(f"Vente #{sale_id} créée avec succès. Total: {final_price}")
-            return True, str(sale_id)
+                    # ب. تحديث المخزون (إنقاص الكمية)
+                    cursor.execute("UPDATE Inventory SET quantity = quantity - 1 WHERE id = %s", (inventory_id,))
+
+                    # ج. وسم المنتج كـ 'Sold' إذا انتهت الكمية
+                    cursor.execute("SELECT quantity FROM Inventory WHERE id = %s", (inventory_id,))
+                    res = cursor.fetchone()
+                    if res and res[0] <= 0:
+                        cursor.execute("""
+                            UPDATE Inventory 
+                            SET status = 'Sold', sold_at = NOW(), sold_price = %s 
+                            WHERE id = %s
+                        """, (price, inventory_id))
+
+                conn.commit()
+                logging.info(f"Vente #{sale_id} enregistrée avec succès.")
+                return True, sale_id
 
         except Exception as e:
-            if conn: conn.rollback()
-            logging.error(f"Erreur transaction vente : {e}")
+            logging.error(f"General Error in create_sale_transaction: {e}")
             return False, str(e)
-        finally:
-            if conn: conn.close()
-
-    def add_payment(self, sale_id: int, amount: float, notes: str = "") -> bool:
+        
+    def get_all_sales(self, start_date=None, end_date=None) -> List[Dict]:
         """
-        Ajoute un paiement ultérieur pour une vente (Dette).
-        Met à jour Sales.paid_amount et ajoute une ligne dans ClientPayments.
+        Récupère l'historique des ventes.
+        هذه هي الدالة التي كانت ناقصة وتسبب الخطأ.
         """
-        conn = None
         try:
-            conn = self.db.get_raw_connection()
-            conn.start_transaction()
-            cursor = conn.cursor(dictionary=True)
-
-            # 1. Récupérer la vente
-            cursor.execute("SELECT id, client_id, final_price, paid_amount FROM Sales WHERE id = %s FOR UPDATE", (sale_id,))
-            sale = cursor.fetchone()
-            
-            if not sale:
-                conn.rollback()
-                return False
-
-            new_paid_amount = float(sale['paid_amount']) + amount
-            final_price = float(sale['final_price'])
-
-            if new_paid_amount > final_price:
-                logging.warning(f"Le montant total payé ({new_paid_amount}) dépasse le prix final ({final_price}).")
-                # On pourrait bloquer, mais ici on autorise (pourboire ?) ou on ajuste.
-                # Pour l'instant, on laisse passer ou on retourne False.
-                pass
-
-            new_status = 'Paid' if new_paid_amount >= final_price else 'Partial'
-
-            # 2. Mettre à jour Sales
-            cursor.execute("""
-                UPDATE Sales 
-                SET paid_amount = %s, payment_status = %s 
-                WHERE id = %s
-            """, (new_paid_amount, new_status, sale_id))
-
-            # 3. Enregistrer dans ClientPayments
-            cursor.execute("""
-                INSERT INTO ClientPayments (client_id, payment_date, amount, notes)
-                VALUES (%s, NOW(), %s, %s)
-            """, (sale['client_id'], amount, f"Paiement pour Vente #{sale_id}. {notes}"))
-
-            conn.commit()
-            logging.info(f"Paiement de {amount} ajouté pour la vente #{sale_id}.")
-            return True
-
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                query = """
+                    SELECT s.*, c.name as client_name 
+                    FROM Sales s
+                    LEFT JOIN Clients c ON s.client_id = c.id
+                    WHERE 1=1
+                """
+                params = []
+                
+                if start_date:
+                    query += " AND DATE(s.sale_date) >= %s"
+                    params.append(start_date)
+                
+                if end_date:
+                    query += " AND DATE(s.sale_date) <= %s"
+                    params.append(end_date)
+                
+                query += " ORDER BY s.sale_date DESC"
+                
+                cursor.execute(query, tuple(params))
+                return cursor.fetchall()
         except Exception as e:
-            if conn: conn.rollback()
-            logging.error(f"Erreur ajout paiement : {e}")
-            return False
-        finally:
-            if conn: conn.close()
+            logging.error(f"Erreur historique ventes: {e}")
+            return []
 
     def get_sale_details(self, sale_id: int) -> Dict:
         """
@@ -171,7 +123,7 @@ class SalesManager:
                 
                 # Header
                 query_header = """
-                    SELECT s.*, c.name as client_name 
+                    SELECT s.*, c.name as client_name, c.phone as client_phone
                     FROM Sales s
                     LEFT JOIN Clients c ON s.client_id = c.id
                     WHERE s.id = %s
@@ -182,10 +134,12 @@ class SalesManager:
                 if not sale: return None
 
                 # Items
+                # نستخدم inventory_item_id لأن هذا هو الاسم في Create Tables
                 query_items = """
-                    SELECT si.*, i.name as item_name, i.barcode
+                    SELECT si.*, i.name as item_name, i.barcode, i.weight, m.name as metal_name
                     FROM SaleItems si
-                    JOIN Inventory i ON si.inventory_id = i.id
+                    JOIN Inventory i ON si.inventory_id = i.id 
+                    LEFT JOIN MetalTypes m ON i.metal_type_id = m.id
                     WHERE si.sale_id = %s
                 """
                 cursor.execute(query_items, (sale_id,))
@@ -194,71 +148,89 @@ class SalesManager:
                 sale['items'] = items
                 return sale
         except Exception as e:
-            logging.error(f"Erreur récupération détails vente {sale_id}: {e}")
+            logging.error(f"Erreur détails vente {sale_id}: {e}")
             return None
 
-    def get_sales_history(self, start_date=None, end_date=None, client_id=None) -> List[Dict]:
+    def add_payment(self, sale_id: int, amount: float, notes: str = "") -> bool:
         """
-        Récupère l'historique des ventes avec filtres.
-        """
-        try:
-            with self.db.get_db_connection() as conn:
-                cursor = conn.cursor(dictionary=True)
-                
-                query = """
-                    SELECT s.*, c.name as client_name
-                    FROM Sales s
-                    LEFT JOIN Clients c ON s.client_id = c.id
-                    WHERE 1=1
-                """
-                params = []
-                
-                if client_id:
-                    query += " AND s.client_id = %s"
-                    params.append(client_id)
-                
-                if start_date and end_date:
-                    query += " AND s.sale_date BETWEEN %s AND %s"
-                    params.append(start_date)
-                    params.append(end_date)
-                
-                query += " ORDER BY s.sale_date DESC"
-                
-                cursor.execute(query, tuple(params))
-                return cursor.fetchall()
-        except Exception as e:
-            logging.error(f"Erreur historique ventes : {e}")
-            return []
-            
-    def cancel_sale(self, sale_id: int) -> bool:
-        """
-        Annule une vente :
-        1. Remet les articles en stock ('Available').
-        2. Supprime (ou marque comme annulée) la vente.
-        Note: Pour une vraie comptabilité, on fait plutôt un Avoir, mais ici on annule simplement.
+        Ajoute un paiement ultérieur pour une vente (Dette).
         """
         conn = None
         try:
-            conn = self.db.get_raw_connection()
-            conn.start_transaction()
+            conn = self.db.get_db_connection()
+            if hasattr(conn, 'start_transaction'):
+                conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+
+            # 1. Get Sale info
+            cursor.execute("SELECT id, client_id, final_total, paid_amount FROM Sales WHERE id = %s FOR UPDATE", (sale_id,))
+            sale = cursor.fetchone()
+            
+            if not sale:
+                conn.rollback()
+                return False
+
+            # لاحظ استخدام final_total لتوافق قاعدة البيانات
+            final_price = float(sale.get('final_total') or sale.get('final_price') or 0)
+            current_paid = float(sale['paid_amount'])
+            new_paid_amount = current_paid + amount
+
+            new_status = 'Paid' if new_paid_amount >= final_price else 'Partial'
+
+            # 2. Update Sales
+            cursor.execute("""
+                UPDATE Sales 
+                SET paid_amount = %s, payment_status = %s 
+                WHERE id = %s
+            """, (new_paid_amount, new_status, sale_id))
+
+            # 3. Add to ClientPayments
+            cursor.execute("""
+                INSERT INTO ClientPayments (client_id, payment_date, amount, notes)
+                VALUES (%s, NOW(), %s, %s)
+            """, (sale['client_id'], amount, f"Règlement Vente #{sale_id}. {notes}"))
+
+            conn.commit()
+            return True
+
+        except Exception as e:
+            if conn: conn.rollback()
+            logging.error(f"Erreur ajout paiement: {e}")
+            return False
+        finally:
+            if conn: conn.close()
+
+    def delete_sale(self, sale_id: int) -> bool:
+        """
+        Annule une vente et remet les articles en stock.
+        """
+        conn = None
+        try:
+            conn = self.db.get_db_connection()
+            if hasattr(conn, 'start_transaction'):
+                conn.start_transaction()
             cursor = conn.cursor()
 
-            # 1. Récupérer les articles vendus
-            cursor.execute("SELECT inventory_id FROM SaleItems WHERE sale_id = %s", (sale_id,))
+            # 1. Get items to restore
+            cursor.execute("SELECT inventory_item_id FROM SaleItems WHERE sale_id = %s", (sale_id,))
             items = cursor.fetchall()
 
-            # 2. Remettre en stock
+            # 2. Restore Inventory
             for (inv_id,) in items:
-                cursor.execute("UPDATE Inventory SET status = 'Available' WHERE id = %s", (inv_id,))
+                cursor.execute("""
+                    UPDATE Inventory 
+                    SET status = 'Available', sold_at = NULL, sold_price = NULL 
+                    WHERE id = %s
+                """, (inv_id,))
 
-            # 3. Supprimer les lignes de vente
+            # 3. Delete Sale Items
             cursor.execute("DELETE FROM SaleItems WHERE sale_id = %s", (sale_id,))
-            
-            # 4. Supprimer l'entête
+
+            # 4. Delete Sale Header
             cursor.execute("DELETE FROM Sales WHERE id = %s", (sale_id,))
 
             conn.commit()
-            logging.info(f"Vente #{sale_id} annulée et stock restauré.")
+            logging.info(f"Vente #{sale_id} annulée.")
             return True
 
         except Exception as e:
@@ -267,3 +239,23 @@ class SalesManager:
             return False
         finally:
             if conn: conn.close()
+
+    def get_sales_history(self):
+        """
+        جلب سجل المبيعات لعرضه في لوحة القيادة والتقارير.
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                # جلب البيانات مع اسم الزبون
+                query = """
+                    SELECT s.*, c.name as client_name 
+                    FROM Sales s
+                    LEFT JOIN Clients c ON s.client_id = c.id
+                    ORDER BY s.sale_date DESC
+                """
+                cursor.execute(query)
+                return cursor.fetchall()
+        except Exception as e:
+            logging.error(f"Erreur historique ventes: {e}")
+            return []

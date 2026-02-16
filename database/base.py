@@ -16,6 +16,7 @@ from sqlalchemy import create_engine, text
 import functools
 import logging
 import sqlalchemy
+import hashlib
 
 # --- Force UTF-8 Encoding ---
 try:
@@ -54,13 +55,20 @@ logger = logging.getLogger("JEWELLERY_SYS")
 # ترتيب الاستيراد مهم جداً للعلاقات (Foreign Keys)
 # نبدأ بالجداول الأساسية ثم الجداول التي تعتمد عليها
 TABLE_IMPORT_ORDER = [
-    'MetalTypes', 'Categories', 'StorageLocations', # الأساسيات
-    'Suppliers', 'Clients',                         # الشركاء
-    'Inventory',                                    # المخزون (يعتمد على ما سبق)
-    'SupplierTransactions',                         # العمليات المالية للموردين
-    'Sales', 'SaleItems', 'ClientPayments',         # المبيعات
-    'Repairs',                                      # الورشة
-    'Expenses', 'CashBox'                           # الخزينة والمصاريف
+    'Users',                # <--- جديد: المستخدمين
+    'MetalTypes',           # أساسي
+    'Categories',           # أساسي
+    'StorageLocations',     # أساسي
+    'Suppliers',            # يعتمد على MetalTypes
+    'Clients',              # أساسي
+    'Inventory',            # يعتمد على Metal, Cat, Loc, Supplier
+    'Sales',                # يعتمد على Client
+    'SaleItems',            # يعتمد على Sales, Inventory
+    'ClientPayments',       # يعتمد على Client
+    'Repairs',              # يعتمد على Suppliers (Artisan)
+    'SupplierTransactions', # يعتمد على Suppliers, MetalTypes
+    'Expenses', 
+    'CashBox'
 ]
 
 ARCHIVE_VIEW_FLAG_FILE = 'archive_view.flag'
@@ -165,7 +173,22 @@ class Database:
     
     def _initialize_schema(self):        
         schema_queries = [
-            # --- 1. SETTINGS & DEFINITIONS ---
+            # ==============================================================================
+            # 1. USERS & AUTH (المستخدمين)
+            # ==============================================================================
+            """CREATE TABLE IF NOT EXISTS Users (
+                id INT PRIMARY KEY AUTO_INCREMENT,
+                username VARCHAR(50) UNIQUE NOT NULL,
+                password_hash VARCHAR(255) NOT NULL,
+                full_name VARCHAR(100),
+                role ENUM('Admin', 'Manager', 'Sales', 'Artisan') DEFAULT 'Sales',
+                is_active BOOLEAN DEFAULT TRUE,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );""",
+
+            # ==============================================================================
+            # 2. CORE SETTINGS (الإعدادات الأساسية)
+            # ==============================================================================
             """CREATE TABLE IF NOT EXISTS MetalTypes (
                 id INT PRIMARY KEY AUTO_INCREMENT,
                 name VARCHAR(50) NOT NULL,
@@ -190,15 +213,85 @@ class Database:
                 name VARCHAR(100) NOT NULL
             );""",
 
-            # --- 2. PARTNERS (Suppliers & Clients) ---
+            """CREATE TABLE IF NOT EXISTS Currencies (
+                id INT PRIMARY KEY AUTO_INCREMENT,
+                code VARCHAR(10) NOT NULL UNIQUE,
+                name VARCHAR(50),
+                symbol VARCHAR(10),
+                exchange_rate DECIMAL(15, 4) DEFAULT 1.0000,
+                is_base BOOLEAN DEFAULT FALSE 
+            );""",
+            
+            """INSERT IGNORE INTO Currencies (id, code, name, symbol, is_base) VALUES 
+            (1, 'DZD', 'Dinar Algérien', 'DA', TRUE),
+            (2, 'USD', 'US Dollar', '$', FALSE),
+            (3, 'EUR', 'Euro', '€', FALSE);""",
+
+            # ==============================================================================
+            # 3. TREASURY STRUCTURE (هيكلة الخزينة)
+            # ==============================================================================
+            """CREATE TABLE IF NOT EXISTS TreasuryLocations (
+                id INT PRIMARY KEY AUTO_INCREMENT,
+                name VARCHAR(100) NOT NULL,
+                type ENUM('SAFE', 'REGISTER') NOT NULL DEFAULT 'REGISTER',
+                description TEXT,
+                is_active BOOLEAN DEFAULT TRUE,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );""",
+
+            """INSERT IGNORE INTO TreasuryLocations (id, name, type, description) VALUES 
+            (1, 'Coffre Principal', 'SAFE', 'Coffre-fort central du magasin'),
+            (2, 'Caisse 01', 'REGISTER', 'Boîte de vente n°1');""",
+
+            """CREATE TABLE IF NOT EXISTS RegisterSessions (
+                id INT PRIMARY KEY AUTO_INCREMENT,
+                location_id INT NOT NULL,
+                user_id INT NOT NULL,
+                opened_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                closed_at DATETIME,
+                status ENUM('OPEN', 'CLOSED') DEFAULT 'OPEN',
+                
+                opening_amount DECIMAL(15, 2) DEFAULT 0,  -- [NEW] المبلغ الافتتاحي
+                opening_note TEXT,
+                closing_note TEXT,
+                
+                FOREIGN KEY (location_id) REFERENCES TreasuryLocations(id),
+                FOREIGN KEY (user_id) REFERENCES Users(id)
+            );""",
+
+            """CREATE TABLE IF NOT EXISTS SessionReconciliations (
+                id INT PRIMARY KEY AUTO_INCREMENT,
+                session_id INT NOT NULL,
+                currency_id INT NOT NULL,
+                expected_amount DECIMAL(15, 2) DEFAULT 0,
+                counted_amount DECIMAL(15, 2) DEFAULT 0,
+                difference DECIMAL(15, 2) GENERATED ALWAYS AS (counted_amount - expected_amount) STORED,
+                FOREIGN KEY (session_id) REFERENCES RegisterSessions(id) ON DELETE CASCADE,
+                FOREIGN KEY (currency_id) REFERENCES Currencies(id)
+            );""",
+
+            # ==============================================================================
+            # 4. PARTNERS (الشركاء)
+            # ==============================================================================
             """CREATE TABLE IF NOT EXISTS Suppliers (
                 id INT PRIMARY KEY AUTO_INCREMENT,
                 name VARCHAR(150) NOT NULL,
                 phone VARCHAR(20),
                 address TEXT,
-                base_metal_type_id INT,
-                initial_balance_gold DECIMAL(10, 3) DEFAULT 0,
+                supplier_type ENUM('GOLD_SUPPLIER', 'ARTISAN', 'BOTH') DEFAULT 'ARTISAN',
+                specialization VARCHAR(100),
+                
+                -- أعمدة الربط والموازين الافتتاحية (ضرورية للتقارير)
+                base_metal_type_id INT, 
+                initial_balance_gold DECIMAL(15, 3) DEFAULT 0,
                 initial_balance_money DECIMAL(15, 2) DEFAULT 0,
+                
+                -- حسابات الديون الجارية
+                balance_gold_24k DECIMAL(15, 3) DEFAULT 0, 
+                balance_money_base DECIMAL(15, 2) DEFAULT 0, 
+                
+                is_active BOOLEAN DEFAULT TRUE,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (base_metal_type_id) REFERENCES MetalTypes(id) ON UPDATE CASCADE
             );""",
 
@@ -209,8 +302,13 @@ class Database:
                 address TEXT,
                 notes TEXT
             );""",
+            
+            """INSERT IGNORE INTO Clients (id, name, notes) 
+               VALUES (1, 'Client Passager', 'Client par défaut pour vente comptoir');""",
 
-            # --- 3. INVENTORY ---
+            # ==============================================================================
+            # 5. INVENTORY & OPERATIONS (المخزون والعمليات)
+            # ==============================================================================
             """CREATE TABLE IF NOT EXISTS Inventory (
                 id INT PRIMARY KEY AUTO_INCREMENT,
                 barcode VARCHAR(50) UNIQUE,
@@ -218,6 +316,7 @@ class Database:
                 category_id INT,
                 metal_type_id INT NOT NULL,
                 weight DECIMAL(10, 3) NOT NULL,
+                quantity INT DEFAULT 1,
                 labor_cost_per_gram DECIMAL(10, 2),
                 total_cost DECIMAL(15, 2),
                 selling_price DECIMAL(15, 2),
@@ -226,52 +325,53 @@ class Database:
                 image_url VARCHAR(255),
                 supplier_id INT,
                 entry_date DATETIME DEFAULT CURRENT_TIMESTAMP,
+                sold_at DATETIME,
+                sold_price DECIMAL(15, 2),
                 FOREIGN KEY (category_id) REFERENCES Categories(id) ON DELETE SET NULL,
                 FOREIGN KEY (metal_type_id) REFERENCES MetalTypes(id),
                 FOREIGN KEY (supplier_id) REFERENCES Suppliers(id) ON DELETE SET NULL,
                 FOREIGN KEY (location_id) REFERENCES StorageLocations(id) ON DELETE SET NULL
             );""",
 
-            # --- 4. SUPPLIER TRANSACTIONS (Finance Engine) ---
             """CREATE TABLE IF NOT EXISTS SupplierTransactions (
                 id INT PRIMARY KEY AUTO_INCREMENT,
                 supplier_id INT NOT NULL,
                 transaction_date DATETIME DEFAULT CURRENT_TIMESTAMP,
-                type ENUM(
-                    'PURCHASE_GOODS', 
-                    'PAYMENT_CASH', 
-                    'PAYMENT_GOLD', 
-                    'RETURN_GOODS', 
-                    'LABOR_COST', 
-                    'FINANCIAL_LOAN', 
-                    'LOAN_REPAYMENT'
-                ) NOT NULL,
+                type VARCHAR(50) NOT NULL, 
                 description TEXT,
                 amount_debit DECIMAL(15, 2) DEFAULT 0,
                 amount_credit DECIMAL(15, 2) DEFAULT 0,
+                
                 raw_weight DECIMAL(10, 3) DEFAULT 0,
-                raw_metal_type_id INT,
+                input_metal_type_id INT,
+                labor_price_per_gram DECIMAL(10, 2) DEFAULT 0,
+                
                 accounted_weight_debit DECIMAL(10, 3) DEFAULT 0,
                 accounted_weight_credit DECIMAL(10, 3) DEFAULT 0,
+                
                 FOREIGN KEY (supplier_id) REFERENCES Suppliers(id) ON DELETE CASCADE,
-                FOREIGN KEY (raw_metal_type_id) REFERENCES MetalTypes(id)
+                FOREIGN KEY (input_metal_type_id) REFERENCES MetalTypes(id)
             );""",
 
-            # --- 5. SALES ---
             """CREATE TABLE IF NOT EXISTS Sales (
                 id INT PRIMARY KEY AUTO_INCREMENT,
                 client_id INT,
                 sale_date DATETIME DEFAULT CURRENT_TIMESTAMP,
-                total_weight DECIMAL(10, 3),
-                total_price DECIMAL(15, 2),
+                
+                currency_id INT DEFAULT 1, -- [NEW] عملة الفاتورة
+                
+                total_weight DECIMAL(10, 3) DEFAULT 0,
+                total_amount DECIMAL(15, 2) NOT NULL,    
                 discount DECIMAL(15, 2) DEFAULT 0,
-                final_price DECIMAL(15, 2),
+                final_amount DECIMAL(15, 2) NOT NULL,   
                 paid_amount DECIMAL(15, 2) DEFAULT 0,
-                remaining_amount DECIMAL(15, 2) GENERATED ALWAYS AS (final_price - paid_amount) STORED,
+                remaining_amount DECIMAL(15, 2) GENERATED ALWAYS AS (final_amount - paid_amount) STORED,
                 payment_status ENUM('Paid', 'Partial', 'Unpaid') DEFAULT 'Unpaid',
-                FOREIGN KEY (client_id) REFERENCES Clients(id) ON DELETE SET NULL
+                
+                FOREIGN KEY (client_id) REFERENCES Clients(id) ON DELETE SET NULL,
+                FOREIGN KEY (currency_id) REFERENCES Currencies(id)
             );""",
-
+            
             """CREATE TABLE IF NOT EXISTS SaleItems (
                 id INT PRIMARY KEY AUTO_INCREMENT,
                 sale_id INT NOT NULL,
@@ -291,49 +391,146 @@ class Database:
                 FOREIGN KEY (client_id) REFERENCES Clients(id) ON DELETE CASCADE
             );""",
 
-            # --- 6. REPAIRS ---
-            """CREATE TABLE IF NOT EXISTS Repairs (
+
+            
+
+            # ==============================================================================
+            # 6. EXPENSES & MONEY TRANSACTIONS (المالية المصححة)
+            # ==============================================================================
+
+            """CREATE TABLE IF NOT EXISTS ExpenseCategories (
                 id INT PRIMARY KEY AUTO_INCREMENT,
-                client_name VARCHAR(150),
-                client_phone VARCHAR(20),
-                received_date DATETIME DEFAULT CURRENT_TIMESTAMP,
-                delivery_date DATETIME,
-                item_description TEXT NOT NULL,
-                weight_in DECIMAL(10, 3),
-                weight_out DECIMAL(10, 3),
-                cost_price DECIMAL(15, 2),
-                client_price DECIMAL(15, 2),
-                status ENUM('Received', 'SentToArtisan', 'Ready', 'Delivered', 'Cancelled') DEFAULT 'Received',
-                current_location ENUM('IN_STORE', 'WITH_ARTISAN') DEFAULT 'IN_STORE',
-                artisan_id INT,
-                FOREIGN KEY (artisan_id) REFERENCES Suppliers(id) ON DELETE SET NULL
+                name VARCHAR(100) NOT NULL UNIQUE
             );""",
 
-            # --- 7. TREASURY & EXPENSES ---
+            """INSERT IGNORE INTO ExpenseCategories (name) VALUES 
+            ('Loyer'), ('Électricité'), ('Eau'), ('Internet'), 
+            ('Transport'), ('Repas'), ('Salaires'), ('Maintenance'), 
+            ('Fournitures'), ('Impôts'), ('Zakat'), ('Autre');""",
+
+
             """CREATE TABLE IF NOT EXISTS Expenses (
                 id INT PRIMARY KEY AUTO_INCREMENT,
                 expense_date DATETIME DEFAULT CURRENT_TIMESTAMP,
-                category VARCHAR(100),
+                
+                expense_category_id INT, -- تم استبدال العمود النصي category بهذا
+                
                 amount DECIMAL(15, 2) NOT NULL,
                 description TEXT,
                 expense_type ENUM('OPERATIONAL', 'PERSONAL_DRAWING', 'ZAKAT') DEFAULT 'OPERATIONAL',
-                beneficiary_name VARCHAR(100)
-            );""",
+                beneficiary_name VARCHAR(100),
+                currency_id INT DEFAULT 1,
+                location_id INT NULL,
+                
+                FOREIGN KEY (expense_category_id) REFERENCES ExpenseCategories(id) ON DELETE SET NULL,
+                
+                CONSTRAINT fk_expenses_currency 
+                    FOREIGN KEY (currency_id) REFERENCES Currencies(id) 
+                    ON DELETE SET NULL ON UPDATE CASCADE,
+                
+                CONSTRAINT fk_expenses_location 
+                    FOREIGN KEY (location_id) REFERENCES TreasuryLocations(id) 
+                    ON DELETE SET NULL ON UPDATE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;""",
 
-            """CREATE TABLE IF NOT EXISTS CashBox (
+            """CREATE TABLE IF NOT EXISTS MoneyTransactions (
                 id INT PRIMARY KEY AUTO_INCREMENT,
                 transaction_date DATETIME DEFAULT CURRENT_TIMESTAMP,
-                type ENUM('IN', 'OUT'),
-                amount DECIMAL(15, 2),
-                description VARCHAR(255),
+                location_id INT NOT NULL, 
+                currency_id INT NOT NULL, 
+                amount DECIMAL(15, 2) NOT NULL, 
+                
+                transaction_type VARCHAR(50) NOT NULL, -- SALE, EXPENSE, TRANSFER, DEPOSIT, WITHDRAWAL
+                description TEXT,
+                
+                session_id INT,
                 related_sale_id INT,
-                related_payment_id INT,
                 related_expense_id INT,
-                related_supplier_transaction_id INT
+                related_supplier_transaction_id INT,
+                related_payment_id INT,
+                
+                transfer_related_id INT,
+                
+                FOREIGN KEY (location_id) REFERENCES TreasuryLocations(id),
+                FOREIGN KEY (currency_id) REFERENCES Currencies(id),
+                FOREIGN KEY (session_id) REFERENCES RegisterSessions(id) ON DELETE SET NULL,
+                FOREIGN KEY (related_sale_id) REFERENCES Sales(id) ON DELETE SET NULL,
+                FOREIGN KEY (related_expense_id) REFERENCES Expenses(id) ON DELETE SET NULL,
+                FOREIGN KEY (related_supplier_transaction_id) REFERENCES SupplierTransactions(id) ON DELETE SET NULL,
+                FOREIGN KEY (related_payment_id) REFERENCES ClientPayments(id) ON DELETE SET NULL -- [NEW] الربط مع الدفعات
+            );""",
+
+            """CREATE TABLE IF NOT EXISTS Repairs (
+                id INT PRIMARY KEY AUTO_INCREMENT,
+                client_name VARCHAR(150) NOT NULL,
+                client_phone VARCHAR(20),         
+                item_description TEXT,
+                weight_in DECIMAL(15, 3),      
+                weight_added DECIMAL(15, 3) DEFAULT 0, 
+                gold_source ENUM('SHOP', 'ARTISAN') DEFAULT 'SHOP', 
+                weight_out DECIMAL(15, 3),     
+                
+                labor_cost DECIMAL(15, 2) DEFAULT 0,     
+                labor_currency_id INT DEFAULT 1,         
+                
+                client_price DECIMAL(15, 2) DEFAULT 0,
+                
+                status ENUM('Received', 'SentToArtisan', 'Ready', 'Delivered') DEFAULT 'Received',
+                
+                current_location VARCHAR(100) DEFAULT 'Atelier',  -- <=== أضف هذا السطر هنا
+                
+                artisan_id INT,
+                received_date DATETIME DEFAULT CURRENT_TIMESTAMP,
+                delivery_date DATE,
+                
+                FOREIGN KEY (artisan_id) REFERENCES Suppliers(id) ON DELETE SET NULL,
+                FOREIGN KEY (labor_currency_id) REFERENCES Currencies(id) ON DELETE SET NULL
+            );""",
+
+            """CREATE TABLE IF NOT EXISTS ClientGoldDeposits (
+                id INT PRIMARY KEY AUTO_INCREMENT,
+                depositor_name VARCHAR(150) NOT NULL, 
+                depositor_phone VARCHAR(50),
+                depositor_cni VARCHAR(50),
+                metal_type_id INT NOT NULL,
+                weight DECIMAL(10, 3) NOT NULL,
+                transaction_type ENUM('DEPOSIT', 'WITHDRAWAL') NOT NULL,
+                transaction_date DATETIME DEFAULT CURRENT_TIMESTAMP,
+                item_description TEXT,
+                status ENUM('HELD', 'RETURNED') DEFAULT 'HELD',
+                image_url VARCHAR(255),
+                notes TEXT,
+                created_by_user_id INT,
+                FOREIGN KEY (metal_type_id) REFERENCES MetalTypes(id),
+                FOREIGN KEY (created_by_user_id) REFERENCES Users(id)
+            );""",
+
+            """CREATE TABLE IF NOT EXISTS ProductHistory (
+                id INT PRIMARY KEY AUTO_INCREMENT,
+                inventory_id INT NOT NULL,
+                user_id INT,
+                action_date DATETIME DEFAULT CURRENT_TIMESTAMP,
+                action_type VARCHAR(50) NOT NULL,
+                old_value VARCHAR(255),
+                new_value VARCHAR(255),
+                notes TEXT,
+                FOREIGN KEY (inventory_id) REFERENCES Inventory(id) ON DELETE CASCADE,
+                FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE SET NULL
+            );""",
+
+            """CREATE TABLE IF NOT EXISTS SystemLogs (
+                id INT PRIMARY KEY AUTO_INCREMENT,
+                user_id INT,
+                log_date DATETIME DEFAULT CURRENT_TIMESTAMP,
+                module VARCHAR(50), 
+                action VARCHAR(100),
+                details TEXT,
+                ip_address VARCHAR(50),
+                FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE SET NULL
             );"""
         ]
 
-        # --- VIEWS (For Reports) ---
+        # --- VIEWS (تقارير) ---
         view_queries = [
             """CREATE OR REPLACE VIEW SupplierBalanceView AS
             SELECT 
@@ -351,10 +548,41 @@ class Database:
             LEFT JOIN MetalTypes mt ON s.base_metal_type_id = mt.id
             GROUP BY s.id, s.name, mt.name;""",
 
+            """CREATE TABLE IF NOT EXISTS BlackMarketRates (
+                id INT PRIMARY KEY AUTO_INCREMENT,
+                currency_name VARCHAR(50) NOT NULL, -- Euro, USD, etc.
+                buy_price DECIMAL(10, 2) DEFAULT 0,
+                sell_price DECIMAL(10, 2) DEFAULT 0,
+                retrieved_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                source VARCHAR(100) DEFAULT 'carcost.cc'
+            );""",
+
+            """CREATE TABLE IF NOT EXISTS SessionAudits (
+                id INT PRIMARY KEY AUTO_INCREMENT,
+                session_id INT NOT NULL,
+                auditor_id INT,
+                audit_time DATETIME DEFAULT CURRENT_TIMESTAMP,
+                notes TEXT,
+                FOREIGN KEY (session_id) REFERENCES RegisterSessions(id) ON DELETE CASCADE,
+                FOREIGN KEY (auditor_id) REFERENCES Users(id) ON DELETE SET NULL
+            );""",
+
+            """CREATE TABLE IF NOT EXISTS SessionAuditDetails (
+                id INT PRIMARY KEY AUTO_INCREMENT,
+                audit_id INT NOT NULL,
+                currency_id INT NOT NULL,
+                expected_amount DECIMAL(15, 2) DEFAULT 0, -- المتوقع
+                counted_amount DECIMAL(15, 2) DEFAULT 0,  -- المحسوب
+                difference DECIMAL(15, 2) GENERATED ALWAYS AS (counted_amount - expected_amount) STORED,
+                
+                FOREIGN KEY (audit_id) REFERENCES SessionAudits(id) ON DELETE CASCADE,
+                FOREIGN KEY (currency_id) REFERENCES Currencies(id)
+            );""",
+            
             """CREATE OR REPLACE VIEW ZakatEstimationView AS
             SELECT 
                 (SELECT COALESCE(SUM(weight), 0) FROM Inventory WHERE status = 'Available') AS total_gold_weight,
-                (SELECT COALESCE(SUM(CASE WHEN type = 'IN' THEN amount ELSE -amount END), 0) FROM CashBox) AS cash_balance,
+                (SELECT COALESCE(SUM(amount), 0) FROM MoneyTransactions WHERE currency_id = 1) AS cash_balance_dzd,
                 (SELECT COALESCE(SUM(remaining_amount), 0) FROM Sales WHERE payment_status != 'Paid') AS receivables_clients,
                 (SELECT SUM(money_balance_dzd) FROM SupplierBalanceView WHERE money_balance_dzd > 0) AS payables_suppliers_money;"""
         ]
@@ -364,7 +592,7 @@ class Database:
             "CREATE INDEX idx_inv_status ON Inventory(status);",
             "CREATE INDEX idx_sales_date ON Sales(sale_date);",
             "CREATE INDEX idx_supplier_trans_date ON SupplierTransactions(transaction_date);",
-            "CREATE INDEX idx_cashbox_date ON CashBox(transaction_date);"
+            "CREATE INDEX idx_money_trans_date ON MoneyTransactions(transaction_date);"
         ]
 
         try:
@@ -400,11 +628,26 @@ class Database:
                     except mysql.connector.Error:
                         continue 
                 
+                self._create_default_admin(cursor)
+                
                 cursor.execute("SET FOREIGN_KEY_CHECKS = 1;")
                 logging.info("✅ Schema initialized successfully.")
 
         except mysql.connector.Error as err:
             logging.error(f"❌ Failed to initialize schema: {err}")
+    
+
+    def _create_default_admin(self, cursor):
+        try:
+            # استخدام IGNORE يمنع الخطأ إذا كان المستخدم موجوداً مسبقاً
+            default_pass_hash = hashlib.sha256("admin123".encode()).hexdigest()
+            cursor.execute("""
+                INSERT IGNORE INTO Users (username, password_hash, full_name, role) 
+                VALUES (%s, %s, %s, %s)
+            """, ('admin', default_pass_hash, 'Administrator', 'Admin'))
+        except Exception as e:
+            logging.error(f"Error creating default admin: {e}")
+            
 
     # --- Backup & Restore (CSV) ---
     def backup_database_csv(self, output_zip_path):

@@ -1,0 +1,11 @@
+{
+    "shop_name": "Bijouterie GoldShop",
+    "receipt_header": "Bienvenue chez GoldShop",
+    "receipt_footer": "Merci de votre visite !",
+    "printer_name": "Microsoft Print to PDF",
+    "currency": "DA",
+    "backup_path": "./backups",
+    "theme": "Mode Sombre (Dark)",
+    "zoom_level": 119,
+    "animations": true
+}

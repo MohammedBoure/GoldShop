@@ -1,4 +1,4 @@
-# database/inventory_manager.py
+# database/managers/inventory_manager.py
 
 import mysql.connector
 import logging
@@ -16,6 +16,7 @@ class InventoryManager:
         self.db = db_instance
 
     def add_item(self, name: str, metal_type_id: int, weight: float,
+                 quantity: int = 1,  # <--- إضافة الكمية (الافتراضي 1)
                  category_id: int = None, barcode: str = None,
                  labor_cost: float = 0.0, total_cost: float = 0.0, selling_price: float = 0.0,
                  location_id: int = None, supplier_id: int = None, image_url: str = None) -> Optional[int]:
@@ -25,14 +26,15 @@ class InventoryManager:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
+                # تمت إضافة quantity في جملة INSERT
                 query = """
                     INSERT INTO Inventory 
-                    (barcode, name, category_id, metal_type_id, weight, 
+                    (barcode, name, category_id, metal_type_id, weight, quantity,
                      labor_cost_per_gram, total_cost, selling_price, 
                      location_id, supplier_id, image_url, status)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'Available')
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'Available')
                 """
-                params = (barcode, name, category_id, metal_type_id, weight,
+                params = (barcode, name, category_id, metal_type_id, weight, quantity,
                           labor_cost, total_cost, selling_price,
                           location_id, supplier_id, image_url)
                 
@@ -40,7 +42,7 @@ class InventoryManager:
                 conn.commit()
                 
                 new_id = cursor.lastrowid
-                logging.info(f"Article '{name}' ajouté au stock avec succès (ID: {new_id}).")
+                logging.info(f"Article '{name}' ajouté au stock avec succès (ID: {new_id}, Qté: {quantity}).")
                 return new_id
 
         except mysql.connector.Error as e:
@@ -51,6 +53,7 @@ class InventoryManager:
             return None
 
     def update_item(self, item_id: int, name: str, metal_type_id: int, weight: float,
+                    quantity: int,  # <--- إضافة الكمية للتحديث
                     category_id: int = None, barcode: str = None,
                     labor_cost: float = 0.0, total_cost: float = 0.0, selling_price: float = 0.0,
                     location_id: int = None, supplier_id: int = None, image_url: str = None) -> bool:
@@ -60,14 +63,15 @@ class InventoryManager:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
+                # تمت إضافة quantity في جملة UPDATE
                 query = """
                     UPDATE Inventory 
                     SET barcode = %s, name = %s, category_id = %s, metal_type_id = %s, 
-                        weight = %s, labor_cost_per_gram = %s, total_cost = %s, selling_price = %s,
+                        weight = %s, quantity = %s, labor_cost_per_gram = %s, total_cost = %s, selling_price = %s,
                         location_id = %s, supplier_id = %s, image_url = %s
                     WHERE id = %s
                 """
-                params = (barcode, name, category_id, metal_type_id, weight,
+                params = (barcode, name, category_id, metal_type_id, weight, quantity,
                           labor_cost, total_cost, selling_price,
                           location_id, supplier_id, image_url, item_id)
                 
@@ -104,7 +108,6 @@ class InventoryManager:
     def delete_item(self, item_id: int) -> bool:
         """
         Supprime une pièce du stock.
-        ATTENTION : Impossible si la pièce a déjà été vendue (liée à SalesItems).
         """
         try:
             with self.db.get_db_connection() as conn:
@@ -178,7 +181,6 @@ class InventoryManager:
     def get_inventory_items(self, status: str = 'Available', category_id: int = None, location_id: int = None) -> List[Dict]:
         """
         Récupère la liste des pièces avec des filtres optionnels.
-        Si status="All", ignore le filtre de statut.
         """
         try:
             with self.db.get_db_connection() as conn:
@@ -219,3 +221,109 @@ class InventoryManager:
         except Exception as e:
             logging.error(f"Erreur lors de la récupération de l'inventaire: {e}")
             return []
+        
+    # في ملف database/managers/inventory_manager.py
+
+    def get_inventory_paginated(self, limit, offset, search_text="", show_zero_stock=False, category_id=None):
+        """
+        جلب المخزون بنظام الصفحات (Lazy Loading) لسرعة الأداء.
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                
+                # 1. جملة الاستعلام الأساسية
+                base_query = """
+                    SELECT i.*, 
+                           c.name as category_name, 
+                           mt.name as metal_type_name
+                    FROM Inventory i
+                    LEFT JOIN Categories c ON i.category_id = c.id
+                    JOIN MetalTypes mt ON i.metal_type_id = mt.id
+                    WHERE 1=1
+                """
+                params = []
+
+                # 2. الفلاتر
+                # أ) فلتر البحث بالنص
+                if search_text:
+                    base_query += " AND (i.name LIKE %s OR i.barcode LIKE %s)"
+                    params.extend([f"%{search_text}%", f"%{search_text}%"])
+                
+                # ب) فلتر الكمية الصفرية (الأهم)
+                if not show_zero_stock:
+                    # الوضع الافتراضي: عرض فقط ما هو متوفر
+                    base_query += " AND i.quantity > 0 AND i.status = 'Available'"
+                else:
+                    # إذا طلب المستخدم رؤية المنتهي، لا نضع شرط الكمية
+                    # لكن يمكننا استثناء العناصر المحذوفة أو المباعة إذا أردت
+                    pass
+
+                if category_id:
+                    base_query += " AND i.category_id = %s"
+                    params.append(category_id)
+
+                # 3. الترتيب والتقسيم
+                query = base_query + " ORDER BY i.entry_date DESC LIMIT %s OFFSET %s"
+                params.extend([limit, offset])
+
+                # تنفيذ استعلام البيانات
+                cursor.execute(query, tuple(params))
+                items = cursor.fetchall()
+
+                # 4. حساب العدد الإجمالي (لنعرف عدد الصفحات)
+                count_query = f"SELECT COUNT(*) as total FROM Inventory i WHERE 1=1 "
+                # إعادة تطبيق نفس الشروط لحساب العدد الصحيح
+                count_params = []
+                if search_text:
+                    count_query += " AND (i.name LIKE %s OR i.barcode LIKE %s)"
+                    count_params.extend([f"%{search_text}%", f"%{search_text}%"])
+                if not show_zero_stock:
+                    count_query += " AND i.quantity > 0 AND i.status = 'Available'"
+                if category_id:
+                    count_query += " AND i.category_id = %s"
+                    count_params.append(category_id)
+
+                cursor.execute(count_query, tuple(count_params))
+                total_count = cursor.fetchone()['total']
+
+                return items, total_count
+
+        except Exception as e:
+            logging.error(f"Error fetching paginated inventory: {e}")
+            return [], 0
+        
+    def update_gold_price_by_metal(self, metal_type_id, new_price_per_gram):
+        """
+        تحديث سعر البيع بناءً على نوع المعدن.
+        التحسين: يتم تحديث فقط القطع التي لها وزن مسجل لتجنب تصفير الأسعار.
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                
+                # 1. التحديث فقط للقطع التي وزنها أكبر من 0
+                # المعادلة: (الوزن * سعر البورصة) + تكلفة الصياغة
+                query = """
+                    UPDATE Inventory
+                    SET selling_price = (weight * %s) + COALESCE(labor_cost_per_gram, 0)
+                    WHERE metal_type_id = %s 
+                    AND status = 'Available'
+                    AND weight > 0 
+                    AND weight IS NOT NULL
+                """
+                cursor.execute(query, (new_price_per_gram, metal_type_id))
+                rows_affected = cursor.rowcount
+                
+                conn.commit()
+                
+                if rows_affected == 0:
+                    logging.warning(f"Aucun article mis à jour (Vérifiez que les poids sont > 0).")
+                    return 0, "Aucun article mis à jour. Vérifiez que vos articles ont un POIDS enregistré."
+                
+                logging.info(f"Mise à jour prix métal {metal_type_id}: {rows_affected} articles.")
+                return rows_affected, "Mise à jour réussie."
+
+        except Exception as e:
+            logging.error(f"Erreur update_gold_price: {e}")
+            return False, f"Erreur: {e}"

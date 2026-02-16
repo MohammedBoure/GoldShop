@@ -1,0 +1,278 @@
+/* ============================================================
+   GOLDSHOP MANAGER - THÈME FINAL CORRIGÉ
+   ------------------------------------------------------------
+   Couleur Primaire:   #d4af37 (Or Métallique)
+   Texte Principal:    #2c3e50 (Bleu Nuit)
+   Fond Fenêtre:       #f4f7fa (Gris Bleu très clair)
+   ============================================================ */
+
+/* --- 1. RESET --- */
+* {
+    font-family: "Segoe UI", "Roboto", "Helvetica Neue", sans-serif;
+    font-size: 13px;
+    color: #2c3e50;
+    outline: none;
+}
+
+QMainWindow, QDialog {
+    background-color: #f4f7fa;
+}
+
+/* ============================================================
+   2. SIDEBAR (القائمة الجانبية)
+   ============================================================ */
+/* الحاوية الرئيسية للقائمة */
+QWidget#sidebar_container {
+    background-color: #ffffff;
+    border-right: 1px solid #dcdcdc;
+}
+
+/* العنوان في الأعلى */
+QWidget#header_container {
+    background-color: #ffffff;
+    border-bottom: 1px solid #f0f0f0;
+}
+
+/* أزرار القائمة */
+QPushButton[class="nav_button"] {
+    background-color: transparent;
+    border: none;
+    border-radius: 0px;
+    text-align: left;
+    padding: 10px 15px;
+    color: #607d8b;
+    font-weight: 600;
+    font-size: 14px;
+    border-left: 4px solid transparent;
+    margin-bottom: 2px;
+}
+
+/* عند التمرير */
+QPushButton[class="nav_button"]:hover {
+    background-color: #fcfcfc;
+    color: #d4af37;
+    border-left: 4px solid #e0e0e0;
+}
+
+/* الزر النشط */
+QPushButton[class="nav_button"]:checked {
+    background-color: #fff9e6; /* خلفية ذهبية باهتة جداً */
+    color: #d4af37;             /* نص ذهبي */
+    border-left: 4px solid #d4af37; /* مؤشر ذهبي */
+}
+
+/* ============================================================
+   3. TABLES (QTableWidget) - التصميم القوي "الأول"
+   ============================================================ */
+QTableWidget {
+    background-color: #ffffff;
+    alternate-background-color: #f9f9f9; /* تباين خفيف للصفوف */
+    border: 1px solid #cfd8dc;
+    border-radius: 4px;
+    gridline-color: #eff0f1; /* شبكة خفيفة جداً */
+    selection-background-color: #fef5d4; /* تحديد ذهبي */
+    selection-color: #2c3e50; /* النص يبقى أسود للقراءة */
+    font-size: 13px;
+}
+
+/* رؤوس الجدول */
+QHeaderView::section {
+    background-color: #eaeff2; /* رمادي مزرق فاتح */
+    color: #37474f;
+    padding: 8px 4px;
+    border: none;
+    border-bottom: 2px solid #d4af37; /* الخط الذهبي */
+    border-right: 1px solid #dcdcdc;
+    font-weight: 700;
+    text-transform: uppercase;
+    font-size: 12px;
+}
+
+QTableWidget::item {
+    padding: 4px 6px; /* مسافة مريحة */
+    border: none;
+}
+
+/* خلية محددة */
+QTableWidget::item:selected {
+    border-bottom: 1px solid #d4af37;
+}
+
+/* --- هام جداً: إصلاح أزرار الجدول لتناسب الخانة --- */
+QTableWidget QPushButton {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 2px; /* تقليل الحشوة الداخلية */
+    margin: 1px;
+    min-width: 24px;
+    min-height: 24px;
+}
+
+QTableWidget QPushButton:hover {
+    background-color: #e0e0e0;
+    border: 1px solid #bdc3c7;
+}
+
+/* ============================================================
+   4. STANDARD BUTTONS (الأزرار العامة خارج الجدول)
+   ============================================================ */
+QPushButton {
+    background-color: #ffffff;
+    border: 1px solid #cfd8dc;
+    border-radius: 5px;
+    padding: 6px 14px; /* حشوة كبيرة للأزرار العادية */
+    font-weight: 600;
+    min-height: 28px;
+}
+
+QPushButton:hover {
+    background-color: #f5f5f5;
+    border-color: #b0bec5;
+}
+
+/* زر أساسي (أخضر/ذهبي) */
+QPushButton[class="btn_primary"] {
+    background-color: #d4af37;
+    color: white;
+    border: 1px solid #c49f30;
+}
+QPushButton[class="btn_primary"]:hover {
+    background-color: #e0b93b;
+}
+
+/* زر خطر (أحمر) */
+QPushButton[class="btn_danger"] {
+    background-color: #fff;
+    color: #c0392b;
+    border: 1px solid #e74c3c;
+}
+QPushButton[class="btn_danger"]:hover {
+    background-color: #c0392b;
+    color: white;
+}
+
+/* ============================================================
+   5. INPUTS (الإدخال)
+   ============================================================ */
+QLineEdit, QSpinBox, QDoubleSpinBox, QTextEdit, QComboBox, QDateEdit {
+    background-color: #ffffff;
+    border: 1px solid #cfd8dc;
+    border-radius: 4px;
+    padding: 6px;
+    min-height: 22px;
+}
+
+QLineEdit:focus, QComboBox:focus {
+    border: 2px solid #d4af37;
+}
+
+/* القوائم المنسدلة */
+QComboBox::drop-down {
+    border: none;
+    width: 20px;
+}
+QComboBox::down-arrow {
+    image: none;
+    border-left: 4px solid transparent;
+    border-right: 4px solid transparent;
+    border-top: 5px solid #607d8b;
+    margin-right: 5px;
+}
+
+/* ============================================================
+   6. EXTRAS (Scrollbars, GroupBox, Tabs)
+   ============================================================ */
+QGroupBox {
+    background-color: #ffffff;
+    border: 1px solid #e0e0e0;
+    border-radius: 6px;
+    margin-top: 20px;
+    padding-top: 10px;
+    font-weight: bold;
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    subcontrol-position: top left;
+    left: 10px;
+    padding: 0 5px;
+    color: #d4af37;
+}
+
+/* Tabs */
+QTabWidget::pane {
+    border: 1px solid #cfd8dc;
+    background: white;
+    border-radius: 4px;
+}
+QTabBar::tab {
+    background: #f4f7fa;
+    color: #546e7a;
+    padding: 8px 16px;
+    border-top-left-radius: 4px;
+    border-top-right-radius: 4px;
+    margin-right: 1px;
+    font-weight: 600;
+}
+QTabBar::tab:selected {
+    background: white;
+    color: #d4af37;
+    border-bottom: 2px solid #d4af37;
+}
+
+/* Scrollbars */
+QScrollBar:vertical {
+    border: none;
+    background: #f1f1f1;
+    width: 8px;
+    margin: 0;
+    border-radius: 4px;
+}
+QScrollBar::handle:vertical {
+    background: #bdc3c7;
+    min-height: 20px;
+    border-radius: 4px;
+}
+QScrollBar::handle:vertical:hover {
+    background: #95a5a6;
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0px;
+}
+
+
+/* ============================================================
+   SIDEBAR SCROLL AREA FIX
+   ============================================================ */
+
+/* جعل منطقة التمرير تندمج مع الخلفية */
+QScrollArea#sidebar_scroll {
+    background-color: transparent;
+    border: none;
+}
+
+QWidget#nav_content {
+    background-color: #ffffff; /* لون خلفية القائمة الأصلية */
+}
+
+/* تنسيق شريط التمرير داخل القائمة ليكون نحيفاً وأنيقاً */
+QScrollArea#sidebar_scroll QScrollBar:vertical {
+    background: transparent;
+    width: 6px; /* نحيف جداً */
+    margin: 0px;
+}
+
+QScrollArea#sidebar_scroll QScrollBar::handle:vertical {
+    background: #e0e0e0;
+    min-height: 20px;
+    border-radius: 3px;
+}
+
+QScrollArea#sidebar_scroll QScrollBar::handle:vertical:hover {
+    background: #bdc3c7;
+}
+
+QScrollArea#sidebar_scroll QScrollBar::add-line:vertical,
+QScrollArea#sidebar_scroll QScrollBar::sub-line:vertical {
+    height: 0px;
+}

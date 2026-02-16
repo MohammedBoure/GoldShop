@@ -1,0 +1,61 @@
+
+-----
+
+feat: Implement multi-currency audit system and fix session workflows
+
+**Database:**
+- Refactor `SessionAudits` schema: Split into `SessionAudits` (header) and `SessionAuditDetails` (lines) to support multi-currency verification.
+- Move audit table definitions from `view_queries` to `schema_queries` in `base.py`.
+
+**Logic & Backend:**
+- Update `SessionManager`:
+    - Add `perform_multi_currency_audit` to save detailed audit logs.
+    - Add `get_session_expected_totals_all_currencies` for accurate system vs. real comparisons.
+    - Add `get_last_session_any_status` to allow auditing even when sessions are closed.
+- Update `UserManager`:
+    - Implement `get_user_by_id` and `verify_admin_password` to fix crashes and enable supervisor validation.
+
+**UI & Tools:**
+- Create `ui/tools/audit_tool.py`:
+    - Implement `GlobalAuditDialog` with a `QTableWidget` for multi-currency input.
+    - Add logic to display expected amounts and calculate differences (gaps) in real-time.
+- Update `MainWindow`:
+    - Add "Contrôle Caisse" button to the sidebar tools menu.
+- Update `SalesView`:
+    - Fix `KeyError: 'user_id'` crash during session closure by correctly passing user data to `POSInterfaceWidget`.
+    - Enhance closing dialog to support supervisor password validation.
+
+**Testing:**
+- Update `data_seeder.py`:
+    - Include new audit tables in the truncation list to prevent Foreign Key errors.
+    - Add logic to simulate random audit events during data generation.
+-----
+
+feat: Implement multi-currency audit system and fix session workflows
+
+**Database:**
+- Refactor `SessionAudits` schema: Split into `SessionAudits` (header) and `SessionAuditDetails` (lines) to support multi-currency verification.
+- Move audit table definitions from `view_queries` to `schema_queries` in `base.py`.
+
+**Logic & Backend:**
+- Update `SessionManager`:
+    - Add `perform_multi_currency_audit` to save detailed audit logs.
+    - Add `get_session_expected_totals_all_currencies` for accurate system vs. real comparisons.
+    - Add `get_last_session_any_status` to allow auditing even when sessions are closed.
+- Update `UserManager`:
+    - Implement `get_user_by_id` and `verify_admin_password` to fix crashes and enable supervisor validation.
+
+**UI & Tools:**
+- Create `ui/tools/audit_tool.py`:
+    - Implement `GlobalAuditDialog` with a `QTableWidget` for multi-currency input.
+    - Add logic to display expected amounts and calculate differences (gaps) in real-time.
+- Update `MainWindow`:
+    - Add "Contrôle Caisse" button to the sidebar tools menu.
+- Update `SalesView`:
+    - Fix `KeyError: 'user_id'` crash during session closure by correctly passing user data to `POSInterfaceWidget`.
+    - Enhance closing dialog to support supervisor password validation.
+
+**Testing:**
+- Update `data_seeder.py`:
+    - Include new audit tables in the truncation list to prevent Foreign Key errors.
+    - Add logic to simulate random audit events during data generation.

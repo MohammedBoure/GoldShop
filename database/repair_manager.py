@@ -43,6 +43,38 @@ class RepairManager:
             logging.error(f"Erreur ajout réparation : {e}")
             return None
 
+    def update_repair(self, repair_id: int, client_name: str, client_phone: str, 
+                      item_description: str, weight_in: float, weight_out: float, 
+                      labor_cost: float, client_price: float) -> bool:
+        """
+        [NEW] Mise à jour complète d'une fiche réparation (Correction d'erreurs).
+        Permet de modifier les infos client, description, poids et prix.
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                query = """
+                    UPDATE Repairs 
+                    SET client_name = %s,
+                        client_phone = %s,
+                        item_description = %s,
+                        weight_in = %s,
+                        weight_out = %s,
+                        labor_cost = %s,
+                        client_price = %s
+                    WHERE id = %s
+                """
+                params = (client_name, client_phone, item_description, 
+                          weight_in, weight_out, labor_cost, client_price, repair_id)
+                
+                cursor.execute(query, params)
+                conn.commit()
+                logging.info(f"Réparation {repair_id} mise à jour manuellement.")
+                return True
+        except Exception as e:
+            logging.error(f"Erreur update réparation {repair_id}: {e}")
+            return False
+
     def send_to_artisan(self, repair_id: int, artisan_id: int) -> bool:
         """
         Marque la réparation comme envoyée à l'artisan.
@@ -69,8 +101,6 @@ class RepairManager:
     def receive_from_artisan(self, repair_id: int, weight_out: float, cost_price: float) -> bool:
         """
         Marque la réparation comme revenue de l'artisan (Prête).
-        Change Status -> Ready et Location -> IN_STORE.
-        Enregistre le poids final (perte/gain) et le coût de revient (Afacon).
         """
         try:
             with self.db.get_db_connection() as conn:
@@ -80,7 +110,7 @@ class RepairManager:
                     SET status = 'Ready', 
                         current_location = 'IN_STORE',
                         weight_out = %s,
-                        cost_price = %s
+                        labor_cost = %s
                     WHERE id = %s
                 """
                 cursor.execute(query, (weight_out, cost_price, repair_id))
@@ -101,7 +131,8 @@ class RepairManager:
                 cursor = conn.cursor()
                 query = """
                     UPDATE Repairs 
-                    SET status = 'Delivered'
+                    SET status = 'Delivered',
+                        current_location = 'DELIVERED'
                     WHERE id = %s
                 """
                 cursor.execute(query, (repair_id,))
@@ -109,25 +140,6 @@ class RepairManager:
                 return True
         except Exception as e:
             logging.error(f"Erreur livraison réparation {repair_id}: {e}")
-            return False
-
-    def update_repair_info(self, repair_id: int, description: str, client_price: float, delivery_date: datetime) -> bool:
-        """
-        Mise à jour simple des infos (Description, Prix Client, Date prévue).
-        """
-        try:
-            with self.db.get_db_connection() as conn:
-                cursor = conn.cursor()
-                query = """
-                    UPDATE Repairs 
-                    SET item_description = %s, client_price = %s, delivery_date = %s
-                    WHERE id = %s
-                """
-                cursor.execute(query, (description, client_price, delivery_date, repair_id))
-                conn.commit()
-                return True
-        except Exception as e:
-            logging.error(f"Erreur update info réparation {repair_id}: {e}")
             return False
 
     def delete_repair(self, repair_id: int) -> bool:
@@ -146,7 +158,8 @@ class RepairManager:
     def get_all_repairs(self, status_filter: str = None) -> List[Dict]:
         """
         Récupère la liste des réparations.
-        Optionnel : Filtrer par statut ('Active' pour tout sauf Delivered/Cancelled).
+        status_filter='Active' -> Affiche en cours (tout sauf Delivered/Cancelled).
+        status_filter=None -> Affiche TOUT (Historique).
         """
         try:
             with self.db.get_db_connection() as conn:
