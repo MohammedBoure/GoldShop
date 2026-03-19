@@ -5,3 +5,9 @@ SQLAlchemy
 pandas
 qtawesome
 pyautogui
+requests
+bs4
+pywin32
+python-barcode
+Pillow
+matplotlib
