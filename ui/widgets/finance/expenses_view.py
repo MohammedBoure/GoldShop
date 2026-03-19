@@ -10,7 +10,6 @@ import qtawesome as qta
 import datetime
 import calendar
 
-# 🟢 استدعاء النافذة المنبثقة للإدخال والتعديل
 from .expense_dialogs import ExpenseDialog
 
 class ExpensesView(QWidget):
@@ -18,8 +17,7 @@ class ExpensesView(QWidget):
         super().__init__()
         self.manager = manager
         
-        # 🟢 متغيرات التحكم في الـ Lazy Loading
-        self.batch_size = 30  # عدد الأسطر في كل دفعة
+        self.batch_size = 30
         self.current_offset = 0
         self.is_loading = False
         self.all_loaded = False

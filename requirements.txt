@@ -1,0 +1,7 @@
+PySide6
+mysql-connector-python
+python-dotenv
+SQLAlchemy
+pandas
+qtawesome
+pyautogui
