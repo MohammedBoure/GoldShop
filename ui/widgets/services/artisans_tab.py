@@ -1,9 +1,9 @@
 # ui/widgets/services/artisans_tab.py
 
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem, 
-    QHeaderView, QPushButton, QLineEdit, QFormLayout, QGroupBox, 
-    QMessageBox, QSplitter, QLabel, QFrame, QDialog, QComboBox, 
+    QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem,
+    QHeaderView, QPushButton, QLineEdit, QFormLayout, QGroupBox,
+    QMessageBox, QSplitter, QLabel, QFrame, QDialog, QComboBox,
     QDoubleSpinBox, QDialogButtonBox, QDateEdit
 )
 from PySide6.QtCore import Qt, QDate
@@ -20,30 +20,30 @@ class ArtisanPaymentDialog(QDialog):
         self.setWindowTitle(f"Payer Artisan: {artisan_name}")
         self.setFixedWidth(380)
         self.currencies = currencies
-        
+
         layout = QVBoxLayout(self)
-        
+
         lbl_info = QLabel(f"Dettes Actuelles:\n{balances_text}")
         lbl_info.setStyleSheet("font-weight: bold; color: #2c3e50; font-size: 13px; margin-bottom: 10px; background-color: #ecf0f1; padding: 10px; border-radius: 5px;")
         lbl_info.setAlignment(Qt.AlignCenter)
         layout.addWidget(lbl_info)
 
         form = QFormLayout()
-        
+
         self.spin_amount = QDoubleSpinBox()
-        self.spin_amount.setRange(0, 10000000)
-        self.spin_amount.setValue(0) 
-        
+        self.spin_amount.setRange(-10000000, 10000000)
+        self.spin_amount.setValue(0)
+
         self.combo_source = QComboBox()
         for loc in locations:
             self.combo_source.addItem(f"{loc['name']} ({loc['type']})", loc['id'])
-            
+
         self.combo_currency = QComboBox()
         for curr in self.currencies:
             self.combo_currency.addItem(curr['code'], curr['id'])
-            
+
         self.combo_currency.currentIndexChanged.connect(self.update_spinbox_suffix)
-            
+
         self.inp_note = QLineEdit()
         self.inp_note.setPlaceholderText("Notes (optionnel)")
 
@@ -51,14 +51,14 @@ class ArtisanPaymentDialog(QDialog):
         form.addRow("Montant / Poids:", self.spin_amount)
         form.addRow("Source (Caisse):", self.combo_source)
         form.addRow("Note:", self.inp_note)
-        
+
         layout.addLayout(form)
-        
+
         btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
         layout.addWidget(btns)
-        
+
         self.update_spinbox_suffix()
 
     def update_spinbox_suffix(self):
@@ -107,7 +107,7 @@ class ArtisansTab(QWidget):
         self.table_artisans.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.table_artisans.setSelectionBehavior(QTableWidget.SelectRows)
         self.table_artisans.clicked.connect(self.on_artisan_click)
-        
+
         left_layout.addWidget(QLabel("<b>Liste des Artisans</b>"))
         left_layout.addWidget(self.table_artisans)
 
@@ -120,7 +120,7 @@ class ArtisansTab(QWidget):
         btn_save.setIcon(qta.icon("fa5s.plus", color="white"))
         btn_save.setStyleSheet("background-color: #27ae60; color: white;")
         btn_save.clicked.connect(self.save_artisan)
-        
+
         form_layout.addRow("Nom:", self.inp_name)
         form_layout.addRow("Tél:", self.inp_phone)
         form_layout.addRow("Spécialité:", self.inp_spec)
@@ -130,7 +130,7 @@ class ArtisansTab(QWidget):
         right_widget = QWidget()
         right_layout = QVBoxLayout(right_widget)
         right_layout.setContentsMargins(0, 0, 0, 0)
-        
+
         self.lbl_history_title = QLabel("Sélectionnez un artisan")
         self.lbl_history_title.setStyleSheet("font-size: 14px; font-weight: bold; padding: 5px;")
         self.lbl_history_title.setAlignment(Qt.AlignCenter)
@@ -157,14 +157,14 @@ class ArtisansTab(QWidget):
         btn_refresh = QPushButton(" Actualiser")
         btn_refresh.setIcon(qta.icon("fa5s.sync-alt", color="white"))
         btn_refresh.setStyleSheet("background-color: #8e44ad; color: white; padding: 5px 10px;")
-        btn_refresh.clicked.connect(self.refresh_all_data) 
+        btn_refresh.clicked.connect(self.refresh_all_data)
 
         filter_layout.addWidget(QLabel("Du:"))
         filter_layout.addWidget(self.date_from)
         filter_layout.addWidget(QLabel("Au:"))
         filter_layout.addWidget(self.date_to)
         filter_layout.addWidget(btn_apply_filter)
-        filter_layout.addWidget(btn_refresh) 
+        filter_layout.addWidget(btn_refresh)
         filter_layout.addStretch()
         right_layout.addWidget(filter_group)
 
@@ -175,13 +175,13 @@ class ArtisansTab(QWidget):
         self.table_history.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.table_history.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
         right_layout.addWidget(self.table_history)
-        
+
         actions_layout = QHBoxLayout()
         self.btn_pay = QPushButton("Effectuer un Règlement (Or/Argent/DA)")
         self.btn_pay.setIcon(qta.icon("fa5s.hand-holding-usd", color="white"))
         self.btn_pay.setStyleSheet("background-color: #2980b9; color: white; font-weight: bold; padding: 8px;")
         self.btn_pay.clicked.connect(self.action_pay_artisan)
-        self.btn_pay.setEnabled(False) 
+        self.btn_pay.setEnabled(False)
 
         actions_layout.addStretch()
         actions_layout.addWidget(self.btn_pay)
@@ -204,17 +204,17 @@ class ArtisansTab(QWidget):
         self.table_artisans.setRowCount(0)
         all_suppliers = self.manager.suppliers.get_all_suppliers()
         artisans = [s for s in all_suppliers if s.get('supplier_type') in ['ARTISAN', 'BOTH']]
-        
+
         for row, art in enumerate(artisans):
             self.table_artisans.insertRow(row)
             self.table_artisans.setItem(row, 0, QTableWidgetItem(art['name']))
-            
+
             balances = self.manager.suppliers.get_supplier_current_balances(art['id'])
-            
+
             gold_bal = 0.0
             silver_bal = 0.0
             money_bal = 0.0
-            
+
             for b in balances:
                 name = str(b.get('name', '')).upper()
                 if b['type'] == 'METAL':
@@ -224,7 +224,7 @@ class ArtisansTab(QWidget):
                         gold_bal += float(b['balance'])
                 else:
                     money_bal += float(b['balance'])
-            
+
             item_gold = QTableWidgetItem(f"{gold_bal:.2f}")
             item_gold.setTextAlignment(Qt.AlignCenter)
             if gold_bal > 0.001: item_gold.setForeground(QColor("#c0392b"))
@@ -236,57 +236,57 @@ class ArtisansTab(QWidget):
             if silver_bal > 0.001: item_silver.setForeground(QColor("#c0392b"))
             elif silver_bal < -0.001: item_silver.setForeground(QColor("#27ae60"))
             self.table_artisans.setItem(row, 2, item_silver)
-            
+
             item_money = QTableWidgetItem(f"{money_bal:,.2f}")
             item_money.setTextAlignment(Qt.AlignCenter)
             if money_bal > 0.01: item_money.setForeground(QColor("#c0392b"))
             elif money_bal < -0.01: item_money.setForeground(QColor("#27ae60"))
             self.table_artisans.setItem(row, 3, item_money)
-            
+
             art['balances_text'] = f"Or: {gold_bal:.2f}g | Argent: {silver_bal:.2f}g | DA: {money_bal:,.2f}"
             self.table_artisans.item(row, 0).setData(Qt.UserRole, art)
 
     def on_artisan_click(self):
         row = self.table_artisans.currentRow()
         if row < 0: return
-        
+
         data = self.table_artisans.item(row, 0).data(Qt.UserRole)
         self.selected_artisan_id = data['id']
         self.selected_artisan_name = data['name']
-        
+
         self.lbl_history_title.setText(f"Historique: {self.selected_artisan_name}")
-        self.btn_pay.setEnabled(True) 
+        self.btn_pay.setEnabled(True)
         self.load_artisan_history(self.selected_artisan_id)
 
     def load_artisan_history(self, artisan_id):
         if not artisan_id: return
         self.table_history.setRowCount(0)
-        
+
         d_start = self.date_from.date().toPython()
         d_end = self.date_to.date().toPython()
-        
+
         history = self.manager.suppliers.get_supplier_history(artisan_id, d_start, d_end)
-        
+
         for row, trans in enumerate(history):
             self.table_history.insertRow(row)
             d = trans['transaction_date']
             if isinstance(d, datetime.datetime): d = d.strftime("%Y-%m-%d %H:%M")
             self.table_history.setItem(row, 0, QTableWidgetItem(str(d)))
-            
+
             t_type = str(trans.get('type', ''))
             display_type = "📥 ACHAT" if "PURCHASE" in t_type else ("📤 PAIEMENT" if "PAYMENT" in t_type else "↩️ RETOUR")
             type_item = QTableWidgetItem(display_type)
             if "PURCHASE" in t_type: type_item.setForeground(QColor("#d35400"))
             elif "PAYMENT" in t_type: type_item.setForeground(QColor("#27ae60"))
             self.table_history.setItem(row, 1, type_item)
-            
+
             amount = float(trans.get('amount', 0))
             asset_type = trans.get('asset_type', 'CURRENCY')
             asset_name = str(trans.get('asset_name', 'DA')).upper()
             metal_id = trans.get('metal_type_id')
-            
+
             sign_amount = -amount if "PAYMENT" in t_type or "RETURN" in t_type else amount
-            
+
             w_item = QTableWidgetItem("-")
             m_item = QTableWidgetItem("-")
             w_item.setTextAlignment(Qt.AlignCenter)
@@ -300,29 +300,25 @@ class ArtisansTab(QWidget):
             else:
                 m_item.setText(f"{sign_amount:+,.2f} DA".replace(",", " "))
                 m_item.setForeground(QColor("#c0392b") if sign_amount > 0 else QColor("#27ae60"))
-            
+
             self.table_history.setItem(row, 2, w_item)
             self.table_history.setItem(row, 3, m_item)
             self.table_history.setItem(row, 4, QTableWidgetItem(trans.get('description', '')))
 
     def action_pay_artisan(self):
         if not self.selected_artisan_id: return
-        
+
         locs = self.manager.treasury.get_all_locations(only_active=True)
         currs = self.manager.currencies.get_all_currencies()
-        
+
         art_data = self.table_artisans.item(self.table_artisans.currentRow(), 0).data(Qt.UserRole)
         balances_text = art_data.get('balances_text', "")
-        
+
         dlg = ArtisanPaymentDialog(self.selected_artisan_name, balances_text, locs, currs, self)
-        
+
         if dlg.exec():
             data = dlg.get_data()
             amount = data['amount']
-            
-            if amount <= 0:
-                QMessageBox.warning(self, "Erreur", "Le montant doit être supérieur à 0.")
-                return
 
             try:
                 transaction_mode = 'METAL' if data['currency_code'] in ['OR', 'ARG'] else 'MONEY'
@@ -336,19 +332,19 @@ class ArtisansTab(QWidget):
                     }],
                     'coffre_id': data['source_id'],
                     'apply_to_coffre': True,
-                    'is_purchase': False 
+                    'is_purchase': False
                 }
-                
+
                 success, msg = self.manager.suppliers.process_multi_mode_settlement(
                     self.selected_artisan_id, settlement_data, user_id=1
                 )
-                
+
                 if success:
-                    self.load_artisans_list() 
+                    self.load_artisans_list()
                     self.load_artisan_history(self.selected_artisan_id)
                 else:
                     QMessageBox.warning(self, "Erreur", msg)
-                
+
             except Exception as e:
                 QMessageBox.critical(self, "Erreur", f"Erreur lors du paiement: {e}")
 
@@ -357,16 +353,16 @@ class ArtisansTab(QWidget):
         if not name:
             QMessageBox.warning(self, "Attention", "Nom obligatoire")
             return
-        
+
         try:
             sid = self.manager.suppliers.add_supplier(name, self.inp_phone.text(), "", 1, 0, 0, 0)
             if sid:
                 with self.manager.db.get_db_connection() as conn:
                     cursor = conn.cursor()
-                    cursor.execute("UPDATE Suppliers SET supplier_type='ARTISAN', specialization=%s WHERE id=%s", 
+                    cursor.execute("UPDATE Suppliers SET supplier_type='ARTISAN', specialization=%s WHERE id=%s",
                                    (self.inp_spec.text(), sid))
                     conn.commit()
-                
+
                 self.inp_name.clear(); self.inp_phone.clear(); self.inp_spec.clear()
                 self.load_artisans_list()
                 QMessageBox.information(self, "Succès", "Artisan ajouté.")
