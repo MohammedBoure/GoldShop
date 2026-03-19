@@ -150,6 +150,17 @@ class CustomerManager:
                 return cursor.fetchall()
         except Exception as e:
             return []
+        
+    def get_customer_by_id(self, client_id):
+        """جلب بيانات زبون محدد بواسطة المعرف الخاص به"""
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                cursor.execute("SELECT * FROM Clients WHERE id = %s", (client_id,))
+                return cursor.fetchone()
+        except Exception as e:
+            print(f"Error fetching customer by id: {e}")
+            return None
 
     def add_transaction(self, client_id: int, trans_type: str, amount: float, currency_id: int, description: str, user_id: int = 1) -> Optional[int]:
         if trans_type not in ('DEPOSIT', 'WITHDRAWAL') or amount <= 0: return None 
@@ -262,3 +273,81 @@ class CustomerManager:
                 conn.commit()
                 return True
         except Exception as e: return False
+
+    def delete_wallet_transaction(self, transaction_id):
+        """حذف دفعة حرة من سجل الزبون وإرجاع رصيده كما كان"""
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("DELETE FROM ClientWalletTransactions WHERE id = %s", (transaction_id,))
+                conn.commit()
+                return True
+        except Exception as e:
+            print(f"Error deleting wallet transaction: {e}")
+            return False
+        
+    def cancel_sale_payment(self, sale_id, amount_to_remove):
+        """إلغاء دفعة مسجلة على فاتورة معينة وتحديث حالتها"""
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("""
+                    UPDATE Sales 
+                    SET paid_amount = paid_amount - %s,
+                        payment_status = 'Partial'
+                    WHERE id = %s
+                """, (amount_to_remove, sale_id))
+                conn.commit()
+                return True
+        except Exception as e:
+            print(f"Error canceling sale payment: {e}")
+            return False
+
+    def update_wallet_transaction(self, transaction_id: int, new_amount: float, new_description: str) -> bool:
+        """
+        لتعديل مبلغ أو تفاصيل دفعة سابقة
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("""
+                    UPDATE ClientWalletTransactions 
+                    SET amount = %s, description = %s 
+                    WHERE id = %s
+                """, (new_amount, new_description, transaction_id))
+                conn.commit()
+                return True
+        except Exception as e:
+            import logging
+            logging.error(f"Error updating transaction: {e}")
+            return False
+        
+    def cancel_versement(self, transaction_id: int):
+        """
+        حذف دفعة وإلغاء أثرها من الصندوق وحساب الزبون
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                
+                # 1. جلب تفاصيل العملية قبل حذفها
+                cursor.execute("SELECT * FROM ClientWalletTransactions WHERE id = %s", (transaction_id,))
+                trans = cursor.fetchone()
+                if not trans: return False
+
+                # 2. حذف العملية من سجل الزبون
+                cursor.execute("DELETE FROM ClientWalletTransactions WHERE id = %s", (transaction_id,))
+                
+                # 3. حذف العملية المقابلة لها في الصندوق (MoneyTransactions)
+                # نستخدم الوصف أو معرف العملية للربط
+                cursor.execute("""
+                    DELETE FROM MoneyTransactions 
+                    WHERE client_id = %s AND amount = %s AND transaction_date >= %s 
+                    LIMIT 1
+                """, (trans['client_id'], trans['amount'], trans['transaction_date']))
+                
+                conn.commit()
+                return True
+        except Exception as e:
+            logging.error(f"Error canceling versement: {e}")
+            return False
