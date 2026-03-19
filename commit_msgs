@@ -32,3 +32,6 @@ feat: Implement multi-currency audit system and fix session workflows
 -----
 
 Update project with various changes
+-----
+
+Add requirements.txt file for project dependencies

@@ -12,7 +12,6 @@ from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 import datetime
 
-# 🟢 استدعاء لوحات الإدخال الافتراضية للنصوص والأرقام
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 from ui.tools.virtual_numpad import VirtualNumpad 
 
