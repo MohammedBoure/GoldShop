@@ -1,12 +1,12 @@
 {
     "name": "Bague",
     "category_id": 1,
-    "metal_type_id": 1,
+    "metal_type_id": 8,
     "metal_cost": 24000.0,
-    "labor_cost": 3000.0,
+    "labor_cost": 2999.0,
     "margin": 35.0,
     "margin_type": "PERCENTAGE",
-    "location_id": 1,
+    "location_id": 3,
     "supplier_id": 1,
     "item_type": "WEIGHT"
 }
