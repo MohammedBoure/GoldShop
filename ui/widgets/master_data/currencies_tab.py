@@ -26,9 +26,6 @@ class CurrenciesTab(QWidget):
         self.btn_refresh = QPushButton("Actualiser")
         self.btn_refresh.setIcon(qta.icon("fa5s.sync-alt", color="#2c3e50"))
         self.btn_refresh.clicked.connect(self.load_data)
-        
-        # العملات لا تحذف عادة بسهولة لأنها مرتبطة بحسابات، لذا يمكننا تعطيل زر الحذف أو تركه للمطور
-        # self.btn_delete = QPushButton("Supprimer") ... 
 
         btn_layout.addWidget(self.btn_refresh)
         btn_layout.addStretch()
@@ -110,18 +107,14 @@ class CurrenciesTab(QWidget):
         for row_idx, curr in enumerate(currencies):
             self.table.insertRow(row_idx)
             
-            # Code
             self.table.setItem(row_idx, 0, QTableWidgetItem(str(curr['code'])))
-            # Name
             self.table.setItem(row_idx, 1, QTableWidgetItem(str(curr['name'])))
-            # Symbol
             self.table.setItem(row_idx, 2, QTableWidgetItem(str(curr['symbol'])))
-            # Rate
+            
             rate_item = QTableWidgetItem(f"{curr['exchange_rate']:.4f}")
             rate_item.setTextAlignment(Qt.AlignCenter)
             self.table.setItem(row_idx, 3, rate_item)
             
-            # Is Base
             is_base = "OUI" if curr['is_base'] else "-"
             base_item = QTableWidgetItem(is_base)
             base_item.setTextAlignment(Qt.AlignCenter)
@@ -129,7 +122,6 @@ class CurrenciesTab(QWidget):
                 base_item.setBackground(Qt.yellow)
                 base_item.setForeground(Qt.black)
             
-            # Stocker les données complètes
             base_item.setData(Qt.UserRole, curr)
             self.table.setItem(row_idx, 4, base_item)
 
@@ -146,22 +138,16 @@ class CurrenciesTab(QWidget):
 
         try:
             if self.current_edit_id:
-                # Mise à jour (Update) - ملاحظة: Backend يحتاج لدالة update شاملة، 
-                # هنا سنستخدم update_exchange_rate كحل مبدئي أو نفترض وجود update_currency
-                # في الوقت الحالي، سنركز على تحديث السعر، لأن الكود في currency_manager يركز على إضافة أو تحديث السعر
-                
-                self.manager.currencies.update_exchange_rate(self.current_edit_id, rate)
-                # إذا أردت تحديث الباقي، يجب إضافة دالة في Manager، لكن السعر هو الأهم
-                
-                if is_base:
-                     # إعادة تعيين العملة الأساسية تتطلب منطقاً خاصاً (إضافة العملة من جديد مع is_base=True ستتكفل بالأمر في add_currency لكن هنا تحديث)
-                     # للتبسيط، سنعتمد على add_currency للجديد فقط
-                     pass 
-
-                QMessageBox.information(self, "Succès", "Taux de change mis à jour.")
-                
+                # ✅ استخدام الدالة الشاملة الجديدة للتحديث
+                success = self.manager.currencies.update_currency(
+                    self.current_edit_id, name, symbol, rate, is_base
+                )
+                if success:
+                    pass
+                else:
+                    QMessageBox.warning(self, "Erreur", "Erreur lors de la mise à jour.")
             else:
-                # إضافة جديد
+                # إضافة عملة جديدة
                 if self.manager.currencies.add_currency(code, name, symbol, rate, is_base):
                     QMessageBox.information(self, "Succès", "Devise ajoutée avec succès.")
                 else:
@@ -176,24 +162,24 @@ class CurrenciesTab(QWidget):
     def on_table_click(self):
         row = self.table.currentRow()
         if row < 0: return
-        item = self.table.item(row, 4) # العمود الأخير يحمل البيانات
+        item = self.table.item(row, 4) 
         data = item.data(Qt.UserRole)
         
         if data:
             self.current_edit_id = data['id']
             self.inp_code.setText(data['code'])
-            self.inp_code.setReadOnly(True) # لا نغير الكود بعد الإنشاء
+            self.inp_code.setReadOnly(True) 
             self.inp_name.setText(data['name'])
             self.inp_symbol.setText(data['symbol'])
             self.inp_rate.setValue(float(data['exchange_rate']))
             self.chk_base.setChecked(bool(data['is_base']))
             
-            if bool(data['is_base']):
-                self.inp_rate.setEnabled(False) # العملة الأساسية دائما 1
+            if bool(data['is_base']) or data['code'] == 'DZD':
+                self.inp_rate.setEnabled(False) 
             else:
                 self.inp_rate.setEnabled(True)
 
-            self.btn_save.setText("Mettre à jour le Taux")
+            self.btn_save.setText("Mettre à jour")
 
     def clear_form(self):
         self.current_edit_id = None

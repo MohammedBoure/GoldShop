@@ -64,61 +64,47 @@ class SessionManager:
         except Exception:
             return 0.0
 
-    def open_session(self, location_id: int, user_id: int, opening_amount: float = 0.0, opening_note: str = "") -> Optional[int]:
-        """
-        Ouvre une nouvelle session.
-        [IMPORTANT]: Ajoute une transaction 'DEPOSIT' pour le fond de caisse, 
-        afin que le calcul du solde théorique soit correct dès le départ.
-        """
-        if self.is_register_open(location_id):
-            logging.warning(f"⚠️ La caisse {location_id} est déjà ouverte.")
-            return None
-
+    def open_session(self, location_id: int, user_id: int, opening_amount: float, note: str = "") -> int:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
-                
-                # 1. Créer la session
+
+                # 🟢 التعديل هنا: نتحقق فقط إذا كان "نفس المستخدم" لديه جلسة مفتوحة في هذا الصندوق
+                # بدلاً من التحقق مما إذا كان الصندوق مغلقاً تماماً
+                cursor.execute("SELECT id FROM RegisterSessions WHERE location_id = %s AND user_id = %s AND status = 'OPEN'", (location_id, user_id))
+                if cursor.fetchone():
+                    raise ValueError("Vous avez déjà une session ouverte sur cette caisse. (لديك بالفعل جلسة مفتوحة هنا)")
+
                 query = """
-                    INSERT INTO RegisterSessions (location_id, user_id, opened_at, status, opening_amount, opening_note)
-                    VALUES (%s, %s, NOW(), 'OPEN', %s, %s)
+                    INSERT INTO RegisterSessions (location_id, user_id, opening_amount, opening_note, status, opened_at)
+                    VALUES (%s, %s, %s, %s, 'OPEN', NOW())
                 """
-                cursor.execute(query, (location_id, user_id, opening_amount, opening_note))
+                cursor.execute(query, (location_id, user_id, opening_amount, note))
                 session_id = cursor.lastrowid
                 
-                # 2. Insérer le mouvement financier initial (Fond de caisse)
-                # Cela permet à la fonction calculate_expected_balance de fonctionner correctement (SUM)
-                if opening_amount > 0:
-                    query_trans = """
-                        INSERT INTO MoneyTransactions 
-                        (location_id, currency_id, amount, transaction_type, description, session_id)
-                        VALUES (%s, 1, %s, 'DEPOSIT', 'Fond de Caisse (Ouverture)', %s)
-                    """
-                    cursor.execute(query_trans, (location_id, opening_amount, session_id))
-
                 conn.commit()
-                logging.info(f"✅ Session #{session_id} ouverte (Fond: {opening_amount})")
                 return session_id
-        except mysql.connector.Error as e:
-            logging.error(f"❌ Erreur ouverture session: {e}")
-            return None
 
+        except Exception as e:
+            import logging
+            logging.error(f"Error opening session: {e}")
+            raise e
+        
     def calculate_expected_balance(self, session_id: int) -> float:
-        """
-        حساب الرصيد المتوقع (DZD) للجلسة الحالية بناءً على العمليات المسجلة.
-        """
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
-                # جمع كل الحركات المالية للدينار (ID=1) المرتبطة بالجلسة
-                query = """
-                    SELECT SUM(amount) FROM MoneyTransactions 
-                    WHERE session_id = %s AND currency_id = 1
-                """
-                cursor.execute(query, (session_id,))
+                # 1. جلب الرصيد الافتتاحي
+                cursor.execute("SELECT opening_amount FROM RegisterSessions WHERE id = %s", (session_id,))
+                opening = cursor.fetchone()
+                opening_val = float(opening[0]) if opening and opening[0] else 0.0
+                
+                # 2. جلب مجموع العمليات
+                cursor.execute("SELECT SUM(amount) FROM MoneyTransactions WHERE session_id = %s AND currency_id = 1", (session_id,))
                 result = cursor.fetchone()
-                val = float(result[0]) if result and result[0] is not None else 0.0
-                return val
+                trans_val = float(result[0]) if result and result[0] is not None else 0.0
+                
+                return opening_val + trans_val
         except Exception as e:
             logging.error(f"❌ Erreur calcul solde théorique: {e}")
             return 0.0
@@ -368,4 +354,34 @@ class SessionManager:
                 return True
         except Exception as e:
             logging.error(f"❌ Audit Error: {e}")
+            return False
+        
+    def close_session_multi_currency(self, session_id: int, user_id: int, counts: Dict[int, float], notes: str) -> bool:
+        """إغلاق الجلسة مع تسجيل المطابقة لكل العملات المتوفرة"""
+        try:
+            # 1. جلب المبالغ المتوقعة لكل العملات في هذه الجلسة
+            expected_totals = self.get_session_expected_totals_all_currencies(session_id)
+            
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                
+                # 2. تحديث حالة الجلسة إلى مغلقة
+                update_sess = "UPDATE RegisterSessions SET closed_at = NOW(), status = 'CLOSED', closing_note = %s WHERE id = %s"
+                cursor.execute(update_sess, (notes, session_id))
+                
+                # 3. تسجيل المطابقة لكل عملة (DZD, USD, EUR...)
+                all_currencies = set(expected_totals.keys()) | set(counts.keys())
+                insert_recon = """
+                    INSERT INTO SessionReconciliations (session_id, currency_id, expected_amount, counted_amount)
+                    VALUES (%s, %s, %s, %s)
+                """
+                for c_id in all_currencies:
+                    exp = expected_totals.get(c_id, 0.0)
+                    cnt = counts.get(c_id, 0.0)
+                    cursor.execute(insert_recon, (session_id, c_id, exp, cnt))
+                
+                conn.commit()
+                return True
+        except Exception as e:
+            logging.error(f"❌ Erreur Close Multi-Currency: {e}")
             return False

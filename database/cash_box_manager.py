@@ -1,4 +1,4 @@
-# database/cash_box_manager.py
+# database/managers/cash_box_manager.py
 
 import mysql.connector
 import logging
@@ -55,49 +55,6 @@ class CashBoxManager:
         except mysql.connector.Error as e:
             logging.error(f"❌ Erreur transaction financière : {e}")
             return None
-
-    def transfer_funds(self, from_location_id: int, to_location_id: int, 
-                       currency_id: int, amount: float, user_id: int, description: str = "") -> bool:
-        """
-        Transférer de l'argent entre deux emplacements (ex: Caisse -> Coffre).
-        Crée deux transactions liées.
-        """
-        if amount <= 0:
-            logging.warning("Tentative de transfert d'un montant négatif ou nul.")
-            return False
-
-        try:
-            with self.db.get_db_connection() as conn:
-                cursor = conn.cursor()
-                
-                # 1. Transaction de SORTIE (Source)
-                query_out = """
-                    INSERT INTO MoneyTransactions 
-                    (location_id, currency_id, amount, transaction_type, description)
-                    VALUES (%s, %s, %s, 'TRANSFER_OUT', %s)
-                """
-                cursor.execute(query_out, (from_location_id, currency_id, -amount, f"Transfert vers Loc #{to_location_id}: {description}"))
-                out_id = cursor.lastrowid
-                
-                # 2. Transaction d'ENTRÉE (Destination)
-                query_in = """
-                    INSERT INTO MoneyTransactions 
-                    (location_id, currency_id, amount, transaction_type, description, transfer_related_id)
-                    VALUES (%s, %s, %s, 'TRANSFER_IN', %s, %s)
-                """
-                cursor.execute(query_in, (to_location_id, currency_id, amount, f"Reçu de Loc #{from_location_id}: {description}", out_id))
-                in_id = cursor.lastrowid
-                
-                # 3. Mettre à jour la transaction de sortie pour la lier à l'entrée
-                cursor.execute("UPDATE MoneyTransactions SET transfer_related_id = %s WHERE id = %s", (in_id, out_id))
-                
-                conn.commit()
-                logging.info(f"🔄 Transfert réussi: {amount} (Cur: {currency_id}) de {from_location_id} vers {to_location_id}")
-                return True
-                
-        except mysql.connector.Error as e:
-            logging.error(f"❌ Erreur transfert de fonds : {e}")
-            return False
 
     def get_balance(self, location_id: int, currency_id: int) -> float:
         """
@@ -216,7 +173,6 @@ class CashBoxManager:
         
     def register_sale_cash(self, sale_id: int, amount: float):
         """Wrapper compatible legacy (DZD, Caisse Default)"""
-        # افتراضياً: Caisse 01 (2), DZD (1)
         return self.register_sale(2, 1, amount, sale_id)
 
     def register_payment_in(self, location_id: int, currency_id: int, amount: float, 
@@ -255,11 +211,9 @@ class CashBoxManager:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
                 
-                # 1. جلب كل المواقع
                 cursor.execute("SELECT id, name, type FROM TreasuryLocations WHERE is_active=1")
                 locations = cursor.fetchall()
                 
-                # 2. جلب كل العملات
                 cursor.execute("SELECT id, code, symbol FROM Currencies")
                 currencies = {c['id']: c for c in cursor.fetchall()}
                 
@@ -269,10 +223,9 @@ class CashBoxManager:
                         'id': loc['id'],
                         'name': loc['name'],
                         'type': loc['type'],
-                        'balances': {} # {currency_code: amount}
+                        'balances': {} 
                     }
                     
-                    # لكل موقع، نحسب الرصيد لكل عملة
                     for curr_id, curr_info in currencies.items():
                         query_bal = """
                             SELECT COALESCE(SUM(amount), 0) as balance 
@@ -338,6 +291,7 @@ class CashBoxManager:
         تستخدمها نافذة TransferDialog الجديدة.
         """
         conn = None
+        cursor = None
         try:
             # نستخدم get_raw_connection للتحكم اليدوي في الـ Transaction
             conn = self.db.get_raw_connection()
@@ -382,5 +336,5 @@ class CashBoxManager:
             logging.error(f"❌ Erreur Batch Transfer: {e}")
             return False, f"Erreur: {e}"
         finally:
-            if conn: cursor.close()
+            if cursor: cursor.close()
             if conn: conn.close()

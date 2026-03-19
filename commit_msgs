@@ -29,3 +29,6 @@ feat: Implement multi-currency audit system and fix session workflows
 - Update `data_seeder.py`:
     - Include new audit tables in the truncation list to prevent Foreign Key errors.
     - Add logic to simulate random audit events during data generation.
+-----
+
+Update project with various changes

@@ -5,62 +5,40 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 
 class KPICard(QFrame):
-    def __init__(self, title, value, icon_char, color="#007572", sub_value=None):
+    def __init__(self, title, value, icon_char, color="#007572"):
         super().__init__()
-        self.setMinimumHeight(120)
+        self.setMinimumHeight(110)
         self.setStyleSheet(f"""
-            QFrame {{
-                background-color: white; 
-                border-radius: 15px; 
-                border: 1px solid #f0f0f0;
-            }}
-            QFrame:hover {{ 
-                border: 1px solid {color}; 
-                background-color: #fafafa;
-            }}
+            QFrame {{ background-color: white; border-radius: 12px; border: 1px solid #ecf0f1; }}
+            QFrame:hover {{ border: 1px solid {color}; background-color: #fdfdfd; }}
         """)
         
-        # إضافة ظل خفيف للبطاقة
         shadow = QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(15)
-        shadow.setColor(QColor(0, 0, 0, 15))
-        shadow.setOffset(0, 4)
+        shadow.setBlurRadius(10)
+        shadow.setColor(QColor(0, 0, 0, 10))
+        shadow.setOffset(0, 3)
         self.setGraphicsEffect(shadow)
         
         layout = QHBoxLayout(self)
         layout.setContentsMargins(20, 15, 20, 15)
         
-        # النصوص
         text_side = QVBoxLayout()
         text_side.setSpacing(5)
         
         lbl_title = QLabel(title.upper())
-        lbl_title.setStyleSheet("color: #95a5a6; font-size: 12px; font-weight: 700; letter-spacing: 0.5px; border:none; background: transparent;")
+        lbl_title.setStyleSheet("color: #7f8c8d; font-size: 12px; font-weight: bold; border:none;")
         
         self.lbl_value = QLabel(value)
-        self.lbl_value.setStyleSheet(f"color: {color}; font-size: 26px; font-weight: 900; border:none; background: transparent;")
+        self.lbl_value.setStyleSheet(f"color: {color}; font-size: 24px; font-weight: 900; border:none;")
         
         text_side.addWidget(lbl_title)
         text_side.addWidget(self.lbl_value)
-        
-        if sub_value:
-            self.lbl_sub = QLabel(sub_value)
-            self.lbl_sub.setStyleSheet(f"color: {color}; font-size: 13px; font-weight: 600; opacity: 0.8; border:none; background: transparent;")
-            text_side.addWidget(self.lbl_sub)
-        
         text_side.addStretch()
         
-        # الأيقونة (دائرة ملونة)
         icon_circle = QLabel(icon_char)
-        icon_circle.setFixedSize(50, 50)
+        icon_circle.setFixedSize(55, 55)
         icon_circle.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon_circle.setStyleSheet(f"""
-            background-color: {color}20; 
-            border-radius: 25px; 
-            font-size: 24px; 
-            color: {color}; 
-            border:none;
-        """)
+        icon_circle.setStyleSheet(f"background-color: {color}15; border-radius: 27px; font-size: 26px; color: {color}; border:none;")
         
         layout.addLayout(text_side, 1)
         layout.addWidget(icon_circle)
@@ -70,32 +48,29 @@ class KPICardsSection(QWidget):
         super().__init__()
         self.layout = QHBoxLayout(self)
         self.layout.setContentsMargins(0, 0, 0, 0)
-        self.layout.setSpacing(20)
+        self.layout.setSpacing(15)
 
-    def update_data(self, data_dict, total_consumed_qty=0, total_consumed_value=0):
-        # تنظيف البطاقات القديمة
+    def update_data(self, data_dict):
+        # مسح البطاقات القديمة قبل التحديث
         while self.layout.count():
             child = self.layout.takeAt(0)
             if child.widget(): child.widget().deleteLater()
         
-        # 1. المبيعات (Ventes)
-        sales_val = data_dict.get('total_consumed_value', 0) # استخدام المفاتيح المتاحة
-        sales_str = "{:,.2f} DA".format(sales_val).replace(',', ' ')
-        
-        # 2. المعاملات (Transactions)
-        trans_count = data_dict.get('total_consumed_units', 0)
-        trans_str = str(trans_count)
-        
-        # 3. المخزون (Stock)
-        stock_count = data_dict.get('total_waste_units', 0) # عدد القطع
-        stock_str = str(stock_count)
-        
-        # 4. الذهب (Or)
-        gold_weight = data_dict.get('total_waste_value', 0) # الوزن
-        gold_str = "{:,.2f} g".format(gold_weight)
+        # 1. المؤشرات المالية الأساسية
+        cash = data_dict.get('total_cash_dzd', 0)
+        c_debts = data_dict.get('client_debts', 0)
+        s_debts = data_dict.get('supplier_debts', 0)
 
-        # إنشاء البطاقات بالألوان الجديدة
-        self.layout.addWidget(KPICard("VENTES AUJOURD'HUI", sales_str, "💵", "#27ae60")) # أخضر
-        self.layout.addWidget(KPICard("TRANSACTIONS", trans_str, "🧾", "#2980b9")) # أزرق
-        self.layout.addWidget(KPICard("PIÈCES EN STOCK", stock_str, "📦", "#f39c12")) # برتقالي
-        self.layout.addWidget(KPICard("POIDS TOTAL OR", gold_str, "⚖️", "#8e44ad")) # بنفسجي
+        self.layout.addWidget(KPICard("LIQUIDITÉ EN CAISSE", f"{cash:,.2f} DA", "💰", "#27ae60"))
+        self.layout.addWidget(KPICard("CRÉANCES CLIENTS", f"{c_debts:,.2f} DA", "📉", "#2980b9"))
+        self.layout.addWidget(KPICard("DETTES FOURNISSEURS (DA)", f"{s_debts:,.2f} DA", "💸", "#c0392b"))
+        
+        # 2. 🟢 إضافة مؤشرات ديون المعادن (ذهب وفضة) إذا كانت متوفرة من قاعدة البيانات
+        s_debts_gold = data_dict.get('supplier_debts_gold', 0)
+        s_debts_silver = data_dict.get('supplier_debts_silver', 0)
+        
+        if s_debts_gold > 0:
+            self.layout.addWidget(KPICard("DETTES FOURN. (OR)", f"{s_debts_gold:,.2f} g", "🟡", "#d35400"))
+        
+        if s_debts_silver > 0:
+            self.layout.addWidget(KPICard("DETTES FOURN. (ARG)", f"{s_debts_silver:,.2f} g", "🥈", "#7f8c8d"))

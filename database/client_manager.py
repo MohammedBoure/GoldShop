@@ -3,12 +3,11 @@
 import mysql.connector
 import logging
 from typing import List, Dict, Optional
-from decimal import Decimal
 
 class ClientManager:
     """
     Gère les opérations pour la table Clients.
-    Permet de gérer les coordonnées des clients et de consulter leurs dettes.
+    Permet de gérer les coordonnées des clients et de consulter leurs dettes (Dinar et Or séparés).
     """
 
     def __init__(self, db_instance):
@@ -52,113 +51,263 @@ class ClientManager:
                 cursor = conn.cursor()
                 cursor.execute("SELECT COUNT(*) FROM Sales WHERE client_id = %s", (client_id,))
                 if cursor.fetchone()[0] > 0: return False
+                
+                # حذف الأرصدة الافتتاحية إن وجدت
+                cursor.execute("DELETE FROM PartnerInitialBalances WHERE partner_id = %s AND partner_type = 'CLIENT'", (client_id,))
+                # حذف الزبون
                 cursor.execute("DELETE FROM Clients WHERE id = %s", (client_id,))
+                
                 conn.commit()
                 return True
         except mysql.connector.Error as e:
             logging.error(f"Erreur delete client: {e}")
             return False
 
-    def get_all_clients(self) -> List[Dict]:
-        """Récupère tous les clients."""
-        try:
-            with self.db.get_db_connection() as conn:
-                cursor = conn.cursor(dictionary=True)
-                cursor.execute("SELECT * FROM Clients ORDER BY name ASC")
-                return cursor.fetchall()
-        except Exception as e:
-            logging.error(f"Erreur get clients: {e}")
-            return []
 
     def get_client_total_debt(self, client_id: int) -> float:
-        """Calcule la dette totale restante."""
+        """Calcule uniquement la dette en DZD (Façon)"""
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
                 query = """
-                    SELECT COALESCE(SUM(remaining_amount), 0) 
-                    FROM Sales 
-                    WHERE client_id = %s AND payment_status != 'Paid'
+                    SELECT 
+                        (COALESCE((SELECT SUM(initial_amount) FROM PartnerInitialBalances WHERE partner_id=%s AND partner_type='CLIENT' AND currency_id=1), 0) +
+                         COALESCE((SELECT SUM(GREATEST(0, total_facon - paid_amount)) FROM Sales WHERE client_id=%s AND payment_status != 'Paid'), 0))
                 """
-                cursor.execute(query, (client_id,))
+                cursor.execute(query, (client_id, client_id))
                 result = cursor.fetchone()
-                return float(result[0]) if result else 0.0
+                return float(result[0]) if result and result[0] else 0.0
         except Exception as e:
             logging.error(f"Erreur calcul dette: {e}")
             return 0.0
 
     # =========================================================================
-    #  NOUVEAU: Gestion des Paiements (تسديد الديون)
+    #  Gestion des Soldes Unifiés (المعادلات الصحيحة لفصل الذهب عن الدينار)
     # =========================================================================
-    def add_payment(self, client_id: int, amount: float, notes: str = "") -> bool:
+    
+    def get_client_current_balances(self, client_id: int) -> List[Dict]:
+        """حساب رصيد الزبون الحالي لكل أصل بدقة متناهية"""
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                query = """
+                    SELECT 
+                        'CURRENCY' as type, 'DZD' as name, 1 as asset_id, 'DA' as symbol,
+                        (COALESCE((SELECT SUM(initial_amount) FROM PartnerInitialBalances WHERE partner_id=%s AND partner_type='CLIENT' AND currency_id=1), 0) +
+                         COALESCE((SELECT SUM(GREATEST(0, total_facon - paid_amount)) FROM Sales WHERE client_id=%s AND payment_status != 'Paid'), 0)) as balance
+                    UNION ALL
+                    SELECT 
+                        'METAL' as type, 'OR' as name, 4 as asset_id, 'g' as symbol,
+                        (COALESCE((SELECT SUM(initial_amount) FROM PartnerInitialBalances WHERE partner_id=%s AND partner_type='CLIENT' AND metal_type_id IS NOT NULL), 0) +
+                         COALESCE((SELECT SUM(remaining_weight) FROM Sales WHERE client_id=%s AND payment_status != 'Paid' AND remaining_weight > 0), 0)) as balance
+                """
+                cursor.execute(query, (client_id, client_id, client_id, client_id))
+                return [b for b in cursor.fetchall() if abs(float(b['balance'])) > 0.001]
+        except Exception as e:
+            logging.error(f"Error calculating client balances: {e}")
+            return []
+
+    def set_initial_balances(self, client_id: int, asset_list: List[Dict]) -> bool:
+        """تعيين الديون الابتدائية للزبون"""
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("DELETE FROM PartnerInitialBalances WHERE partner_id=%s AND partner_type='CLIENT'", (client_id,))
+                for asset in asset_list:
+                    curr_id = asset['id'] if asset['type'] == 'CURRENCY' else None
+                    metal_id = asset['id'] if asset['type'] == 'METAL' else None
+                    cursor.execute("""
+                        INSERT INTO PartnerInitialBalances (partner_type, partner_id, currency_id, metal_type_id, initial_amount)
+                        VALUES ('CLIENT', %s, %s, %s, %s)
+                    """, (client_id, curr_id, metal_id, asset['amount']))
+                conn.commit()
+                return True
+        except Exception as e:
+            logging.error(f"Error setting client initial balances: {e}")
+            return False
+
+    # =========================================================================
+    #  Gestion des Paiements (تسديد الديون - تم إضافة تفريق الذهب والدينار)
+    # =========================================================================
+    
+    def record_payment(self, client_id: int, amount: float, currency_id: int = 1, notes: str = "") -> bool:
         """
-        تسجيل دفعة من الزبون وتوزيعها على الفواتير القديمة.
-        1. إضافة سجل في ClientPayments.
-        2. إضافة المبلغ للصندوق (CashBox).
-        3. توزيع المبلغ لغلق الفواتير القديمة (FIFO).
+        تسجيل دفعة من الزبون.
+        تُوزع الدفعة بذكاء: إذا كانت ذهباً تُنقص من وزن الذهب (remaining_weight)،
+        وإذا كانت ديناراً تُنقص من المصنعية المعلقة (total_facon - paid_amount).
         """
         if amount <= 0: return False
         
         try:
             with self.db.get_db_connection() as conn:
-                cursor = conn.cursor()
+                cursor = conn.cursor(dictionary=True)
                 
-                # 1. تسجيل الدفعة
+                # التحقق هل الدفع بالذهب (غرامات) أم بالدينار
+                cursor.execute("SELECT code, symbol FROM Currencies WHERE id = %s", (currency_id,))
+                curr = cursor.fetchone()
+                is_gold = False
+                if curr and (curr['code'] == 'OR' or curr['symbol'].lower() == 'g'):
+                    is_gold = True
+
+                # 1. تسجيل الدفعة في السجل العام
                 cursor.execute("""
                     INSERT INTO ClientPayments (client_id, amount, notes, payment_date)
                     VALUES (%s, %s, %s, NOW())
                 """, (client_id, amount, notes))
-                payment_id = cursor.lastrowid
 
-                # 2. تسجيل دخول المال للصندوق
-                # نجلب اسم العميل للوصف
-                cursor.execute("SELECT name FROM Clients WHERE id=%s", (client_id,))
-                c_name = cursor.fetchone()[0]
-                
-                cursor.execute("""
-                    INSERT INTO CashBox (type, amount, description, transaction_date, related_payment_id)
-                    VALUES ('IN', %s, %s, NOW(), %s)
-                """, (amount, f"Paiement Client: {c_name}", payment_id))
-
-                # 3. توزيع المبلغ على الفواتير غير المدفوعة (الأقدم فالأحدث)
-                # نجلب الفواتير التي فيها دين
-                cursor.execute("""
-                    SELECT id, final_amount, paid_amount 
-                    FROM Sales 
-                    WHERE client_id = %s AND payment_status != 'Paid'
-                    ORDER BY sale_date ASC
-                """, (client_id,))
-                
-                unpaid_sales = cursor.fetchall()
                 remaining_payment = amount
 
-                for sale in unpaid_sales:
-                    if remaining_payment <= 0: break
-                    
-                    sale_id = sale[0]
-                    total_bill = float(sale[1])
-                    already_paid = float(sale[2])
-                    debt_on_bill = total_bill - already_paid
-                    
-                    # كم سندفع في هذه الفاتورة؟
-                    to_pay = min(remaining_payment, debt_on_bill)
-                    
-                    new_paid = already_paid + to_pay
-                    new_status = 'Paid' if new_paid >= total_bill else 'Partial'
-                    
-                    # تحديث الفاتورة
+                if is_gold:
+                    # ---- تسديد ديون الذهب (الغرامات) ----
                     cursor.execute("""
-                        UPDATE Sales 
-                        SET paid_amount = %s, payment_status = %s 
-                        WHERE id = %s
-                    """, (new_paid, new_status, sale_id))
+                        SELECT id, remaining_weight, paid_weight, final_amount, paid_amount, total_facon 
+                        FROM Sales 
+                        WHERE client_id = %s AND remaining_weight > 0
+                        ORDER BY sale_date ASC
+                    """, (client_id,))
                     
-                    remaining_payment -= to_pay
+                    for sale in cursor.fetchall():
+                        if remaining_payment <= 0: break
+                        
+                        sale_id = sale['id']
+                        debt_grams = float(sale['remaining_weight'])
+                        already_paid_grams = float(sale['paid_weight'])
+                        
+                        to_pay = min(remaining_payment, debt_grams)
+                        new_remaining = debt_grams - to_pay
+                        new_paid_grams = already_paid_grams + to_pay
+                        
+                        # التحديث
+                        cursor.execute("""
+                            UPDATE Sales SET remaining_weight = %s, paid_weight = %s WHERE id = %s
+                        """, (new_remaining, new_paid_grams, sale_id))
+                        remaining_payment -= to_pay
+                        
+                    # إذا تبقى ذهب زائد، يُنقص من الرصيد الافتتاحي القديم
+                    if remaining_payment > 0:
+                        cursor.execute("""
+                            UPDATE PartnerInitialBalances SET initial_amount = initial_amount - %s 
+                            WHERE partner_id = %s AND partner_type = 'CLIENT' AND metal_type_id IS NOT NULL LIMIT 1
+                        """, (remaining_payment, client_id))
+                else:
+                    # ---- تسديد ديون الدينار (المصنعية) ----
+                    cursor.execute("""
+                        SELECT id, final_amount, paid_amount, total_facon 
+                        FROM Sales 
+                        WHERE client_id = %s AND payment_status != 'Paid'
+                        ORDER BY sale_date ASC
+                    """, (client_id,))
+                    
+                    for sale in cursor.fetchall():
+                        if remaining_payment <= 0: break
+                        
+                        sale_id = sale['id']
+                        already_paid = float(sale['paid_amount'])
+                        total_facon = float(sale['total_facon'])
+                        
+                        unpaid_facon = max(0.0, total_facon - already_paid)
+                        if unpaid_facon <= 0: continue
+                            
+                        to_pay = min(remaining_payment, unpaid_facon)
+                        new_paid = already_paid + to_pay
+                        
+                        cursor.execute("""
+                            UPDATE Sales SET paid_amount = %s, payment_status = 'Partial' WHERE id = %s
+                        """, (new_paid, sale_id))
+                        remaining_payment -= to_pay
+
+                    # إذا تبقى دينار زائد، يُنقص من الرصيد المالي الافتتاحي القديم
+                    if remaining_payment > 0:
+                        cursor.execute("""
+                            UPDATE PartnerInitialBalances SET initial_amount = initial_amount - %s 
+                            WHERE partner_id = %s AND partner_type = 'CLIENT' AND currency_id = 1
+                        """, (remaining_payment, client_id))
+
+                # خطوة أخيرة للتنظيف: الفاتورة التي لم يتبق عليها دينار ولا ذهب تصبح Paid كلياً
+                cursor.execute("""
+                    UPDATE Sales SET payment_status = 'Paid'
+                    WHERE client_id = %s AND remaining_weight <= 0 AND paid_amount >= total_facon
+                """, (client_id,))
 
                 conn.commit()
-                logging.info(f"Paiement de {amount} DA enregistré pour le client {client_id}")
+                logging.info(f"Paiement de {amount} enregistré pour le client {client_id}")
                 return True
 
         except Exception as e:
             logging.error(f"Erreur lors du paiement client: {e}")
             return False
+        
+    def get_client_balances(self, client_id: int) -> List[Dict]:
+        """توحيد مسار جلب الأرصدة."""
+        return self.get_client_current_balances(client_id)
+
+    def get_all_clients(self) -> List[Dict]:
+        """جلب كافة الزبائن مع ملخص سريع للدينار والذهب لعرضه في الجدول الرئيسي."""
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                query = """
+                    SELECT c.*, 
+                        -- إجمالي الدين المالي (DZD)
+                        (COALESCE((SELECT SUM(initial_amount) FROM PartnerInitialBalances WHERE partner_id=c.id AND partner_type='CLIENT' AND currency_id=1), 0) +
+                         COALESCE((SELECT SUM(GREATEST(0, total_facon - paid_amount)) FROM Sales WHERE client_id=c.id AND payment_status != 'Paid'), 0)) AS total_debt,
+                        
+                        -- إجمالي دين الذهب (OR)
+                        (COALESCE((SELECT SUM(initial_amount) FROM PartnerInitialBalances WHERE partner_id=c.id AND partner_type='CLIENT' AND metal_type_id IS NOT NULL), 0) +
+                         COALESCE((SELECT SUM(remaining_weight) FROM Sales WHERE client_id=c.id AND payment_status != 'Paid' AND remaining_weight > 0), 0)) AS total_gold_debt
+                    FROM Clients c
+                    ORDER BY c.name ASC
+                """
+                cursor.execute(query)
+                return cursor.fetchall()
+        except Exception as e:
+            logging.error(f"Erreur get clients: {e}")
+            return []
+            
+    def get_client_by_id(self, client_id: int) -> Optional[Dict]:
+        """جلب بيانات زبون واحد."""
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                cursor.execute("SELECT * FROM Clients WHERE id = %s", (client_id,))
+                return cursor.fetchone()
+        except Exception as e:
+            logging.error(f"Error get_client_by_id: {e}")
+            return None
+
+    def get_clients_paginated(self, search_text: str = "", limit: int = 50, offset: int = 0) -> list:
+        """
+        جلب الزبائن مع ديونهم بنظام التحميل التدريجي (Lazy Loading) والبحث.
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                
+                query = """
+                    SELECT c.*, 
+                        (COALESCE((SELECT SUM(initial_amount) FROM PartnerInitialBalances WHERE partner_id=c.id AND partner_type='CLIENT' AND currency_id=1), 0) +
+                         COALESCE((SELECT SUM(GREATEST(0, total_facon - paid_amount)) FROM Sales WHERE client_id=c.id AND payment_status != 'Paid'), 0)) AS total_debt,
+                        
+                        (COALESCE((SELECT SUM(initial_amount) FROM PartnerInitialBalances WHERE partner_id=c.id AND partner_type='CLIENT' AND metal_type_id IS NOT NULL), 0) +
+                         COALESCE((SELECT SUM(remaining_weight) FROM Sales WHERE client_id=c.id AND payment_status != 'Paid' AND remaining_weight > 0), 0)) AS total_gold_debt
+                    FROM Clients c
+                """
+                params = []
+
+                # فلتر البحث
+                if search_text:
+                    query += " WHERE c.name LIKE %s OR c.phone LIKE %s"
+                    search_pattern = f"%{search_text}%"
+                    params.extend([search_pattern, search_pattern])
+
+                # الترتيب والتقسيم (Pagination)
+                query += " ORDER BY c.name ASC LIMIT %s OFFSET %s"
+                params.extend([limit, offset])
+
+                cursor.execute(query, tuple(params))
+                return cursor.fetchall()
+                
+        except Exception as e:
+            import logging
+            logging.error(f"Erreur get clients paginated: {e}")
+            return []

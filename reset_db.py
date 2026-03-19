@@ -1,49 +1,38 @@
-import mysql.connector
+from database.base import Database
 import logging
-import sys
-import os
-from dotenv import load_dotenv
 
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(message)s')
-
-def reset_database():
-    load_dotenv()
+def reset_session_tables():
+    print("⏳ جاري الاتصال بقاعدة البيانات لحذف الجداول القديمة...")
     
-    config = {
-        'host': os.getenv('DB_HOST', 'localhost'),
-        'user': os.getenv('DB_USER', 'root'),
-        'password': os.getenv('DB_PASSWORD', ''),
-        'port': int(os.getenv('DB_PORT', 3306))
-    }
-    
-    db_name = os.getenv('DB_NAME', 'JewelleryDB')
-
     try:
-        conn = mysql.connector.connect(**config)
+        db = Database()
+        conn = db.get_raw_connection()
         cursor = conn.cursor()
         
-        logging.info(f"⚠️ WARNING: This will DELETE all data in '{db_name}'!")
-        logging.info("Connecting to MySQL server...")
-
-        logging.info(f"Dropping database '{db_name}'...")
-        cursor.execute(f"DROP DATABASE IF EXISTS {db_name}")
+        # نوقف التحقق من المفاتيح الخارجية مؤقتاً لتجنب أخطاء الحذف
+        cursor.execute("SET FOREIGN_KEY_CHECKS = 0;")
         
-        logging.info(f"Recreating database '{db_name}'...")
-        cursor.execute(f"CREATE DATABASE {db_name} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci")
+        # 1. حذف الجداول التي تسبب المشكلة
+        tables_to_drop = [
+            "SessionAuditDetails",  # يجب حذفه
+            "SessionReconciliations" # يجب حذفه
+        ]
         
-        logging.info("✅ Database reset successfully.")
-        logging.info("Now run 'main.py' to rebuild tables.")
+        for table in tables_to_drop:
+            cursor.execute(f"DROP TABLE IF EXISTS {table};")
+            print(f"✅ تم حذف الجدول القديم: {table}")
+            
+        # إعادة تفعيل التحقق
+        cursor.execute("SET FOREIGN_KEY_CHECKS = 1;")
+        conn.commit()
+        conn.close()
         
-    except mysql.connector.Error as err:
-        logging.error(f"❌ Failed: {err}")
-    finally:
-        if 'conn' in locals() and conn.is_connected():
-            cursor.close()
-            conn.close()
+        print("\n🎉 تمت العملية بنجاح!")
+        print("👉 الآن قم بتشغيل برنامجك الرئيسي (app.py أو main.py).")
+        print("   سيقوم البرنامج بإنشاء الجداول الجديدة تلقائياً مع عمود 'difference'.")
+        
+    except Exception as e:
+        print(f"❌ حدث خطأ أثناء الحذف: {e}")
 
 if __name__ == "__main__":
-    confirm = input("Are you sure you want to DELETE the database? (yes/no): ")
-    if confirm.lower() == 'yes':
-        reset_database()
-    else:
-        print("Operation cancelled.")
+    reset_session_tables()

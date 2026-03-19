@@ -126,59 +126,45 @@ class TreasuryManager:
 
     def get_all_balances(self):
         """
-        جرد شامل لكل الصناديق والخزنات مع أرصدتها بجميع العملات.
+        جرد شامل لكل الصناديق والخزنات.
         """
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
                 
-                # استعلام ذكي يجمع كل المواقع مع كل العملات ويحسب الرصيد
                 query = """
                     SELECT 
-                        l.id AS location_id, 
-                        l.name AS location_name, 
-                        l.type AS location_type,
-                        c.id AS currency_id, 
-                        c.code, 
-                        c.symbol, 
-                        c.is_base,
+                        l.id AS location_id, l.name AS location_name, l.type AS location_type,
+                        c.id AS currency_id, -- 🟢 تم إضافة استدعاء رقم العملة (ID) هنا
+                        c.code AS code, c.symbol AS symbol, c.is_base AS is_base,
                         COALESCE(SUM(mt.amount), 0) AS balance
                     FROM TreasuryLocations l
-                    CROSS JOIN Currencies c -- لضمان ظهور كل العملات حتى لو الرصيد صفر
+                    CROSS JOIN Currencies c 
                     LEFT JOIN MoneyTransactions mt 
                         ON l.id = mt.location_id AND c.id = mt.currency_id
                     WHERE l.is_active = 1
                     GROUP BY l.id, c.id
-                    ORDER BY l.type DESC, l.name, c.is_base DESC
+                    ORDER BY location_type DESC, location_name, is_base DESC
                 """
                 cursor.execute(query)
                 rows = cursor.fetchall()
                 
-                # تجميع البيانات هيكلياً
                 grouped_data = {}
-                
                 for row in rows:
                     loc_id = row['location_id']
                     if loc_id not in grouped_data:
-                        grouped_data[loc_id] = {
-                            'id': loc_id,
-                            'name': row['location_name'],
-                            'type': row['location_type'], # SAFE or REGISTER
-                            'balances': []
-                        }
+                        grouped_data[loc_id] = {'id': loc_id, 'name': row['location_name'], 'type': row['location_type'], 'balances': []}
                     
-                    # إضافة العملة ورصيدها
                     grouped_data[loc_id]['balances'].append({
-                        'code': row['code'],
-                        'symbol': row['symbol'],
-                        'amount': float(row['balance']),
-                        'is_base': bool(row['is_base'])
+                        'currency_id': row['currency_id'], # 🟢 وتمريره إلى الواجهة هنا
+                        'code': row['code'], 'symbol': row['symbol'],
+                        'amount': float(row['balance']), 'is_base': bool(row['is_base'])
                     })
                 
                 return list(grouped_data.values())
-
         except Exception as e:
-            logging.error(f"Erreur get_all_balances: {e}")
+            import logging
+            logging.error(f"Error fetching balances: {e}")
             return []
         
     def transfer_internal(self, from_loc_id, to_loc_id, currency_id, amount, user_id, notes=""):
@@ -187,7 +173,7 @@ class TreasuryManager:
         """
         conn = None
         try:
-            conn = self.db.get_db_connection()
+            conn = self.db.get_raw_connection()
             if hasattr(conn, 'start_transaction'):
                 conn.start_transaction()
             cursor = conn.cursor()
@@ -227,10 +213,7 @@ class TreasuryManager:
     def process_batch_transfer(self, transfer_list, user_id, notes=""):
         """
         تنفيذ مجموعة تحويلات دفعة واحدة (Batch Transfer).
-        transfer_list = [
-            {'from_id': 1, 'to_id': 2, 'currency_id': 1, 'amount': 1000},
-            ...
-        ]
+        يدعم التحويل المالي والنقل الفيزيائي لقطع الذهب والفضة.
         """
         conn = None
         try:
@@ -244,8 +227,34 @@ class TreasuryManager:
                 to_loc = item['to_id']
                 curr_id = item['currency_id']
                 amount = float(item['amount'])
+                metal_ids = item.get('metal_ids', [])
                 
-                # 1. تسجيل الخروج من المصدر (Debit)
+                # =========================================================
+                # 🟢 1. نقل القطع الفيزيائية بشكل حقيقي بين المواقع (إن وجدت)
+                # =========================================================
+                if metal_ids:
+                    # تحضير علامات الاستفهام (?) لحقن أرقام الـ IDs بشكل آمن
+                    format_strings = ','.join(['%s'] * len(metal_ids))
+                    
+                    query_update_metals = f"""
+                        UPDATE TreasuryMetals 
+                        SET location_id = %s 
+                        WHERE id IN ({format_strings}) AND location_id = %s AND status = 'AVAILABLE'
+                    """
+                    
+                    # دمج المتغيرات بالترتيب: (الوجهة، [أرقام القطع]، المصدر)
+                    params = [to_loc] + metal_ids + [from_loc]
+                    cursor.execute(query_update_metals, params)
+                    
+                    # التأكد من أن جميع القطع قد نُقلت ولم تختفِ أي منها أو يتم سحبها من مستخدم آخر
+                    if cursor.rowcount != len(metal_ids):
+                        raise Exception("Erreur: Certaines pièces sélectionnées ne sont plus disponibles dans la source.")
+
+                # =========================================================
+                # 🔵 2. تسجيل التحويل المالي/الدفتر للمطابقة (Debit & Credit)
+                # =========================================================
+                
+                # أ. تسجيل الخروج من المصدر (Debit) - مبلغ سالب
                 query_out = """
                     INSERT INTO MoneyTransactions 
                     (location_id, currency_id, amount, transaction_type, description, transaction_date)
@@ -255,7 +264,7 @@ class TreasuryManager:
                 cursor.execute(query_out, (from_loc, curr_id, -abs(amount), desc_out))
                 id_out = cursor.lastrowid
 
-                # 2. تسجيل الدخول في الوجهة (Credit)
+                # ب. تسجيل الدخول في الوجهة (Credit) - مبلغ موجب
                 query_in = """
                     INSERT INTO MoneyTransactions 
                     (location_id, currency_id, amount, transaction_type, description, transaction_date, transfer_related_id)
@@ -265,7 +274,7 @@ class TreasuryManager:
                 cursor.execute(query_in, (to_loc, curr_id, abs(amount), desc_in, id_out))
                 id_in = cursor.lastrowid
                 
-                # ربط السجل الخارج بالسجل الداخل
+                # ربط السجل الخارج بالسجل الداخل لسهولة تتبع التحويل لاحقاً
                 cursor.execute("UPDATE MoneyTransactions SET transfer_related_id = %s WHERE id = %s", (id_in, id_out))
 
             conn.commit()
@@ -273,7 +282,53 @@ class TreasuryManager:
 
         except Exception as e:
             if conn: conn.rollback()
+            import logging
             logging.error(f"Erreur Batch Transfer: {e}")
-            return False, f"Erreur: {e}"
+            return False, f"Erreur lors du transfert: {e}"
         finally:
             if conn: conn.close()
+
+    def get_balance_transactions(self, location_id: int, currency_id: int) -> List[Dict]:
+        """
+        جلب تفاصيل جميع العمليات (التاريخ، النوع، الكمية، الخسارة، العيار، الوصف)
+        التي شكلت الرصيد الحالي لمكان وعملة محددين.
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                
+                # جلب السجلات من قاعدة البيانات
+                query = """
+                    SELECT *
+                    FROM MoneyTransactions
+                    WHERE location_id = %s AND currency_id = %s
+                    ORDER BY transaction_date DESC
+                """
+                cursor.execute(query, (location_id, currency_id))
+                rows = cursor.fetchall()
+                
+                # تنسيق البيانات لتتوافق مع واجهة BalanceDetailsDialog
+                formatted_transactions = []
+                for row in rows:
+                    # تحديد ما إذا كانت العملية دخول (IN) أو خروج (OUT)
+                    amount = float(row.get('amount', 0))
+                    t_type = 'IN' if amount > 0 else 'OUT'
+                    
+                    # تجهيز القاموس بالبيانات (مع افتراض وجود أعمدة brut و perte إذا كانت مضافة لقاعدة البيانات)
+                    # إذا لم تكن هذه الأعمدة موجودة في قاعدة بياناتك، ستأخذ القيمة 0 كافتراضي
+                    formatted_transactions.append({
+                        'date': row.get('transaction_date', ''),
+                        'type': t_type,
+                        'amount': amount,
+                        'desc': row.get('description', ''),
+                        'brut': float(row.get('brut', row.get('orig_brut', 0))),
+                        'perte': float(row.get('perte', row.get('orig_perte', 0))),
+                        'target_purity': float(row.get('target_purity', row.get('titre_out', 0)))
+                    })
+                    
+                return formatted_transactions
+                
+        except Exception as e:
+            import logging
+            logging.error(f"❌ Error fetching transactions for balance: {e}")
+            return []

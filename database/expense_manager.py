@@ -1,13 +1,4 @@
-# database/expense_manager.py
-
-import logging
-from datetime import datetime
-
-class ExpenseManager:
-    def __init__(self, db_instance):
-        self.db = db_instance
-
-    # database/expense_manager.py
+# database/managers/expense_manager.py
 
 import logging
 
@@ -17,38 +8,38 @@ class ExpenseManager:
 
     def add_expense(self, amount, category_id, description, expense_type, beneficiary=None, location_id=None, currency_id=1):
         """
-        إضافة مصروف جديد.
-        تم تصحيح خطأ Unread result found عبر تنظيف المؤشر بعد القراءة.
+        إضافة مصروف جديد وتجميد سعر الصرف/المعدن في نفس اللحظة 
+        لضمان بقاء التقارير دقيقة للأبد.
         """
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
                 
-                # 1. إدراج المصروف
+                # جلب السعر الحالي وتجميده قبل الإدخال
+                cursor.execute("SELECT exchange_rate FROM Currencies WHERE id=%s", (currency_id,))
+                res = cursor.fetchone()
+                cursor.fetchall()
+                
+                rate = float(res[0]) if res else 1.0
+
                 query = """
                     INSERT INTO Expenses (amount, expense_category_id, description, expense_type, 
-                                          beneficiary_name, location_id, currency_id, expense_date)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
+                                          beneficiary_name, location_id, currency_id, exchange_rate_at_time, expense_date)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())
                 """
-                cursor.execute(query, (amount, category_id, description, expense_type, beneficiary, location_id, currency_id))
+                cursor.execute(query, (amount, category_id, description, expense_type, beneficiary, location_id, currency_id, rate))
                 exp_id = cursor.lastrowid
                 
-                # 2. جلب اسم التصنيف للسجل (هنا كان يحدث الخطأ)
                 cat_name = "?"
                 try:
                     cursor.execute("SELECT name FROM ExpenseCategories WHERE id=%s", (category_id,))
                     result = cursor.fetchone()
-                    
-                    # --- [FIX] تفريغ أي نتائج عالقة لتجنب Unread result found ---
                     cursor.fetchall() 
-                    # -----------------------------------------------------------
-                    
                     if result:
                         cat_name = result[0]
-                except Exception as sub_e:
-                    logging.warning(f"Non-critical error fetching category name: {sub_e}")
+                except Exception:
+                    pass
 
-                # 3. تسجيل في سجل النظام
                 log_msg = f"Ajout Dépense: {cat_name} - {amount:,.2f}"
                 cursor.execute("INSERT INTO SystemLogs (module, action, details, log_date) VALUES ('Finance', 'ADD_EXPENSE', %s, NOW())", (log_msg,))
                 
@@ -63,13 +54,19 @@ class ExpenseManager:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
+                
+                cursor.execute("SELECT exchange_rate FROM Currencies WHERE id=%s", (currency_id,))
+                res = cursor.fetchone()
+                cursor.fetchall()
+                rate = float(res[0]) if res else 1.0
+                
                 query = """
                     UPDATE Expenses 
                     SET amount=%s, expense_category_id=%s, description=%s, expense_type=%s, 
-                        beneficiary_name=%s, location_id=%s, currency_id=%s
+                        beneficiary_name=%s, location_id=%s, currency_id=%s, exchange_rate_at_time=%s
                     WHERE id=%s
                 """
-                cursor.execute(query, (amount, category_id, description, expense_type, beneficiary, location_id, currency_id, expense_id))
+                cursor.execute(query, (amount, category_id, description, expense_type, beneficiary, location_id, currency_id, rate, expense_id))
                 conn.commit()
                 return True
         except Exception as e:
@@ -80,19 +77,25 @@ class ExpenseManager:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
-                query = "DELETE FROM Expenses WHERE id=%s"
-                cursor.execute(query, (expense_id,))
+                
+                cursor.execute("DELETE FROM MoneyTransactions WHERE related_expense_id=%s", (expense_id,))
+                
+                cursor.execute("DELETE FROM Expenses WHERE id=%s", (expense_id,))
+                
                 conn.commit()
                 return True
         except Exception as e:
+            import logging
             logging.error(f"Erreur delete dépense: {e}")
             return False
 
-    def get_expenses_history(self, start_date, end_date, expense_type="All", location_id=None, currency_id=None):
+    def get_expenses_history(self, start_date, end_date, expense_type="All", location_id=None, currency_id=None, limit=None, offset=0):
+        """
+        🟢 تم التحديث لدعم الـ Lazy Loading عبر limit و offset
+        """
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
-                # عمل JOIN لجلب اسم التصنيف (category_name)
                 query = """
                     SELECT e.*, 
                            ec.name as category_name,
@@ -118,6 +121,12 @@ class ExpenseManager:
                     params.append(currency_id)
                 
                 query += " ORDER BY e.expense_date DESC"
+                
+                # 🟢 دعم جلب البيانات على دفعات
+                if limit is not None:
+                    query += " LIMIT %s OFFSET %s"
+                    params.extend([limit, offset])
+                    
                 cursor.execute(query, tuple(params))
                 return cursor.fetchall()
         except Exception as e:
@@ -125,11 +134,14 @@ class ExpenseManager:
             return []
         
     def get_unique_categories(self):
-        """جلب قائمة التصنيفات الفريدة (Autocomplete)"""
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
-                cursor.execute("SELECT DISTINCT category FROM Expenses WHERE category IS NOT NULL AND category != '' ORDER BY category")
+                cursor.execute("""
+                    SELECT DISTINCT ec.name 
+                    FROM Expenses e
+                    JOIN ExpenseCategories ec ON e.expense_category_id = ec.id
+                """)
                 return [row[0] for row in cursor.fetchall()]
         except Exception as e:
             logging.error(f"Erreur get categories: {e}")

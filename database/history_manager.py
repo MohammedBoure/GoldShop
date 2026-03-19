@@ -2,6 +2,10 @@
 import logging
 
 class HistoryManager:
+    """
+    مدير سجلات التتبع (History).
+    مهمته تقتصر على تسجيل حركات المنتجات وقراءة سجلاتها، ولا يتدخل في تغيير الأسعار.
+    """
     def __init__(self, db_instance):
         self.db = db_instance
 
@@ -10,7 +14,6 @@ class HistoryManager:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
-                # تم تغيير details إلى notes
                 sql = """
                     INSERT INTO ProductHistory (inventory_id, user_id, action_type, old_value, new_value, notes, action_date)
                     VALUES (%s, %s, %s, %s, %s, %s, NOW())
@@ -25,7 +28,6 @@ class HistoryManager:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
-                # تم تغيير h.details إلى h.notes
                 sql = """
                     SELECT h.*, u.username 
                     FROM ProductHistory h
@@ -44,7 +46,6 @@ class HistoryManager:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
-                # تم تغيير h.details إلى h.notes
                 sql = """
                     SELECT 
                         h.action_date, 

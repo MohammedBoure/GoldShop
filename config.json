@@ -1,11 +1,103 @@
 {
-    "shop_name": "Bijouterie GoldShop",
+    "shop_name": "الصفوة عند موسي",
+    "shop_address": "jijel konshvali",
+    "shop_phone": "0564345667",
+    "shop_rc": "12314654656",
+    "shop_nif": "123124464575675",
     "receipt_header": "Bienvenue chez GoldShop",
     "receipt_footer": "Merci de votre visite !",
-    "printer_name": "Microsoft Print to PDF",
+    "printer_name": "Xprinter XP-TT424B",
+    "invoice_path": "./factures",
     "currency": "DA",
     "backup_path": "./backups",
-    "theme": "Mode Sombre (Dark)",
-    "zoom_level": 119,
-    "animations": true
+    "theme": "Standard (Gold)",
+    "zoom_level": 108,
+    "animations": true,
+    "default_gold_purity": 730.0,
+    "default_silver_purity": 925.0,
+    "label_config": {
+        "server": {
+            "port": 38476
+        },
+        "printer_name": "Xprinter XP-TT424B",
+        "label": {
+            "width_mm": 80.0,
+            "height_mm": 10.0,
+            "gap_mm": 3.0
+        },
+        "print_area": {
+            "x_pos_mm": 0.0,
+            "y_pos_mm": 0.0
+        },
+        "elements": {
+            "product_name": {
+                "show": false,
+                "center_x_mm": 15.0,
+                "y_pos_mm": 1.0,
+                "font_size": 16,
+                "font_family": "arial.ttf"
+            },
+            "price": {
+                "show": false,
+                "center_x_mm": 14.5,
+                "y_pos_mm": 5.5,
+                "font_size": 20,
+                "font_family": "arial.ttf"
+            },
+            "barcode": {
+                "show": true,
+                "center_x_mm": 36.0,
+                "y_pos_mm": 1.0,
+                "module_width_mm": 0.085,
+                "height_mm": 2.0,
+                "show_text": true
+            },
+            "barcode_text": {
+                "show": true,
+                "center_x_mm": 36.0,
+                "y_pos_mm": 4.5,
+                "font_size": 14,
+                "font_family": "segoeui.ttf"
+            },
+            "static_text": {
+                "show": true,
+                "text": "Moussi",
+                "center_x_mm": 15.0,
+                "y_pos_mm": 0.5,
+                "font_size": 26,
+                "font_family": "times.ttf"
+            },
+            "model_name": {
+                "show": true,
+                "center_x_mm": 12.5,
+                "y_pos_mm": 3.5,
+                "font_size": 16,
+                "font_family": "arial.ttf"
+            },
+            "metal_type": {
+                "show": true,
+                "center_x_mm": 15.0,
+                "y_pos_mm": 5.5,
+                "font_size": 15,
+                "font_family": "arial.ttf"
+            },
+            "weight": {
+                "show": true,
+                "center_x_mm": 18.5,
+                "y_pos_mm": 4.0,
+                "font_size": 13,
+                "font_family": "arial.ttf",
+                "prefix": "",
+                "suffix": " g",
+                "decimals": 2
+            },
+            "category": {
+                "show": true,
+                "center_x_mm": 9.5,
+                "y_pos_mm": 5.5,
+                "font_size": 13,
+                "font_family": "arial.ttf"
+            }
+        }
+    }
 }

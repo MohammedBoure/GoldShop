@@ -1,4 +1,4 @@
-# database/currency_manager.py
+# database/managers/currency_manager.py
 
 import mysql.connector
 import logging
@@ -6,23 +6,45 @@ from typing import List, Dict, Optional
 
 class CurrencyManager:
     """
-    Manager to handle multi-currency support.
-    Manages the 'Currencies' table defined in base.py.
+    Gestionnaire des devises.
+    Nouveau : L'Or (OR) est désormais traité comme une devise officielle (Unité: g).
     """
 
     def __init__(self, db_instance):
         self.db = db_instance
+        self._ensure_default_currencies() # 🆕 التأكد التلقائي عند التشغيل
 
-    def add_currency(self, code: str, name: str, symbol: str, exchange_rate: float, is_base: bool = False) -> bool:
-        """
-        Add a new currency.
-        If is_base is True, it will set all other currencies' is_base to False.
-        """
+    def _ensure_default_currencies(self):
+        """التحقق وإضافة الدينار والذهب كعملات أساسية في النظام تلقائياً"""
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
+                
+                # 1. التأكد من وجود الدينار (العملة المرجعية)
+                cursor.execute("SELECT id FROM Currencies WHERE code='DZD'")
+                if not cursor.fetchone():
+                    cursor.execute("""
+                        INSERT INTO Currencies (code, name, symbol, exchange_rate, is_base) 
+                        VALUES ('DZD', 'Dinar Algérien', 'DA', 1.0000, TRUE)
+                    """)
+                
+                # 2. التأكد من وجود الذهب كعملة (Or Global)
+                cursor.execute("SELECT id FROM Currencies WHERE code='OR'")
+                if not cursor.fetchone():
+                    cursor.execute("""
+                        INSERT INTO Currencies (code, name, symbol, exchange_rate, is_base) 
+                        VALUES ('OR', 'Or (Global)', 'g', 12000.0000, FALSE)
+                    """)
+                
+                conn.commit()
+                logging.info("✅ Devises par défaut (DZD, OR) vérifiées et chargées.")
+        except Exception as e:
+            logging.error(f"❌ Erreur lors de la vérification des devises: {e}")
 
-                # If this is the new base currency, unset others
+    def add_currency(self, code: str, name: str, symbol: str, exchange_rate: float, is_base: bool = False) -> bool:
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
                 if is_base:
                     cursor.execute("UPDATE Currencies SET is_base = FALSE")
 
@@ -32,54 +54,58 @@ class CurrencyManager:
                 """
                 cursor.execute(query, (code.upper(), name, symbol, exchange_rate, is_base))
                 conn.commit()
-                logging.info(f"✅ Currency added: {code} (Rate: {exchange_rate})")
                 return True
         except mysql.connector.Error as e:
-            logging.error(f"❌ Error adding currency: {e}")
+            logging.error(f"❌ Error adding currency {code}: {e}")
             return False
 
-    def update_exchange_rate(self, currency_id: int, new_rate: float):
-        """
-        Update the exchange rate for a specific currency.
-        """
+    def update_currency(self, currency_id: int, name: str, symbol: str, exchange_rate: float, is_base: bool = False) -> bool:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
-                query = "UPDATE Currencies SET exchange_rate = %s WHERE id = %s"
-                cursor.execute(query, (new_rate, currency_id))
+                if is_base:
+                    cursor.execute("UPDATE Currencies SET is_base = FALSE")
+                    
+                query = """
+                    UPDATE Currencies 
+                    SET name=%s, symbol=%s, exchange_rate=%s, is_base=%s
+                    WHERE id=%s
+                """
+                cursor.execute(query, (name, symbol, exchange_rate, is_base, currency_id))
                 conn.commit()
-                logging.info(f"🔄 Exchange rate updated for ID {currency_id}: {new_rate}")
                 return True
         except mysql.connector.Error as e:
-            logging.error(f"❌ Error updating rate: {e}")
+            logging.error(f"❌ Error updating currency {currency_id}: {e}")
             return False
 
+    def delete_currency(self, currency_id: int) -> tuple:
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("SELECT code FROM Currencies WHERE id = %s", (currency_id,))
+                res = cursor.fetchone()
+                if res and res[0] in ('DZD', 'OR'):
+                    return False, "Impossible de supprimer la devise système (DZD ou OR)."
+
+                cursor.execute("SELECT COUNT(*) FROM MoneyTransactions WHERE currency_id = %s", (currency_id,))
+                if cursor.fetchone()[0] > 0:
+                    return False, "Cette devise est utilisée dans des transactions. Suppression interdite."
+
+                cursor.execute("DELETE FROM Currencies WHERE id = %s", (currency_id,))
+                conn.commit()
+                return True, "Devise supprimée avec succès."
+        except mysql.connector.Error as e:
+            return False, f"Erreur SQL: {e}"
+
     def get_all_currencies(self) -> List[Dict]:
-        """
-        Get list of all currencies.
-        """
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
-                cursor.execute("SELECT * FROM Currencies ORDER BY is_base DESC, code ASC")
+                cursor.execute("SELECT * FROM Currencies ORDER BY is_base DESC, id ASC")
                 return cursor.fetchall()
-        except Exception as e:
+        except mysql.connector.Error as e:
             logging.error(f"❌ Error fetching currencies: {e}")
             return []
-
-    def get_base_currency(self) -> Optional[Dict]:
-        """
-        Get the system's base currency (e.g., DZD).
-        """
-        try:
-            with self.db.get_db_connection() as conn:
-                cursor = conn.cursor(dictionary=True)
-                cursor.execute("SELECT * FROM Currencies WHERE is_base = TRUE LIMIT 1")
-                result = cursor.fetchone()
-                return result
-        except Exception as e:
-            logging.error(f"❌ Error fetching base currency: {e}")
-            return None
 
     def get_currency_by_id(self, currency_id: int) -> Optional[Dict]:
         try:
@@ -87,41 +113,39 @@ class CurrencyManager:
                 cursor = conn.cursor(dictionary=True)
                 cursor.execute("SELECT * FROM Currencies WHERE id = %s", (currency_id,))
                 return cursor.fetchone()
-        except Exception as e:
-            logging.error(f"❌ Error fetching currency {currency_id}: {e}")
+        except mysql.connector.Error as e:
             return None
 
     def convert_amount(self, amount: float, from_currency_id: int, to_currency_id: int) -> float:
-        """
-        Convert an amount between two currencies based on their rates relative to the Base currency.
-        Math: (Amount * FromRate) / ToRate
-        """
-        if from_currency_id == to_currency_id:
-            return amount
-
+        if from_currency_id == to_currency_id: return amount
         try:
             curr_from = self.get_currency_by_id(from_currency_id)
             curr_to = self.get_currency_by_id(to_currency_id)
+            if not curr_from or not curr_to: return 0.0
 
-            if not curr_from or not curr_to:
-                return 0.0
-
-            # Assuming exchange_rate is stored as "Value in Base Currency" or "Base Currency per Unit"
-            # Adjust logic based on how you enter rates (e.g., 1 USD = 200 DZD, assuming DZD is base 1.0)
             rate_from = float(curr_from['exchange_rate'])
             rate_to = float(curr_to['exchange_rate'])
-
             if rate_to == 0: return 0.0
 
-            # Conversion logic:
-            # Example: 100 USD (rate 200) to EUR (rate 220)
-            # Value in Base (DZD) = 100 * 200 = 20000 DZD
-            # Value in Target (EUR) = 20000 / 220 = 90.90 EUR
-            base_value = amount * rate_from
-            final_value = base_value / rate_to
-            
-            return round(final_value, 2)
-
-        except Exception as e:
-            logging.error(f"❌ Error converting currency: {e}")
+            value_in_base = amount * rate_from
+            value_in_target = value_in_base / rate_to
+            return round(value_in_target, 3) # 3 فواصل لدعم غرامات الذهب
+        except Exception:
             return 0.0
+        
+    def update_exchange_rate(self, currency_id: int, new_rate: float) -> bool:
+        """
+        تحديث سعر الصرف لعملة معينة في قاعدة البيانات مباشرة 
+        (يتم استدعاؤها من واجهات الدفع عند تعديل السعر يدوياً)
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                query = "UPDATE Currencies SET exchange_rate=%s WHERE id=%s"
+                cursor.execute(query, (new_rate, currency_id))
+                conn.commit()
+                logging.info(f"✅ Taux de change mis à jour pour la devise {currency_id} : {new_rate}")
+                return True
+        except mysql.connector.Error as e:
+            logging.error(f"❌ Error updating exchange rate for currency {currency_id}: {e}")
+            return False

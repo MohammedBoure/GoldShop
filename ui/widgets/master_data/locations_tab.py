@@ -110,7 +110,7 @@ class LocationsTab(QWidget):
         try:
             if self.current_edit_id:
                 success = self.manager.storage_locations.update_location(self.current_edit_id, name)
-                if success: QMessageBox.information(self, "Succès", "Emplacement mis à jour.")
+                if success: pass
             else:
                 new_id = self.manager.storage_locations.add_location(name)
                 if new_id: QMessageBox.information(self, "Succès", "Nouvel emplacement ajouté.")

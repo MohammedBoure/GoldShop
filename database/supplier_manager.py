@@ -1,200 +1,320 @@
 # database/managers/supplier_manager.py
 
-import mysql.connector
 import logging
 from typing import List, Dict, Optional
 
 class SupplierManager:
+    """
+    إدارة الموردين والحرفيين بنظام الأصول الموحد.
+    """
+
     def __init__(self, db_instance):
         self.db = db_instance
 
-    def add_supplier(self, name, phone, address, base_metal, bal_gold, bal_money):
+    def add_supplier(self, name: str, phone: str = "", address: str = "", base_metal_id: int = None, bal_gold: float = 0.0, bal_money: float = 0.0, bal_silver: float = 0.0) -> Optional[int]:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
-                cursor.execute("""
-                    INSERT INTO Suppliers (name, phone, address, base_metal_type_id, initial_balance_gold, initial_balance_money)
-                    VALUES (%s, %s, %s, %s, %s, %s)
-                """, (name, phone, address, base_metal, bal_gold, bal_money))
-                conn.commit()
-                return cursor.lastrowid
-        except: return None
+                
+                query_sup = "INSERT INTO Suppliers (name, phone, address) VALUES (%s, %s, %s)"
+                cursor.execute(query_sup, (name, phone, address))
+                supplier_id = cursor.lastrowid
+                
+                if float(bal_money) != 0:
+                    cursor.execute("""
+                        INSERT INTO PartnerInitialBalances (partner_type, partner_id, currency_id, initial_amount)
+                        VALUES ('SUPPLIER', %s, 1, %s)
+                    """, (supplier_id, float(bal_money)))
+                
+                if float(bal_gold) != 0 and base_metal_id:
+                    cursor.execute("""
+                        INSERT INTO PartnerInitialBalances (partner_type, partner_id, metal_type_id, initial_amount)
+                        VALUES ('SUPPLIER', %s, %s, %s)
+                    """, (supplier_id, base_metal_id, float(bal_gold)))
 
-    def update_supplier(self, sid, name, phone, address, base_metal, bal_gold, bal_money):
+                if float(bal_silver) != 0:
+                    cursor.execute("""
+                        INSERT INTO PartnerInitialBalances (partner_type, partner_id, metal_type_id, initial_amount)
+                        VALUES ('SUPPLIER', %s, 6, %s)
+                    """, (supplier_id, float(bal_silver)))
+
+                conn.commit()
+                return supplier_id
+        except Exception as e:
+            logging.error(f"Error adding supplier: {e}")
+            return None
+
+    def update_supplier(self, sid: int, name: str, phone: str = "", address: str = "", base_metal_id: int = None, bal_gold: float = 0.0, bal_money: float = 0.0, bal_silver: float = 0.0) -> bool:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
-                cursor.execute("""
-                    UPDATE Suppliers SET name=%s, phone=%s, address=%s, base_metal_type_id=%s, 
-                    initial_balance_gold=%s, initial_balance_money=%s WHERE id=%s
-                """, (name, phone, address, base_metal, bal_gold, bal_money, sid))
+                
+                cursor.execute("UPDATE Suppliers SET name=%s, phone=%s, address=%s WHERE id=%s", (name, phone, address, sid))
+                cursor.execute("DELETE FROM PartnerInitialBalances WHERE partner_id=%s AND partner_type='SUPPLIER'", (sid,))
+                
+                if float(bal_money) != 0:
+                    cursor.execute("""
+                        INSERT INTO PartnerInitialBalances (partner_type, partner_id, currency_id, initial_amount)
+                        VALUES ('SUPPLIER', %s, 1, %s)
+                    """, (sid, float(bal_money)))
+                
+                if float(bal_gold) != 0 and base_metal_id:
+                    cursor.execute("""
+                        INSERT INTO PartnerInitialBalances (partner_type, partner_id, metal_type_id, initial_amount)
+                        VALUES ('SUPPLIER', %s, %s, %s)
+                    """, (sid, base_metal_id, float(bal_gold)))
+
+                if float(bal_silver) != 0:
+                    cursor.execute("""
+                        INSERT INTO PartnerInitialBalances (partner_type, partner_id, metal_type_id, initial_amount)
+                        VALUES ('SUPPLIER', %s, 6, %s)
+                    """, (sid, float(bal_silver)))
+
                 conn.commit()
                 return True
-        except: return False
+        except Exception as e:
+            logging.error(f"Error updating supplier: {e}")
+            return False
 
-    def delete_supplier(self, sid):
+    def delete_supplier(self, sid: int) -> bool:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
                 cursor.execute("SELECT COUNT(*) FROM SupplierTransactions WHERE supplier_id=%s", (sid,))
-                if cursor.fetchone()[0] > 0: return False
+                if cursor.fetchone()[0] > 0:
+                    return False
+                
+                cursor.execute("DELETE FROM PartnerInitialBalances WHERE partner_id=%s AND partner_type='SUPPLIER'", (sid,))
                 cursor.execute("DELETE FROM Suppliers WHERE id=%s", (sid,))
                 conn.commit()
                 return True
-        except: return False
-
-    def get_all_suppliers(self):
-        try:
-            with self.db.get_db_connection() as conn:
-                cursor = conn.cursor(dictionary=True)
-                cursor.execute("""
-                    SELECT s.*, m.name as base_metal_name 
-                    FROM Suppliers s LEFT JOIN MetalTypes m ON s.base_metal_type_id = m.id
-                    ORDER BY s.name ASC
-                """)
-                return cursor.fetchall()
-        except: return []
-
-    def get_supplier_current_balance(self, supplier_id):
-        try:
-            with self.db.get_db_connection() as conn:
-                cursor = conn.cursor(dictionary=True)
-                cursor.execute("""
-                    SELECT money_balance_dzd, gold_balance_grams 
-                    FROM SupplierBalanceView WHERE supplier_id = %s
-                """, (supplier_id,))
-                return cursor.fetchone()
-        except: return None
-
-    # =========================================================================
-    #  Gestion des Paiements Fournisseur (تسديد المورد)
-    # =========================================================================
-    def add_transaction(self, supplier_id, trans_type, amount_money=0, weight_gold=0, description=""):
-        """
-        تسجيل عملية مالية أو ذهبية مع المورد (تسجيل الدين/الاستحقاق فقط).
-        ملاحظة: الخصم الفعلي من الصندوق يتم عبر CashBoxManager في الواجهة.
-        """
-        try:
-            with self.db.get_db_connection() as conn:
-                cursor = conn.cursor()
-                
-                amount_debit = 0; amount_credit = 0
-                weight_debit = 0; weight_credit = 0
-                
-                if trans_type in ['PAYMENT_CASH']:
-                    amount_debit = amount_money
-                    # تمت إزالة الكود الذي يحاول الكتابة في CashBox القديم
-                    
-                elif trans_type in ['PAYMENT_GOLD']:
-                    weight_debit = weight_gold
-
-                elif trans_type == 'PURCHASE_GOODS':
-                    amount_credit = amount_money
-                    weight_credit = weight_gold
-
-                cursor.execute("""
-                    INSERT INTO SupplierTransactions 
-                    (supplier_id, type, description, amount_debit, amount_credit, accounted_weight_debit, accounted_weight_credit, transaction_date)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
-                """, (supplier_id, trans_type, description, amount_debit, amount_credit, weight_debit, weight_credit))
-                
-                conn.commit()
-                return True
         except Exception as e:
-            logging.error(f"Erreur transaction fournisseur: {e}")
+            logging.error(f"Error deleting supplier: {e}")
             return False
-        
-    def add_flexible_transaction(self, supplier_id, action, method, money, gold, desc):
-        """
-        دالة مرنة للتعامل مع الزيادة والنقصان في ديون الموردين.
-        تسجل الحركة في SupplierTransactions فقط لتتبع الديون.
-        """
-        try:
-            with self.db.get_db_connection() as conn:
-                cursor = conn.cursor()
-                
-                amount_debit = 0; amount_credit = 0
-                weight_debit = 0; weight_credit = 0
-                
-                # تحديد نوع العملية
-                db_trans_type = "PURCHASE" if action == "CREDIT" else "PAYMENT"
 
-                # 1. حالة التعامل بالمال (MONEY)
-                if method == "MONEY":
-                    if action == "CREDIT": 
-                        amount_credit = money
-                    else: 
-                        amount_debit = money
-                        # تمت إزالة الكود الذي يسبب الخطأ (INSERT INTO CashBox)
-
-                # 2. حالة التعامل بالذهب (GOLD)
-                elif method == "GOLD":
-                    if action == "CREDIT": 
-                        weight_credit = gold
-                    else: 
-                        weight_debit = gold
-
-                # تنفيذ الإضافة في سجل الموردين
-                cursor.execute("""
-                    INSERT INTO SupplierTransactions 
-                    (supplier_id, type, description, amount_debit, amount_credit, accounted_weight_debit, accounted_weight_credit, transaction_date)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
-                """, (supplier_id, db_trans_type, desc, amount_debit, amount_credit, weight_debit, weight_credit))
-                
-                conn.commit()
-                return True
-        except Exception as e:
-            logging.error(f"Transaction error: {e}")
-            return False
-        
-    def get_supplier_history(self, supplier_id):
-        """جلب جميع حركات المورد مرتبة بالتاريخ"""
+    def get_all_suppliers(self) -> List[Dict]:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
                 query = """
-                    SELECT * FROM SupplierTransactions 
-                    WHERE supplier_id = %s 
-                    ORDER BY transaction_date DESC
+                    SELECT 
+                        s.*,
+                        (SELECT COALESCE(SUM(initial_amount), 0) FROM PartnerInitialBalances WHERE partner_id = s.id AND partner_type = 'SUPPLIER' AND currency_id IS NOT NULL) AS initial_balance_money,
+                        (SELECT COALESCE(SUM(initial_amount), 0) FROM PartnerInitialBalances WHERE partner_id = s.id AND partner_type = 'SUPPLIER' AND metal_type_id IN (1,2,3,4,5)) AS initial_balance_gold,
+                        (SELECT COALESCE(SUM(initial_amount), 0) FROM PartnerInitialBalances WHERE partner_id = s.id AND partner_type = 'SUPPLIER' AND metal_type_id IN (6,7)) AS initial_balance_silver,
+                        (SELECT metal_type_id FROM PartnerInitialBalances WHERE partner_id = s.id AND partner_type = 'SUPPLIER' AND metal_type_id IS NOT NULL LIMIT 1) AS base_metal_type_id
+                    FROM Suppliers s
+                    ORDER BY s.name ASC
                 """
-                cursor.execute(query, (supplier_id,))
+                cursor.execute(query)
                 return cursor.fetchall()
         except Exception as e:
-            logging.error(f"History error: {e}")
+            logging.error(f"Error getting suppliers: {e}")
             return []
 
-    def delete_transaction(self, trans_id):
-        """حذف معاملة (مع عكس تأثيرها في الأرصدة تلقائياً عند إعادة الحساب)"""
+    def get_supplier_current_balances(self, supplier_id: int) -> List[Dict]:
+        money_bal = 0.0
+        gold_bal = 0.0
+        silver_bal = 0.0
+        
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                cursor.execute("SELECT * FROM PartnerInitialBalances WHERE partner_id=%s AND partner_type='SUPPLIER'", (supplier_id,))
+                for row in cursor.fetchall():
+                    if row.get('currency_id'):
+                        money_bal += float(row.get('initial_amount') or 0)
+                    elif row.get('metal_type_id') in [6, 7]:
+                        silver_bal += float(row.get('initial_amount') or 0)
+                    else:
+                        gold_bal += float(row.get('initial_amount') or 0)
+        except Exception:
+            pass 
+            
+        try:
+            history = self.get_supplier_history(supplier_id)
+            for trans in history:
+                val = float(trans.get('amount') or 0)
+                is_purchase = (trans.get('type') == 'PURCHASE')
+                sign = 1 if is_purchase else -1
+                
+                asset_name = str(trans.get('asset_name', '')).upper()
+                metal_id = trans.get('metal_type_id')
+
+                if 'ARG' in asset_name or metal_id in [6, 7]:
+                    silver_bal += (val * sign)
+                elif 'OR' in asset_name or metal_id in [1, 2, 3, 4, 5]:
+                    gold_bal += (val * sign)
+                else:
+                    money_bal += (val * sign)
+        except Exception as e:
+            logging.error(f"Error calculating supplier balances: {e}")
+            
+        return [
+            {'type': 'CURRENCY', 'name': 'DZD', 'balance': money_bal},
+            {'type': 'METAL', 'name': 'OR', 'balance': gold_bal},
+            {'type': 'METAL', 'name': 'ARG', 'balance': silver_bal}
+        ]
+
+    def get_supplier_history(self, supplier_id, start_date=None, end_date=None):
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                query = """
+                    SELECT t.*, 
+                           COALESCE(c.code, m.name, 'Or (Global)') as asset_name,
+                           CASE WHEN t.currency_id IS NOT NULL THEN 'CURRENCY' ELSE 'METAL' END as asset_type
+                    FROM SupplierTransactions t
+                    LEFT JOIN Currencies c ON t.currency_id = c.id
+                    LEFT JOIN MetalTypes m ON t.metal_type_id = m.id
+                    WHERE t.supplier_id = %s
+                """
+                params = [supplier_id]
+                
+                if start_date and end_date:
+                    query += " AND DATE(t.transaction_date) BETWEEN %s AND %s"
+                    params.extend([start_date, end_date])
+                
+                query += " ORDER BY t.transaction_date DESC"
+                cursor.execute(query, tuple(params))
+                return cursor.fetchall()
+        except Exception as e:
+            return []
+
+    def delete_transaction(self, trans_id: int) -> bool:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
-                # 1. حذف من المعاملات المالية (الجديدة) إذا كانت مرتبطة به
-                # نستهدف MoneyTransactions بدلاً من CashBox القديم
                 cursor.execute("DELETE FROM MoneyTransactions WHERE related_supplier_transaction_id = %s", (trans_id,))
-                
-                # 2. حذف المعاملة نفسها من سجل الموردين
                 cursor.execute("DELETE FROM SupplierTransactions WHERE id = %s", (trans_id,))
                 conn.commit()
                 return True
         except Exception as e:
-            logging.error(f"Delete transaction error: {e}")
+            logging.error(f"Error deleting transaction: {e}")
             return False
-
-    def update_transaction_notes(self, trans_id, new_notes, new_money, new_weight):
-        """تعديل معاملة (الملاحظات والقيم)"""
+        
+    def update_transaction(self, trans_id: int, new_amount: float, new_notes: str) -> bool:
         try:
             with self.db.get_db_connection() as conn:
-                cursor = conn.cursor()
+                cursor = conn.cursor(dictionary=True)
+                
+                cursor.execute("SELECT type FROM SupplierTransactions WHERE id = %s", (trans_id,))
+                trans = cursor.fetchone()
+                if not trans: return False
+                
+                is_purchase = (trans['type'] == 'PURCHASE')
+
                 cursor.execute("""
                     UPDATE SupplierTransactions 
-                    SET description = %s, 
-                        amount_credit = CASE WHEN type LIKE 'PURCHASE%%' THEN %s ELSE amount_credit END,
-                        amount_debit = CASE WHEN type LIKE 'PAYMENT%%' OR type LIKE 'RETURN%%' THEN %s ELSE amount_debit END,
-                        raw_weight = %s
+                    SET amount = %s, description = %s
                     WHERE id = %s
-                """, (new_notes, new_money, new_money, new_weight, trans_id))
+                """, (new_amount, new_notes, trans_id))
+                
+                coffre_amount = new_amount if is_purchase else -new_amount
+                cursor.execute("""
+                    UPDATE MoneyTransactions 
+                    SET amount = %s, description = %s
+                    WHERE related_supplier_transaction_id = %s
+                """, (coffre_amount, new_notes, trans_id))
+                
                 conn.commit()
                 return True
         except Exception as e:
-            logging.error(f"Update error: {e}")
+            logging.error(f"Error updating transaction: {e}")
             return False
+
+    def process_multi_mode_settlement(self, supplier_id: int, data: Dict, user_id: int) -> tuple:
+        """معالجة الدفعات وفصل الفضة، الذهب، والمال بشكل سليم ومحكم (مع دعم التسوية النقدية Fixage)"""
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+
+                items = data.get('items', [])
+                coffre_id = data.get('coffre_id')
+                apply_to_coffre = data.get('apply_to_coffre', True) 
+                is_purchase = data.get('is_purchase', False)
+
+                cursor.execute("SELECT id, exchange_rate FROM Currencies WHERE is_base = TRUE LIMIT 1")
+                base_curr = cursor.fetchone()
+                base_curr_id = base_curr[0] if base_curr else 1
+                base_rate = float(base_curr[1]) if base_curr else 1.0
+
+                for item in items:
+                    # 🟢 val: الوزن أو المبلغ المعادل (يُسجل في ديون المورد)
+                    val = float(item['value'])
+                    
+                    # 🟢 paid_val: الوزن الحقيقي أو المبلغ النقدي الحقيقي (يُخصم/يُضاف للخزنة)
+                    paid_val = float(item.get('paid_value', val))
+                    
+                    source_id = item['source_id'] 
+                    source_name = str(item.get('source_name', '')).upper()
+                    mode = str(item.get('mode', '')).upper()
+                    custom_note = item.get('note', '')
+                    
+                    # 🟢 التقاط إشارة التسوية النقدية للذهب (Fixage)
+                    is_fixing = item.get('is_fixing', False)
+                    
+                    trans_type = "PURCHASE" if is_purchase else "PAYMENT"
+                    desc = custom_note if custom_note else f"Source: {source_name}"
+                    
+                    supplier_val = val
+                    supplier_curr_id = source_id 
+
+                    is_metal = (mode == 'METAL')
+                    
+                    if is_metal:
+                        if 'ARG' in source_name:
+                            metal_id = 6  # الفضة
+                        else:
+                            metal_id = 1  # الذهب
+                        supplier_curr_id = None 
+                    else:
+                        metal_id = None
+                        if source_id != base_curr_id:
+                            cursor.execute("SELECT exchange_rate FROM Currencies WHERE id=%s", (source_id,))
+                            src_curr = cursor.fetchone()
+                            src_rate = float(src_curr[0]) if src_curr else 1.0
+                            
+                            converted_val = (val * src_rate) / base_rate
+                            supplier_val = round(converted_val, 2)
+                            supplier_curr_id = base_curr_id 
+                            if not custom_note: desc += f" (Équiv: {supplier_val} DA)" 
+                    
+                    # 1. تسجيل العملية في حساب المورد (ينقص دين الذهب بالوزن val)
+                    query_supplier = """
+                        INSERT INTO SupplierTransactions 
+                        (supplier_id, type, amount, currency_id, metal_type_id, description, transaction_date)
+                        VALUES (%s, %s, %s, %s, %s, %s, NOW())
+                    """
+                    cursor.execute(query_supplier, (
+                        supplier_id, trans_type, supplier_val,  
+                        supplier_curr_id, metal_id, desc
+                    ))
+                    trans_id = cursor.lastrowid
+                    
+                    # 2. تسجيل العملية في الخزنة / الصندوق
+                    if apply_to_coffre and coffre_id and paid_val > 0:
+                        coffre_amount = paid_val if is_purchase else -paid_val
+                        vault_trans_type = 'DEPOSIT' if is_purchase else 'WITHDRAWAL'
+                        
+                        # 🟢 التعديل الجوهري: تحديد العملة التي ستُسحب من الخزنة
+                        # إذا كانت العملية Fixage، فنسحب الدينار (base_curr_id) بدلاً من معدن الذهب
+                        vault_currency_id = base_curr_id if is_fixing else source_id
+                        
+                        query_vault = """
+                            INSERT INTO MoneyTransactions 
+                            (location_id, currency_id, amount, transaction_type, description, user_id, related_supplier_transaction_id, transaction_date)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
+                        """
+                        cursor.execute(query_vault, (
+                            coffre_id, vault_currency_id, coffre_amount, vault_trans_type,
+                            f"Fournisseur ID: {supplier_id} | {desc}", user_id, trans_id
+                        ))
+
+                conn.commit()
+                return True, "L'opération a été enregistrée avec succès."
+
+        except Exception as e:
+            if 'conn' in locals() and conn: conn.rollback()
+            logging.error(f"Error in multi_mode settlement: {e}")
+            return False, f"Erreur de base de données : {str(e)}"

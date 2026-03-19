@@ -87,18 +87,85 @@ class ClientPaymentManager:
 
     def delete_payment(self, payment_id: int) -> bool:
         """
-        Supprime un paiement (Correction d'erreur).
-        ATTENTION : Cela n'ajuste pas automatiquement le 'paid_amount' dans la table Sales
-        si ce paiement était lié à une vente. À utiliser avec précaution (Admin only).
+        Supprime un paiement et ajuste automatiquement la facture (Sales) et le stock (Inventory)
+        de manière proportionnelle, en annulant uniquement le poids de cette transaction.
         """
+        conn = None
         try:
-            with self.db.get_db_connection() as conn:
-                cursor = conn.cursor()
-                query = "DELETE FROM ClientPayments WHERE id = %s"
-                cursor.execute(query, (payment_id,))
-                conn.commit()
-                logging.info(f"Paiement {payment_id} supprimé.")
-                return True
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+
+            # 1. جلب تفاصيل الدفعة قبل حذفها
+            cursor.execute("SELECT * FROM ClientPayments WHERE id = %s FOR UPDATE", (payment_id,))
+            payment = cursor.fetchone()
+            
+            if not payment:
+                conn.rollback()
+                return False
+
+            amount_to_remove = float(payment['amount'])
+            notes = payment['notes'] or ""
+
+            # 2. استخراج رقم الفاتورة المرتبطة إن وجدت (من الملاحظات)
+            import re
+            match = re.search(r"Vente #(\d+)", notes)
+            if match:
+                sale_id = int(match.group(1))
+
+                # 3. تحديث الفاتورة بدقة تامة
+                cursor.execute("SELECT id, final_amount, paid_amount, total_weight FROM Sales WHERE id = %s FOR UPDATE", (sale_id,))
+                sale = cursor.fetchone()
+
+                if sale:
+                    final_amount = float(sale['final_amount'] or 0)
+                    old_paid_amount = float(sale['paid_amount'] or 0)
+                    total_weight = float(sale['total_weight'] or 0)
+                    
+                    # إنقاص المبلغ المالي
+                    new_paid_amount = max(0.0, old_paid_amount - amount_to_remove)
+                    
+                    # إعادة حساب الوزن: نخصم الوزن الموازي لهذه الدفعة فقط
+                    ratio = new_paid_amount / final_amount if final_amount > 0 else 0.0
+                    ratio = min(1.0, max(0.0, ratio))
+                    
+                    new_paid_weight = round(total_weight * ratio, 3)
+                    new_remaining_weight = max(0.0, round(total_weight - new_paid_weight, 3))
+                    
+                    new_status = 'Unpaid' if new_paid_amount <= 0.01 else 'Partial'
+
+                    cursor.execute("""
+                        UPDATE Sales 
+                        SET paid_amount = %s, payment_status = %s, paid_weight = %s, remaining_weight = %s
+                        WHERE id = %s
+                    """, (new_paid_amount, new_status, new_paid_weight, new_remaining_weight, sale_id))
+
+                    # 4. تحديث الأوزان المحجوزة في المخزون (Inventory)
+                    cursor.execute("SELECT inventory_id, sold_weight FROM SaleItems WHERE sale_id = %s", (sale_id,))
+                    for s_item in cursor.fetchall():
+                        inv_id = s_item['inventory_id']
+                        i_weight = float(s_item['sold_weight'])
+                        
+                        i_paid_w = i_weight * ratio
+                        i_rem_w = max(0.0, i_weight - i_paid_w)
+                        
+                        cursor.execute("""
+                            UPDATE Inventory 
+                            SET remaining_weight = CASE WHEN weight IS NOT NULL THEN LEAST(weight, %s) ELSE %s END,
+                                status = CASE WHEN %s <= 0.005 THEN 'Sold' ELSE 'Partially_Sold' END
+                            WHERE id = %s AND status != 'Available'
+                        """, (i_rem_w, i_rem_w, i_rem_w, inv_id))
+
+            # 5. أخيراً، حذف الدفعة
+            cursor.execute("DELETE FROM ClientPayments WHERE id = %s", (payment_id,))
+
+            conn.commit()
+            logging.info(f"Paiement {payment_id} annulé. Les soldes de la vente ont été mis à jour.")
+            return True
+
         except Exception as e:
+            if conn: conn.rollback()
             logging.error(f"Erreur suppression paiement {payment_id}: {e}")
             return False
+        finally:
+            if conn: conn.close()

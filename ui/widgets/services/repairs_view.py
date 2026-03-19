@@ -11,7 +11,9 @@ from PySide6.QtGui import QColor
 import qtawesome as qta
 import datetime
 
-# ... (SelectArtisanDialog يبقى كما هو) ...
+# ============================================================
+# 1. Dialog: Sélection d'Artisan
+# ============================================================
 class SelectArtisanDialog(QDialog):
     def __init__(self, artisans, parent=None):
         super().__init__(parent)
@@ -31,7 +33,7 @@ class SelectArtisanDialog(QDialog):
         return self.combo.currentData()
 
 # ============================================================
-# 2. Dialog: Réception de l'Artisan (المعدلة كلياً)
+# 2. Dialog: Réception de l'Artisan (Mise à jour de la Caisse)
 # ============================================================
 class ReceiveFromArtisanDialog(QDialog):
     def __init__(self, weight_in, locations, currencies, parent=None):
@@ -42,9 +44,15 @@ class ReceiveFromArtisanDialog(QDialog):
         
         layout = QVBoxLayout(self)
 
-        # --- 1. الأوزان ---
-        grp_gold = QGroupBox("1. Poids & Différence")
-        form_gold = QFormLayout(grp_gold)
+        # --- 1. الأوزان ونوع المعدن ---
+        grp_metal = QGroupBox("1. Métal, Poids & Différence")
+        form_metal = QFormLayout(grp_metal)
+
+        # 🟢 إضافة خيار نوع المعدن (ذهب أو فضة)
+        self.combo_metal_type = QComboBox()
+        self.combo_metal_type.addItem("Or (OR)", "OR")
+        self.combo_metal_type.addItem("Argent (ARG)", "ARG")
+        self.combo_metal_type.currentIndexChanged.connect(self.recalculate_all)
 
         self.lbl_weight_in = QLabel(f"{weight_in:.2f} g")
         self.lbl_weight_in.setStyleSheet("font-weight: bold; color: #7f8c8d;")
@@ -57,36 +65,37 @@ class ReceiveFromArtisanDialog(QDialog):
         self.lbl_diff = QLabel("0.00 g")
         self.lbl_diff.setStyleSheet("font-weight: bold; color: #2980b9;")
 
-        form_gold.addRow("Poids Reçu (Entrée):", self.lbl_weight_in)
-        form_gold.addRow("Poids Final (Sortie):", self.spin_weight_out)
-        form_gold.addRow("Différence (Or):", self.lbl_diff)
-        layout.addWidget(grp_gold)
+        form_metal.addRow("Type de Métal:", self.combo_metal_type)
+        form_metal.addRow("Poids Reçu (Entrée):", self.lbl_weight_in)
+        form_metal.addRow("Poids Final (Sortie):", self.spin_weight_out)
+        form_metal.addRow("Différence (Métal):", self.lbl_diff)
+        layout.addWidget(grp_metal)
 
         # --- 2. خيارات التعامل مع الفرق ---
         grp_action = QGroupBox("2. Traitement de la Différence")
         vbox_action = QVBoxLayout(grp_action)
         
-        self.radio_gold_debt = QRadioButton("Enregistrer comme Dette/Crédit OR (Grammes)")
-        self.radio_convert_cash = QRadioButton("Convertir en ARGENT (Payer/Déduire en DA)")
-        self.radio_gold_debt.setChecked(True)
+        # 🟢 تعديل النصوص لتشمل الذهب والفضة ولتوضيح أن الخيار الثاني هو مال (DA)
+        self.radio_metal_debt = QRadioButton("Enregistrer comme Dette/Crédit (Grammes de Métal)")
+        self.radio_convert_cash = QRadioButton("Convertir en ESPÈCES (Payer/Déduire en DA)")
+        self.radio_metal_debt.setChecked(True)
         
         self.btn_group = QButtonGroup()
-        self.btn_group.addButton(self.radio_gold_debt)
+        self.btn_group.addButton(self.radio_metal_debt)
         self.btn_group.addButton(self.radio_convert_cash)
         
-        self.radio_gold_debt.toggled.connect(self.toggle_gold_mode)
-        self.radio_convert_cash.toggled.connect(self.toggle_gold_mode)
+        self.radio_metal_debt.toggled.connect(self.toggle_metal_mode)
+        self.radio_convert_cash.toggled.connect(self.toggle_metal_mode)
 
-        # حقل سعر الغرام (يظهر فقط عند اختيار التحويل للمال)
         self.container_price = QWidget()
         form_price = QFormLayout(self.container_price)
-        self.spin_gold_price = QDoubleSpinBox()
-        self.spin_gold_price.setRange(0, 1000000); self.spin_gold_price.setSuffix(" DA")
-        self.spin_gold_price.setValue(12000) # سعر افتراضي
-        self.spin_gold_price.valueChanged.connect(self.recalculate_all)
-        form_price.addRow("Prix du Gramme (Calcul):", self.spin_gold_price)
+        self.spin_metal_price = QDoubleSpinBox()
+        self.spin_metal_price.setRange(0, 1000000); self.spin_metal_price.setSuffix(" DA")
+        self.spin_metal_price.setValue(12000) 
+        self.spin_metal_price.valueChanged.connect(self.recalculate_all)
+        form_price.addRow("Prix du Gramme (Calcul):", self.spin_metal_price)
         
-        vbox_action.addWidget(self.radio_gold_debt)
+        vbox_action.addWidget(self.radio_metal_debt)
         vbox_action.addWidget(self.radio_convert_cash)
         vbox_action.addWidget(self.container_price)
         layout.addWidget(grp_action)
@@ -99,14 +108,10 @@ class ReceiveFromArtisanDialog(QDialog):
         self.spin_labor_cost.setRange(0, 1000000); self.spin_labor_cost.setSuffix(" DA")
         self.spin_labor_cost.valueChanged.connect(self.recalculate_all)
         
-        # عرض القيمة المحسوبة للذهب (إن وجد)
-        self.lbl_gold_value = QLabel("0.00 DA")
-        
-        # المجموع النهائي المستحق
+        self.lbl_metal_value = QLabel("0.00 DA")
         self.lbl_total_due = QLabel("0.00 DA")
         self.lbl_total_due.setStyleSheet("font-size: 16px; font-weight: bold; color: #c0392b;")
 
-        # خيارات الدفع
         self.chk_pay_now = QCheckBox("Effectuer le paiement maintenant ?")
         self.chk_pay_now.toggled.connect(self.toggle_payment_source)
         
@@ -120,34 +125,49 @@ class ReceiveFromArtisanDialog(QDialog):
             self.combo_currency.addItem(curr['code'], curr['id'])
 
         form_money.addRow("Coût Main d'œuvre:", self.spin_labor_cost)
-        form_money.addRow("Valeur de l'Or (Diff):", self.lbl_gold_value)
+        form_money.addRow("Valeur du Métal (Diff):", self.lbl_metal_value)
         form_money.addRow("TOTAL À PAYER/ENREGISTRER:", self.lbl_total_due)
         form_money.addRow(self.chk_pay_now)
-        form_money.addRow("Source:", self.combo_source)
+        form_money.addRow("Source (Caisse):", self.combo_source)
         form_money.addRow("Devise:", self.combo_currency)
         
         layout.addWidget(grp_money)
 
-        self.toggle_gold_mode()
+        # 🆕 مربع توضيح تأثير الخزنة
+        self.lbl_coffre_impact = QLabel()
+        self.lbl_coffre_impact.setAlignment(Qt.AlignCenter)
+        self.lbl_coffre_impact.setWordWrap(True)
+        layout.addWidget(self.lbl_coffre_impact)
+
+        self.toggle_metal_mode()
         self.toggle_payment_source()
+        self.recalculate_all()
         
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
-    def toggle_gold_mode(self):
+    def toggle_metal_mode(self):
         is_cash_mode = self.radio_convert_cash.isChecked()
         self.container_price.setVisible(is_cash_mode)
+        
+        # تغيير السعر الافتراضي بناءً على نوع المعدن للمساعدة
+        if is_cash_mode and self.spin_metal_price.value() in [12000, 250, 0]:
+            if self.combo_metal_type.currentData() == "ARG":
+                self.spin_metal_price.setValue(250)
+            else:
+                self.spin_metal_price.setValue(12000)
+                
         self.recalculate_all()
 
     def toggle_payment_source(self):
         is_paying = self.chk_pay_now.isChecked()
         self.combo_source.setEnabled(is_paying)
         self.combo_currency.setEnabled(is_paying)
+        self.update_impact_label()
 
     def recalculate_all(self):
-        # 1. حساب فرق الذهب
         w_out = self.spin_weight_out.value()
         diff = w_out - self.weight_in
         
@@ -156,48 +176,155 @@ class ReceiveFromArtisanDialog(QDialog):
         self.lbl_diff.setText(f"{sign}{diff:.2f} g")
         self.lbl_diff.setStyleSheet(f"font-weight: bold; color: {color};")
 
-        # 2. حساب القيمة المالية للذهب
-        gold_cash_value = 0.0
+        metal_cash_value = 0.0
         if self.radio_convert_cash.isChecked():
-            price = self.spin_gold_price.value()
-            gold_cash_value = diff * price # يمكن أن يكون سالباً أو موجباً
-            self.lbl_gold_value.setText(f"{gold_cash_value:,.2f} DA")
-            if gold_cash_value > 0:
-                self.lbl_gold_value.setStyleSheet("color: #c0392b;") # علينا دفعه (أحمر)
+            price = self.spin_metal_price.value()
+            metal_cash_value = diff * price 
+            self.lbl_metal_value.setText(f"{metal_cash_value:,.2f} DA")
+            if metal_cash_value > 0:
+                self.lbl_metal_value.setStyleSheet("color: #c0392b;") 
             else:
-                self.lbl_gold_value.setStyleSheet("color: #27ae60;") # سنخصمه (أخضر)
+                self.lbl_metal_value.setStyleSheet("color: #27ae60;") 
         else:
-            self.lbl_gold_value.setText("Enregistré en Or (0.00 DA)")
-            self.lbl_gold_value.setStyleSheet("color: #7f8c8d;")
+            metal_name = "Or" if self.combo_metal_type.currentData() == "OR" else "Argent"
+            self.lbl_metal_value.setText(f"Enregistré en {metal_name} (0.00 DA)")
+            self.lbl_metal_value.setStyleSheet("color: #7f8c8d;")
 
-        # 3. حساب المجموع الكلي (حق اليد + قيمة الذهب)
         labor = self.spin_labor_cost.value()
-        total = labor + gold_cash_value 
-        
+        total = labor + metal_cash_value 
         self.lbl_total_due.setText(f"{total:,.2f} DA")
+        self.update_impact_label()
+
+    def update_impact_label(self):
+        w_out = self.spin_weight_out.value()
+        diff = w_out - self.weight_in
+        is_cash = self.radio_convert_cash.isChecked()
+        metal_cash_value = diff * self.spin_metal_price.value() if is_cash else 0.0
+        total_money = self.spin_labor_cost.value() + metal_cash_value 
+        
+        metal_name = "Or" if self.combo_metal_type.currentData() == "OR" else "Argent"
+        
+        messages = []
+
+        # 1. التأثير المالي (DA)
+        if self.chk_pay_now.isChecked():
+            if total_money > 0:
+                messages.append(f"⚠️ Espèces : {total_money:,.2f} DA seront RETIRÉS de la caisse.")
+            elif total_money < 0:
+                messages.append(f"🟢 Espèces : {abs(total_money):,.2f} DA seront DÉPOSÉS dans la caisse.")
+        else:
+            if total_money > 0:
+                messages.append(f"ℹ️ Espèces : {total_money:,.2f} DA enregistrés comme DETTE (à payer).")
+            elif total_money < 0:
+                messages.append(f"ℹ️ Espèces : {abs(total_money):,.2f} DA enregistrés comme CRÉDIT (en votre faveur).")
+
+        # 2. تأثير المعدن (Grammes)
+        if not is_cash and diff != 0:
+            if diff < 0:
+                messages.append(f"⚖️ {metal_name} : {abs(diff):.2f} g enregistrés comme CRÉDIT (L'artisan vous doit).")
+            else:
+                messages.append(f"⚖️ {metal_name} : {diff:.2f} g enregistrés comme DETTE (Vous devez à l'artisan).")
+
+        # تحديث الواجهة
+        if not messages and total_money == 0:
+            self.lbl_coffre_impact.setText("✅ Aucun mouvement financier ou métal.")
+            self.lbl_coffre_impact.setStyleSheet("color: #27ae60; font-weight: bold; padding: 10px;")
+        else:
+            self.lbl_coffre_impact.setText("\n".join(messages))
+            self.lbl_coffre_impact.setStyleSheet("color: #2c3e50; font-weight: bold; background-color: #ecf0f1; padding: 10px; border-radius: 5px; border: 1px solid #bdc3c7;")
 
     def get_data(self):
         w_out = self.spin_weight_out.value()
         diff = w_out - self.weight_in
         is_cash_convert = self.radio_convert_cash.isChecked()
-        gold_price = self.spin_gold_price.value() if is_cash_convert else 0
-        gold_cash_value = diff * gold_price if is_cash_convert else 0
+        metal_price = self.spin_metal_price.value() if is_cash_convert else 0
+        metal_cash_value = diff * metal_price if is_cash_convert else 0
         labor = self.spin_labor_cost.value()
-        total_money = labor + gold_cash_value
+        total_money = labor + metal_cash_value
         
         return {
             'weight_out': w_out,
-            'gold_diff': diff,
-            'is_cash_convert': is_cash_convert, # هل حولناه لمال؟
-            'gold_cash_value': gold_cash_value, # قيمة الذهب بالمال
+            'metal_diff': diff,
+            'metal_code': self.combo_metal_type.currentData(), # 🟢 إرجاع نوع المعدن
+            'is_cash_convert': is_cash_convert,
+            'metal_cash_value': metal_cash_value,
             'labor_cost': labor,
-            'total_money_due': total_money, # المبلغ الإجمالي النهائي
+            'total_money_due': total_money,
             'pay_now': self.chk_pay_now.isChecked(),
             'source_id': self.combo_source.currentData(),
             'currency_id': self.combo_currency.currentData()
         }
 
-# ... (EditRepairDialog يبقى كما هو) ...
+# ============================================================
+# 3. Dialog: Détails de Réparation (عرض التفاصيل الكاملة)
+# ============================================================
+class RepairDetailsDialog(QDialog):
+    def __init__(self, data, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Détails de la Réparation #{data['id']}")
+        self.setMinimumWidth(450)
+        
+        layout = QVBoxLayout(self)
+        
+        # Header
+        header = QLabel(f"Réparation #{data['id']} - Statut: {data.get('status', 'Inconnu')}")
+        header.setAlignment(Qt.AlignCenter)
+        header.setStyleSheet("font-size: 16px; font-weight: bold; color: #2c3e50; padding: 10px; background-color: #ecf0f1; border-radius: 5px;")
+        layout.addWidget(header)
+        
+        form = QFormLayout()
+        form.setLabelAlignment(Qt.AlignRight)
+        form.setVerticalSpacing(10)
+        
+        def add_row(label, value, color="#2c3e50", bold=False):
+            val_lbl = QLabel(str(value) if value else "-")
+            weight = "bold" if bold else "normal"
+            val_lbl.setStyleSheet(f"color: {color}; font-weight: {weight}; font-size: 14px;")
+            form.addRow(QLabel(f"<b>{label}</b>"), val_lbl)
+            
+        add_row("Client :", data.get('client_name'))
+        add_row("Téléphone :", data.get('client_phone'))
+        add_row("Article :", data.get('item_description'))
+        
+        line1 = QFrame(); line1.setFrameShape(QFrame.HLine); line1.setStyleSheet("color: #bdc3c7;")
+        form.addRow(line1)
+        
+        add_row("Artisan :", data.get('artisan_name'))
+        add_row("Date de Réception :", str(data.get('received_date', ''))[:16])
+        add_row("Date Prévue :", str(data.get('delivery_date', ''))[:10])
+        add_row("Emplacement Actuel :", data.get('current_location'))
+        
+        line2 = QFrame(); line2.setFrameShape(QFrame.HLine); line2.setStyleSheet("color: #bdc3c7;")
+        form.addRow(line2)
+        
+        w_in = float(data.get('weight_in') or 0)
+        w_out = float(data.get('weight_out') or 0)
+        diff = w_out - w_in if w_out > 0 else 0
+        
+        add_row("Poids Entrée :", f"{w_in:.2f} g")
+        add_row("Poids Sortie :", f"{w_out:.2f} g" if w_out > 0 else "En attente")
+        
+        if w_out > 0:
+            color = "#c0392b" if diff < 0 else ("#27ae60" if diff > 0 else "#2c3e50")
+            add_row("Différence :", f"{diff:+.2f} g", color=color, bold=True)
+            
+        line3 = QFrame(); line3.setFrameShape(QFrame.HLine); line3.setStyleSheet("color: #bdc3c7;")
+        form.addRow(line3)
+        
+        add_row("Coût Artisan (DA) :", f"{float(data.get('labor_cost') or 0):,.2f} DA", bold=True)
+        add_row("Prix Client (DA) :", f"{float(data.get('client_price') or 0):,.2f} DA", color="#2980b9", bold=True)
+        
+        layout.addLayout(form)
+        
+        btn_close = QPushButton("Fermer")
+        btn_close.setCursor(Qt.PointingHandCursor)
+        btn_close.clicked.connect(self.accept)
+        btn_close.setStyleSheet("background-color: #7f8c8d; color: white; padding: 8px; font-weight: bold; border-radius: 4px;")
+        layout.addWidget(btn_close)
+
+# ============================================================
+# 4. Dialog: Edit Repair
+# ============================================================
 class EditRepairDialog(QDialog):
     def __init__(self, data, parent=None):
         super().__init__(parent)
@@ -255,21 +382,63 @@ class RepairsView(QWidget):
         self.manager = manager
         self.init_ui()
 
-    # ... (init_ui, load_data, add_repair, action_edit_repair, action_send_to_artisan كما هي) ...
     def init_ui(self):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(15)
 
         table_layout = QVBoxLayout()
-        toolbar = QHBoxLayout()
         
+        # ==========================================
+        # 🆕 تقسيم الشريط العلوي إلى صفين لمنع التداخل
+        # ==========================================
+        toolbar_container = QVBoxLayout()
+        toolbar_container.setSpacing(10) # مسافة بين الصفين
+        
+        # --- الصف الأول (Ligne 1): الفلاتر والبحث ---
+        row1 = QHBoxLayout()
+        
+        self.date_from = QDateEdit()
+        self.date_from.setCalendarPopup(True)
+        self.date_from.setDate(QDate.currentDate().addMonths(-3))
+        self.date_from.dateChanged.connect(self.load_data)
+
+        self.date_to = QDateEdit()
+        self.date_to.setCalendarPopup(True)
+        self.date_to.setDate(QDate.currentDate())
+        self.date_to.dateChanged.connect(self.load_data)
+
         self.search_input = QLineEdit()
         self.search_input.setPlaceholderText("🔍 Recherche...")
+        self.search_input.setFixedHeight(32)
         self.search_input.textChanged.connect(self.filter_table)
         
-        self.chk_history = QCheckBox("Historique")
+        self.chk_history = QCheckBox("Historique Complet")
+        self.chk_history.setToolTip("Cocher pour afficher aussi les réparations livrées et annulées")
         self.chk_history.stateChanged.connect(self.load_data)
+        
+        self.btn_refresh = QPushButton()
+        self.btn_refresh.setIcon(qta.icon("fa5s.sync-alt", color="#2c3e50"))
+        self.btn_refresh.setFixedHeight(32)
+        self.btn_refresh.clicked.connect(self.load_data)
+
+        row1.addWidget(QLabel("Du:"))
+        row1.addWidget(self.date_from)
+        row1.addWidget(QLabel("Au:"))
+        row1.addWidget(self.date_to)
+        
+        line = QFrame()
+        line.setFrameShape(QFrame.VLine)
+        line.setFrameShadow(QFrame.Sunken)
+        row1.addWidget(line)
+        
+        row1.addWidget(self.search_input)
+        row1.addWidget(self.chk_history)
+        row1.addStretch() # دفع زر التحديث إلى أقصى اليمين
+        row1.addWidget(self.btn_refresh)
+        
+        # --- الصف الثاني (Ligne 2): أزرار الإجراءات ---
+        row2 = QHBoxLayout()
         
         self.btn_send = QPushButton("Envoyer Artisan")
         self.btn_send.setIcon(qta.icon("fa5s.shipping-fast", color="#2980b9"))
@@ -287,20 +456,25 @@ class RepairsView(QWidget):
         self.btn_edit.setIcon(qta.icon("fa5s.edit", color="#f39c12"))
         self.btn_edit.clicked.connect(self.action_edit_repair)
 
-        self.btn_refresh = QPushButton()
-        self.btn_refresh.setIcon(qta.icon("fa5s.sync-alt", color="#2c3e50"))
-        self.btn_refresh.clicked.connect(self.load_data)
+        self.btn_details = QPushButton("Détails")
+        self.btn_details.setIcon(qta.icon("fa5s.info-circle", color="#34495e"))
+        self.btn_details.clicked.connect(self.action_show_details)
 
-        toolbar.addWidget(self.search_input)
-        toolbar.addWidget(self.chk_history)
-        toolbar.addWidget(self.btn_send)
-        toolbar.addWidget(self.btn_receive)
-        toolbar.addWidget(self.btn_deliver)
-        toolbar.addWidget(self.btn_edit)
-        toolbar.addWidget(self.btn_refresh)
+        row2.addWidget(self.btn_send)
+        row2.addWidget(self.btn_receive)
+        row2.addWidget(self.btn_deliver)
+        row2.addWidget(self.btn_edit)
+        row2.addWidget(self.btn_details)
+        row2.addStretch() # محاذاة الأزرار لليسار لتبدو مرتبة
         
-        table_layout.addLayout(toolbar)
+        # إضافة الصفين إلى الحاوية الأساسية للشريط
+        toolbar_container.addLayout(row1)
+        toolbar_container.addLayout(row2)
+        
+        table_layout.addLayout(toolbar_container)
+        # ==========================================
 
+        # إعداد الجدول
         self.table = QTableWidget()
         cols = ["ID", "Client", "Article", "Reçu le", "Poids In", "Statut", "Lieu", "Artisan"]
         self.table.setColumnCount(len(cols))
@@ -312,6 +486,7 @@ class RepairsView(QWidget):
         
         table_layout.addWidget(self.table)
         
+        # إعداد نموذج الإضافة (الجانب الأيمن)
         form_wrapper = QGroupBox("Nouvelle Réparation")
         form_wrapper.setFixedWidth(350)
         form_layout = QVBoxLayout(form_wrapper)
@@ -341,6 +516,7 @@ class RepairsView(QWidget):
         self.btn_add.setIcon(qta.icon("fa5s.plus-circle", color="white"))
         self.btn_add.setProperty("class", "btn_primary")
         self.btn_add.clicked.connect(self.add_repair)
+        
         self.btn_clear = QPushButton("Annuler")
         self.btn_clear.clicked.connect(self.clear_form)
         
@@ -353,13 +529,21 @@ class RepairsView(QWidget):
         layout.addWidget(form_wrapper)
 
         self.load_data()
-
+        
     def load_data(self):
         self.table.setRowCount(0)
         filter_status = 'Active' 
         if self.chk_history.isChecked(): filter_status = None
 
-        repairs = self.manager.repairs.get_all_repairs(status_filter=filter_status)
+        d_start = self.date_from.date().toPython()
+        d_end = self.date_to.date().toPython()
+
+        repairs = self.manager.repairs.get_all_repairs(
+            status_filter=filter_status, 
+            start_date=d_start, 
+            end_date=d_end
+        )
+        
         for row, rep in enumerate(repairs):
             self.table.insertRow(row)
             self.table.setItem(row, 0, QTableWidgetItem(str(rep['id'])))
@@ -412,12 +596,23 @@ class RepairsView(QWidget):
                 self.load_data()
                 QMessageBox.information(self, "Succès", "Mise à jour effectuée.")
 
+    def action_show_details(self):
+        row = self.table.currentRow()
+        if row < 0: return
+        data = self.table.item(row, 0).data(Qt.UserRole)
+        dlg = RepairDetailsDialog(data, self)
+        dlg.exec()
+
     def action_send_to_artisan(self):
         row = self.table.currentRow()
         if row < 0: return
         data = self.table.item(row, 0).data(Qt.UserRole)
-        artisans = self.manager.suppliers.get_all_suppliers()
-        dlg = SelectArtisanDialog(artisans, self)
+        
+        # فلترة الحرفيين فقط
+        all_suppliers = self.manager.suppliers.get_all_suppliers()
+        only_artisans = [s for s in all_suppliers if s.get('supplier_type') in ['ARTISAN', 'BOTH']]
+        
+        dlg = SelectArtisanDialog(only_artisans, self)
         if dlg.exec():
             artisan_id = dlg.get_selected_artisan()
             if artisan_id:
@@ -438,119 +633,146 @@ class RepairsView(QWidget):
         locations = self.manager.treasury.get_all_locations(only_active=True)
         currencies = self.manager.currencies.get_all_currencies()
         
+        # 🟢 جلب معرّف الذهب والفضة من قاعدة البيانات
+        or_currency_id = next((c['id'] for c in currencies if c['code'] == 'OR'), None)
+        arg_currency_id = next((c['id'] for c in currencies if c['code'] == 'ARG'), None)
+        
+        if or_currency_id is None or arg_currency_id is None:
+            QMessageBox.critical(self, "Erreur système", "Les devises 'OR' ou 'ARG' n'existent pas dans la base de données!")
+            return
+
         dlg = ReceiveFromArtisanDialog(w_in, locations, currencies, self)
         if dlg.exec():
             res = dlg.get_data()
-            w_out = res['weight_out']
-            gold_diff = res['gold_diff']
             
-            is_cash_convert = res['is_cash_convert']
-            gold_cash_value = res['gold_cash_value'] # قيمة الذهب بالمال
-            labor_cost = res['labor_cost'] # حق اليد
+            # تحديد المعرّف والاسم الصحيح بناءً على اختيار المستخدم (ذهب أو فضة)
+            metal_code = res['metal_code']
+            metal_curr_id = or_currency_id if metal_code == 'OR' else arg_currency_id
+            metal_name = "Or" if metal_code == 'OR' else "Argent"
             
-            total_money_due = res['total_money_due'] # المجموع (يد + ذهب)
-            
-            # 1. تحديث حالة التصليح
-            if self.manager.repairs.receive_from_artisan(repair_id, w_out, labor_cost):
+            # خطوة 1: تسجيل فاتورة الحرفي كدين علينا
+            if artisan_id:
+                debt_items = []
                 
-                # 2. معالجة فرق الذهب
-                if gold_diff != 0 and artisan_id:
-                    if is_cash_convert:
-                        # تحويل الذهب لمال
-                        # إذا الفرق موجب (هو أضاف ذهب) -> نشتري منه -> PURCHASE MONEY
-                        # إذا الفرق سالب (هو أخذ ذهب) -> يشتري منا -> PAYMENT MONEY (أو خصم)
-                        
-                        desc_gold = f"Achat Or {gold_diff:+.2f}g (Rép #{repair_id})"
-                        
-                        # نسجل القيمة المالية للذهب في حسابه
-                        # gold_cash_value موجب يعني له، سالب يعني عليه
-                        if gold_cash_value > 0:
-                            self.manager.suppliers.add_flexible_transaction(
-                                artisan_id, "CREDIT", "MONEY", gold_cash_value, 0, desc_gold
-                            )
-                        else:
-                            self.manager.suppliers.add_flexible_transaction(
-                                artisan_id, "DEBIT", "MONEY", abs(gold_cash_value), 0, desc_gold
-                            )
-                            
-                    else:
-                        # الطريقة القديمة: تسجيل كدين ذهب
-                        if gold_diff > 0:
-                            self.manager.suppliers.add_flexible_transaction(
-                                artisan_id, "CREDIT", "GOLD", 0, gold_diff, f"Or ajouté (Rép #{repair_id})"
-                            )
-                        else:
-                            self.manager.suppliers.add_flexible_transaction(
-                                artisan_id, "DEBIT", "GOLD", 0, abs(gold_diff), f"Or perdu/gardé (Rép #{repair_id})"
-                            )
-
-                # 3. معالجة تكلفة اليد (المال)
-                if labor_cost > 0 and artisan_id:
-                    self.manager.suppliers.add_flexible_transaction(
-                        artisan_id, "CREDIT", "MONEY", labor_cost, 0, f"Main d'œuvre (Rép #{repair_id})"
-                    )
-
-                # 4. الدفع الفوري (Pay Now)
-                # ندفع المبلغ الإجمالي (total_money_due) الذي يشمل اليد + الذهب
-                if res['pay_now'] and total_money_due > 0:
-                    source_id = res['source_id']
-                    curr_id = res['currency_id']
+                # أجرة الحرفي
+                if res['labor_cost'] > 0:
+                    debt_items.append({
+                        'mode': 'MONEY',
+                        'source_id': res['currency_id'], 
+                        'source_name': f"Main d'oeuvre (Rép #{repair_id})",
+                        'value': res['labor_cost']
+                    })
                     
-                    try:
-                        # أ) خصم من الخزنة
-                        self.manager.cash_box.add_transaction(
-                            location_id=source_id,
-                            currency_id=curr_id,
-                            amount=-total_money_due, # خروج مال
-                            transaction_type='EXPENSE',
-                            description=f"Paiement Artisan Total: {artisan_name} (Rép #{repair_id})"
-                        )
-                        
-                        # ب) تسجيل السداد في حساب الحرفي
-                        self.manager.suppliers.add_flexible_transaction(
-                            artisan_id, "DEBIT", "MONEY", total_money_due, 0, 
-                            f"Paiement immédiat Total (Rép #{repair_id})"
-                        )
-                        QMessageBox.information(self, "Paiement", f"Montant payé: {total_money_due:,.2f} DA")
-                    except Exception as e:
-                        QMessageBox.critical(self, "Erreur", f"Erreur paiement: {e}")
-
+                # فرق المعدن (ذهب أو فضة)
+                if res['metal_diff'] != 0:
+                    if res['is_cash_convert']:
+                        debt_items.append({
+                            'mode': 'MONEY',
+                            'source_id': res['currency_id'], 
+                            'source_name': f"Compensation {metal_name} ({res['metal_diff']:+.2f}g)",
+                            'value': res['metal_cash_value'] 
+                        })
+                    else:
+                        debt_items.append({
+                            'mode': 'METAL',
+                            'source_id': metal_curr_id, # ⬅️ نرسل الـ ID الصحيح للذهب أو الفضة
+                            'source_name': f"Ecart {metal_name} (Rép #{repair_id})",
+                            'value': res['metal_diff']
+                        })
+                
+                if debt_items:
+                    self.manager.suppliers.process_multi_mode_settlement(
+                        artisan_id, 
+                        {
+                            'items': debt_items,
+                            'coffre_id': None,
+                            'apply_to_coffre': False,
+                            'is_purchase': True
+                        }, 
+                        user_id=1
+                    )
+            
+            # خطوة 2: الدفع من الخزنة
+            if res['pay_now'] and res['total_money_due'] != 0 and artisan_id:
+                payment_items = [{
+                    'mode': 'MONEY',
+                    'source_id': res['currency_id'],
+                    'source_name': f"Règlement Immédiat (Rép #{repair_id})",
+                    'value': res['total_money_due']
+                }]
+                
+                self.manager.suppliers.process_multi_mode_settlement(
+                    artisan_id, 
+                    {
+                        'items': payment_items,
+                        'coffre_id': res['source_id'],
+                        'apply_to_coffre': True,
+                        'is_purchase': False
+                    }, 
+                    user_id=1
+                )
+            
+            if self.manager.repairs.receive_from_artisan(repair_id, res['weight_out'], res['labor_cost']):
                 self.load_data()
-                QMessageBox.information(self, "Succès", "Réception validée.")
+                QMessageBox.information(self, "Succès", "Réception validée et compte artisan mis à jour.")
 
     def action_deliver_to_client(self):
         row = self.table.currentRow()
         if row < 0: return
         data = self.table.item(row, 0).data(Qt.UserRole)
+        
         repair_id = data['id']
         client_name = data.get('client_name', 'Client')
-        try: client_price = float(data.get('client_price', 0))
-        except: client_price = 0.0
-        confirm = QMessageBox.question(self, "Livraison", 
-            f"Livrer #{repair_id} ?\nMontant : {client_price:,.2f} DA",
-            QMessageBox.Yes | QMessageBox.No)
-        if confirm == QMessageBox.Yes:
+        try: 
+            client_price = float(data.get('client_price', 0))
+        except: 
+            client_price = 0.0
+            
+        # جلب الخزنات والعملات
+        locations = self.manager.treasury.get_all_locations(only_active=True)
+        currencies = self.manager.currencies.get_all_currencies()
+        
+        # فتح النافذة الجديدة
+        dlg = DeliverToClientDialog(repair_id, client_name, client_price, locations, currencies, self)
+        
+        if dlg.exec():
+            res = dlg.get_data()
+            
+            # تغيير حالة الإصلاح إلى (تم التسليم)
             if self.manager.repairs.deliver_to_client(repair_id):
-                if client_price > 0:
+                
+                # إذا اختار الدفع وكان المبلغ أكبر من الصفر
+                if res['pay_now'] and res['amount'] > 0:
                     try:
+                        # إضافة الأموال إلى الخزنة التي اختارها المستخدم وبالعملة التي حددها
                         self.manager.cash_box.add_transaction(
-                            location_id=1, currency_id=1, amount=client_price,
+                            location_id=res['location_id'], 
+                            currency_id=res['currency_id'], 
+                            amount=res['amount'],
                             transaction_type='SERVICE',
                             description=f"Paiement Réparation #{repair_id}: {client_name}"
                         )
-                    except: pass
+                    except Exception as e:
+                        QMessageBox.warning(self, "Attention", f"La réparation a été livrée, mais l'enregistrement en caisse a échoué: {str(e)}")
+                        
                 self.load_data()
-                QMessageBox.information(self, "Succès", "Livré et encaissé.")
 
     def on_table_click(self):
         self.update_buttons_state()
 
     def update_buttons_state(self):
         row = self.table.currentRow()
-        self.btn_edit.setEnabled(row >= 0)
-        if row < 0:
-            self.btn_send.setEnabled(False); self.btn_receive.setEnabled(False); self.btn_deliver.setEnabled(False)
+        has_selection = (row >= 0)
+        
+        self.btn_edit.setEnabled(has_selection)
+        self.btn_details.setEnabled(has_selection) 
+        
+        if not has_selection:
+            self.btn_send.setEnabled(False)
+            self.btn_receive.setEnabled(False)
+            self.btn_deliver.setEnabled(False)
             return
+            
         status = self.table.item(row, 5).text()
         if status == 'Received':
             self.btn_send.setEnabled(True); self.btn_receive.setEnabled(False); self.btn_deliver.setEnabled(False)
@@ -577,3 +799,80 @@ class RepairsView(QWidget):
         self.inp_item_desc.clear()
         self.spin_weight_in.setValue(0)
         self.spin_client_price.setValue(0)
+
+class DeliverToClientDialog(QDialog):
+    def __init__(self, repair_id, client_name, initial_price, locations, currencies, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Livraison Réparation #{repair_id}")
+        self.setFixedWidth(400)
+        
+        layout = QVBoxLayout(self)
+        
+        # معلومات العميل
+        lbl_info = QLabel(f"<b>Client:</b> {client_name}")
+        lbl_info.setStyleSheet("font-size: 14px; margin-bottom: 10px; color: #2c3e50;")
+        layout.addWidget(lbl_info)
+        
+        form = QFormLayout()
+        
+        # السعر (قابل للتعديل و يظهر فيه السعر المبدئي تلقائياً)
+        self.spin_amount = QDoubleSpinBox()
+        self.spin_amount.setRange(0, 10000000)
+        self.spin_amount.setDecimals(2)
+        self.spin_amount.setValue(initial_price)
+        self.spin_amount.setStyleSheet("font-size: 14px; font-weight: bold; color: #27ae60;")
+        
+        # اختيار العملة
+        self.combo_currency = QComboBox()
+        for curr in currencies:
+            self.combo_currency.addItem(curr['code'], curr['id'])
+            
+        self.combo_currency.currentIndexChanged.connect(self.update_suffix)
+        
+        # اختيار الخزنة (المكان الذي ستوضع فيه الأموال)
+        self.combo_source = QComboBox()
+        for loc in locations:
+            icon = "fa5s.cash-register" if loc.get('type') == 'REGISTER' else "fa5s.lock"
+            self.combo_source.addItem(qta.icon(icon), f"{loc['name']}", loc['id'])
+            
+        # خيار في حال أراد التسليم دون الدفع الآن
+        self.chk_pay = QCheckBox("Encaisser le paiement maintenant dans la caisse")
+        self.chk_pay.setChecked(True)
+        self.chk_pay.setStyleSheet("font-weight: bold; margin-top: 10px;")
+        self.chk_pay.toggled.connect(self.toggle_payment)
+        
+        form.addRow("Montant Final (Saisi manuellement):", self.spin_amount)
+        form.addRow("Devise:", self.combo_currency)
+        form.addRow("Caisse de réception:", self.combo_source)
+        
+        layout.addLayout(form)
+        layout.addWidget(self.chk_pay)
+        
+        btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        btns.accepted.connect(self.accept)
+        btns.rejected.connect(self.reject)
+        layout.addWidget(btns)
+        
+        self.update_suffix()
+
+    def update_suffix(self):
+        curr_code = self.combo_currency.currentText()
+        # 🟢 تعديل التحديث ليتعرف على كل من الذهب والفضة ويضيف (g) بدلاً من (DA)
+        if curr_code in ['OR', 'ARG']:
+            self.spin_amount.setSuffix(" g")
+        else:
+            self.spin_amount.setSuffix(" DA")
+
+    def toggle_payment(self):
+        is_checked = self.chk_pay.isChecked()
+        self.spin_amount.setEnabled(is_checked)
+        self.combo_currency.setEnabled(is_checked)
+        self.combo_source.setEnabled(is_checked)
+
+    def get_data(self):
+        return {
+            'pay_now': self.chk_pay.isChecked(),
+            'amount': self.spin_amount.value(),
+            'location_id': self.combo_source.currentData(),
+            'currency_id': self.combo_currency.currentData()
+        }

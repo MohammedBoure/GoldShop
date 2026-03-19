@@ -1,16 +1,20 @@
 # ui/login_dialog.py
 
-from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QLabel, QLineEdit, QPushButton, 
-    QMessageBox, QFrame, QHBoxLayout, QCheckBox
-)
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon, QPixmap
-import qtawesome as qta
+import sys
 import json
 import os
 import base64
 import logging
+
+from PySide6.QtWidgets import (
+    QDialog, QVBoxLayout, QLabel, QLineEdit, QPushButton, 
+    QMessageBox, QFrame, QHBoxLayout, QCheckBox, QApplication
+)
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QIcon, QPixmap
+import qtawesome as qta
+
+from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 
 SESSION_FILE = "session.json"
 
@@ -26,9 +30,11 @@ class LoginDialog(QDialog):
         super().__init__()
         self.data_manager = data_manager
         self.authenticated_user = None 
+        
+        self.vkb = None 
 
         self.setWindowTitle("Connexion - GoldShop")
-        self.setFixedSize(400, 500)
+        self.setFixedSize(450, 520)
 
         try:
             icon_path = get_resource_path(os.path.join("ui", "logo.png"))
@@ -46,47 +52,69 @@ class LoginDialog(QDialog):
         self.init_ui()
         self.load_session()
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        screen_geom = QApplication.primaryScreen().availableGeometry()
+        x = (screen_geom.width() - self.width()) // 2
+        y = 0  # الحافة العلوية
+        self.move(x, y)
+
+    def close_keyboard(self):
+        if self.vkb and self.vkb.isVisible():
+            self.vkb.close()
+
+    def accept(self):
+        self.close_keyboard()
+        super().accept()
+
+    def reject(self):
+        self.close_keyboard()
+        super().reject()
+
     def init_ui(self):
         self.setStyleSheet("""
             QDialog { background-color: #ffffff; }
             QLineEdit { 
-                padding: 10px; border: 1px solid #ccc; border-radius: 5px; font-size: 14px; 
+                padding: 12px; border: 2px solid #ccc; border-radius: 8px; font-size: 16px; 
             }
-            QLineEdit:focus { border: 2px solid #d4af37; }
-            QPushButton {
+            QLineEdit:focus { border: 2px solid #d4af37; background-color: #fcfbf5; }
+            QPushButton#btn_login {
                 background-color: #d4af37; color: white; font-weight: bold; 
-                padding: 12px; border-radius: 5px; font-size: 15px;
+                padding: 15px; border-radius: 8px; font-size: 18px;
             }
-            QPushButton:hover { background-color: #b3922d; }
+            QPushButton#btn_login:hover { background-color: #b3922d; }
             QPushButton#btn_cancel {
-                background-color: transparent; color: #7f8c8d; border: none;
+                background-color: #ecf0f1; color: #7f8c8d; font-weight: bold; border: none; font-size: 16px; padding: 15px; border-radius: 8px;
             }
-            QPushButton#btn_cancel:hover { color: #c0392b; }
-            QCheckBox { font-size: 13px; color: #555; }
+            QPushButton#btn_cancel:hover { background-color: #e74c3c; color: white; }
+            QCheckBox { font-size: 15px; font-weight: bold; color: #34495e; padding: 5px; }
+            QCheckBox::indicator { width: 24px; height: 24px; }
         """)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(40, 40, 40, 40)
+        layout.setContentsMargins(40, 30, 40, 30)
         layout.setSpacing(15)
 
-        # 1. الشعار
+        # --- 1. الشعار ---
         lbl_icon = QLabel()
         lbl_icon.setPixmap(qta.icon('fa5s.gem', color='#d4af37').pixmap(80, 80))
         lbl_icon.setAlignment(Qt.AlignCenter)
         layout.addWidget(lbl_icon)
 
-        # 2. العنوان
+        # --- 2. العنوان ---
         lbl_title = QLabel("Bienvenue")
         lbl_title.setAlignment(Qt.AlignCenter)
         lbl_title.setStyleSheet("font-size: 26px; font-weight: bold; color: #2c3e50; margin-bottom: 10px;")
         layout.addWidget(lbl_title)
 
-        # 3. حقول الإدخال
+        # --- 3. حقول الإدخال ---
         self.inp_username = QLineEdit()
+        self.inp_username.setFixedHeight(55)
         self.inp_username.setPlaceholderText("Nom d'utilisateur")
         self.inp_username.setClearButtonEnabled(True)
         
         self.inp_password = QLineEdit()
+        self.inp_password.setFixedHeight(55)
         self.inp_password.setPlaceholderText("Mot de passe")
         self.inp_password.setEchoMode(QLineEdit.Password)
         self.inp_password.setClearButtonEnabled(True)
@@ -95,17 +123,38 @@ class LoginDialog(QDialog):
         layout.addWidget(self.inp_username)
         layout.addWidget(self.inp_password)
 
-        # 4. خيار حفظ الجلسة (Check Box)
+        # --- 4. خيارات إضافية (تذكرني + زر الكيبورد) ---
+        options_layout = QHBoxLayout()
+        
         self.chk_remember = QCheckBox("Se souvenir de moi")
         self.chk_remember.setCursor(Qt.PointingHandCursor)
-        layout.addWidget(self.chk_remember)
+        options_layout.addWidget(self.chk_remember)
+        
+        options_layout.addStretch() 
+        
+        # 🟢 زر تشغيل الكيبورد الافتراضي
+        self.btn_vkb = QPushButton(" ⌨️ Clavier")
+        self.btn_vkb.setCursor(Qt.PointingHandCursor)
+        self.btn_vkb.setFixedHeight(45)
+        self.btn_vkb.setStyleSheet("""
+            QPushButton {
+                background-color: #34495e; color: white; font-weight: bold; 
+                padding: 5px 15px; border-radius: 8px; font-size: 14px;
+            }
+            QPushButton:hover { background-color: #2c3e50; }
+        """)
+        self.btn_vkb.clicked.connect(self.show_virtual_keyboard)
+        options_layout.addWidget(self.btn_vkb)
 
-        # 5. الأزرار
+        layout.addLayout(options_layout)
+
+        # --- 5. الأزرار ---
         self.btn_login = QPushButton("Se connecter")
+        self.btn_login.setObjectName("btn_login")
         self.btn_login.setCursor(Qt.PointingHandCursor)
         self.btn_login.clicked.connect(self.handle_login)
         
-        self.btn_cancel = QPushButton("Annuler / Fermer")
+        self.btn_cancel = QPushButton("Fermer l'application")
         self.btn_cancel.setObjectName("btn_cancel")
         self.btn_cancel.setCursor(Qt.PointingHandCursor)
         self.btn_cancel.clicked.connect(self.reject)
@@ -114,6 +163,18 @@ class LoginDialog(QDialog):
         layout.addWidget(self.btn_cancel)
         
         layout.addStretch()
+
+    # 🟢 دالة إظهار الكيبورد الافتراضي
+    def show_virtual_keyboard(self):
+        if self.vkb is None:
+            self.vkb = VirtualKeyboardDialog(self)
+        
+        # وضع التركيز تلقائياً على حقل اسم المستخدم إذا لم يكن هناك حقل محدد
+        if not self.inp_username.hasFocus() and not self.inp_password.hasFocus():
+            self.inp_username.setFocus()
+            
+        self.vkb.show()
+        self.vkb.raise_() # إجبار الكيبورد على البقاء في المقدمة
 
     def handle_login(self):
         username = self.inp_username.text().strip()
@@ -128,18 +189,16 @@ class LoginDialog(QDialog):
 
         if user:
             self.authenticated_user = user
-            self.save_session(username, password) # حفظ الجلسة إذا تم الاختيار
-            self.accept()
+            self.save_session(username, password) 
+            self.accept() # دالة القبول ستغلق الكيبورد تلقائياً
         else:
             QMessageBox.critical(self, "Erreur", "Nom d'utilisateur ou mot de passe incorrect.")
             self.inp_password.clear()
             self.inp_password.setFocus()
 
     def save_session(self, username, password):
-        """حفظ أو حذف الجلسة بناءً على الـ CheckBox"""
         if self.chk_remember.isChecked():
             try:
-                # تشفير بسيط لكلمة المرور (Base64) لتجنب النص الصريح
                 pwd_bytes = password.encode('utf-8')
                 pwd_b64 = base64.b64encode(pwd_bytes).decode('utf-8')
                 
@@ -149,12 +208,10 @@ class LoginDialog(QDialog):
             except Exception as e:
                 print(f"Erreur sauvegarde session: {e}")
         else:
-            # إذا أزال العلامة، نحذف الملف
             if os.path.exists(SESSION_FILE):
                 os.remove(SESSION_FILE)
 
     def load_session(self):
-        """تحميل الجلسة عند بدء التشغيل"""
         if os.path.exists(SESSION_FILE):
             try:
                 with open(SESSION_FILE, 'r') as f:
@@ -163,7 +220,6 @@ class LoginDialog(QDialog):
                 username = data.get("username", "")
                 token = data.get("token", "")
                 
-                # فك التشفير
                 if token:
                     password = base64.b64decode(token).decode('utf-8')
                 else:

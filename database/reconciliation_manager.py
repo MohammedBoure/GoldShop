@@ -24,15 +24,10 @@ class ReconciliationManager:
                 
                 query = """
                     SELECT 
-                        sr.id,
-                        sr.session_id,
-                        sr.difference,
-                        sr.expected_amount,
-                        sr.counted_amount,
-                        curr.code as currency_code,
-                        curr.symbol,
-                        u.username as employee_name,
-                        rs.closed_at
+                        sr.id, sr.session_id, sr.difference,
+                        sr.expected_amount, sr.counted_amount,
+                        curr.code as currency_code, curr.symbol,
+                        u.username as employee_name, rs.closed_at
                     FROM SessionReconciliations sr
                     JOIN Currencies curr ON sr.currency_id = curr.id
                     JOIN RegisterSessions rs ON sr.session_id = rs.id

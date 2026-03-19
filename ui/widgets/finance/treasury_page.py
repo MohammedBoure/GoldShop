@@ -8,125 +8,9 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
-
-# --- نافذة التحويل (Transfer Dialog) ---
-class TransferDialog(QDialog):
-    def __init__(self, manager, parent=None):
-        super().__init__(parent)
-        self.manager = manager
-        self.setWindowTitle("Transfert de Fonds (تحويل أموال)")
-        self.setFixedWidth(400)
-        self.setStyleSheet("background-color: white;")
-        self.init_ui()
-
-    def init_ui(self):
-        layout = QVBoxLayout(self)
-        form = QFormLayout()
-        
-        self.combo_from = QComboBox() # من
-        self.combo_to = QComboBox()   # إلى
-        self.combo_currency = QComboBox() # العملة
-        
-        self.spin_amount = QDoubleSpinBox()
-        self.spin_amount.setRange(0, 1000000000)
-        self.spin_amount.setDecimals(2)
-        
-        self.txt_desc = QTextEdit()
-        self.txt_desc.setPlaceholderText("Motif du transfert...")
-        self.txt_desc.setMaximumHeight(50)
-        
-        # تعبئة البيانات
-        self._load_data()
-        
-        form.addRow("De (Source):", self.combo_from)
-        form.addRow("Vers (Destination):", self.combo_to)
-        form.addRow("Devise:", self.combo_currency)
-        form.addRow("Montant:", self.spin_amount)
-        form.addRow("Note:", self.txt_desc)
-        
-        layout.addLayout(form)
-        
-        btn_ok = QPushButton("Valider")
-        btn_ok.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; padding: 10px;")
-        btn_ok.clicked.connect(self.validate)
-        layout.addWidget(btn_ok)
-
-    def _load_data(self):
-        # المواقع
-        locs = self.manager.treasury.get_all_locations()
-        for loc in locs:
-            item_text = f"{loc['name']} ({loc['type']})"
-            self.combo_from.addItem(item_text, loc['id'])
-            self.combo_to.addItem(item_text, loc['id'])
-        
-        # العملات
-        currs = self.manager.currencies.get_all_currencies()
-        for c in currs:
-            self.combo_currency.addItem(c['code'], c['id'])
-
-    def validate(self):
-        if self.combo_from.currentData() == self.combo_to.currentData():
-            QMessageBox.warning(self, "Erreur", "La source et la destination doivent être différentes.")
-            return
-        if self.spin_amount.value() <= 0:
-            QMessageBox.warning(self, "Erreur", "Montant invalide.")
-            return
-        
-        self.accept()
-
-    def get_data(self):
-        return {
-            'from_id': self.combo_from.currentData(),
-            'to_id': self.combo_to.currentData(),
-            'curr_id': self.combo_currency.currentData(),
-            'amount': self.spin_amount.value(),
-            'desc': self.txt_desc.toPlainText()
-        }
-
-# --- نافذة الإضافة/السحب المباشر (Direct Operation) ---
-class DirectOpDialog(QDialog):
-    def __init__(self, manager, op_type='IN', parent=None):
-        super().__init__(parent)
-        self.manager = manager
-        self.op_type = op_type # 'IN' (Alimentation) or 'OUT' (Retrait)
-        title = "Alimentation Caisse/Coffre" if op_type == 'IN' else "Retrait Exceptionnel"
-        self.setWindowTitle(title)
-        self.setFixedWidth(400)
-        self.init_ui()
-
-    def init_ui(self):
-        layout = QVBoxLayout(self)
-        form = QFormLayout()
-        
-        self.combo_loc = QComboBox() # أي صندوق؟
-        self.combo_curr = QComboBox()
-        self.spin_amount = QDoubleSpinBox()
-        self.spin_amount.setRange(0, 1000000000); self.spin_amount.setDecimals(2)
-        self.txt_desc = QTextEdit(); self.txt_desc.setMaximumHeight(50)
-        
-        # Load
-        locs = self.manager.treasury.get_all_locations()
-        for l in locs: self.combo_loc.addItem(l['name'], l['id'])
-        currs = self.manager.currencies.get_all_currencies()
-        for c in currs: self.combo_curr.addItem(c['code'], c['id'])
-        
-        form.addRow("Emplacement:", self.combo_loc)
-        form.addRow("Devise:", self.combo_curr)
-        form.addRow("Montant:", self.spin_amount)
-        form.addRow("Motif:", self.txt_desc)
-        
-        layout.addLayout(form)
-        btn = QPushButton("Confirmer")
-        btn.clicked.connect(self.accept)
-        layout.addWidget(btn)
-
-    def get_data(self):
-        return {
-            'loc_id': self.combo_loc.currentData(),
-            'curr_id': self.combo_curr.currentData(),
-            'amount': self.spin_amount.value(),
-            'desc': self.txt_desc.toPlainText()
-        }
+# Imports for external dialogs
+from ui.widgets.finance.transfer_dialog import TransferDialog
+from ui.widgets.finance.transaction_dialog import TransactionDialog
 
 # --- الواجهة الرئيسية (Main View) ---
 class TreasuryPageView(QWidget):
@@ -232,30 +116,108 @@ class TreasuryPageView(QWidget):
     def open_transfer(self):
         dlg = TransferDialog(self.manager, self)
         if dlg.exec():
-            d = dlg.get_data()
-            success = self.manager.cash_box.transfer_funds(
-                d['from_id'], d['to_id'], d['curr_id'], d['amount'], d['desc'], 1 # User ID 1 for now
-            )
-            if success:
-                QMessageBox.information(self, "Succès", "Transfert effectué.")
-                self.load_data()
-            else:
-                QMessageBox.critical(self, "Erreur", "Echec du transfert.")
+            self.load_data()
+
+    def _get_fonte_category_id(self):
+        try:
+            cats = self.manager.expense_categories.get_all()
+            for c in cats:
+                if 'fonte' in c['name'].lower() or 'perte' in c['name'].lower():
+                    return c['id']
+            if hasattr(self.manager.expense_categories, 'add_category'):
+                return self.manager.expense_categories.add_category("Perte de Fonte")
+            if len(cats) > 0: return cats[0]['id']
+        except: pass
+        return None
 
     def open_direct_op(self, op_type):
-        dlg = DirectOpDialog(self.manager, op_type, self)
+        dlg = TransactionDialog(self.manager, t_type=op_type, parent=self)
         if dlg.exec():
-            d = dlg.get_data()
-            # مبلغ موجب للدخول، سالب للخروج
-            amount = d['amount'] if op_type == 'IN' else -d['amount']
-            trans_type = 'DEPOSIT' if op_type == 'IN' else 'WITHDRAWAL'
+            data = dlg.get_data()
             
-            self.manager.cash_box.add_transaction(
-                location_id=d['loc_id'],
-                currency_id=d['curr_id'],
-                amount=amount,
-                transaction_type=trans_type,
-                description=d['desc']
-            )
-            self.load_data()
-            QMessageBox.information(self, "Succès", "Opération enregistrée.")
+            try:
+                # =========================================================
+                # 🟢 1. التعامل مع المخزون الفيزيائي (القطع الفعلية) أولاً
+                # =========================================================
+                if data.get('is_metal'):
+                    if op_type == 'IN':
+                        success, result = self.manager.treasury_metals.add_metal(
+                            location_id=data['location_id'],
+                            currency_id=data['currency_id'],
+                            gross_weight=data.get('metal_gross_weight', 0.0),
+                            loss_weight=data.get('metal_loss_weight', 0.0),
+                            purity=data.get('metal_purity', 730.0),
+                            is_assayed=data.get('is_assayed', False),
+                            description=data.get('desc', 'Entrée manuelle'),
+                            user_id=1 
+                        )
+                        if not success:
+                            QMessageBox.warning(self, "Erreur", f"Erreur lors de l'ajout du métal physique: {result}")
+                            return 
+                            
+                    elif op_type == 'OUT':
+                        selected_ids = data.get('selected_metal_ids', [])
+                        for metal_id in selected_ids:
+                            self.manager.treasury_metals.consume_metal(metal_id)
+
+
+                # =========================================================
+                # 🔵 2. التعامل مع السجل المالي/المحاسبي
+                # =========================================================
+                if data.get('is_fonte'):
+                    brut = data['brut']
+                    perte = data['perte']
+                    net = data['amount']
+                    cat_id = self._get_fonte_category_id()
+                    
+                    if op_type == 'IN':
+                        self.manager.cash_box.add_transaction(
+                            location_id=data['location_id'], currency_id=data['currency_id'],
+                            amount=brut, transaction_type='DEPOSIT', description=f"{data['desc']} [Entrée Brut]"
+                        )
+                        if perte > 0:
+                            exp_desc = f"Perte de Fonte: Brut {brut:.3f}g -> Net {net:.3f}g"
+                            new_exp_id = self.manager.expenses.add_expense(
+                                perte, cat_id, exp_desc, 'OPERATIONAL', "Atelier", 
+                                data['location_id'], data['currency_id']
+                            )
+                            self.manager.cash_box.add_transaction(
+                                location_id=data['location_id'], currency_id=data['currency_id'],
+                                amount=-perte, transaction_type='EXPENSE', 
+                                description=exp_desc, related_expense_id=new_exp_id
+                            )
+                            
+                    elif op_type == 'OUT':
+                        self.manager.cash_box.add_transaction(
+                            location_id=data['location_id'], currency_id=data['currency_id'],
+                            amount=-net, transaction_type='WITHDRAWAL', description=f"{data['desc']} [Sortie Net]"
+                        )
+                        if perte > 0:
+                            exp_desc = f"Perte de Fonte: Brut {brut:.3f}g -> Net {net:.3f}g"
+                            new_exp_id = self.manager.expenses.add_expense(
+                                perte, cat_id, exp_desc, 'OPERATIONAL', "Atelier", 
+                                data['location_id'], data['currency_id']
+                            )
+                            self.manager.cash_box.add_transaction(
+                                location_id=data['location_id'], currency_id=data['currency_id'],
+                                amount=-perte, transaction_type='EXPENSE', 
+                                description=exp_desc, related_expense_id=new_exp_id
+                            )
+                else:
+                    # 🟢 عملية عادية
+                    raw_amount = data['amount']
+                    final_amount = raw_amount if op_type == 'IN' else -raw_amount
+                    trans_type = 'DEPOSIT' if op_type == 'IN' else 'WITHDRAWAL'
+                    
+                    self.manager.cash_box.add_transaction(
+                        location_id=data['location_id'],
+                        currency_id=data['currency_id'],
+                        amount=final_amount,
+                        transaction_type=trans_type,
+                        description=data['desc']
+                    )
+                    
+                self.load_data()
+                
+            except Exception as e:
+                QMessageBox.critical(self, "Erreur", f"Erreur lors de l'enregistrement: {e}")
