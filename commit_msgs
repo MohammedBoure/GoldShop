@@ -35,3 +35,17 @@ Update project with various changes
 -----
 
 Add requirements.txt file for project dependencies
+-----
+
+refactor(sales): simplify POS flow by replacing Amanat/Acompte with direct Debt logic
+
+- client_selection_dialog.py: 
+  * Replaced "Amanat / Avances" column with "Dettes Actuelles".
+  * Updated table logic to fetch and display `total_debt` and `total_gold_debt` instead of amanat.
+  * Adjusted UI colors and labels (Red for existing debts, Green for "Aucune dette").
+
+- multi_currency_payment_dialog.py:
+  * Removed "Acompte" and "Réservé" terminology from the checkout flow.
+  * Replaced remaining balance concepts with direct "Dette" (Debt) logic.
+  * Renamed action buttons and labels (e.g., updated to "Liquider sans Dette").
+  * Simplified the UI to focus strictly on sales and debt recording, removing versement complexities.

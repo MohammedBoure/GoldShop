@@ -482,3 +482,49 @@ class InventoryManager:
             import logging
             logging.error(f"Error in update_prices_by_reference: {e}")
             return -1
+        
+    def reserve_item(self, item_id: int, client_id: int) -> bool:
+        """
+        يحجز القطعة للزبون دون إنقاص الكمية أو إنشاء فاتورة بيع.
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                # 🟢 نتحقق أولاً أن القطعة متوفرة
+                cursor.execute("SELECT status FROM Inventory WHERE id = %s", (item_id,))
+                res = cursor.fetchone()
+                
+                if res and res[0] in ('Available', 'Partially_Sold'):
+                    query = """
+                        UPDATE Inventory 
+                        SET status = 'Reserved', reserved_for_client_id = %s
+                        WHERE id = %s
+                    """
+                    cursor.execute(query, (client_id, item_id))
+                    conn.commit()
+                    logging.info(f"Article {item_id} réservé pour le client {client_id}.")
+                    return True
+                return False
+        except mysql.connector.Error as e:
+            logging.error(f"Erreur lors de la réservation de l'article {item_id}: {e}")
+            return False
+
+    def release_item(self, item_id: int) -> bool:
+        """
+        يلغي حجز القطعة ويعيدها لحالتها المتاحة.
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                query = """
+                    UPDATE Inventory 
+                    SET status = 'Available', reserved_for_client_id = NULL
+                    WHERE id = %s AND status = 'Reserved'
+                """
+                cursor.execute(query, (item_id,))
+                conn.commit()
+                logging.info(f"Réservation annulée pour l'article {item_id}.")
+                return True
+        except mysql.connector.Error as e:
+            logging.error(f"Erreur lors de l'annulation de la réservation {item_id}: {e}")
+            return False

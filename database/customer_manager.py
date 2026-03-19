@@ -119,12 +119,24 @@ class CustomerManager:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
+                # 🟢 التعديل هنا: جلب رصيد الأمانات/التسبيقات (المبالغ غير المستهلكة)
                 query = """
                     SELECT c.*, 
-                        (COALESCE((SELECT SUM(initial_amount) FROM PartnerInitialBalances WHERE partner_id=c.id AND partner_type='CLIENT' AND currency_id=1), 0) +
-                         COALESCE((SELECT SUM(GREATEST(0, total_facon - paid_amount)) FROM Sales WHERE client_id=c.id AND paid_amount < total_facon), 0)) AS total_debt,
-                        (COALESCE((SELECT SUM(initial_amount) FROM PartnerInitialBalances WHERE partner_id=c.id AND partner_type='CLIENT' AND metal_type_id IS NOT NULL), 0) +
-                         COALESCE((SELECT SUM(remaining_weight) FROM Sales WHERE client_id=c.id AND remaining_weight > 0), 0)) AS total_gold_debt
+                        COALESCE((SELECT SUM(CASE 
+                                WHEN transaction_type = 'DEPOSIT' THEN amount 
+                                WHEN transaction_type = 'WITHDRAWAL' THEN -amount 
+                                ELSE 0 
+                            END) 
+                         FROM ClientWalletTransactions 
+                         WHERE client_id = c.id AND currency_id = 1), 0) AS total_amanat_dzd,
+                         
+                        COALESCE((SELECT SUM(CASE 
+                                WHEN transaction_type = 'DEPOSIT' THEN amount 
+                                WHEN transaction_type = 'WITHDRAWAL' THEN -amount 
+                                ELSE 0 
+                            END) 
+                         FROM ClientWalletTransactions 
+                         WHERE client_id = c.id AND currency_id = 4), 0) AS total_amanat_gold
                     FROM Clients c
                 """
                 params = []

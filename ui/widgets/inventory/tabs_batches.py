@@ -665,7 +665,7 @@ class InventoryFormTab(QWidget):
             print(f"Error loading state: {e}")
 
     def save_item(self):
-        # 1. جمع البيانات من الواجهة
+        # 1. Gather data from the UI
         name = self.inp_name.text().strip()
         if not name:
             QMessageBox.warning(self, "Erreur", "Le nom est obligatoire.")
@@ -686,80 +686,7 @@ class InventoryFormTab(QWidget):
         location_id = self.combo_location.currentData()
         supplier_id = self.combo_supplier.currentData()
 
-        # 2. البحث عن منتج مطابق في قاعدة البيانات لمنع التكرار أو عرض خيار الدمج
-        existing_item = None
-        try:
-            with self.manager.inventory.db.get_db_connection() as conn:
-                cursor = conn.cursor(dictionary=True)
-                query = """
-                    SELECT * FROM Inventory
-                    WHERE 
-                        (barcode = %s AND barcode IS NOT NULL AND barcode != '')
-                        OR (
-                            name = %s
-                            AND item_type = %s
-                            AND category_id <=> %s
-                            AND metal_type_id <=> %s
-                            AND ABS(weight - %s) < 0.001
-                            AND ABS(metal_cost_per_gram - %s) < 0.01
-                            AND ABS(selling_price - %s) < 0.01
-                        )
-                    LIMIT 1
-                """
-                params = (barcode, name, item_type, category_id, metal_type_id, weight, metal_cost, selling_price)
-                cursor.execute(query, params)
-                existing_item = cursor.fetchone()
-        except Exception as e:
-            print(f"Erreur de recherche : {e}")
-
-        # 3. معالجة حالة المنتج المطابق (الدمج)
-        if existing_item:
-            msg = QMessageBox(self)
-            msg.setWindowTitle("Produit Identique Détecté")
-            msg.setIcon(QMessageBox.Question)
-            msg.setText(f"L'article '{name}' existe déjà (Poids: {weight}g).\nStock actuel : {int(existing_item.get('remaining_quantity') or 0)} pcs\n\nVoulez-vous AJOUTER (+{quantity} pcs) au lot existant ?")
-
-            btn_merge = msg.addButton(" Fusionner (Ajouter)", QMessageBox.AcceptRole)
-            btn_merge.setStyleSheet("background-color: #3498db; color: white; font-weight: bold; padding: 5px;")
-            btn_new = msg.addButton(" Créer un nouveau", QMessageBox.DestructiveRole)
-            btn_new.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; padding: 5px;")
-            btn_cancel = msg.addButton(" Annuler", QMessageBox.RejectRole)
-
-            msg.exec()
-            clicked_btn = msg.clickedButton()
-
-            if clicked_btn == btn_cancel:
-                return
-            elif clicked_btn == btn_merge:
-                try:
-                    with self.manager.inventory.db.get_db_connection() as conn:
-                        cursor = conn.cursor()
-                        old_id = existing_item['id']
-                        cursor.execute("""
-                            UPDATE Inventory
-                            SET quantity = quantity + %s,
-                                remaining_quantity = remaining_quantity + %s,
-                                status = IF(status = 'Sold', 'Available', status)
-                            WHERE id = %s
-                        """, (quantity, quantity, old_id))
-                        conn.commit()
-
-                    self.item_saved.emit()
-                    updated_item = self.manager.inventory.get_item_by_id(old_id)
-                    if updated_item:
-                        self.session_added_items = [it for it in self.session_added_items if it['id'] != old_id]
-                        self.session_added_items.insert(0, updated_item)
-                        self.update_recent_table()
-
-                    # تصحيح: مسح جزئي للبقاء على البيانات المشتركة
-                    self.clear_form(full_clear=False)
-                    self.inp_barcode.setFocus()
-                    return
-                except Exception as e:
-                    QMessageBox.critical(self, "Erreur", f"Erreur lors de la fusion : {e}")
-                    return
-
-        # 4. إضافة منتج جديد (في حال عدم وجود تطابق أو اختيار "إنشاء جديد")
+        # 2. Add as a completely new item directly
         data = {
             "barcode": barcode, "name": name, "item_type": item_type,
             "category_id": category_id, "metal_type_id": metal_type_id,
@@ -771,11 +698,12 @@ class InventoryFormTab(QWidget):
         }
         
         new_id = self.manager.inventory.add_item(**data)
+        
         if new_id:
             self.item_saved.emit() 
             new_item_data = self.manager.inventory.get_item_by_id(new_id)
             
-            # ضمان وجود بيانات للعرض في الجدول في حال تأخر الاستعلام
+            # Ensure data exists for the table display if query is delayed
             if not new_item_data:
                 new_item_data = {
                     'id': new_id, 'barcode': barcode or "-", 'name': name, 'item_type': item_type,

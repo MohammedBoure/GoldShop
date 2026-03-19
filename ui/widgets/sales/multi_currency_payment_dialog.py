@@ -27,7 +27,6 @@ class MultiCurrencyPaymentDialog(QDialog):
         self.extra_discount_dzd = 0.0
         self.tolerance = 10.0
         
-        # 🟢 متغير لتتبع ما إذا تم الضغط على زر التصفية بدون باقي
         self.is_forced_paid = False
         
         self.vkb = None
@@ -220,8 +219,8 @@ class MultiCurrencyPaymentDialog(QDialog):
         btn_kb.setStyleSheet("background-color: #34495e; color: white; border-radius: 8px; font-weight: bold; font-size: 16px;")
         btn_kb.clicked.connect(self.show_virtual_keyboard)
 
-        # 🟢 الزر الجديد لتصفية الفاتورة كلياً وإلغاء الدين عبر إضافته كتخفيض إضافي
-        self.btn_force_paid = QPushButton("Liquider sans Reste\n(Le reste = Remise)")
+        # زر التصفية أصبح واضحاً أنه يحول الباقي لتخفيض لتجنب الديون
+        self.btn_force_paid = QPushButton("Liquider sans Dette\n(Le reste = Remise)")
         self.btn_force_paid.setFixedHeight(55)
         self.btn_force_paid.setCursor(Qt.PointingHandCursor)
         self.btn_force_paid.setStyleSheet("background-color: #8e44ad; color: white; border-radius: 8px; font-size: 14px; font-weight: bold;")
@@ -236,8 +235,8 @@ class MultiCurrencyPaymentDialog(QDialog):
 
         bottom_layout.addWidget(btn_cancel)
         bottom_layout.addWidget(btn_kb) 
-        bottom_layout.addStretch() # دفع الأزرار إلى اليمين
-        bottom_layout.addWidget(self.btn_force_paid) # إضافة الزر
+        bottom_layout.addStretch()
+        bottom_layout.addWidget(self.btn_force_paid)
         bottom_layout.addWidget(self.btn_main_action)
         
         layout.addWidget(bottom_frame)
@@ -312,27 +311,26 @@ class MultiCurrencyPaymentDialog(QDialog):
                 self.lbl_weight_info.setStyleSheet("color: #2ecc71; font-size: 14px; font-weight: bold;")
             else:
                 rem_grams = remaining / self.global_gold_rate if self.global_gold_rate > 0 else 0
-                self.lbl_weight_info.setText(f"⚠️ Reste (Réservé) : {rem_grams:.3f} g")
+                # 🟢 تغيير كلمة "Réservé" إلى "Dette"
+                self.lbl_weight_info.setText(f"⚠️ Dette (Reste à payer) : {rem_grams:.3f} g")
                 self.lbl_weight_info.setStyleSheet("color: #e74c3c; font-size: 14px; font-weight: bold;")
         else:
             self.lbl_weight_info.setText("")
 
         if hasattr(self, 'btn_main_action'):
-            # 🟢 إذا كان المبلغ المدفوع ناقصاً (يوجد باقي للزبون)
             if remaining > self.tolerance:
                 if self.total_weight > 0:
-                    self.btn_main_action.setText(f"Valider (Acompte - Reste: {rem_grams:.3f} g)")
+                    # 🟢 تغيير "Acompte" إلى "Dette"
+                    self.btn_main_action.setText(f"Valider (Dette: {rem_grams:.3f} g)")
                 else:
-                    self.btn_main_action.setText(f"Paiement Partiel (Acompte)")
+                    self.btn_main_action.setText(f"Valider (Reste en Dette)")
                     
                 self.btn_main_action.setStyleSheet("background-color: #f39c12; color: white; border-radius: 8px; font-size: 15px; font-weight: bold;")
                 self.btn_main_action.setEnabled(True) 
                 
-                # إظهار الزر البنفسجي وتحديث النص بداخله
-                self.btn_force_paid.setText(f"Liquider sans Reste\n(+{remaining:,.0f} DA Remise)")
+                self.btn_force_paid.setText(f"Liquider sans Dette\n(+{remaining:,.0f} DA Remise)")
                 self.btn_force_paid.show()
 
-            # 🟢 إذا كان المبلغ المدفوع زائداً (يجب إرجاع الصرف للزبون)
             elif remaining < -self.tolerance:
                 to_return = abs(remaining)
                 self.btn_main_action.setText(f"À Rendre : {to_return:,.2f} DA (Confirmer)")
@@ -340,7 +338,6 @@ class MultiCurrencyPaymentDialog(QDialog):
                 self.btn_main_action.setEnabled(True)
                 self.btn_force_paid.hide()
 
-            # 🟢 إذا كان المبلغ مطابقاً تماماً (مدفوعة بالكامل)
             else:
                 self.btn_main_action.setText("✅  CONFIRMER LE PAIEMENT")
                 self.btn_main_action.setStyleSheet("background-color: #27ae60; color: white; border-radius: 8px; font-size: 18px; font-weight: bold;")
@@ -365,7 +362,6 @@ class MultiCurrencyPaymentDialog(QDialog):
                 if rate_spin:
                     new_rate = rate_spin.value()
                     old_rate = float(self.currencies[i].get('exchange_rate', 1.0))
-                    # حفظ سعر الصرف الجديد إذا تم تغييره
                     if abs(new_rate - old_rate) > 0.001:
                         self.manager.currencies.update_exchange_rate(curr_id, new_rate)
         except Exception as e:
@@ -380,7 +376,6 @@ class MultiCurrencyPaymentDialog(QDialog):
     def get_result(self) -> Tuple[Dict, float, float]:
         self.calculate_current_state()
         
-        # 🟢 إذا تم الضغط على زر التصفية، نضيف الباقي المطلوب كـ "تخفيض إضافي (Remise)"
         if getattr(self, 'is_forced_paid', False):
             remaining = self.net_to_pay_base - (self.total_paid_dzd + self.extra_discount_dzd)
             if remaining > 0:
