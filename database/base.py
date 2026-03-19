@@ -416,10 +416,15 @@ class Database:
             """CREATE TABLE IF NOT EXISTS ClientPayments (
                 id INT PRIMARY KEY AUTO_INCREMENT,
                 client_id INT NOT NULL,
+                sale_id INT NULL,  -- 🟢 الحقل الجديد: للربط بالفاتورة إذا كان الدفع لمنتج
                 payment_date DATETIME DEFAULT CURRENT_TIMESTAMP,
                 amount DECIMAL(15, 2),
+                payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_USE') DEFAULT 'VERSEMENT_PRODUIT', -- 🟢 لتحديد نوع الدفعة
                 notes TEXT,
-                FOREIGN KEY (client_id) REFERENCES Clients(id) ON DELETE CASCADE
+                user_id INT, -- لمعرفة من قام بإدخال الدفعة
+                FOREIGN KEY (client_id) REFERENCES Clients(id) ON DELETE CASCADE,
+                FOREIGN KEY (sale_id) REFERENCES Sales(id) ON DELETE CASCADE,
+                FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE SET NULL
             );""",
 
             """CREATE TABLE IF NOT EXISTS ExpenseCategories (
@@ -542,7 +547,17 @@ class Database:
                 details TEXT,
                 ip_address VARCHAR(50),
                 FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE SET NULL
-            );"""
+            );""",
+
+            """ALTER TABLE ClientPayments ADD COLUMN IF NOT EXISTS sale_id INT NULL AFTER client_id;""",
+            """ALTER TABLE ClientPayments ADD COLUMN IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_USE') DEFAULT 'VERSEMENT_PRODUIT' AFTER amount;""",
+            """ALTER TABLE ClientPayments ADD COLUMN IF NOT EXISTS user_id INT NULL AFTER notes;""",
+            
+            """ALTER TABLE ClientPayments ADD CONSTRAINT fk_clientpayments_sale FOREIGN KEY (sale_id) REFERENCES Sales(id) ON DELETE CASCADE;""",
+            """ALTER TABLE ClientPayments ADD CONSTRAINT fk_clientpayments_user FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE SET NULL;""",
+            """ALTER TABLE ClientPayments ADD COLUMN IF NOT EXISTS sale_id INT NULL AFTER client_id;""",
+            """ALTER TABLE ClientPayments ADD COLUMN IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_USE') DEFAULT 'VERSEMENT_PRODUIT' AFTER amount;""",
+            """ALTER TABLE ClientPayments ADD COLUMN IF NOT EXISTS user_id INT NULL AFTER notes;"""
         ]
 
         view_queries = [
