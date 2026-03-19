@@ -273,3 +273,827 @@
 2026-03-19 10:01:56,525 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
 2026-03-19 10:01:57,590 - root - INFO - تسجيل دخول ناجح: admin
 2026-03-19 10:01:57,604 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 10:11:37,807 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 10:11:37,812 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 10:11:37,814 - matplotlib - DEBUG - interactive is False
+2026-03-19 10:11:37,814 - matplotlib - DEBUG - platform is win32
+2026-03-19 10:11:37,847 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 10:11:37,850 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 10:11:38,416 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 10:11:40,332 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 10:11:40,357 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 10:11:40,369 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 10:11:40,371 - root - INFO - Creating Views...
+2026-03-19 10:11:40,378 - root - INFO - Creating Indexes...
+2026-03-19 10:11:40,385 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 10:11:40,388 - root - INFO - ✅ Database connection established.
+2026-03-19 10:11:40,390 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 10:11:42,317 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 10:11:42,332 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 10:15:01,084 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 10:15:01,090 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 10:15:01,091 - matplotlib - DEBUG - interactive is False
+2026-03-19 10:15:01,092 - matplotlib - DEBUG - platform is win32
+2026-03-19 10:15:01,123 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 10:15:01,127 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 10:15:01,675 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 10:15:03,614 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 10:15:03,637 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 10:15:03,648 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 10:15:03,650 - root - INFO - Creating Views...
+2026-03-19 10:15:03,658 - root - INFO - Creating Indexes...
+2026-03-19 10:15:03,663 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 10:15:03,666 - root - INFO - ✅ Database connection established.
+2026-03-19 10:15:03,668 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 10:15:04,789 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 10:15:04,804 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 10:21:09,092 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 10:21:09,098 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 10:21:09,100 - matplotlib - DEBUG - interactive is False
+2026-03-19 10:21:09,100 - matplotlib - DEBUG - platform is win32
+2026-03-19 10:21:09,135 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 10:21:09,138 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 10:21:09,688 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 10:21:11,573 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 10:21:11,594 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 10:21:11,605 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 10:21:11,608 - root - INFO - Creating Views...
+2026-03-19 10:21:11,614 - root - INFO - Creating Indexes...
+2026-03-19 10:21:11,621 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 10:21:11,623 - root - INFO - ✅ Database connection established.
+2026-03-19 10:21:11,625 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 10:21:14,613 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 10:21:14,627 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 10:21:17,868 - root - ERROR - Error opening session: Vous avez déjà une session ouverte sur cette caisse. (لديك بالفعل جلسة مفتوحة هنا)
+2026-03-19 10:21:44,313 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 10:21:44,319 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 10:21:44,320 - matplotlib - DEBUG - interactive is False
+2026-03-19 10:21:44,321 - matplotlib - DEBUG - platform is win32
+2026-03-19 10:21:44,353 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 10:21:44,356 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 10:21:44,890 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 10:21:46,832 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 10:21:46,854 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 10:21:46,872 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 10:21:46,877 - root - INFO - Creating Views...
+2026-03-19 10:21:46,890 - root - INFO - Creating Indexes...
+2026-03-19 10:21:46,895 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 10:21:46,898 - root - INFO - ✅ Database connection established.
+2026-03-19 10:21:46,900 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 10:21:48,054 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 10:21:48,068 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 10:22:12,180 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 10:22:12,186 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 10:22:12,187 - matplotlib - DEBUG - interactive is False
+2026-03-19 10:22:12,188 - matplotlib - DEBUG - platform is win32
+2026-03-19 10:22:12,219 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 10:22:12,222 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 10:22:12,750 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 10:22:14,682 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 10:22:14,704 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 10:22:14,722 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 10:22:14,726 - root - INFO - Creating Views...
+2026-03-19 10:22:14,739 - root - INFO - Creating Indexes...
+2026-03-19 10:22:14,745 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 10:22:14,747 - root - INFO - ✅ Database connection established.
+2026-03-19 10:22:14,749 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 10:22:16,539 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 10:22:16,553 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 10:25:01,209 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 10:25:01,214 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 10:25:01,216 - matplotlib - DEBUG - interactive is False
+2026-03-19 10:25:01,217 - matplotlib - DEBUG - platform is win32
+2026-03-19 10:25:01,249 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 10:25:01,252 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 10:25:01,788 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 10:25:03,742 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 10:25:03,766 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 10:25:03,782 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 10:25:03,787 - root - INFO - Creating Views...
+2026-03-19 10:25:03,800 - root - INFO - Creating Indexes...
+2026-03-19 10:25:03,805 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 10:25:03,808 - root - INFO - ✅ Database connection established.
+2026-03-19 10:25:03,811 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 10:25:04,751 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 10:25:04,760 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 10:27:50,500 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 10:27:50,506 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 10:27:50,508 - matplotlib - DEBUG - interactive is False
+2026-03-19 10:27:50,508 - matplotlib - DEBUG - platform is win32
+2026-03-19 10:27:50,541 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 10:27:50,544 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 10:27:51,078 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 10:27:53,010 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 10:27:53,031 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 10:27:53,046 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 10:27:53,049 - root - INFO - Creating Views...
+2026-03-19 10:27:53,056 - root - INFO - Creating Indexes...
+2026-03-19 10:27:53,061 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 10:27:53,063 - root - INFO - ✅ Database connection established.
+2026-03-19 10:27:53,066 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 10:27:54,185 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 10:27:54,198 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 10:29:19,937 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 10:29:19,943 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 10:29:19,945 - matplotlib - DEBUG - interactive is False
+2026-03-19 10:29:19,945 - matplotlib - DEBUG - platform is win32
+2026-03-19 10:29:19,978 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 10:29:19,982 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 10:29:20,516 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 10:29:22,418 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 10:29:22,441 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 10:29:22,454 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 10:29:22,457 - root - INFO - Creating Views...
+2026-03-19 10:29:22,464 - root - INFO - Creating Indexes...
+2026-03-19 10:29:22,470 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 10:29:22,473 - root - INFO - ✅ Database connection established.
+2026-03-19 10:29:22,475 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 10:29:25,068 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 10:29:25,080 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 10:30:54,683 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 10:30:54,689 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 10:30:54,690 - matplotlib - DEBUG - interactive is False
+2026-03-19 10:30:54,690 - matplotlib - DEBUG - platform is win32
+2026-03-19 10:30:54,722 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 10:30:54,725 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 10:30:55,268 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 10:30:57,277 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 10:30:57,304 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 10:30:57,318 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 10:30:57,321 - root - INFO - Creating Views...
+2026-03-19 10:30:57,330 - root - INFO - Creating Indexes...
+2026-03-19 10:30:57,335 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 10:30:57,339 - root - INFO - ✅ Database connection established.
+2026-03-19 10:30:57,342 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 10:30:58,632 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 10:30:58,645 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 10:31:46,364 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 10:31:46,370 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 10:31:46,372 - matplotlib - DEBUG - interactive is False
+2026-03-19 10:31:46,373 - matplotlib - DEBUG - platform is win32
+2026-03-19 10:31:46,410 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 10:31:46,414 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 10:31:46,959 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 10:31:48,873 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 10:31:48,898 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 10:31:49,116 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 10:31:49,167 - root - INFO - Creating Views...
+2026-03-19 10:31:49,207 - root - INFO - Creating Indexes...
+2026-03-19 10:31:49,256 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 10:31:49,258 - root - INFO - ✅ Database connection established.
+2026-03-19 10:31:49,262 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 10:31:50,371 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 10:31:50,383 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 10:32:14,114 - root - INFO - Emplacement 'empl' ajouté avec succès (ID: 1).
+2026-03-19 10:32:20,798 - root - INFO - Catégorie 'cat' ajoutée avec succès (ID: 1).
+2026-03-19 10:32:50,387 - root - INFO - Article 'Bague' ajouté au stock avec succès (ID: 1, Type: WEIGHT, Qté: 1).
+2026-03-19 10:39:10,694 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 10:39:10,700 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 10:39:10,702 - matplotlib - DEBUG - interactive is False
+2026-03-19 10:39:10,702 - matplotlib - DEBUG - platform is win32
+2026-03-19 10:39:10,734 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 10:39:10,737 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 10:39:11,275 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 10:39:13,200 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 10:39:13,222 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 10:39:13,252 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 10:39:13,260 - root - INFO - Creating Views...
+2026-03-19 10:39:13,274 - root - INFO - Creating Indexes...
+2026-03-19 10:39:13,281 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 10:39:13,283 - root - INFO - ✅ Database connection established.
+2026-03-19 10:39:13,287 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 10:39:14,535 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 10:39:14,548 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 11:36:28,237 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 11:36:28,243 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 11:36:28,244 - matplotlib - DEBUG - interactive is False
+2026-03-19 11:36:28,245 - matplotlib - DEBUG - platform is win32
+2026-03-19 11:36:28,279 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 11:36:28,282 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 11:36:28,844 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 11:36:30,750 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 11:36:30,777 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 11:36:30,799 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 11:36:30,805 - root - INFO - Creating Views...
+2026-03-19 11:36:30,817 - root - INFO - Creating Indexes...
+2026-03-19 11:36:30,823 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 11:36:30,826 - root - INFO - ✅ Database connection established.
+2026-03-19 11:36:30,830 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 11:36:32,435 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 11:36:32,448 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 11:36:56,833 - root - INFO - 💰 Transaction [SALE] Loc:2 Cur:1 Amt:300000.0
+2026-03-19 11:41:06,912 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 11:41:06,918 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 11:41:06,919 - matplotlib - DEBUG - interactive is False
+2026-03-19 11:41:06,920 - matplotlib - DEBUG - platform is win32
+2026-03-19 11:41:06,953 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 11:41:06,956 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 11:41:07,508 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 11:41:09,429 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 11:41:09,451 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 11:41:09,469 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 11:41:09,474 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 11:41:09,475 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 11:41:09,475 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 11:41:09,477 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 11:41:09,478 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 11:41:09,478 - root - INFO - Creating Views...
+2026-03-19 11:41:09,490 - root - INFO - Creating Indexes...
+2026-03-19 11:41:09,497 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 11:41:09,500 - root - INFO - ✅ Database connection established.
+2026-03-19 11:41:09,503 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 11:41:10,465 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 11:41:10,479 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 12:04:09,875 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 12:04:09,881 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:04:09,883 - matplotlib - DEBUG - interactive is False
+2026-03-19 12:04:09,883 - matplotlib - DEBUG - platform is win32
+2026-03-19 12:04:09,916 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:04:09,919 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 12:04:10,477 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 12:04:12,407 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 12:04:12,430 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 12:04:12,453 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 12:04:12,459 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:04:12,460 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:04:12,461 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:04:12,462 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 12:04:12,462 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 12:04:12,463 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:04:12,464 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:04:12,465 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:04:12,465 - root - INFO - Creating Views...
+2026-03-19 12:04:12,480 - root - INFO - Creating Indexes...
+2026-03-19 12:04:12,486 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 12:04:12,488 - root - INFO - ✅ Database connection established.
+2026-03-19 12:04:12,491 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 12:04:14,006 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 12:04:14,021 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 12:04:39,122 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 12:04:39,129 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:04:39,130 - matplotlib - DEBUG - interactive is False
+2026-03-19 12:04:39,131 - matplotlib - DEBUG - platform is win32
+2026-03-19 12:04:39,169 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:04:39,173 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 12:04:39,767 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 12:04:41,724 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 12:04:41,748 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 12:04:41,764 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 12:04:41,771 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:04:41,772 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:04:41,772 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:04:41,773 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 12:04:41,774 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 12:04:41,776 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:04:41,777 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:04:41,777 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:04:41,778 - root - INFO - Creating Views...
+2026-03-19 12:04:41,791 - root - INFO - Creating Indexes...
+2026-03-19 12:04:41,796 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 12:04:41,799 - root - INFO - ✅ Database connection established.
+2026-03-19 12:04:41,803 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 12:04:42,916 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 12:04:42,929 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 12:05:53,293 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 12:05:53,299 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:05:53,300 - matplotlib - DEBUG - interactive is False
+2026-03-19 12:05:53,301 - matplotlib - DEBUG - platform is win32
+2026-03-19 12:05:53,332 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:05:53,335 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 12:05:53,887 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 12:05:55,843 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 12:05:55,868 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 12:05:55,889 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 12:05:55,895 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:05:55,895 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:05:55,896 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:05:55,897 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 12:05:55,898 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 12:05:55,898 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:05:55,899 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:05:55,900 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:05:55,901 - root - INFO - Creating Views...
+2026-03-19 12:05:55,914 - root - INFO - Creating Indexes...
+2026-03-19 12:05:55,920 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 12:05:55,923 - root - INFO - ✅ Database connection established.
+2026-03-19 12:05:55,926 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 12:05:56,974 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 12:05:56,989 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 12:07:24,640 - root - INFO - 💰 Transaction [SALE] Loc:2 Cur:1 Amt:250000.0
+2026-03-19 12:07:51,897 - root - INFO - 💰 Transaction [SALE] Loc:2 Cur:1 Amt:300000.0
+2026-03-19 12:08:55,843 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 12:08:55,849 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:08:55,851 - matplotlib - DEBUG - interactive is False
+2026-03-19 12:08:55,851 - matplotlib - DEBUG - platform is win32
+2026-03-19 12:08:55,884 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:08:55,887 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 12:08:56,484 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 12:08:58,408 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 12:08:58,432 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 12:08:58,450 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 12:08:58,455 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:08:58,456 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:08:58,456 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:08:58,458 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 12:08:58,459 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 12:08:58,459 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:08:58,460 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:08:58,461 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:08:58,461 - root - INFO - Creating Views...
+2026-03-19 12:08:58,476 - root - INFO - Creating Indexes...
+2026-03-19 12:08:58,482 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 12:08:58,485 - root - INFO - ✅ Database connection established.
+2026-03-19 12:08:58,488 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 12:08:59,530 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 12:08:59,542 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 12:09:17,718 - root - INFO - 💰 Transaction [SALE] Loc:2 Cur:1 Amt:300000.0
+2026-03-19 12:11:35,001 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 12:11:35,007 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:11:35,009 - matplotlib - DEBUG - interactive is False
+2026-03-19 12:11:35,009 - matplotlib - DEBUG - platform is win32
+2026-03-19 12:11:35,041 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:11:35,044 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 12:11:35,588 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 12:11:37,514 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 12:11:37,537 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 12:11:37,552 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 12:11:37,556 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:11:37,557 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:11:37,558 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:11:37,559 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 12:11:37,560 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 12:11:37,560 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:11:37,561 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:11:37,562 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:11:37,562 - root - INFO - Creating Views...
+2026-03-19 12:11:37,577 - root - INFO - Creating Indexes...
+2026-03-19 12:11:37,582 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 12:11:37,585 - root - INFO - ✅ Database connection established.
+2026-03-19 12:11:37,588 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 12:11:38,699 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 12:11:38,713 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 12:13:23,917 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 12:13:23,924 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:13:23,926 - matplotlib - DEBUG - interactive is False
+2026-03-19 12:13:23,927 - matplotlib - DEBUG - platform is win32
+2026-03-19 12:13:23,962 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:13:23,966 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 12:13:24,539 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 12:13:26,483 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 12:13:26,511 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 12:13:26,530 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 12:13:26,536 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:13:26,536 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:13:26,537 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:13:26,538 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 12:13:26,540 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 12:13:26,540 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:13:26,541 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:13:26,542 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:13:26,542 - root - INFO - Creating Views...
+2026-03-19 12:13:26,555 - root - INFO - Creating Indexes...
+2026-03-19 12:13:26,564 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 12:13:26,567 - root - INFO - ✅ Database connection established.
+2026-03-19 12:13:26,570 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 12:13:27,679 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 12:13:27,694 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 12:16:00,685 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 12:16:00,691 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:16:00,693 - matplotlib - DEBUG - interactive is False
+2026-03-19 12:16:00,693 - matplotlib - DEBUG - platform is win32
+2026-03-19 12:16:00,726 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:16:00,730 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 12:16:01,289 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 12:16:03,206 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 12:16:03,228 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 12:16:03,246 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 12:16:03,250 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:16:03,251 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:16:03,252 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:16:03,253 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 12:16:03,254 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 12:16:03,255 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:16:03,256 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:16:03,257 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:16:03,258 - root - INFO - Creating Views...
+2026-03-19 12:16:03,271 - root - INFO - Creating Indexes...
+2026-03-19 12:16:03,278 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 12:16:03,281 - root - INFO - ✅ Database connection established.
+2026-03-19 12:16:03,284 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 12:16:04,181 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 12:16:04,196 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 12:16:43,658 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 12:16:43,664 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:16:43,665 - matplotlib - DEBUG - interactive is False
+2026-03-19 12:16:43,666 - matplotlib - DEBUG - platform is win32
+2026-03-19 12:16:43,698 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:16:43,701 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 12:16:44,237 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 12:16:46,129 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 12:16:46,152 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 12:16:46,165 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 12:16:46,167 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:16:46,168 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:16:46,169 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:16:46,170 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 12:16:46,170 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 12:16:46,171 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:16:46,171 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:16:46,172 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:16:46,173 - root - INFO - Creating Views...
+2026-03-19 12:16:46,181 - root - INFO - Creating Indexes...
+2026-03-19 12:16:46,187 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 12:16:46,190 - root - INFO - ✅ Database connection established.
+2026-03-19 12:16:46,192 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 12:16:47,660 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 12:16:47,676 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 12:17:09,776 - root - INFO - 💰 Transaction [SALE] Loc:2 Cur:1 Amt:300000.0
+2026-03-19 12:17:28,402 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 12:17:28,411 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:17:28,413 - matplotlib - DEBUG - interactive is False
+2026-03-19 12:17:28,414 - matplotlib - DEBUG - platform is win32
+2026-03-19 12:17:28,454 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:17:28,457 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 12:17:29,001 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 12:17:30,988 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 12:17:31,012 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 12:17:31,029 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 12:17:31,034 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:17:31,035 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:17:31,036 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:17:31,037 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 12:17:31,037 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 12:17:31,038 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:17:31,038 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:17:31,039 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:17:31,039 - root - INFO - Creating Views...
+2026-03-19 12:17:31,052 - root - INFO - Creating Indexes...
+2026-03-19 12:17:31,058 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 12:17:31,061 - root - INFO - ✅ Database connection established.
+2026-03-19 12:17:31,064 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 12:17:32,146 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 12:17:32,161 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 12:18:26,084 - root - INFO - 💰 Transaction [SALE] Loc:2 Cur:1 Amt:30000.0
+2026-03-19 12:19:13,920 - root - INFO - 💰 Transaction [SALE] Loc:2 Cur:1 Amt:34518.15
+2026-03-19 12:19:32,250 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 12:19:32,256 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:19:32,258 - matplotlib - DEBUG - interactive is False
+2026-03-19 12:19:32,258 - matplotlib - DEBUG - platform is win32
+2026-03-19 12:19:32,294 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:19:32,297 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 12:19:32,854 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 12:19:34,832 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 12:19:34,856 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 12:19:34,875 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 12:19:34,880 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:19:34,881 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:19:34,882 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:19:34,883 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 12:19:34,884 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 12:19:34,885 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:19:34,885 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:19:34,886 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:19:34,887 - root - INFO - Creating Views...
+2026-03-19 12:19:34,899 - root - INFO - Creating Indexes...
+2026-03-19 12:19:34,907 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 12:19:34,910 - root - INFO - ✅ Database connection established.
+2026-03-19 12:19:34,913 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 12:19:35,879 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 12:19:35,893 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 12:19:59,149 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 12:19:59,155 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:19:59,156 - matplotlib - DEBUG - interactive is False
+2026-03-19 12:19:59,157 - matplotlib - DEBUG - platform is win32
+2026-03-19 12:19:59,189 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:19:59,192 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 12:19:59,736 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 12:20:01,650 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 12:20:01,679 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 12:20:01,698 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 12:20:01,704 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:20:01,705 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:20:01,706 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:20:01,706 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 12:20:01,707 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 12:20:01,708 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:20:01,709 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:20:01,709 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:20:01,710 - root - INFO - Creating Views...
+2026-03-19 12:20:01,724 - root - INFO - Creating Indexes...
+2026-03-19 12:20:01,731 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 12:20:01,734 - root - INFO - ✅ Database connection established.
+2026-03-19 12:20:01,736 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 12:20:02,779 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 12:20:02,794 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 12:20:40,812 - root - INFO - 💰 Transaction [SALE] Loc:2 Cur:1 Amt:250000.0
+2026-03-19 12:20:55,413 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 12:20:55,419 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:20:55,421 - matplotlib - DEBUG - interactive is False
+2026-03-19 12:20:55,421 - matplotlib - DEBUG - platform is win32
+2026-03-19 12:20:55,454 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:20:55,458 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 12:20:55,997 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 12:20:57,918 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 12:20:57,941 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 12:20:57,960 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 12:20:57,966 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:20:57,967 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:20:57,967 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:20:57,968 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 12:20:57,970 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 12:20:57,970 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:20:57,971 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:20:57,972 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:20:57,973 - root - INFO - Creating Views...
+2026-03-19 12:20:57,987 - root - INFO - Creating Indexes...
+2026-03-19 12:20:57,994 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 12:20:57,996 - root - INFO - ✅ Database connection established.
+2026-03-19 12:20:58,000 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 12:20:59,054 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 12:20:59,063 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 12:21:17,748 - root - INFO - 💰 Transaction [SALE] Loc:2 Cur:1 Amt:50000.0
+2026-03-19 12:21:45,795 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 12:21:45,801 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:21:45,802 - matplotlib - DEBUG - interactive is False
+2026-03-19 12:21:45,803 - matplotlib - DEBUG - platform is win32
+2026-03-19 12:21:45,834 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:21:45,837 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 12:21:46,387 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 12:21:48,304 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 12:21:48,328 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 12:21:48,341 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 12:21:48,343 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:21:48,344 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:21:48,345 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:21:48,346 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 12:21:48,347 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 12:21:48,347 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:21:48,348 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:21:48,349 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:21:48,349 - root - INFO - Creating Views...
+2026-03-19 12:21:48,356 - root - INFO - Creating Indexes...
+2026-03-19 12:21:48,364 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 12:21:48,367 - root - INFO - ✅ Database connection established.
+2026-03-19 12:21:48,371 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 12:21:49,361 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 12:21:49,376 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 12:22:32,373 - root - INFO - 💰 Transaction [SALE] Loc:2 Cur:1 Amt:200000.0
+2026-03-19 12:23:30,399 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 12:23:30,405 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:23:30,407 - matplotlib - DEBUG - interactive is False
+2026-03-19 12:23:30,408 - matplotlib - DEBUG - platform is win32
+2026-03-19 12:23:30,440 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:23:30,443 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 12:23:30,980 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 12:23:32,904 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 12:23:32,929 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 12:23:32,943 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 12:23:32,946 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:23:32,947 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:23:32,948 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:23:32,949 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 12:23:32,950 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 12:23:32,950 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:23:32,951 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:23:32,952 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:23:32,952 - root - INFO - Creating Views...
+2026-03-19 12:23:32,959 - root - INFO - Creating Indexes...
+2026-03-19 12:23:32,965 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 12:23:32,968 - root - INFO - ✅ Database connection established.
+2026-03-19 12:23:32,971 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 12:23:35,260 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 12:23:35,276 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 12:25:38,429 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 12:25:38,435 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:25:38,437 - matplotlib - DEBUG - interactive is False
+2026-03-19 12:25:38,437 - matplotlib - DEBUG - platform is win32
+2026-03-19 12:25:38,477 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:25:38,480 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 12:25:39,191 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 12:25:41,126 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 12:25:41,149 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 12:25:41,160 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 12:25:41,162 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:25:41,163 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:25:41,164 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:25:41,165 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 12:25:41,166 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 12:25:41,166 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:25:41,167 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:25:41,168 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:25:41,168 - root - INFO - Creating Views...
+2026-03-19 12:25:41,175 - root - INFO - Creating Indexes...
+2026-03-19 12:25:41,181 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 12:25:41,184 - root - INFO - ✅ Database connection established.
+2026-03-19 12:25:41,187 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 12:25:42,137 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 12:25:42,152 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 12:25:53,821 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 12:25:53,827 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:25:53,829 - matplotlib - DEBUG - interactive is False
+2026-03-19 12:25:53,829 - matplotlib - DEBUG - platform is win32
+2026-03-19 12:25:53,862 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:25:53,865 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 12:25:54,418 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 12:25:56,328 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 12:25:56,351 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 12:25:56,365 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 12:25:56,367 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:25:56,368 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:25:56,368 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:25:56,369 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 12:25:56,370 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 12:25:56,371 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:25:56,371 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:25:56,372 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:25:56,372 - root - INFO - Creating Views...
+2026-03-19 12:25:56,380 - root - INFO - Creating Indexes...
+2026-03-19 12:25:56,385 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 12:25:56,388 - root - INFO - ✅ Database connection established.
+2026-03-19 12:25:56,390 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 12:25:57,652 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 12:25:57,667 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 12:26:18,047 - root - INFO - 💰 Transaction [SALE] Loc:2 Cur:1 Amt:100000.0
+2026-03-19 12:29:32,712 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 12:29:32,717 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:29:32,719 - matplotlib - DEBUG - interactive is False
+2026-03-19 12:29:32,719 - matplotlib - DEBUG - platform is win32
+2026-03-19 12:29:32,751 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:29:32,756 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 12:29:33,297 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 12:29:35,228 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 12:29:35,249 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 12:29:35,263 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 12:29:35,265 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:29:35,266 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:29:35,267 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:29:35,268 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 12:29:35,269 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 12:29:35,269 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:29:35,270 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:29:35,271 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:29:35,271 - root - INFO - Creating Views...
+2026-03-19 12:29:35,278 - root - INFO - Creating Indexes...
+2026-03-19 12:29:35,283 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 12:29:35,285 - root - INFO - ✅ Database connection established.
+2026-03-19 12:29:35,288 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 12:29:42,112 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 12:29:42,126 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 12:30:01,110 - root - INFO - 💰 Transaction [SALE] Loc:2 Cur:1 Amt:30000.0
+2026-03-19 12:30:21,654 - root - INFO - 💰 Transaction [SALE] Loc:2 Cur:1 Amt:34518.15
+2026-03-19 12:33:38,313 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 12:33:38,319 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:33:38,320 - matplotlib - DEBUG - interactive is False
+2026-03-19 12:33:38,321 - matplotlib - DEBUG - platform is win32
+2026-03-19 12:33:38,352 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:33:38,356 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 12:33:38,926 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 12:33:40,832 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 12:33:40,854 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 12:33:40,866 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 12:33:40,868 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:33:40,869 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:33:40,869 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:33:40,870 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 12:33:40,871 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 12:33:40,872 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:33:40,873 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:33:40,873 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:33:40,874 - root - INFO - Creating Views...
+2026-03-19 12:33:40,882 - root - INFO - Creating Indexes...
+2026-03-19 12:33:40,887 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 12:33:40,890 - root - INFO - ✅ Database connection established.
+2026-03-19 12:33:40,894 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 12:33:42,038 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 12:33:42,052 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 12:37:25,264 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 12:37:25,270 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:37:25,272 - matplotlib - DEBUG - interactive is False
+2026-03-19 12:37:25,272 - matplotlib - DEBUG - platform is win32
+2026-03-19 12:37:25,305 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:37:25,309 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 12:37:25,858 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 12:37:27,798 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 12:37:27,822 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 12:37:27,833 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 12:37:27,836 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:37:27,837 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:37:27,838 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:37:27,840 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 12:37:27,841 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 12:37:27,842 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:37:27,842 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:37:27,843 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:37:27,844 - root - INFO - Creating Views...
+2026-03-19 12:37:27,851 - root - INFO - Creating Indexes...
+2026-03-19 12:37:27,857 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 12:37:27,860 - root - INFO - ✅ Database connection established.
+2026-03-19 12:37:27,863 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 12:37:28,690 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 12:37:28,705 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 12:44:20,552 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 12:44:20,558 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:44:20,559 - matplotlib - DEBUG - interactive is False
+2026-03-19 12:44:20,560 - matplotlib - DEBUG - platform is win32
+2026-03-19 12:44:20,594 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:44:20,598 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 12:44:21,157 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 12:44:23,179 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 12:44:23,203 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 12:44:23,215 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 12:44:23,218 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:44:23,219 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:44:23,219 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:44:23,220 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 12:44:23,221 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 12:44:23,222 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:44:23,223 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:44:23,224 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:44:23,224 - root - INFO - Creating Views...
+2026-03-19 12:44:23,233 - root - INFO - Creating Indexes...
+2026-03-19 12:44:23,244 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 12:44:23,247 - root - INFO - ✅ Database connection established.
+2026-03-19 12:44:23,251 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 12:44:25,008 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 12:44:25,024 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 12:49:02,220 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 12:49:02,226 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:49:02,227 - matplotlib - DEBUG - interactive is False
+2026-03-19 12:49:02,228 - matplotlib - DEBUG - platform is win32
+2026-03-19 12:49:02,258 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 12:49:02,261 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 12:49:02,841 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 12:49:04,877 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 12:49:04,903 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 12:49:04,918 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 12:49:04,923 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:49:04,924 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:49:04,925 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:49:04,926 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 12:49:04,927 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 12:49:04,927 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 12:49:04,928 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 12:49:04,929 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 12:49:04,929 - root - INFO - Creating Views...
+2026-03-19 12:49:04,940 - root - INFO - Creating Indexes...
+2026-03-19 12:49:04,946 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 12:49:04,949 - root - INFO - ✅ Database connection established.
+2026-03-19 12:49:04,952 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 12:49:05,942 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 12:49:05,955 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 12:49:29,868 - root - INFO - Article 'Bague' ajouté au stock avec succès (ID: 2, Type: WEIGHT, Qté: 1).
+2026-03-19 12:53:00,228 - root - INFO - 💰 Transaction [SALE] Loc:2 Cur:1 Amt:17550.0
+2026-03-19 12:54:54,356 - root - INFO - ✅ Taux de change mis à jour pour la devise 4 : 27300.0
+2026-03-19 12:59:06,034 - root - INFO - 💰 Transaction [SALE] Loc:2 Cur:1 Amt:40905.0
+2026-03-19 13:09:20,159 - root - INFO - Article 'Bague' ajouté au stock avec succès (ID: 3, Type: WEIGHT, Qté: 1).
+2026-03-19 13:46:21,796 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 13:46:21,802 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 13:46:21,803 - matplotlib - DEBUG - interactive is False
+2026-03-19 13:46:21,804 - matplotlib - DEBUG - platform is win32
+2026-03-19 13:46:21,838 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 13:46:21,841 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 13:46:22,398 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 13:46:24,410 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 13:46:24,435 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 13:46:24,448 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 13:46:24,452 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 13:46:24,453 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 13:46:24,454 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 13:46:24,455 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 13:46:24,455 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 13:46:24,456 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 13:46:24,457 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 13:46:24,458 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 13:46:24,458 - root - INFO - Creating Views...
+2026-03-19 13:46:24,467 - root - INFO - Creating Indexes...
+2026-03-19 13:46:24,475 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 13:46:24,477 - root - INFO - ✅ Database connection established.
+2026-03-19 13:46:24,480 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 13:46:25,692 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 13:46:25,706 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 13:49:20,618 - matplotlib - DEBUG - matplotlib data path: C:\Users\AES\Desktop\GoldShop\venv\Lib\site-packages\matplotlib\mpl-data
+2026-03-19 13:49:20,624 - matplotlib - DEBUG - CONFIGDIR=C:\Users\AES\.matplotlib
+2026-03-19 13:49:20,625 - matplotlib - DEBUG - interactive is False
+2026-03-19 13:49:20,626 - matplotlib - DEBUG - platform is win32
+2026-03-19 13:49:20,662 - matplotlib - DEBUG - CACHEDIR=C:\Users\AES\.matplotlib
+2026-03-19 13:49:20,665 - matplotlib.font_manager - DEBUG - Using fontManager instance from C:\Users\AES\.matplotlib\fontlist-v390.json
+2026-03-19 13:49:21,254 - root - INFO - ✅ Database 'JewelleryDB' verified/created.
+2026-03-19 13:49:23,530 - root - INFO - 🚀 Connection Pool initialized successfully.
+2026-03-19 13:49:23,556 - root - INFO - Initializing Jewellery Schema...
+2026-03-19 13:49:23,573 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1060 (42S21): Duplicate column name 'exchange_rate_at_time'
+2026-03-19 13:49:23,575 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 13:49:23,576 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 13:49:23,577 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 13:49:23,578 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'sale_id' doesn't exist in table
+2026-03-19 13:49:23,579 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1072 (42000): Key column 'user_id' doesn't exist in table
+2026-03-19 13:49:23,580 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS sale_id INT NULL AFTER client_id' at line 1
+2026-03-19 13:49:23,580 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS payment_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_LIBRE', 'WALLET_' at line 1
+2026-03-19 13:49:23,581 - root - WARNING - Schema warning (Safe to ignore if ALTER): 1064 (42000): You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'IF NOT EXISTS user_id INT NULL AFTER notes' at line 1
+2026-03-19 13:49:23,582 - root - INFO - Creating Views...
+2026-03-19 13:49:23,590 - root - INFO - Creating Indexes...
+2026-03-19 13:49:23,597 - root - INFO - ✅ Schema initialized successfully.
+2026-03-19 13:49:23,600 - root - INFO - ✅ Database connection established.
+2026-03-19 13:49:23,603 - root - INFO - ✅ Devises par défaut (DZD, OR) vérifiées et chargées.
+2026-03-19 13:49:26,409 - root - INFO - تسجيل دخول ناجح: admin
+2026-03-19 13:49:26,419 - root - INFO - User Logged In: admin (Admin)
+2026-03-19 13:49:37,133 - root - INFO - Audit Multi-Currency saved for Session #1

@@ -11,7 +11,7 @@
     "currency": "DA",
     "backup_path": "./backups",
     "theme": "Standard (Gold)",
-    "zoom_level": 108,
+    "zoom_level": 127,
     "animations": true,
     "default_gold_purity": 730.0,
     "default_silver_purity": 925.0,

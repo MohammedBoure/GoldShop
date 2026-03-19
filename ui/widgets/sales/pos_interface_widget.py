@@ -387,6 +387,13 @@ class POSInterfaceWidget(QWidget):
         h_lay.addWidget(lbl_caisse)
         h_lay.addStretch()
         
+        btn_refresh = QPushButton(" 🔄 Actualiser")
+        btn_refresh.setFixedHeight(45)
+        btn_refresh.setStyleSheet("background-color: #3498db; color: white; font-weight: bold; border-radius: 6px; padding: 0 20px; font-size: 15px;")
+        btn_refresh.clicked.connect(self.refresh_data)
+        h_lay.addWidget(btn_refresh)
+        h_lay.addSpacing(15)
+
         btn_audit = QPushButton(" Audit (Caisse)")
         btn_audit.setIcon(qta.icon("fa5s.clipboard-check", color="white"))
         btn_audit.setFixedHeight(45)
@@ -443,22 +450,6 @@ class POSInterfaceWidget(QWidget):
         self.btn_select_client.clicked.connect(self.open_client_selection_dialog)
         
         client_btns_layout.addWidget(self.btn_select_client)
-        
-        # The new Installment (Versement) Button
-        self.btn_installment = QPushButton(" Versement")
-        self.btn_installment.setIcon(qta.icon("fa5s.hand-holding-usd", color="white"))
-        self.btn_installment.setFixedHeight(50)
-        self.btn_installment.setStyleSheet("""
-            QPushButton {
-                background-color: #e67e22; color: white; font-weight: bold; 
-                border-radius: 8px; font-size: 16px; padding: 0 15px;
-            }
-            QPushButton:hover { background-color: #d35400; }
-        """)
-        self.btn_installment.setCursor(Qt.PointingHandCursor)
-        self.btn_installment.clicked.connect(self.open_installment_dialog)
-        
-        client_btns_layout.addWidget(self.btn_installment)
         client_btns_layout.addStretch()
 
         debt_hbox = QHBoxLayout()
@@ -637,17 +628,10 @@ class POSInterfaceWidget(QWidget):
         self.inp_barcode.setFocus()
         QTimer.singleShot(100, self.load_data)
 
-    def open_installment_dialog(self):
-        if self.current_client_id == 1:
-            QMessageBox.warning(self, "Attention", "Veuillez sélectionner un client spécifique pour enregistrer un versement.")
-            return
-            
-        from ui.widgets.sales.versement_dialog import VersementDialog
-        dlg = VersementDialog(self.manager, self.current_client_id, self.session_info, self)
-        
-        if dlg.exec():
-            # تحديث بيانات العميل ليعكس التغير في الديون بعد الدفع
-            self.load_clients(keep_client_id=self.current_client_id)
+    
+
+
+
 
     def open_daily_sales(self):
         dlg = DailySalesDialog(self.manager, self)
@@ -766,7 +750,7 @@ class POSInterfaceWidget(QWidget):
         return self.current_client_id 
 
     def load_data(self):
-        self.load_clients()
+        self.load_clients(keep_client_id=self.current_client_id)
         self.load_inventory_cache()
         self.inp_barcode.setFocus()
 
@@ -778,6 +762,8 @@ class POSInterfaceWidget(QWidget):
 
     def refresh_data(self):
         self.load_data()
+        self.inp_barcode.setPlaceholderText("Données mises à jour...")
+        QTimer.singleShot(2000, lambda: self.inp_barcode.setPlaceholderText("Scanner ou taper le nom..."))
 
     def load_clients(self, keep_client_id=None, is_reserved_auto=False):
         try:
@@ -880,6 +866,10 @@ class POSInterfaceWidget(QWidget):
         if item_type == 'WEIGHT':
             rem_qty = int(cart_item.get('remaining_quantity') or cart_item.get('quantity') or 1)
             unit_weight = float(cart_item.get('weight') or 0.0) 
+            
+            # 🛑 جلب الوزن المتبقي الفعلي بدلاً من الوزن الكلي
+            rem_weight = float(cart_item.get('remaining_weight') or cart_item.get('weight') or 0.0)
+            
             metal_cost = float(cart_item.get('metal_cost_per_gram') or 0)
             labor = float(cart_item.get('labor_cost_per_gram') or 0)
             margin = float(cart_item.get('profit_margin') or 0)
@@ -894,21 +884,25 @@ class POSInterfaceWidget(QWidget):
             price_per_piece = unit_price_per_gram * unit_weight
             
             cart_item['cart_max_qty'] = rem_qty 
-            cart_item['cart_max_weight'] = float(cart_item.get('remaining_weight') or cart_item.get('weight') or 0.0) 
+            cart_item['cart_max_weight'] = rem_weight 
             cart_item['cart_sold_qty'] = 1      
             cart_item['cart_unit_weight'] = unit_weight
-            cart_item['cart_sold_weight'] = unit_weight * 1 
+            
+            cart_item['cart_sold_weight'] = rem_weight 
             cart_item['cart_unit_price'] = price_per_piece
-            cart_item['cart_line_total'] = price_per_piece * 1
+            
+            cart_item['cart_line_total'] = unit_price_per_gram * rem_weight
             
         else: 
             rem_q = int(cart_item.get('remaining_quantity') or cart_item.get('quantity') or 1)
+            actual_qty = 1 if rem_q > 0 else 0  # لتجنب بيع كمية 1 لمنتج كميته 0
+            
             cart_item['cart_max_qty'] = rem_q
-            cart_item['cart_sold_qty'] = 1 
+            cart_item['cart_sold_qty'] = actual_qty 
             cart_item['cart_sold_weight'] = 0.0
             unit_price = float(cart_item.get('selling_price') or 0.0)
             cart_item['cart_unit_price'] = unit_price
-            cart_item['cart_line_total'] = unit_price * 1
+            cart_item['cart_line_total'] = unit_price * actual_qty
 
         self.cart_items.append(cart_item)
         self.refresh_cart()
@@ -919,31 +913,54 @@ class POSInterfaceWidget(QWidget):
             
         cart_item = self.cart_items[idx]
         is_weight = (cart_item.get('item_type', 'WEIGHT') == 'WEIGHT')
-        initial_val = cart_item.get('cart_sold_qty', 1)
         
-        pad = VirtualNumpad("Quantity to sell (pcs)", allow_decimal=False, initial_value=initial_val, parent=self)
+        # تحديد القيم الافتراضية والحدود القصوى (Dispo) بناءً على نوع المنتج
+        if is_weight:
+            initial_val = cart_item.get('cart_sold_weight', 0.0)
+            max_val = float(cart_item.get('cart_max_weight', 0.0))
+            pad_title = "Poids à vendre (g)"
+            allow_dec = True
+        else:
+            initial_val = cart_item.get('cart_sold_qty', 1)
+            max_val = int(cart_item.get('cart_max_qty', 1))
+            pad_title = "Quantité à vendre (pcs)"
+            allow_dec = False
+        
+        pad = VirtualNumpad(pad_title, allow_decimal=allow_dec, initial_value=initial_val, parent=self)
         if pad.exec() == QDialog.Accepted:
             val_str = pad.get_value()
             if not val_str: return
                 
-            try: qty = int(val_str)
-            except ValueError: return
+            try:
+                if is_weight:
+                    val = float(val_str)
+                else:
+                    val = int(val_str)
+            except ValueError: 
+                return
                 
-            max_qty = cart_item.get('cart_max_qty', 1)
-            
-            if qty > max_qty:
-                QMessageBox.warning(self, "Stock Insuffisant", f"La quantité maximale disponible est de {max_qty} pcs.")
-                qty = max_qty
+            if val > max_val:
+                unit_str = "g" if is_weight else "pcs"
+                format_max = f"{max_val:.2f}" if is_weight else f"{max_val}"
+                QMessageBox.warning(self, "Stock Insuffisant", f"Le maximum disponible (Dispo) est de {format_max} {unit_str}.")
+                val = max_val  # إرجاع القيمة للحد الأقصى المتوفر تلقائياً
                 
-            if qty <= 0: return 
+            if val <= 0: return 
             
-            cart_item['cart_sold_qty'] = qty
-            
+            # تحديث القيم والسعر الإجمالي
             if is_weight:
-                unit_weight = cart_item.get('cart_unit_weight', 0.0)
-                cart_item['cart_sold_weight'] = qty * unit_weight
+                cart_item['cart_sold_weight'] = val
                 
-            cart_item['cart_line_total'] = cart_item.get('cart_unit_price', 0.0) * qty
+                # حساب السعر للغرام الواحد وضربة في الوزن الجديد
+                unit_weight = cart_item.get('cart_unit_weight', 0.0)
+                unit_price_per_piece = cart_item.get('cart_unit_price', 0.0)
+                price_per_gram = (unit_price_per_piece / unit_weight) if unit_weight > 0 else 0
+                
+                cart_item['cart_line_total'] = price_per_gram * val
+            else:
+                cart_item['cart_sold_qty'] = val
+                cart_item['cart_line_total'] = cart_item.get('cart_unit_price', 0.0) * val
+                
             self.refresh_cart()
 
     def refresh_cart(self):
