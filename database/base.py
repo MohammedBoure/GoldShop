@@ -199,14 +199,23 @@ class Database:
                 id INT PRIMARY KEY AUTO_INCREMENT,
                 name VARCHAR(50) NOT NULL,
                 purity_value DECIMAL(5, 1) NOT NULL,
+                metal_category ENUM('GOLD', 'SILVER') NOT NULL,
                 description VARCHAR(100)
             );""",
+            """ALTER TABLE MetalTypes
+            ADD COLUMN metal_category ENUM('GOLD', 'SILVER') NOT NULL DEFAULT 'GOLD';""",
 
-            """INSERT IGNORE INTO MetalTypes (id, name, purity_value) VALUES 
-            (1, 'Imp 750', 750.0), (2, 'Loc 705', 705.0), (3, 'Loc 710', 710.0),
-            (4, '21k', 875.0), (5, '24k', 999.0), (6, 'Argent 925', 925.0),
-            (7, 'Argent 800', 800.0), (8, 'Argent 999', 999.9), (9, 'Argent 500', 500.0),
-            (10, 'Loc 730', 730.0);""",
+            """INSERT IGNORE INTO MetalTypes (id, name, purity_value, metal_category) VALUES 
+                (1, 'Imp 750', 750.0, 'GOLD'),
+                (2, 'Loc 705', 705.0, 'GOLD'),
+                (3, 'Loc 710', 710.0, 'GOLD'),
+                (4, '21k', 875.0, 'GOLD'),
+                (5, '24k', 999.0, 'GOLD'),
+                (6, 'Argent 925', 925.0, 'SILVER'),
+                (7, 'Argent 800', 800.0, 'SILVER'),
+                (8, 'Argent 999', 999.9, 'SILVER'),
+                (9, 'Argent 500', 500.0, 'SILVER'),
+                (10, 'Loc 730', 730.0, 'GOLD');""",
 
             """CREATE TABLE IF NOT EXISTS Categories (
                 id INT PRIMARY KEY AUTO_INCREMENT,

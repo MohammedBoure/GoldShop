@@ -163,54 +163,70 @@ class PriceUpdateDialog(QDialog):
         left_col.addWidget(ref_group)
 
         # --- B. Section Modes ---
-        mode_group = QGroupBox("2. Comportement des Bénéfices (Important)")
+        mode_group = QGroupBox("2. Ajustement de la Marge (Optionnel)")
         mode_layout = QVBoxLayout(mode_group)
-        mode_layout.setSpacing(2)
+        mode_layout.setSpacing(5)
         
         self.bg_mode = QButtonGroup(self)
         
-        # Mode 1
-        self.rad_dynamic = QRadioButton("Mode Dynamique (Standard)")
-        lbl_dyn = QLabel("Le prix change, les bénéfices en % s'adaptent automatiquement au nouveau coût.")
-        lbl_dyn.setProperty("class", "desc") 
-        lbl_dyn.setWordWrap(True)
+        # 🟢 خيار 1: نسبة مئوية
+        self.rad_percent = QRadioButton("Cibler les articles avec marge en Pourcentage (%)")
+        lbl_pct = QLabel("Ne modifiera que les bénéfices des articles configurés en %.")
+        lbl_pct.setProperty("class", "desc") 
         
-        # Mode 2
-        self.rad_freeze = QRadioButton("Mode Gelé (Bénéfice Intact)")
-        self.rad_freeze.setStyleSheet("color: #d35400;")
-        lbl_freeze = QLabel("Le prix change, mais votre gain net actuel reste exactement le même (Les % deviennent fixes).")
-        lbl_freeze.setProperty("class", "desc") 
-        lbl_freeze.setWordWrap(True)
+        self.spin_pct_margin = QDoubleSpinBox()
+        self.spin_pct_margin.setRange(-100, 500); self.spin_pct_margin.setSuffix(" %"); self.spin_pct_margin.setFixedHeight(30)
+        self.spin_pct_margin.setStyleSheet("QDoubleSpinBox { margin-left: 25px; color: #2980b9; font-weight: bold; }")
         
-        # Mode 3
-        self.rad_adjust = QRadioButton("Mode Mixte (Cours + Marge Manuelle)")
-        lbl_adj = QLabel("Change le cours de l'or ET ajoute/soustrait un montant à la marge.")
-        lbl_adj.setProperty("class", "desc") 
-        lbl_adj.setWordWrap(True)
+        # 🟢 خيار 2: رقم ثابت
+        self.rad_fixed = QRadioButton("Cibler les articles avec marge Fixe (DA)")
+        lbl_fix = QLabel("Ne modifiera que les bénéfices des articles configurés en DA.")
+        lbl_fix.setProperty("class", "desc") 
         
         self.spin_mix_margin = QDoubleSpinBox()
         self.spin_mix_margin.setRange(-1000000, 1000000); self.spin_mix_margin.setSuffix(" DA"); self.spin_mix_margin.setFixedHeight(30)
-        self.spin_mix_margin.setStyleSheet("QDoubleSpinBox { margin-left: 25px; }")
+        self.spin_mix_margin.setStyleSheet("QDoubleSpinBox { margin-left: 25px; color: #d35400; font-weight: bold; }")
         self.spin_mix_margin.setEnabled(False)
 
-        self.bg_mode.addButton(self.rad_dynamic, 1)
-        self.bg_mode.addButton(self.rad_freeze, 2)
-        self.bg_mode.addButton(self.rad_adjust, 3)
-        self.rad_dynamic.setChecked(True)
+        self.bg_mode.addButton(self.rad_percent, 1)
+        self.bg_mode.addButton(self.rad_fixed, 2)
+        self.rad_percent.setChecked(True)
         
-        self.bg_mode.buttonClicked.connect(lambda: self.spin_mix_margin.setEnabled(self.rad_adjust.isChecked()))
+        # دالة لتبديل تفعيل الحقول بناءً على الخيار
+        self.bg_mode.buttonClicked.connect(self.toggle_margin_inputs)
 
-        mode_layout.addWidget(self.rad_dynamic); mode_layout.addWidget(lbl_dyn)
-        mode_layout.addWidget(self.rad_freeze); mode_layout.addWidget(lbl_freeze)
-        mode_layout.addWidget(self.rad_adjust); mode_layout.addWidget(lbl_adj)
-        mode_layout.addWidget(self.spin_mix_margin)
+        mode_layout.addWidget(self.rad_percent); mode_layout.addWidget(lbl_pct); mode_layout.addWidget(self.spin_pct_margin)
+        mode_layout.addWidget(self.rad_fixed); mode_layout.addWidget(lbl_fix); mode_layout.addWidget(self.spin_mix_margin)
         
         left_col.addWidget(mode_group)
         left_col.addStretch()
 
         # --- C. Section cibles ---
+        # --- C. Section cibles ---
         target_group = QGroupBox("3. Appliquer aux métaux sélectionnés")
         target_layout = QVBoxLayout(target_group)
+
+        # -- جديد: أزرار اختيار نوع المعدن (ذهب أو فضة) --
+        self.bg_metal_cat = QButtonGroup(self)
+        self.radio_cat_gold = QRadioButton("Or (GOLD)")
+        self.radio_cat_silver = QRadioButton("Argent (SILVER)")
+        self.radio_cat_gold.setChecked(True) # الذهب هو الافتراضي
+
+        # تلوين الأزرار لتكون واضحة بصرياً
+        self.radio_cat_gold.setStyleSheet("color: #d35400; font-weight: bold;")
+        self.radio_cat_silver.setStyleSheet("color: #7f8c8d; font-weight: bold;")
+
+        self.bg_metal_cat.addButton(self.radio_cat_gold, 1)
+        self.bg_metal_cat.addButton(self.radio_cat_silver, 2)
+
+        cat_layout = QHBoxLayout()
+        cat_layout.addWidget(self.radio_cat_gold)
+        cat_layout.addWidget(self.radio_cat_silver)
+        target_layout.addLayout(cat_layout)
+
+        self.bg_metal_cat.buttonClicked.connect(self.filter_metals_by_category)
+        # ------------------------------------------------
+
         self.scroll_area = QScrollArea(); self.scroll_area.setWidgetResizable(True)
         self.scroll_widget = QWidget(); self.scroll_layout = QVBoxLayout(self.scroll_widget)
         self.scroll_area.setWidget(self.scroll_widget)
@@ -219,6 +235,47 @@ class PriceUpdateDialog(QDialog):
 
         layout.addLayout(left_col, stretch=5)
         layout.addLayout(right_col, stretch=4)
+
+    def toggle_margin_inputs(self):
+        is_pct = self.rad_percent.isChecked()
+        self.spin_pct_margin.setEnabled(is_pct)
+        self.spin_mix_margin.setEnabled(not is_pct)
+
+    def filter_metals_by_category(self):
+        is_gold = self.radio_cat_gold.isChecked()
+        target_cat = "GOLD" if is_gold else "SILVER"
+
+        # 1. تحديث قائمة "المعدن المرجعي" (الكومبو بوكس) لتظهر معادن الفئة المحددة فقط
+        self.combo_ref_metal.clear()
+        idx_to_select = 0
+        current_idx = 0
+
+        for m in self.metals:
+            cat = m.get('metal_category', 'GOLD').upper()
+            if cat == target_cat:
+                purity = float(m['purity_value'])
+                name_full = f"{m['name']} ({purity})"
+                self.combo_ref_metal.addItem(name_full, purity)
+
+                # اختيار عيار 750 للذهب أو 925 للفضة افتراضياً (للتسهيل)
+                if target_cat == "GOLD" and purity == 750:
+                    idx_to_select = current_idx
+                elif target_cat == "SILVER" and purity == 925:
+                    idx_to_select = current_idx
+                current_idx += 1
+
+        if self.combo_ref_metal.count() > 0:
+            self.combo_ref_metal.setCurrentIndex(idx_to_select)
+
+        # 2. إظهار/إخفاء وتحديد الـ Checkboxes بناءً على الفئة
+        for m_id, chk in self.checkboxes.items():
+            cat = getattr(chk, 'metal_category', 'GOLD')
+            if cat == target_cat:
+                chk.setVisible(True)
+                chk.setChecked(True)  # تفعيل وتحديد كل المعادن الظاهرة بالكامل
+            else:
+                chk.setVisible(False)
+                chk.setChecked(False) # إلغاء التفعيل للأنواع الأخرى لمنع خلطها خطأً
 
     def setup_margins_only_tab(self):
         layout = QHBoxLayout(self.tab_margins_only)
@@ -269,40 +326,36 @@ class PriceUpdateDialog(QDialog):
         layout.addLayout(right_col, stretch=1)
 
     def load_combos(self):
-        saved_metals = self.settings.value("selected_metals", [])
-        if isinstance(saved_metals, list):
-            saved_metals = [int(x) for x in saved_metals if str(x).isdigit()]
-        
+        # تحميل الأقسام (Categories)
         try:
             cats = self.manager.categories.get_all_categories()
             for c in cats: self.combo_cats.addItem(c['name'], c['id'])
         except: pass
             
+        # تحميل المعادن
         try:
             self.metals = self.manager.metal_types.get_all_metal_types()
-            idx_750 = 0
-            for i, m in enumerate(self.metals):
+            
+            for m in self.metals:
                 purity = float(m['purity_value'])
                 name_full = f"{m['name']} ({purity})"
                 m_id = m['id']
                 
+                # إضافة كل المعادن للتبويب الثاني (Ajuster les Bénéfices Seuls)
                 self.combo_metals.addItem(m['name'], m_id)
-                self.combo_ref_metal.addItem(name_full, purity)
                 
+                # إنشاء الـ Checkbox للتبويب الأول وحفظ فئة المعدن بداخله
                 chk = QCheckBox(name_full)
-                if saved_metals:
-                    if m_id in saved_metals: chk.setChecked(True)
-                else:
-                    if purity == 750 or purity == 950: chk.setChecked(True)
+                chk.metal_category = m.get('metal_category', 'GOLD').upper()
                 
                 self.checkboxes[m_id] = chk
                 self.scroll_layout.addWidget(chk)
-                
-                if purity == 750: idx_750 = i
             
-            if self.combo_ref_metal.count() > 0:
-                self.combo_ref_metal.setCurrentIndex(idx_750)
-        except Exception as e: print(e)
+            # تطبيق الفلترة والتحديد التلقائي بمجرد فتح النافذة
+            self.filter_metals_by_category()
+            
+        except Exception as e: 
+            print(f"Erreur load_combos: {e}")
 
     def on_target_changed(self):
         checked_id = self.bg_target.checkedId()
@@ -319,8 +372,10 @@ class PriceUpdateDialog(QDialog):
         self.settings.setValue("ref_price", self.spin_ref_price.value())
         self.settings.setValue("update_currency", self.chk_update_currency.isChecked())
         
-        self.settings.setValue("gold_mode", self.bg_mode.checkedId())
-        self.settings.setValue("mixed_margin", self.spin_mix_margin.value())
+        # 🟢 تم التحديث: حفظ أزرار الفائدة الجديدة (نسبة أو ثابت)
+        self.settings.setValue("margin_target_mode", self.bg_mode.checkedId())
+        self.settings.setValue("pct_margin_value", self.spin_pct_margin.value())
+        self.settings.setValue("mix_margin_value", self.spin_mix_margin.value())
         
         selected_metals = [m_id for m_id, chk in self.checkboxes.items() if chk.isChecked()]
         self.settings.setValue("selected_metals", selected_metals)
@@ -333,14 +388,17 @@ class PriceUpdateDialog(QDialog):
             
         self.chk_update_currency.setChecked(self.settings.value("update_currency", True, type=bool))
         
-        saved_mode = self.settings.value("gold_mode", 1, type=int)
-        if saved_mode == 1: self.rad_dynamic.setChecked(True)
-        elif saved_mode == 2: self.rad_freeze.setChecked(True)
-        elif saved_mode == 3: 
-            self.rad_adjust.setChecked(True)
-            self.spin_mix_margin.setEnabled(True)
+        saved_mode = self.settings.value("margin_target_mode", 1, type=int)
+        if saved_mode == 1: 
+            self.rad_percent.setChecked(True)
+        elif saved_mode == 2: 
+            self.rad_fixed.setChecked(True)
             
-        self.spin_mix_margin.setValue(self.settings.value("mixed_margin", 0.0, type=float))
+        if hasattr(self, 'toggle_margin_inputs'):
+            self.toggle_margin_inputs()
+            
+        self.spin_pct_margin.setValue(self.settings.value("pct_margin_value", 0.0, type=float))
+        self.spin_mix_margin.setValue(self.settings.value("mix_margin_value", 0.0, type=float))
 
     def apply_update(self):
         active_tab = self.tabs.currentIndex()
@@ -359,40 +417,33 @@ class PriceUpdateDialog(QDialog):
                 QMessageBox.warning(self, "Erreur", "Veuillez sélectionner au moins un métal.")
                 return
             
-            mode = self.bg_mode.checkedId()
-            freeze = False
-            margin_adj = 0.0
+            # 🟢 تحديد نوع الفائدة المستهدفة والقيمة
+            target_margin_type = 'PERCENTAGE' if self.rad_percent.isChecked() else 'FIXED'
+            margin_adj = self.spin_pct_margin.value() if target_margin_type == 'PERCENTAGE' else self.spin_mix_margin.value()
             
-            if mode == 1:
-                msg_desc = "Mode Dynamique : Les pourcentages s'adapteront au nouveau prix."
-            elif mode == 2:
-                freeze = True
-                msg_desc = "Mode Gelé : Vos gains actuels en DA resteront identiques."
-            elif mode == 3:
-                margin_adj = self.spin_mix_margin.value()
-                action = "ajoutant" if margin_adj > 0 else "soustrayant"
-                msg_desc = f"Mode Mixte : En {action} {abs(margin_adj)} DA à la marge."
+            action_sym = "%" if target_margin_type == 'PERCENTAGE' else "DA"
+            action_str = "ajoutant" if margin_adj > 0 else "soustrayant"
+            
+            msg_desc = f"Les marges en {action_sym} seront ajustées en {action_str} {abs(margin_adj)} {action_sym}." if margin_adj != 0 else "Seul le coût de base de l'or sera actualisé."
                 
             msg = f"Mettre à jour le cours de base à {new_price} DA/g ({ref_purity}) ?\n\n🛡️ {msg_desc}"
             
             if QMessageBox.question(self, "Confirmation", msg, QMessageBox.Yes | QMessageBox.No) == QMessageBox.Yes:
                 try:
-                    # تحديث أسعار المنتجات
                     affected = self.manager.inventory.update_prices_by_reference(
                         reference_purity=ref_purity,
                         new_price=new_price,
                         target_metal_ids=selected_metal_ids,
-                        margin_adjustment=margin_adj, 
-                        freeze_margins=freeze 
+                        target_margin_type=target_margin_type,
+                        margin_adjustment=margin_adj
                     )
                     
-                    # 🟢 التحديث الذكي والديناميكي لسعر العملة في النظام
                     if update_sys_curr:
                         currencies = self.manager.currencies.get_all_currencies()
                         
                         # استخراج اسم المعدن لتحديد ما إذا كان فضة أم ذهباً
                         metal_text = self.combo_ref_metal.currentText().lower()
-                        target_code = 'ARG' if 'arg' in metal_text or 'argent' in metal_text else 'OR'
+                        target_code = 'ARG' if self.radio_cat_silver.isChecked() else 'OR'
                         
                         target_curr = next((c for c in currencies if c['code'] == target_code), None)
                         if target_curr:
