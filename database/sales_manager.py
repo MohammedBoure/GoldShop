@@ -236,7 +236,14 @@ class SalesManager:
             conn.start_transaction()
             cursor = conn.cursor(dictionary=True)
 
-            # 1. إرجاع المخزون وتسجيل حركة (Historique) لكل قطعة
+            # 🟢 1. جلب معلومات الفاتورة لمعرفة العميل والمبلغ المدفوع
+            cursor.execute("SELECT client_id, paid_amount FROM Sales WHERE id = %s", (sale_id,))
+            sale_info = cursor.fetchone()
+            if not sale_info: return False
+            client_id = sale_info['client_id']
+            paid_amount = float(sale_info['paid_amount'] or 0)
+
+            # 🟢 2. إرجاع المخزون وتسجيل حركة (Historique) لكل قطعة
             cursor.execute("SELECT inventory_id, sold_weight, sold_price FROM SaleItems WHERE sale_id = %s", (sale_id,))
             items = cursor.fetchall()
 
@@ -260,7 +267,7 @@ class SalesManager:
                 cursor.execute("""
                     INSERT INTO ProductHistory (inventory_id, user_id, action_type, old_value, new_value, notes, action_date)
                     VALUES (%s, 1, 'ANNULATION_VENTE', 'Vendu', 'Disponible', %s, NOW())
-                """, (inv_id, f"Annulation complète de la Vente #{sale_id}"))
+                """, (inv_id, f"Annulation de la Vente #{sale_id} (Changement d'avis)"))
 
                 cursor.execute("""
                     UPDATE Inventory 
@@ -271,31 +278,49 @@ class SalesManager:
                     WHERE id = %s
                 """, (sold_w, sold_w, qty_to_restore, qty_to_restore, inv_id))
 
-            # 2. إنشاء وصل سحب (Refund) من الجلسة المفتوحة حالياً للصندوق الأصلي
-            cursor.execute("SELECT location_id, currency_id, amount, session_id FROM MoneyTransactions WHERE related_sale_id = %s AND amount > 0", (sale_id,))
+            # 🟢 3. معالجة الصندوق (إلغاء المداخيل)
+            cursor.execute("SELECT location_id, currency_id, amount, session_id FROM MoneyTransactions WHERE related_sale_id = %s AND amount > 0 AND transaction_type = 'SALE'", (sale_id,))
             payments = cursor.fetchall()
             
+            target_sess_id = None
             for p in payments:
                 loc_id = p['location_id']
-                
-                # 🟢 البحث عن الجلسة "المفتوحة حالياً" في هذا الصندوق لسحب المال منها!
                 cursor.execute("SELECT id FROM RegisterSessions WHERE location_id = %s AND status = 'OPEN' ORDER BY opened_at DESC LIMIT 1", (loc_id,))
                 active_sess = cursor.fetchone()
                 target_sess_id = active_sess['id'] if active_sess else p['session_id']
 
+                # إنشاء وصل سحب (Refund) لإلغاء المداخيل من الفاتورة
                 cursor.execute("""
                     INSERT INTO MoneyTransactions 
                     (transaction_date, location_id, currency_id, amount, transaction_type, description, session_id)
                     VALUES (NOW(), %s, %s, %s, 'REFUND', %s, %s)
                 """, (loc_id, p['currency_id'], -p['amount'], f"Remboursement (Annulation Vente #{sale_id})", target_sess_id))
 
-            # 3. فك الارتباط بالفاتورة
-            cursor.execute("UPDATE MoneyTransactions SET related_sale_id = NULL WHERE related_sale_id = %s", (sale_id,))
+            # 🟢 4. السر هنا: تحويل المبلغ المدفوع بالكامل إلى أمانات الزبون (إذا لم يكن زبوناً عابراً)
+            if client_id and client_id != 1 and paid_amount > 0:
+                # أ. تسجيل المبلغ في محفظة الزبون (Client Wallet) كأمانة متاحة للاستخدام!
+                cursor.execute("""
+                    INSERT INTO ClientWalletTransactions 
+                    (client_id, currency_id, transaction_type, amount, description, user_id, transaction_date)
+                    VALUES (%s, 1, 'DEPOSIT', %s, %s, 1, NOW())
+                """, (client_id, paid_amount, f"Acompte récupéré (Changement d'avis - Vente #{sale_id})"))
 
-            # 4. مسح الفاتورة
+                # ب. إدخال وهمي في الصندوق بأن الأموال التي تم استرجاعها دخلت كأمانة (لكي يبقى الصندوق متوازناً)
+                if payments:
+                    loc_id = payments[0]['location_id']
+                    cursor.execute("""
+                        INSERT INTO MoneyTransactions 
+                        (transaction_date, location_id, currency_id, amount, transaction_type, description, session_id)
+                        VALUES (NOW(), %s, 1, %s, 'DEPOSIT', %s, %s)
+                    """, (loc_id, paid_amount, f"Transfert vers Amanat (Annulation Vente #{sale_id})", target_sess_id))
+
+            # 🟢 5. مسح الفاتورة والارتباطات
+            cursor.execute("UPDATE MoneyTransactions SET related_sale_id = NULL WHERE related_sale_id = %s", (sale_id,))
             cursor.execute("DELETE FROM SaleItems WHERE sale_id = %s", (sale_id,))
             cursor.execute("DELETE FROM Sales WHERE id = %s", (sale_id,))
-            cursor.execute("DELETE FROM ClientWalletTransactions WHERE description LIKE %s", (f"%Vente #{sale_id}%",))
+            
+            # مسح أي تسجيل تسبيق قديم مرتبط بهذه الفاتورة في المحفظة منعاً للتكرار
+            cursor.execute("DELETE FROM ClientWalletTransactions WHERE description LIKE %s AND transaction_type = 'DEPOSIT'", (f"ACOMPTE_VENTE|%Vente #{sale_id}%",))
 
             conn.commit()
             return True

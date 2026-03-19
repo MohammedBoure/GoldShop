@@ -7,8 +7,8 @@ from PySide6.QtWidgets import (
     QSizePolicy, QCompleter, QDoubleSpinBox, QComboBox, QScroller, QAbstractSpinBox,
     QApplication
 )
-from PySide6.QtCore import Qt, QTimer, QEvent, QStringListModel, QSize ,QUrl,QMarginsF
-from PySide6.QtGui import QFont, QIcon, QColor, QTextDocument, QDesktopServices, QPageSize,QPageLayout
+from PySide6.QtCore import Qt, QTimer, QEvent, QStringListModel, QSize, QUrl, QMarginsF
+from PySide6.QtGui import QFont, QIcon, QColor, QTextDocument, QDesktopServices, QPageSize, QPageLayout
 import qtawesome as qta
 import json
 import os
@@ -25,207 +25,6 @@ from ui.tools.virtual_numpad import VirtualNumpad
 from ui.tools.invoice_generator import generate_invoice_pdf
 from .daily_sales_dialog import DailySalesDialog
 
-
-class QuickDebtPaymentDialog(QDialog):
-    def __init__(self, client_data, manager, session_info, parent=None):
-        super().__init__(parent)
-        self.client = client_data
-        self.manager = manager
-        self.session_info = session_info
-        
-        self.setWindowTitle(f"Régler les Dettes : {self.client['name']}")
-        self.setFixedSize(500, 420)
-        self.setStyleSheet("QDialog { background-color: white; }")
-        
-        self.debts = [b for b in self.client.get('balances', []) if float(b.get('balance') or 0) < -0.001]
-        self.currencies = self.manager.currencies.get_all_currencies()
-        self.init_ui()
-
-    def init_ui(self):
-        layout = QVBoxLayout(self)
-        layout.setSpacing(15)
-        layout.setContentsMargins(20, 20, 20, 20)
-
-        # عنوان النافذة
-        lbl_title = QLabel(f"Règlement pour: {self.client['name']}")
-        lbl_title.setStyleSheet("font-size: 18px; font-weight: bold; color: #2c3e50; margin-bottom: 10px;")
-        lbl_title.setAlignment(Qt.AlignCenter)
-        layout.addWidget(lbl_title)
-
-        form_layout = QFormLayout()
-        form_layout.setSpacing(15)
-
-        style = "font-size: 16px; font-weight: bold; padding: 5px; border: 2px solid #bdc3c7; border-radius: 6px;"
-
-        # 1. اختيار الدين
-        self.combo_debt = QComboBox()
-        self.combo_debt.setStyleSheet(style)
-        for d in self.debts:
-            sym = d.get('symbol', '')
-            bal = abs(float(d.get('balance', 0)))
-            self.combo_debt.addItem(f"{bal:,.2f} {sym}", d)
-        self.combo_debt.currentIndexChanged.connect(self.on_debt_changed)
-
-        # 2. طريقة الدفع
-        self.combo_payment_method = QComboBox()
-        self.combo_payment_method.setStyleSheet(style)
-        for c in self.currencies:
-            self.combo_payment_method.addItem(f"{c['name']} ({c['code']})", c)
-        self.combo_payment_method.currentIndexChanged.connect(self.on_payment_method_changed)
-
-        # 3. سعر الصرف (يظهر فقط عند دفع ذهب بالدينار)
-        self.lbl_rate = QLabel("Taux (DA/g):")
-        self.lbl_rate.setStyleSheet("font-weight: bold; color: #e67e22;")
-        self.spin_rate = QDoubleSpinBox()
-        self.spin_rate.setRange(0.01, 1000000)
-        self.spin_rate.setDecimals(2)
-        self.spin_rate.setButtonSymbols(QAbstractSpinBox.NoButtons)
-        self.spin_rate.setStyleSheet(style + " border-color: #e67e22;")
-        self.spin_rate.valueChanged.connect(self.update_summary)
-        
-        self.lbl_rate.hide()
-        self.spin_rate.hide()
-
-        # 4. المبلغ المدفوع
-        self.spin_amount = QDoubleSpinBox()
-        self.spin_amount.setRange(0, 100000000)
-        self.spin_amount.setDecimals(3)
-        self.spin_amount.setButtonSymbols(QAbstractSpinBox.NoButtons)
-        self.spin_amount.setStyleSheet(style + " border-color: #27ae60; color: #27ae60;")
-        self.spin_amount.valueChanged.connect(self.update_summary)
-
-        # 5. التخفيض (Remise)
-        self.spin_remise = QDoubleSpinBox()
-        self.spin_remise.setRange(0, 100000000)
-        self.spin_remise.setDecimals(3)
-        self.spin_remise.setButtonSymbols(QAbstractSpinBox.NoButtons)
-        self.spin_remise.setStyleSheet(style)
-        self.spin_remise.valueChanged.connect(self.update_summary)
-
-        form_layout.addRow("Dette à régler:", self.combo_debt)
-        form_layout.addRow("Mode de paiement:", self.combo_payment_method)
-        form_layout.addRow(self.lbl_rate, self.spin_rate)
-        form_layout.addRow("Montant versé:", self.spin_amount)
-        form_layout.addRow("Remise accordée:", self.spin_remise)
-
-        layout.addLayout(form_layout)
-
-        # ملخص العملية
-        self.lbl_summary = QLabel("Veuillez saisir un montant.")
-        self.lbl_summary.setStyleSheet("font-size: 14px; font-weight: bold; color: #2980b9; padding: 10px; background-color: #ebf5fb; border-radius: 6px; border: 1px dashed #3498db;")
-        self.lbl_summary.setAlignment(Qt.AlignCenter)
-        layout.addWidget(self.lbl_summary)
-
-        layout.addStretch()
-
-        # الأزرار
-        btn_layout = QHBoxLayout()
-        btn_cancel = QPushButton(" Annuler")
-        btn_cancel.setIcon(qta.icon("fa5s.times", color="white"))
-        btn_cancel.setStyleSheet("background-color: #e74c3c; color: white; font-weight: bold; font-size: 15px; padding: 10px; border-radius: 6px;")
-        btn_cancel.clicked.connect(self.reject)
-
-        btn_valider = QPushButton(" Valider le Paiement")
-        btn_valider.setIcon(qta.icon("fa5s.check", color="white"))
-        btn_valider.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; font-size: 15px; padding: 10px; border-radius: 6px;")
-        btn_valider.clicked.connect(self.process_payment)
-
-        btn_layout.addWidget(btn_cancel)
-        btn_layout.addWidget(btn_valider)
-        
-        layout.addLayout(btn_layout)
-
-        if self.debts:
-            self.on_debt_changed()
-
-    def on_debt_changed(self):
-        debt_data = self.combo_debt.currentData()
-        if not debt_data: return
-        if debt_data['code'] == 'DZD':
-            idx = self.combo_payment_method.findText("Dinar Algérien (DZD)", Qt.MatchContains)
-            if idx >= 0: self.combo_payment_method.setCurrentIndex(idx)
-        self.on_payment_method_changed()
-
-    def on_payment_method_changed(self):
-        debt_data = self.combo_debt.currentData()
-        pay_method = self.combo_payment_method.currentData()
-        if not debt_data or not pay_method: return
-        
-        if debt_data['currency_id'] != pay_method['id'] and debt_data['code'] in ['OR', 'ARG'] and pay_method['code'] == 'DZD':
-            self.lbl_rate.show()
-            self.spin_rate.show()
-            gold_curr = next((c for c in self.currencies if c['id'] == debt_data['currency_id']), None)
-            if gold_curr:
-                self.spin_rate.setValue(float(gold_curr.get('exchange_rate') or 10000))
-        else:
-            self.lbl_rate.hide()
-            self.spin_rate.hide()
-        self.update_summary()
-
-    def update_summary(self):
-        debt_data = self.combo_debt.currentData()
-        pay_method = self.combo_payment_method.currentData()
-        if not debt_data or not pay_method: return
-        
-        amt_given = self.spin_amount.value()
-        remise_given = self.spin_remise.value()
-        
-        if debt_data['currency_id'] == pay_method['id']:
-            total_effect = amt_given + remise_given
-            self.lbl_summary.setText(f"La dette sera réduite de : {total_effect:.3f} {debt_data['symbol']}")
-        elif debt_data['code'] in ['OR', 'ARG'] and pay_method['code'] == 'DZD':
-            rate = self.spin_rate.value()
-            if rate > 0:
-                grams_equiv = amt_given / rate
-                total_effect = grams_equiv + remise_given
-                self.lbl_summary.setText(f"Équiv. Payé : {grams_equiv:.3f} {debt_data['symbol']} | Remise : {remise_given:.3f} {debt_data['symbol']}")
-            else:
-                self.lbl_summary.setText("Veuillez saisir un taux valide.")
-        else:
-            self.lbl_summary.setText("Conversion non configurée pour ce type.")
-
-    def process_payment(self):
-        debt_data = self.combo_debt.currentData()
-        pay_method = self.combo_payment_method.currentData()
-        amt_given = self.spin_amount.value()
-        remise_given = self.spin_remise.value()
-        
-        if amt_given <= 0 and remise_given <= 0: return
-        
-        if amt_given > 0:
-            deposit_currency_id = debt_data['currency_id']
-            deposit_amount = amt_given
-            rate_note = ""
-            
-            if debt_data['currency_id'] != pay_method['id'] and pay_method['code'] == 'DZD':
-                rate = self.spin_rate.value()
-                if rate <= 0:
-                    QMessageBox.warning(self, "Erreur", "Taux de conversion invalide.")
-                    return
-                deposit_amount = amt_given / rate
-                rate_note = f" (Taux: {rate} DA/g)"
-                
-                # 🟢 حفظ سعر صرف الذهب الجديد في قاعدة البيانات
-                self.manager.currencies.update_exchange_rate(debt_data['currency_id'], rate)
-                
-            self.manager.customers.add_transaction(
-                client_id=self.client['id'], trans_type='DEPOSIT', amount=deposit_amount,
-                currency_id=deposit_currency_id, description=f"Règlement de dette au comptoir{rate_note}", user_id=self.session_info['user_id']
-            )
-            self.manager.cash_box.add_transaction(
-                location_id=self.session_info['location_id'], currency_id=pay_method['id'], amount=amt_given,
-                transaction_type='INCOME', description=f"Paiement Dette - Client: {self.client['name']}", session_id=self.session_info['id']
-            )
-            
-        if remise_given > 0:
-            self.manager.customers.add_transaction(
-                client_id=self.client['id'], trans_type='DEPOSIT', amount=remise_given,
-                currency_id=debt_data['currency_id'], description="Remise / Réduction sur dette", user_id=self.session_info['user_id']
-            )
-            
-        QMessageBox.information(self, "Succès", "Opération enregistrée avec succès.")
-        self.accept()
-    
 class PaymentDistributionDialog(QDialog):
     def __init__(self, cart_items, total_paid, parent=None):
         super().__init__(parent)
@@ -242,9 +41,8 @@ class PaymentDistributionDialog(QDialog):
         self.unpaid_weight = (self.unpaid_amount / self.global_rate) if self.global_rate > 0 else 0.0
 
         self.setWindowTitle("Distribution du Paiement (Acompte)")
-        self.resize(850, 500) # زيادة العرض قليلاً لاستيعاب العمود الجديد
+        self.resize(850, 500) 
         
-        # 🟢 إجبار النافذة على الظهور بدون حواف نظام التشغيل العلوية لتلتصق تماماً (اختياري لكنه يضمن الصعود)
         self.setWindowFlags(Qt.Dialog | Qt.WindowTitleHint | Qt.CustomizeWindowHint)
         
         self.setStyleSheet("""
@@ -259,14 +57,12 @@ class PaymentDistributionDialog(QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
-        # 🟢 استخدام QTimer لضمان انتقال النافذة للأعلى بعد اكتمال رسمها
         QTimer.singleShot(10, self.move_to_top)
 
     def move_to_top(self):
-        # 🟢 نقل النافذة إلى أعلى منتصف الشاشة
         screen_geom = QApplication.primaryScreen().availableGeometry()
         x = (screen_geom.width() - self.width()) // 2
-        self.move(x, 10) # 10 بيكسل من الحافة العلوية
+        self.move(x, 10) 
 
     def show_virtual_keyboard(self):
         from ui.tools.virtual_keyboard import VirtualKeyboardDialog
@@ -314,7 +110,6 @@ class PaymentDistributionDialog(QDialog):
         info_layout.addWidget(self.lbl_remaining)
         layout.addLayout(info_layout)
         
-        # 🟢 Table (أصبح 5 أعمدة لإضافة عمود الوزن المتبقي)
         self.table = QTableWidget(len(self.cart_items), 5)
         self.table.setHorizontalHeaderLabels(["Article (Poids)", "Prix Total", "Montant Alloué", "Reste (Poids)", "Statut"])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
@@ -335,7 +130,6 @@ class PaymentDistributionDialog(QDialog):
             is_weight = (item.get('item_type', 'WEIGHT') == 'WEIGHT')
             weight = float(item.get('cart_sold_weight', 0)) if is_weight else 0
             
-            # عرض اسم المنتج مع وزنه الأصلي
             name_display = f"{name} ({weight:.2f}g)" if is_weight else f"{name}"
             it_name = QTableWidgetItem(name_display)
             it_name.setFont(QFont("", 12, QFont.Bold))
@@ -361,7 +155,6 @@ class PaymentDistributionDialog(QDialog):
             self.table.setCellWidget(i, 2, spin_cont)
             self.spinboxes.append(spin)
             
-            # 🟢 Label لعرض الوزن المتبقي ديناميكياً
             lbl_reste = QLabel("0.00 g")
             lbl_reste.setAlignment(Qt.AlignCenter)
             lbl_reste.setStyleSheet("font-size: 15px; font-weight: bold; color: #e74c3c;")
@@ -372,7 +165,6 @@ class PaymentDistributionDialog(QDialog):
             it_status.setFont(QFont("", 11, QFont.Bold))
             self.table.setItem(i, 4, it_status)
             
-        # Buttons 
         btn_layout = QHBoxLayout()
         btn_layout.setSpacing(10)
         
@@ -432,7 +224,6 @@ class PaymentDistributionDialog(QDialog):
             price = float(item.get('cart_line_total', 0))
             allocated_val = self.spinboxes[i].value()
             
-            # 🟢 حساب الوزن المتبقي لهذه القطعة بالذات
             is_weight = (item.get('item_type', 'WEIGHT') == 'WEIGHT')
             unpaid_amt = price - allocated_val
             lbl_reste = self.table.cellWidget(i, 3)
@@ -449,12 +240,12 @@ class PaymentDistributionDialog(QDialog):
             
             if abs(unpaid_amt) < 0.01:
                 status_item.setText("LIVRÉ")
-                status_item.setForeground(QColor("#27ae60")) # الأخضر
-                lbl_reste.setStyleSheet("font-size: 15px; font-weight: bold; color: #bdc3c7;") # رمادي لأنها دُفعت
+                status_item.setForeground(QColor("#27ae60")) 
+                lbl_reste.setStyleSheet("font-size: 15px; font-weight: bold; color: #bdc3c7;") 
             else:
                 status_item.setText("RÉSERVÉ")
-                status_item.setForeground(QColor("#c0392b")) # الأحمر
-                lbl_reste.setStyleSheet("font-size: 16px; font-weight: bold; color: #e74c3c;") # أحمر بارز للمتبقي
+                status_item.setForeground(QColor("#c0392b")) 
+                lbl_reste.setStyleSheet("font-size: 16px; font-weight: bold; color: #e74c3c;") 
 
     def validate(self):
         allocated = sum(spin.value() for spin in self.spinboxes)
@@ -476,10 +267,9 @@ class WeightFilterDialog(QDialog):
         self.setFixedSize(400, 450)
         self.setStyleSheet("QDialog { background-color: #f4f7fa; border: 2px solid #2c3e50; border-radius: 12px; }")
         
-        # القيم الحالية
         self.val_min = float(current_min) if current_min is not None else 0.0
         self.val_max = float(current_max) if current_max is not None else 1000.0
-        self.cleared = False # لتتبع ما إذا تم الضغط على زر إعادة التعيين
+        self.cleared = False 
 
         self.init_ui()
 
@@ -488,13 +278,11 @@ class WeightFilterDialog(QDialog):
         layout.setSpacing(20)
         layout.setContentsMargins(30, 30, 30, 30)
 
-        # العنوان
         header_lbl = QLabel("🎯 Filtrer par Poids (g)")
         header_lbl.setStyleSheet("font-size: 22px; font-weight: bold; color: #2c3e50; margin-bottom: 10px;")
         header_lbl.setAlignment(Qt.AlignCenter)
         layout.addWidget(header_lbl)
 
-        # قسم الإدخال (الحد الأدنى)
         layout.addWidget(QLabel("Poids Minimum :"))
         self.btn_min = QPushButton(f"{self.val_min:.2f} g")
         self.btn_min.setFixedHeight(70)
@@ -503,7 +291,6 @@ class WeightFilterDialog(QDialog):
         self.btn_min.clicked.connect(lambda: self.open_numpad("min"))
         layout.addWidget(self.btn_min)
 
-        # قسم الإدخال (الحد الأقصى)
         layout.addWidget(QLabel("Poids Maximum :"))
         self.btn_max = QPushButton(f"{self.val_max:.2f} g")
         self.btn_max.setFixedHeight(70)
@@ -514,7 +301,6 @@ class WeightFilterDialog(QDialog):
 
         layout.addStretch()
 
-        # أزرار التحكم السفلية
         btn_layout = QHBoxLayout()
         btn_layout.setSpacing(15)
 
@@ -535,12 +321,11 @@ class WeightFilterDialog(QDialog):
         layout.addLayout(btn_layout)
 
     def input_button_style(self):
-        # تصميم زر الإدخال ليكون كبيراً ومناسباً للمس
         return """
             QPushButton {
                 background-color: white; border: 2px solid #bdc3c7; border-radius: 12px;
                 font-size: 24px; font-weight: bold; color: #3498db; text-align: center;
-                padding: 5px; /* إضافة مسافة داخلية إذا لزم الأمر */
+                padding: 5px; 
             }
             QPushButton:pressed { background-color: #ebf5fb; border-color: #3498db; }
         """
@@ -549,8 +334,7 @@ class WeightFilterDialog(QDialog):
         title = "Poids Minimum" if target == "min" else "Poids Maximum"
         initial = self.val_min if target == "min" else self.val_max
         
-        # استخدام VirtualNumpad لدعم الفواصل العشرية
-        from ui.tools.virtual_numpad import VirtualNumpad # تأكد من استيرادها
+        from ui.tools.virtual_numpad import VirtualNumpad 
         pad = VirtualNumpad(title, allow_decimal=True, initial_value=initial, parent=self)
         
         if pad.exec() == QDialog.Accepted:
@@ -564,7 +348,6 @@ class WeightFilterDialog(QDialog):
                     self.val_max = val
                     self.btn_max.setText(f"{val:.2f} g")
             except ValueError:
-                # في حالة كان الإدخال غير رقمي، تجاهله
                 pass
 
     def clear_filter(self):
@@ -584,7 +367,6 @@ class POSInterfaceWidget(QWidget):
         self.clients_data = [] 
         self.current_client_id = 1 
         
-        # 🟢 متغيرات فلتر الوزن
         self.filter_min_weight = None
         self.filter_max_weight = None
         
@@ -613,7 +395,6 @@ class POSInterfaceWidget(QWidget):
         h_lay.addWidget(btn_audit)
         h_lay.addSpacing(15)
         
-        # 🟢 إضافة زر مبيعات اليوم هنا (في الواجهة الصحيحة)
         btn_daily_sales = QPushButton(" Ventes du Jour")
         btn_daily_sales.setIcon(qta.icon("fa5s.list-alt", color="white"))
         btn_daily_sales.setFixedHeight(45)
@@ -633,6 +414,7 @@ class POSInterfaceWidget(QWidget):
         input_row = QHBoxLayout()
         
         # --- Client Selection ---
+        # --- Client Selection ---
         client_container = QWidget()
         client_vbox = QVBoxLayout(client_container)
         client_vbox.setContentsMargins(0,0,0,0)
@@ -640,6 +422,9 @@ class POSInterfaceWidget(QWidget):
         
         lbl_client = QLabel("Client actuel:")
         lbl_client.setStyleSheet("font-size: 16px; font-weight: bold; color: #7f8c8d;")
+        
+        # Horizontal layout to hold the client selection AND the installment button
+        client_btns_layout = QHBoxLayout()
         
         self.btn_select_client = QPushButton("Client Passager")
         self.btn_select_client.setIcon(qta.icon("fa5s.user", color="#3498db"))
@@ -657,22 +442,34 @@ class POSInterfaceWidget(QWidget):
         self.btn_select_client.setCursor(Qt.PointingHandCursor)
         self.btn_select_client.clicked.connect(self.open_client_selection_dialog)
         
+        client_btns_layout.addWidget(self.btn_select_client)
+        
+        # The new Installment (Versement) Button
+        self.btn_installment = QPushButton(" Versement")
+        self.btn_installment.setIcon(qta.icon("fa5s.hand-holding-usd", color="white"))
+        self.btn_installment.setFixedHeight(50)
+        self.btn_installment.setStyleSheet("""
+            QPushButton {
+                background-color: #e67e22; color: white; font-weight: bold; 
+                border-radius: 8px; font-size: 16px; padding: 0 15px;
+            }
+            QPushButton:hover { background-color: #d35400; }
+        """)
+        self.btn_installment.setCursor(Qt.PointingHandCursor)
+        self.btn_installment.clicked.connect(self.open_installment_dialog)
+        
+        client_btns_layout.addWidget(self.btn_installment)
+        client_btns_layout.addStretch()
+
         debt_hbox = QHBoxLayout()
         self.lbl_client_debt = QLabel("")
         self.lbl_client_debt.setStyleSheet("color: #e74c3c; font-weight: bold; font-size: 13px;")
         
-        self.btn_pay_debt = QPushButton("💸 Régler Dette")
-        self.btn_pay_debt.setStyleSheet("background-color: #f39c12; color: white; font-weight: bold; border-radius: 4px; padding: 5px 10px;")
-        self.btn_pay_debt.setCursor(Qt.PointingHandCursor)
-        self.btn_pay_debt.setVisible(False)
-        self.btn_pay_debt.clicked.connect(self.open_debt_payment_dialog)
-        
         debt_hbox.addWidget(self.lbl_client_debt)
-        debt_hbox.addWidget(self.btn_pay_debt)
         debt_hbox.addStretch()
         
         client_vbox.addWidget(lbl_client)
-        client_vbox.addWidget(self.btn_select_client)
+        client_vbox.addLayout(client_btns_layout) # Replaced widget with layout here
         client_vbox.addLayout(debt_hbox)
         
         input_row.addWidget(client_container, alignment=Qt.AlignTop)
@@ -691,10 +488,6 @@ class POSInterfaceWidget(QWidget):
         bar_row = QHBoxLayout()
         self.inp_barcode = QLineEdit()
 
-        self.inp_barcode.installEventFilter(self)
-        self.inp_barcode.setPlaceholderText("Scanner ou taper le nom...")
-        
-        # 🟢 إضافة هذا السطر الجديد لاعتراض أزرار الكيبورد قبل كتابتها
         self.inp_barcode.installEventFilter(self)
         self.inp_barcode.setPlaceholderText("Scanner ou taper le nom...")
         self.inp_barcode.setFixedHeight(50)
@@ -722,7 +515,6 @@ class POSInterfaceWidget(QWidget):
         
         bar_row.addWidget(self.inp_barcode)
         
-        # Numpad Button
         btn_manual_code = QPushButton()
         btn_manual_code.setIcon(qta.icon("fa5s.keyboard", color="white"))
         btn_manual_code.setFixedSize(60, 50)
@@ -730,7 +522,6 @@ class POSInterfaceWidget(QWidget):
         btn_manual_code.clicked.connect(self.open_numpad_for_barcode)
         bar_row.addWidget(btn_manual_code)
         
-        # 🟢 Filter Button
         self.btn_weight_filter = QPushButton()
         self.btn_weight_filter.setIcon(qta.icon("fa5s.filter", color="white"))
         self.btn_weight_filter.setFixedSize(60, 50)
@@ -765,7 +556,6 @@ class POSInterfaceWidget(QWidget):
         self.cart_table.setSelectionMode(QTableWidget.NoSelection) 
         self.cart_table.setEditTriggers(QTableWidget.NoEditTriggers)
         
-        # Touch Scrolling
         QScroller.grabGesture(self.cart_table.viewport(), QScroller.TouchGesture)
         self.cart_table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         
@@ -847,51 +637,45 @@ class POSInterfaceWidget(QWidget):
         self.inp_barcode.setFocus()
         QTimer.singleShot(100, self.load_data)
 
+    def open_installment_dialog(self):
+        if self.current_client_id == 1:
+            QMessageBox.warning(self, "Attention", "Veuillez sélectionner un client spécifique pour enregistrer un versement.")
+            return
+            
+        from ui.widgets.sales.versement_dialog import VersementDialog
+        dlg = VersementDialog(self.manager, self.current_client_id, self.session_info, self)
+        
+        if dlg.exec():
+            # تحديث بيانات العميل ليعكس التغير في الديون بعد الدفع
+            self.load_clients(keep_client_id=self.current_client_id)
+
     def open_daily_sales(self):
-        # 🟢 فتح نافذة مبيعات اليوم
         dlg = DailySalesDialog(self.manager, self)
         dlg.exec()
-        # تحديث قائمة المنتجات بعد إغلاق النافذة
         self.load_inventory_cache()
 
-
     def eventFilter(self, obj, event):
-        # هذه الدالة تلتقط الحرف من القارئ قبل أن يظهر في الحقل
         if obj == self.inp_barcode and event.type() == QEvent.Type.KeyPress:
             text = event.text()
             if text:
-                # خريطة تحويل الكيبورد الفرنسي (بدون Shift) إلى أرقام
                 azerty_map = str.maketrans("&é\"'(-è_çà", "1234567890")
                 corrected_text = text.translate(azerty_map).upper()
                 
-                # إذا تم الضغط على رمز فرنسي أو حرف صغير، نستبدله فوراً
                 if text != corrected_text:
                     self.inp_barcode.insert(corrected_text)
-                    return True # نمنع الحرف الأصلي الخاطئ من الدخول لتجنب التكرار
-        
+                    return True 
         return super().eventFilter(obj, event)
 
     def force_french_keyboard(self):
-        """إجبار النظام على استخدام اللغة الفرنسية بشكل صحيح وتطبيقه على النافذة الحالية"""
         import platform
         if platform.system() == "Windows":
             try:
                 import ctypes
                 user32 = ctypes.WinDLL('user32', use_last_error=True)
-                
-                # 1. تحميل تخطيط لوحة المفاتيح الفرنسية
-                # KLF_ACTIVATE = 1
-                # KLF_SETFORPROCESS = 0x00000100 (لتطبيقه على كامل العملية)
                 hkl = user32.LoadKeyboardLayoutW("0000040C", 1 | 0x00000100)
-                
-                # 2. الحصول على Handle (معرف) النافذة الحالية من PySide6
                 hwnd = int(self.window().winId())
-                
-                # 3. إرسال أمر إجباري للنافذة لتغيير لغة الإدخال فوراً
-                # WM_INPUTLANGCHANGEREQUEST = 0x0050
                 if hwnd:
                     user32.PostMessageW(hwnd, 0x0050, 0, hkl)
-                    
             except Exception as e:
                 print(f"Erreur changement clavier: {e}")
 
@@ -904,14 +688,12 @@ class POSInterfaceWidget(QWidget):
                 self.filter_max_weight = None
                 self.btn_weight_filter.setStyleSheet("background-color: #7f8c8d; border-radius: 6px;")
             else:
-                self.filter_min_weight = dlg.val_min # استخدام القيمة المخزنة في الكلاس
-                self.filter_max_weight = dlg.val_max # استخدام القيمة المخزنة في الكلاس
+                self.filter_min_weight = dlg.val_min 
+                self.filter_max_weight = dlg.val_max 
                 self.btn_weight_filter.setStyleSheet("background-color: #e67e22; border-radius: 6px;")
             
             self.load_inventory_cache()
             self.inp_barcode.setFocus()
-        else:
-            pass
 
     def open_client_selection_dialog(self):
         dlg = ClientSelectionDialog(self.manager, self)
@@ -948,22 +730,11 @@ class POSInterfaceWidget(QWidget):
                 if debts:
                     debt_texts = [f"{abs(float(d['balance'])):,.2f} {d['symbol']}" for d in debts]
                     self.lbl_client_debt.setText("Dettes: " + " | ".join(debt_texts))
-                    self.btn_pay_debt.setVisible(True)
                 else:
                     self.lbl_client_debt.setText("Aucune dette.")
                     self.lbl_client_debt.setStyleSheet("color: #27ae60; font-size: 13px;")
-                    self.btn_pay_debt.setVisible(False)
             else:
                 self.lbl_client_debt.setText("")
-                self.btn_pay_debt.setVisible(False)
-
-    def open_debt_payment_dialog(self):
-        client = next((c for c in self.clients_data if c['id'] == self.current_client_id), None)
-        if client:
-            # Note: Ensure QuickDebtPaymentDialog is defined in your imports or same file
-            dlg = QuickDebtPaymentDialog(client, self.manager, self.session_info, self)
-            if dlg.exec():
-                self.load_clients(keep_client_id=self.current_client_id) 
 
     def open_numpad_for_barcode(self):
         pad = VirtualNumpad("Saisir Code", allow_decimal=False, parent=self)
@@ -1003,7 +774,6 @@ class POSInterfaceWidget(QWidget):
         super().showEvent(event)
         self.load_data()
         self.inp_barcode.setFocus()
-        # تطبيق تغيير اللغة بعد 100 جزء من الثانية لضمان جاهزية النافذة
         QTimer.singleShot(100, self.force_french_keyboard)
 
     def refresh_data(self):
@@ -1021,53 +791,36 @@ class POSInterfaceWidget(QWidget):
             print(f"Error loading clients: {e}")
 
     def load_inventory_cache(self):
-        """تحديث الذاكرة وقائمة البحث بناءً على الفلاتر النشطة"""
         self.products_cache = {}
         completer_list = []
-        
-        # التحقق إذا كان الفلتر مفعلاً
         is_filter_active = (self.filter_min_weight is not None and self.filter_max_weight is not None)
 
         try:
-            # جلب المنتجات المتوفرة فقط (كمية > 0)
             items = self.manager.inventory.get_inventory_paginated(limit=10000, offset=0, show_zero_stock=False)[0]
-            
             for item in items:
                 code = str(item.get('barcode') or '').strip()
                 name = str(item.get('name') or '').strip()
                 item_type = item.get('item_type', 'WEIGHT')
                 is_weight_item = (item_type == 'WEIGHT')
-                
-                # جلب الوزن الفعلي المتبقي
                 current_weight = float(item.get('remaining_weight') or item.get('weight') or 0.0)
 
-                # --- منطق الفلترة الصارم ---
                 if is_filter_active:
-                    # إذا كان الفلتر مفعلاً، نتجاهل أي شيء ليس ذهب/فضة (بما أنها لا تملك وزناً للفلترة)
                     if not is_weight_item:
                         continue
-                    
-                    # التحقق من نطاق الوزن (دعم الفواصل بدقة)
                     if not (self.filter_min_weight <= current_weight <= self.filter_max_weight):
                         continue
 
-                # إذا وصلنا هنا، يعني المنتج مر من الفلتر أو لا يوجد فلتر
                 if code:
-                    # إضافة للمخزن المؤقت (لكي يعمل الإدخال المباشر للباركود أيضاً وفق الفلتر)
                     self.products_cache[code] = item
-                    
-                    # تجهيز النص المعروض في قائمة الاقتراحات
                     if is_weight_item:
                         display_str = f"{code} | {name} | {current_weight:.2f}g"
                     else:
                         display_str = f"{code} | {name}"
-                        
                     completer_list.append(display_str)
 
         except Exception as e:
             print(f"Erreur Cache: {e}")
 
-        # تحديث الموديل الخاص بالبحث
         model = QStringListModel(completer_list)
         self.product_completer.setModel(model)
 
@@ -1083,14 +836,8 @@ class POSInterfaceWidget(QWidget):
             self.force_clear_barcode()
             QTimer.singleShot(0, self.force_clear_barcode)
 
-    def showEvent(self, event):
-        super().showEvent(event)
-        self.load_data()
-        self.inp_barcode.setFocus()
-
     def on_completer_activated(self, text):
         if " | " in text:
-            # 🟢 سيعمل بشكل سليم حتى لو أضفنا الوزن لأن الباركود هو أول جزء
             barcode = text.split(" | ")[0].strip()
             self.inp_barcode.blockSignals(True)
             self.inp_barcode.setText(barcode)
@@ -1111,7 +858,6 @@ class POSInterfaceWidget(QWidget):
             QTimer.singleShot(0, self.force_clear_barcode)
         else:
             QMessageBox.warning(self, "Article Introuvable", f"Le code '{barcode}' n'existe pas dans le stock.")
-            
             self.inp_barcode.setFocus()
             self.inp_barcode.selectAll()
 
@@ -1131,11 +877,9 @@ class POSInterfaceWidget(QWidget):
             client_name = next((c['name'] for c in self.clients_data if c['id'] == int(reserved_client_id)), "Inconnu")
             QMessageBox.information(self, "Produit Réservé", f"Ce produit est réservé pour le client : {client_name}.")
         
-        # 🟢 إذا كان المنتج ذهب (WEIGHT)
         if item_type == 'WEIGHT':
             rem_qty = int(cart_item.get('remaining_quantity') or cart_item.get('quantity') or 1)
-            unit_weight = float(cart_item.get('weight') or 0.0) # وزن القطعة الواحدة
-            
+            unit_weight = float(cart_item.get('weight') or 0.0) 
             metal_cost = float(cart_item.get('metal_cost_per_gram') or 0)
             labor = float(cart_item.get('labor_cost_per_gram') or 0)
             margin = float(cart_item.get('profit_margin') or 0)
@@ -1147,23 +891,17 @@ class POSInterfaceWidget(QWidget):
                 profit_per_gram = margin
                 
             unit_price_per_gram = metal_cost + labor + profit_per_gram
-            
-            # سعر القطعة الواحدة
             price_per_piece = unit_price_per_gram * unit_weight
             
-            cart_item['cart_max_qty'] = rem_qty # الحد الأقصى للقطع المتاحة
-            
-            # 🟢 السطر الذي كان مفقوداً: جلب الوزن الإجمالي المتبقي للمنتج
+            cart_item['cart_max_qty'] = rem_qty 
             cart_item['cart_max_weight'] = float(cart_item.get('remaining_weight') or cart_item.get('weight') or 0.0) 
-            
-            cart_item['cart_sold_qty'] = 1      # عند عمل سكان، نبيع قطعة واحدة فقط كافتراضي
+            cart_item['cart_sold_qty'] = 1      
             cart_item['cart_unit_weight'] = unit_weight
-            cart_item['cart_sold_weight'] = unit_weight * 1 # الوزن المباع حالياً
-            
+            cart_item['cart_sold_weight'] = unit_weight * 1 
             cart_item['cart_unit_price'] = price_per_piece
             cart_item['cart_line_total'] = price_per_piece * 1
             
-        else: # للإكسسوارات والساعات
+        else: 
             rem_q = int(cart_item.get('remaining_quantity') or cart_item.get('quantity') or 1)
             cart_item['cart_max_qty'] = rem_q
             cart_item['cart_sold_qty'] = 1 
@@ -1181,45 +919,32 @@ class POSInterfaceWidget(QWidget):
             
         cart_item = self.cart_items[idx]
         is_weight = (cart_item.get('item_type', 'WEIGHT') == 'WEIGHT')
-        
-        # Always prompt for quantity (pieces) since the system calculates based on unit price and unit weight
         initial_val = cart_item.get('cart_sold_qty', 1)
         
         pad = VirtualNumpad("Quantity to sell (pcs)", allow_decimal=False, initial_value=initial_val, parent=self)
         if pad.exec() == QDialog.Accepted:
             val_str = pad.get_value()
-            if not val_str: 
-                return
+            if not val_str: return
                 
-            try: 
-                qty = int(val_str)
-            except ValueError: 
-                return
+            try: qty = int(val_str)
+            except ValueError: return
                 
             max_qty = cart_item.get('cart_max_qty', 1)
             
             if qty > max_qty:
-                QMessageBox.warning(self, "Insufficient Stock", f"The maximum available quantity is {max_qty} pcs.")
+                QMessageBox.warning(self, "Stock Insuffisant", f"La quantité maximale disponible est de {max_qty} pcs.")
                 qty = max_qty
                 
-            if qty <= 0: 
-                return 
+            if qty <= 0: return 
             
-            # Update sold quantity
             cart_item['cart_sold_qty'] = qty
             
             if is_weight:
-                # Update total sold weight (quantity * unit weight)
                 unit_weight = cart_item.get('cart_unit_weight', 0.0)
                 cart_item['cart_sold_weight'] = qty * unit_weight
                 
-            # Update total line price (quantity * unit price)
-            # Note: cart_unit_price already holds the price for a single piece
             cart_item['cart_line_total'] = cart_item.get('cart_unit_price', 0.0) * qty
-                
             self.refresh_cart()
-
-    
 
     def refresh_cart(self):
         self.cart_table.setRowCount(0)
@@ -1243,11 +968,8 @@ class POSInterfaceWidget(QWidget):
             total_price = float(item.get('cart_line_total', 0.0))
             
             it_code = QTableWidgetItem(barcode_str); it_code.setFont(QFont("", 11, QFont.Bold))
-            
-            it_name = QTableWidgetItem(name_display)
-            it_name.setFont(QFont("", 11))
-            if is_reserved: 
-                it_name.setForeground(QColor("#8e44ad")) 
+            it_name = QTableWidgetItem(name_display); it_name.setFont(QFont("", 11))
+            if is_reserved: it_name.setForeground(QColor("#8e44ad")) 
                 
             self.cart_table.setItem(i, 0, it_code)
             self.cart_table.setItem(i, 1, it_name)
@@ -1329,8 +1051,8 @@ class POSInterfaceWidget(QWidget):
             return
 
         total_brut = sum(float(item.get('cart_line_total') or 0) for item in self.cart_items)
-        discount_val = 0.0 
-        net = total_brut
+        discount_val = self.calculated_discount_amount 
+        net = max(0, total_brut - discount_val)
         
         confirm = QMessageBox.question(self, "Confirmation de la Vente", 
                                        f"Voulez-vous vraiment valider cette vente d'un total de {net:,.2f} DA ?", 
@@ -1338,7 +1060,7 @@ class POSInterfaceWidget(QWidget):
         if confirm == QMessageBox.No:
             return
             
-        prompt_text = f"Montant Reçu (Acompte / Le reste sera réservé)\nNet à payer: {net:,.2f} DA"
+        prompt_text = f"Montant Reçu (Si incomplet, le reste sera une dette)\nNet à payer: {net:,.2f} DA"
         pad = VirtualNumpad(prompt_text, allow_decimal=True, initial_value=net, parent=self)
         
         if pad.exec() == QDialog.Accepted:
@@ -1347,19 +1069,12 @@ class POSInterfaceWidget(QWidget):
             paid_amount = float(val_str)
             if paid_amount > net: paid_amount = net 
 
+            items_for_db = self._prepare_sale_items()
+
             if paid_amount < net and len(self.cart_items) > 1:
                 dist_dialog = PaymentDistributionDialog(self.cart_items, paid_amount, self)
                 if dist_dialog.exec() != QDialog.Accepted:
                     return 
-            elif paid_amount < net and len(self.cart_items) == 1:
-                self.cart_items[0]['allocated_payment'] = paid_amount
-                self.cart_items[0]['item_status'] = "RÉSERVÉ"
-            else:
-                for item in self.cart_items:
-                    item['allocated_payment'] = float(item.get('cart_line_total', 0))
-                    item['item_status'] = "LIVRÉ"
-            
-            items_for_db = self._prepare_sale_items()
             
             success, sale_id = self.manager.sales.create_sale_transaction(
                 client_id=client_id, items=items_for_db, discount=discount_val, paid_amount=paid_amount 
@@ -1369,12 +1084,10 @@ class POSInterfaceWidget(QWidget):
                 if paid_amount > 0:
                     self.manager.cash_box.add_transaction(
                         location_id=self.session_info['location_id'], currency_id=1, amount=paid_amount,
-                        transaction_type='SALE', description=f"Vente Directe #{sale_id}", session_id=self.session_info['id'], related_sale_id=int(sale_id)
+                        transaction_type='SALE', description=f"Vente #{sale_id}", session_id=self.session_info['id'], related_sale_id=int(sale_id)
                     )
-                
                 self.reset_pos(keep_client_id=client_id)
             else:
-                # 🟢 إظهار الخطأ في حال فشل البيع لأي سبب بدلاً من التوقف الصامت
                 QMessageBox.critical(self, "Erreur Système", f"La vente a échoué !\nDétails: {sale_id}")
                 
         self.inp_barcode.setFocus()
@@ -1388,8 +1101,8 @@ class POSInterfaceWidget(QWidget):
             return
             
         total_brut = sum(float(item.get('cart_line_total') or 0) for item in self.cart_items)
-        discount_val = 0.0 
-        net = total_brut
+        discount_val = self.calculated_discount_amount 
+        net = max(0, total_brut - discount_val)
         
         currencies = self.manager.currencies.get_all_currencies()
         items_for_multi_curr = self._prepare_sale_items()
@@ -1430,64 +1143,6 @@ class POSInterfaceWidget(QWidget):
                         transaction_type='SALE', description=f"Vente #{sale_id} ({p['code']})", session_id=self.session_info['id'], related_sale_id=int(sale_id)
                     )
                 
-                self.reset_pos(keep_client_id=client_id)
-            else:
-                QMessageBox.critical(self, "Erreur Système", f"La vente a échoué !\nDétails: {sale_id}")
-                
-        self.inp_barcode.setFocus()
-
-    def checkout(self):
-        if not self.cart_items: return
-        if not self.verify_session_active(): return 
-        client_id = self.get_valid_client_id()
-        if client_id is None: 
-            QMessageBox.warning(self, "Attention", "Veuillez sélectionner un client valide.")
-            return
-            
-        total_brut = sum(float(item.get('cart_line_total') or 0) for item in self.cart_items)
-        discount_val = 0.0 
-        net = total_brut
-        
-        currencies = self.manager.currencies.get_all_currencies()
-        items_for_multi_curr = self._prepare_sale_items()
-        
-        dlg = MultiCurrencyPaymentDialog(net_to_pay_base=net, discount_base=discount_val, currencies=currencies, manager=self.manager, client_id=client_id, cart_items=items_for_multi_curr, parent=self)
-        
-        if dlg.exec():
-            payments_dict, total_paid, extra_discount = dlg.get_result()
-            if not self.verify_session_active(): return 
-            
-            final_net = max(0, net - extra_discount)
-
-            if total_paid < final_net and len(self.cart_items) > 1:
-                dist_dialog = PaymentDistributionDialog(self.cart_items, total_paid, self)
-                if dist_dialog.exec() != QDialog.Accepted:
-                    return 
-            elif total_paid < final_net and len(self.cart_items) == 1:
-                self.cart_items[0]['allocated_payment'] = total_paid
-                self.cart_items[0]['item_status'] = "RÉSERVÉ"
-            else:
-                for item in self.cart_items:
-                    item['allocated_payment'] = float(item.get('cart_line_total', 0))
-                    item['item_status'] = "LIVRÉ"
-
-            items_for_db = self._prepare_sale_items()
-
-            success, sale_id = self.manager.sales.create_sale_transaction(
-                client_id=client_id, 
-                items=items_for_db, 
-                discount=discount_val + extra_discount, 
-                paid_amount=total_paid
-            )
-            
-            if success:
-                for curr_id, p in payments_dict.items():
-                    self.manager.cash_box.add_transaction(
-                        location_id=self.session_info['location_id'], currency_id=curr_id, amount=p['amount'],
-                        transaction_type='SALE', description=f"Vente #{sale_id} ({p['code']})", session_id=self.session_info['id'], related_sale_id=int(sale_id)
-                    )
-                
-                # 🟢 تمت إزالة رسالة طباعة الفاتورة من هنا، سيتم تفريغ السلة مباشرة
                 self.reset_pos(keep_client_id=client_id)
                 
         self.inp_barcode.setFocus()

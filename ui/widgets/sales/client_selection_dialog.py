@@ -102,6 +102,7 @@ class ClientSelectionDialog(QDialog):
         list_layout.addLayout(top_bar)
         
         self.table = QTableWidget(0, 4)
+        # 🟢 تم تغيير العنوان إلى الديون الحالية
         self.table.setHorizontalHeaderLabels(["Client", "Téléphone", "Dettes Actuelles", "Action"])
         
         header = self.table.horizontalHeader()
@@ -120,7 +121,7 @@ class ClientSelectionDialog(QDialog):
             QHeaderView::section { font-weight: bold; background-color: #ecf0f1; padding: 10px; font-size: 15px; }
         """)
         
-        # 🟢 مراقبة شريط التمرير لجلب المزيد من البيانات (Lazy Loading)
+        # مراقبة شريط التمرير لجلب المزيد من البيانات (Lazy Loading)
         self.table.verticalScrollBar().valueChanged.connect(self.on_table_scroll)
         
         list_layout.addWidget(self.table)
@@ -224,7 +225,6 @@ class ClientSelectionDialog(QDialog):
         search_text = self.inp_search.text().strip()
 
         try:
-            # استخدام الدالة الجديدة التي أنشأناها في المانجر
             new_clients = self.manager.customers.get_clients_paginated(
                 search_text=search_text, 
                 limit=self.page_limit, 
@@ -263,22 +263,22 @@ class ClientSelectionDialog(QDialog):
             it_phone.setTextAlignment(Qt.AlignCenter)
             self.table.setItem(row, 1, it_phone)
             
-            # قراءة الديون من الاستعلام الجديد
-            dinar = float(c.get('total_debt') or 0)
-            gold = float(c.get('total_gold_debt') or 0)
+            # 🟢 قراءة الديون بدلاً من الأمانات
+            dinar_debt = float(c.get('total_debt') or 0)
+            gold_debt = float(c.get('total_gold_debt') or 0)
             
             debt_texts = []
-            if dinar > 0.001: debt_texts.append(f"{dinar:,.2f} DA")
-            if gold > 0.001:  debt_texts.append(f"{gold:,.3f} g")
+            if dinar_debt > 0.001: debt_texts.append(f"{dinar_debt:,.2f} DA")
+            if gold_debt > 0.001:  debt_texts.append(f"{gold_debt:,.3f} g")
             
             if debt_texts:
                 debt_str = " | ".join(debt_texts)
                 it_debt = QTableWidgetItem(debt_str)
-                it_debt.setForeground(QColor("#c0392b"))
+                it_debt.setForeground(QColor("#c0392b")) # أحمر للدلالة على الدين
                 it_debt.setFont(QFont("", 11, QFont.Bold))
             else:
-                it_debt = QTableWidgetItem("Aucune")
-                it_debt.setForeground(QColor("#27ae60"))
+                it_debt = QTableWidgetItem("Aucune dette")
+                it_debt.setForeground(QColor("#27ae60")) # أخضر إذا كان حسابه صافياً
             
             it_debt.setTextAlignment(Qt.AlignCenter)
             self.table.setItem(row, 2, it_debt)
@@ -297,7 +297,7 @@ class ClientSelectionDialog(QDialog):
             btn_lay.addWidget(btn_select)
             
             self.table.setCellWidget(row, 3, btn_container)
-
+            
     def select_client(self, client_id):
         self.selected_client_id = client_id
         self.accept()

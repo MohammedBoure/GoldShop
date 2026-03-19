@@ -419,6 +419,46 @@ class CustomerWalletTab(QWidget):
 
         self.load_customers()
 
+
+    def on_customer_click(self):
+        row = self.table_customers.currentRow()
+        if row < 0: return
+        
+        cust = self.table_customers.item(row, 0).data(Qt.UserRole)
+        self.selected_customer_id = cust['id']
+        
+        self.lbl_empty_state.setVisible(False)
+        self.details_container.setVisible(True)
+        
+        self.lbl_c_name.setText(f"👤 {cust['name']}")
+        self.lbl_c_phone.setText(f"📞 {cust.get('phone', 'N/A')}")
+        
+        # 🟢 عرض تفاصيل الأمانات المتاحة للاستخدام
+        amanat_texts = []
+        for b in cust.get('amanat', []):
+            val = float(b['amount'])
+            if val > 0.001:
+                c, s = b.get('code', ''), b.get('symbol', '')
+                if c == 'OR': amanat_texts.append(f"<b>Or:</b> <span style='color:#27ae60;'>{val:.3f} g</span>")
+                elif c == 'ARG': amanat_texts.append(f"<b>Argent:</b> <span style='color:#27ae60;'>{val:.3f} g</span>")
+                else: amanat_texts.append(f"<b>{c}:</b> <span style='color:#27ae60;'>{val:,.2f} {s}</span>")
+            
+        amanat_str = "<br>".join(amanat_texts) if amanat_texts else "<i>Aucun dépôt disponible</i>"
+        
+        # عرض سريع للديون أسفل الأمانات (إن وجدت) للتذكير
+        debt_texts = []
+        for b in cust.get('debts', []):
+            val = float(b['amount'])
+            if val > 0.001:
+                c, s = b.get('code', ''), b.get('symbol', '')
+                debt_texts.append(f"<b>{c}:</b> {val:.3f}g" if c in ['OR', 'ARG'] else f"<b>{c}:</b> {val:,.2f}{s}")
+                
+        dette_str = f"<br><br><span style='color:#c0392b; font-size:12px;'>Dettes en cours: {' | '.join(debt_texts)}</span>" if debt_texts else ""
+
+        self.lbl_c_balances.setText(f"<div style='text-align: right; font-size: 15px;'><b>🟢 AMANAT DISPONIBLE :</b><br>{amanat_str}{dette_str}</div>")
+        
+        self.load_history()
+
     def load_customers(self):
         try:
             self.all_customers_data = self.manager.customers.get_all_customers_with_balances()
@@ -431,7 +471,10 @@ class CustomerWalletTab(QWidget):
         
         row = 0
         for cust in self.all_customers_data:
-            if search_text and search_text not in cust['name'].lower(): continue
+            # فلترة بالاسم أو رقم الهاتف
+            if search_text and search_text not in cust['name'].lower() and search_text not in cust.get('phone', ''): 
+                continue
+                
             self.table_customers.insertRow(row)
             
             name_item = QTableWidgetItem(cust['name'])
@@ -439,94 +482,28 @@ class CustomerWalletTab(QWidget):
             name_item.setFont(QFont("Arial", 12, QFont.Bold))
             self.table_customers.setItem(row, 0, name_item)
             
-            self.table_customers.setItem(row, 1, QTableWidgetItem(cust.get('phone', '')))
+            phone_item = QTableWidgetItem(cust.get('phone', ''))
+            phone_item.setTextAlignment(Qt.AlignCenter)
+            self.table_customers.setItem(row, 1, phone_item)
             
-            # 🟢 عرض الأمانات والديون منفصلة تماماً
+            # 🟢 التركيز على عرض الأمانات المتاحة فقط (الأموال غير المستهلكة)
             amanat_texts = []
             for b in cust.get('amanat', []):
                 val = float(b['amount'])
-                c, s = b.get('code', ''), b.get('symbol', '')
-                amanat_texts.append(f"{val:.3f}g" if c in ['OR', 'ARG'] else f"{val:,.2f}{s}")
+                if val > 0.001: # إخفاء الأصفار
+                    c, s = b.get('code', ''), b.get('symbol', '')
+                    amanat_texts.append(f"{val:.3f}g" if c in ['OR', 'ARG'] else f"{val:,.2f} {s}")
                 
-            debt_texts = []
-            for b in cust.get('debts', []):
-                val = float(b['amount'])
-                c, s = b.get('code', ''), b.get('symbol', '')
-                debt_texts.append(f"{val:.3f}g" if c in ['OR', 'ARG'] else f"{val:,.2f}{s}")
+            display_text = "🟢 " + " | ".join(amanat_texts) if amanat_texts else "Vide"
                 
-            display_text = ""
-            if amanat_texts: display_text += f"🟢 Amanat: {' | '.join(amanat_texts)}\n"
-            if debt_texts: display_text += f"🔴 Dettes: {' | '.join(debt_texts)}"
+            bal_item = QTableWidgetItem(display_text)
+            bal_item.setFont(QFont("Arial", 11, QFont.Bold))
+            bal_item.setForeground(QColor("#27ae60") if amanat_texts else QColor("#7f8c8d"))
+            bal_item.setTextAlignment(Qt.AlignCenter)
             
-            if not display_text: display_text = "Vide"
-                
-            bal_item = QTableWidgetItem(display_text.strip())
-            bal_item.setFont(QFont("Arial", 10, QFont.Bold))
             self.table_customers.setItem(row, 2, bal_item)
-            self.table_customers.setRowHeight(row, 65) # توسيع السطر ليتسع للسطرين
             row += 1
 
-    def on_customer_click(self):
-        row = self.table_customers.currentRow()
-        if row < 0: return
-        
-        cust = self.table_customers.item(row, 0).data(Qt.UserRole)
-        self.selected_customer_id = cust['id']
-        
-        self.lbl_empty_state.setVisible(False)
-        self.details_container.setVisible(True)
-        
-        self.lbl_c_name.setText(f"👤 {cust['name']}")
-        self.lbl_c_phone.setText(f"📞 {cust.get('phone', 'N/A')}")
-        
-        # 🟢 تنسيق القائمة الجانبية اليمنى لتعرض التفاصيل بوضوح
-        amanat_texts = []
-        for b in cust.get('amanat', []):
-            val = float(b['amount'])
-            c, s = b.get('code', ''), b.get('symbol', '')
-            if c == 'OR': amanat_texts.append(f"<b>Or:</b> <span style='color:#27ae60;'>{val:.3f} g</span>")
-            elif c == 'ARG': amanat_texts.append(f"<b>Argent:</b> <span style='color:#7f8c8d;'>{val:.3f} g</span>")
-            else: amanat_texts.append(f"<b>{c}:</b> <span style='color:#27ae60;'>{val:,.2f} {s}</span>")
-            
-        debt_texts = []
-        for b in cust.get('debts', []):
-            val = float(b['amount'])
-            c, s = b.get('code', ''), b.get('symbol', '')
-            if c == 'OR': debt_texts.append(f"<b>Or:</b> <span style='color:#c0392b;'>{val:.3f} g</span>")
-            elif c == 'ARG': debt_texts.append(f"<b>Argent:</b> <span style='color:#7f8c8d;'>{val:.3f} g</span>")
-            else: debt_texts.append(f"<b>{c}:</b> <span style='color:#c0392b;'>{val:,.2f} {s}</span>")
-            
-        amanat_str = "<br>".join(amanat_texts) if amanat_texts else "<i>Aucun dépôt</i>"
-        dette_str = "<br>".join(debt_texts) if debt_texts else "<i>Aucune dette</i>"
-        
-        self.lbl_c_balances.setText(f"<div style='text-align: right; font-size: 14px;'><b>🟢 AMANAT (Dépôts) :</b><br>{amanat_str}<br><br><b>🔴 DETTES (Crédit) :</b><br>{dette_str}</div>")
-        
-        self.load_history()
-
-    def on_customer_click(self):
-        row = self.table_customers.currentRow()
-        if row < 0: return
-        
-        cust = self.table_customers.item(row, 0).data(Qt.UserRole)
-        self.selected_customer_id = cust['id']
-        
-        self.lbl_empty_state.setVisible(False)
-        self.details_container.setVisible(True)
-        
-        self.lbl_c_name.setText(f"👤 {cust['name']}")
-        self.lbl_c_phone.setText(f"📞 {cust.get('phone', 'N/A')}")
-        
-        bal_texts = []
-        for b in cust.get('balances', []):
-            val = float(b['balance'])
-            if val != 0:
-                c, s = b.get('code', ''), b.get('symbol', '')
-                if c == 'OR': bal_texts.append(f"<b>Or:</b> <span style='color:#d35400;'>{val:.3f} g</span>")
-                elif c == 'ARG': bal_texts.append(f"<b>Argent:</b> <span style='color:#7f8c8d;'>{val:.3f} g</span>")
-                else: bal_texts.append(f"<b>{c}:</b> <span style='color:#27ae60;'>{val:,.2f} {s}</span>")
-                
-        self.lbl_c_balances.setText("<br>".join(bal_texts) if bal_texts else "<i>Aucun solde</i>")
-        self.load_history()
 
     def load_history(self):
         self.table_history.setRowCount(0)
@@ -612,7 +589,13 @@ class CustomerWalletTab(QWidget):
         cust = next((c for c in self.all_customers_data if c['id'] == self.selected_customer_id), None)
         if not trans or not cust: return
 
-        bals = [{'code': b.get('code',''), 'amount': f"{float(b['balance']):.3f} g" if b.get('code') in ['OR','ARG'] else f"{float(b['balance']):,.2f} {b.get('symbol','')}"} for b in cust.get('balances', []) if float(b['balance']) != 0]
+        # 🟢 طباعة الأمانات المتاحة فقط في فاتورة الزبون
+        bals = []
+        for b in cust.get('amanat', []):
+            if float(b['amount']) > 0.001:
+                code = b.get('code','')
+                amt_str = f"{float(b['amount']):.3f} g" if code in ['OR','ARG'] else f"{float(b['amount']):,.2f} {b.get('symbol','')}"
+                bals.append({'code': code, 'amount': amt_str})
         
         amt = float(trans['amount'])
         c, s = trans.get('currency_code', 'DA'), trans.get('currency_symbol', '')
