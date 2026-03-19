@@ -332,3 +332,211 @@ class SalesManager:
             if conn: conn.close()
     def get_sales_history(self):
         return self.get_all_sales()
+    
+    def get_unpaid_items_for_client(self, client_id: int) -> list:
+        """
+        هذه الدالة تعوض نظرتك في ملف الإكسيل للبحث عن المنتجات التي لم يدفع الزبون ثمنها كاملاً.
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                query = """
+                    SELECT 
+                        s.id as sale_id, 
+                        s.final_amount as total_price, 
+                        s.paid_amount, 
+                        (s.final_amount - s.paid_amount) as remaining_debt,
+                        s.sale_date,
+                        GROUP_CONCAT(i.name SEPARATOR ' + ') as name,
+                        GROUP_CONCAT(i.id SEPARATOR ',') as inventory_ids
+                    FROM Sales s
+                    LEFT JOIN SaleItems si ON s.id = si.sale_id
+                    LEFT JOIN Inventory i ON si.inventory_id = i.id
+                    WHERE s.client_id = %s 
+                      AND s.payment_status IN ('Unpaid', 'Partial')
+                    GROUP BY s.id
+                    ORDER BY s.sale_date ASC
+                """
+                cursor.execute(query, (client_id,))
+                return cursor.fetchall()
+        except Exception as e:
+            import logging
+            logging.error(f"Error getting unpaid sales: {e}")
+            return []
+
+    def process_installment_payment(self, client_id: int, total_paid: float, allocations: list, session_id: int, user_id: int = 1) -> bool:
+        """
+        هذه الدالة تقوم بتسجيل Versement.
+        تأخذ المبلغ، تسدد به الفواتير المحددة، وإذا اكتمل الدفع تحرر المنتج (LIVRÉ).
+        وإذا بقي مبلغ زائد، تضعه في حساب الزبون (Avance / Versement Libre).
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                
+                total_allocated_to_sales = 0.0
+
+                # 1. تسديد المنتجات المحجوزة
+                for alloc in allocations:
+                    sale_id = alloc['sale_id']
+                    amount_allocated = float(alloc['amount_allocated'])
+                    inv_ids = alloc.get('inventory_ids', '').split(',')
+                    
+                    if amount_allocated <= 0:
+                        continue
+                        
+                    total_allocated_to_sales += amount_allocated
+
+                    # إضافة الدفعة للفاتورة
+                    cursor.execute("""
+                        UPDATE Sales 
+                        SET paid_amount = paid_amount + %s,
+                            payment_status = CASE 
+                                WHEN (paid_amount + %s) >= (final_amount - 0.01) THEN 'Paid' 
+                                ELSE 'Partial' 
+                            END
+                        WHERE id = %s
+                    """, (amount_allocated, amount_allocated, sale_id))
+                    
+                    # التحقق مما إذا اكتمل الدفع لتحرير المنتج
+                    cursor.execute("SELECT payment_status FROM Sales WHERE id = %s", (sale_id,))
+                    status_result = cursor.fetchone()
+                    
+                    if status_result and status_result[0] == 'Paid':
+                        for inv_id in inv_ids:
+                            if inv_id and inv_id.strip():
+                                # تحويل حالة المنتج إلى مُباع نهائياً
+                                cursor.execute("UPDATE Inventory SET status = 'Sold' WHERE id = %s", (inv_id.strip(),))
+
+                # 2. تسجيل المبلغ المتبقي كدفعة حرة (Versement Libre)
+                remaining_unallocated = total_paid - total_allocated_to_sales
+                
+                if remaining_unallocated > 0.01:
+                    description = "Versement Libre (Avance / Acompte non alloué)"
+                    cursor.execute("""
+                        INSERT INTO ClientWalletTransactions 
+                        (client_id, currency_id, transaction_type, amount, description, user_id, transaction_date)
+                        VALUES (%s, 1, 'DEPOSIT', %s, %s, %s, NOW())
+                    """, (client_id, remaining_unallocated, description, user_id))
+
+                # 3. إدخال إجمالي المبلغ إلى صندوق المحل
+                cursor.execute("""
+                    INSERT INTO MoneyTransactions 
+                    (location_id, currency_id, amount, transaction_type, description, session_id, user_id)
+                    VALUES (
+                        (SELECT location_id FROM RegisterSessions WHERE id = %s),
+                        1, %s, 'VERSEMENT_CLIENT', %s, %s, %s
+                    )
+                """, (session_id, total_paid, f"Versement client ID: {client_id}", session_id, user_id))
+
+                conn.commit()
+                return True
+
+        except Exception as e:
+            import logging
+            logging.error(f"Error processing installment: {e}")
+            return False
+        
+    def get_unpaid_items_for_client(self, client_id: int) -> list:
+        """
+        هذه الدالة تعوض نظرتك في ملف الإكسيل للبحث عن المنتجات التي لم يدفع الزبون ثمنها كاملاً.
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                query = """
+                    SELECT 
+                        s.id as sale_id, 
+                        s.final_amount as total_price, 
+                        s.paid_amount, 
+                        (s.final_amount - s.paid_amount) as remaining_debt,
+                        s.sale_date,
+                        GROUP_CONCAT(i.name SEPARATOR ' + ') as name,
+                        GROUP_CONCAT(i.id SEPARATOR ',') as inventory_ids
+                    FROM Sales s
+                    LEFT JOIN SaleItems si ON s.id = si.sale_id
+                    LEFT JOIN Inventory i ON si.inventory_id = i.id
+                    WHERE s.client_id = %s 
+                      AND s.payment_status IN ('Unpaid', 'Partial')
+                    GROUP BY s.id
+                    ORDER BY s.sale_date ASC
+                """
+                cursor.execute(query, (client_id,))
+                return cursor.fetchall()
+        except Exception as e:
+            import logging
+            logging.error(f"Error getting unpaid sales: {e}")
+            return []
+
+    def process_installment_payment(self, client_id: int, total_paid: float, allocations: list, session_id: int, user_id: int = 1) -> bool:
+        """
+        هذه الدالة تقوم بتسجيل Versement.
+        تأخذ المبلغ، تسدد به الفواتير المحددة، وإذا اكتمل الدفع تحرر المنتج (LIVRÉ).
+        وإذا بقي مبلغ زائد، تضعه في حساب الزبون (Avance / Versement Libre).
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                
+                total_allocated_to_sales = 0.0
+
+                # 1. تسديد المنتجات المحجوزة
+                for alloc in allocations:
+                    sale_id = alloc['sale_id']
+                    amount_allocated = float(alloc['amount_allocated'])
+                    inv_ids = alloc.get('inventory_ids', '').split(',')
+                    
+                    if amount_allocated <= 0:
+                        continue
+                        
+                    total_allocated_to_sales += amount_allocated
+
+                    # إضافة الدفعة للفاتورة
+                    cursor.execute("""
+                        UPDATE Sales 
+                        SET paid_amount = paid_amount + %s,
+                            payment_status = CASE 
+                                WHEN (paid_amount + %s) >= (final_amount - 0.01) THEN 'Paid' 
+                                ELSE 'Partial' 
+                            END
+                        WHERE id = %s
+                    """, (amount_allocated, amount_allocated, sale_id))
+                    
+                    # التحقق مما إذا اكتمل الدفع لتحرير المنتج
+                    cursor.execute("SELECT payment_status FROM Sales WHERE id = %s", (sale_id,))
+                    status_result = cursor.fetchone()
+                    
+                    if status_result and status_result[0] == 'Paid':
+                        for inv_id in inv_ids:
+                            if inv_id and inv_id.strip():
+                                # تحويل حالة المنتج إلى مُباع نهائياً
+                                cursor.execute("UPDATE Inventory SET status = 'Sold' WHERE id = %s", (inv_id.strip(),))
+
+                # 2. تسجيل المبلغ المتبقي كدفعة حرة (Versement Libre)
+                remaining_unallocated = total_paid - total_allocated_to_sales
+                
+                if remaining_unallocated > 0.01:
+                    description = "Versement Libre (Avance / Acompte non alloué)"
+                    cursor.execute("""
+                        INSERT INTO ClientWalletTransactions 
+                        (client_id, currency_id, transaction_type, amount, description, user_id, transaction_date)
+                        VALUES (%s, 1, 'DEPOSIT', %s, %s, %s, NOW())
+                    """, (client_id, remaining_unallocated, description, user_id))
+
+                # 3. إدخال إجمالي المبلغ إلى صندوق المحل
+                cursor.execute("""
+                    INSERT INTO MoneyTransactions 
+                    (location_id, currency_id, amount, transaction_type, description, session_id, user_id)
+                    VALUES (
+                        (SELECT location_id FROM RegisterSessions WHERE id = %s),
+                        1, %s, 'VERSEMENT_CLIENT', %s, %s, %s
+                    )
+                """, (session_id, total_paid, f"Versement client ID: {client_id}", session_id, user_id))
+
+                conn.commit()
+                return True
+
+        except Exception as e:
+            import logging
+            logging.error(f"Error processing installment: {e}")
+            return False

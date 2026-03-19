@@ -4,3 +4,6 @@ project_snapshots/
 data/
 venv/
 app.log
+.env
+config.json
+inventory_last_state.json
