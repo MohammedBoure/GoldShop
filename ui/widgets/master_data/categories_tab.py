@@ -110,7 +110,7 @@ class CategoriesTab(QWidget):
         try:
             if self.current_edit_id:
                 success = self.manager.categories.update_category(self.current_edit_id, name)
-                if success: QMessageBox.information(self, "Succès", "Catégorie mise à jour.")
+                if success: pass
             else:
                 new_id = self.manager.categories.add_category(name)
                 if new_id: QMessageBox.information(self, "Succès", "Nouvelle catégorie ajoutée.")

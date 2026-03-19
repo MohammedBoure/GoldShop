@@ -8,7 +8,8 @@ from database.base import Database
 from database import LabDataManager 
 
 from ui.main_window import MainWindow
-from ui.login_dialog import LoginDialog # <--- استيراد نافذة الدخول
+from ui.login_dialog import LoginDialog 
+from ui.tools.focus_filter import GlobalFocusSelectFilter
 
 # إعداد السجلات
 logging.basicConfig(
@@ -17,8 +18,15 @@ logging.basicConfig(
     handlers=[logging.StreamHandler(sys.stdout)]
 )
 
+
+logging.getLogger("mysql.connector").setLevel(logging.WARNING)
+
 def main():
     app = QApplication(sys.argv)
+
+    focus_filter = GlobalFocusSelectFilter()
+    app.installEventFilter(focus_filter)
+    
     app.setStyle("Fusion")
 
     # 1. اتصال قاعدة البيانات

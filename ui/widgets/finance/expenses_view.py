@@ -2,387 +2,329 @@
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem, 
-    QHeaderView, QPushButton, QLineEdit, QFormLayout, QGroupBox, 
-    QMessageBox, QComboBox, QDoubleSpinBox, QLabel, QFrame, QDateEdit,
-    QTextEdit, QCheckBox
+    QHeaderView, QPushButton, QLabel, QFrame, QComboBox, QMessageBox, QAbstractItemView
 )
-from PySide6.QtCore import Qt, QDate
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 import datetime
+import calendar
+
+# 🟢 استدعاء النافذة المنبثقة للإدخال والتعديل
+from .expense_dialogs import ExpenseDialog
 
 class ExpensesView(QWidget):
     def __init__(self, manager):
         super().__init__()
         self.manager = manager
         
-        self.current_edit_id = None 
+        # 🟢 متغيرات التحكم في الـ Lazy Loading
+        self.batch_size = 30  # عدد الأسطر في كل دفعة
+        self.current_offset = 0
+        self.is_loading = False
+        self.all_loaded = False
+        self.total_displayed_dzd = 0.0 # المجموع الإجمالي المعروض بالدينار
         
         self.init_ui()
 
     def init_ui(self):
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(15)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(15, 15, 15, 15)
+        layout.setSpacing(10)
+        
+        self.setStyleSheet("""
+            QWidget { font-family: 'Segoe UI', Arial, sans-serif; }
+            QLabel { font-size: 14px; font-weight: bold; color: #34495e; }
+            QComboBox { font-size: 14px; font-weight: bold; padding: 4px 10px; border: 2px solid #e0e0e0; border-radius: 6px; background-color: #f9f9f9; }
+            QComboBox:focus { border: 2px solid #3498db; background-color: white; }
+        """)
 
         # ============================================================
-        # 1. القسم الأيمن: جدول المصاريف
+        # 1. شريط الفلترة والأزرار (Header)
         # ============================================================
-        table_container = QVBoxLayout()
+        header_layout = QHBoxLayout()
+        
+        lbl_title = QLabel("Gestion des Dépenses")
+        lbl_title.setStyleSheet("font-size: 20px; font-weight: 900; color: #2c3e50;")
+        header_layout.addWidget(lbl_title)
+        header_layout.addStretch()
 
-        # --- شريط الفلترة ---
+        btn_add = QPushButton(" ➕ Nouvelle Dépense")
+        btn_add.setFixedHeight(40)
+        btn_add.setCursor(Qt.PointingHandCursor)
+        btn_add.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; font-size: 15px; border-radius: 6px; padding: 0 15px;")
+        btn_add.clicked.connect(self.open_add_dialog)
+        header_layout.addWidget(btn_add)
+        
+        layout.addLayout(header_layout)
+
         filter_frame = QFrame()
         filter_frame.setStyleSheet("background-color: #f8f9fa; border: 1px solid #dcdde1; border-radius: 6px;")
         filter_layout = QHBoxLayout(filter_frame)
-        filter_layout.setContentsMargins(5, 5, 5, 5)
-        
-        filter_layout.addWidget(QLabel("Du:"))
-        self.date_from = QDateEdit()
-        self.date_from.setCalendarPopup(True)
-        self.date_from.setDate(QDate.currentDate().addDays(-30))
-        filter_layout.addWidget(self.date_from)
+        filter_layout.setContentsMargins(10, 10, 10, 10)
+        filter_layout.setSpacing(10)
 
-        filter_layout.addWidget(QLabel("Au:"))
-        self.date_to = QDateEdit()
-        self.date_to.setCalendarPopup(True)
-        self.date_to.setDate(QDate.currentDate())
-        filter_layout.addWidget(self.date_to)
+        self.filter_month = QComboBox()
+        self.filter_month.setFixedHeight(35)
+        months = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"]
+        for i, m in enumerate(months):
+            self.filter_month.addItem(m, i + 1)
+        self.filter_month.setCurrentIndex(datetime.datetime.now().month - 1)
+
+        self.filter_year = QComboBox()
+        self.filter_year.setFixedHeight(35)
+        current_year = datetime.datetime.now().year
+        for y in range(current_year - 5, current_year + 2):
+            self.filter_year.addItem(str(y), y)
+        self.filter_year.setCurrentText(str(current_year))
 
         self.filter_type = QComboBox()
-        self.filter_type.addItem("Tous les types", "All")
-        self.filter_type.addItem("Frais Opérationnels", "OPERATIONAL")
-        self.filter_type.addItem("Retrait Personnel", "PERSONAL_DRAWING")
-        self.filter_type.addItem("Zakat", "ZAKAT")
+        self.filter_type.setFixedHeight(35)
+        self.filter_type.addItems(["All", "OPERATIONAL", "PERSONAL_DRAWING", "ZAKAT"])
+
+        btn_refresh = QPushButton(" Actualiser")
+        btn_refresh.setIcon(qta.icon("fa5s.sync-alt", color="white"))
+        btn_refresh.setFixedHeight(35)
+        btn_refresh.setStyleSheet("background-color: #2980b9; color: white; font-weight: bold; font-size: 14px; border-radius: 6px; padding: 0 15px;")
+        btn_refresh.clicked.connect(self.refresh_data) # 🟢 ربط بدالة التحديث الكامل
+
+        filter_layout.addWidget(QLabel("Mois:"))
+        filter_layout.addWidget(self.filter_month)
+        filter_layout.addWidget(QLabel("Année:"))
+        filter_layout.addWidget(self.filter_year)
+        filter_layout.addWidget(QLabel("Type:"))
         filter_layout.addWidget(self.filter_type)
+        filter_layout.addWidget(btn_refresh)
+        filter_layout.addStretch()
 
-        self.filter_loc = QComboBox()
-        self.filter_loc.setMinimumWidth(120)
-        filter_layout.addWidget(self.filter_loc)
+        layout.addWidget(filter_frame)
 
-        self.filter_curr = QComboBox()
-        self.filter_curr.setMinimumWidth(80)
-        filter_layout.addWidget(self.filter_curr)
-
-        self.btn_refresh = QPushButton()
-        self.btn_refresh.setIcon(qta.icon("fa5s.filter", color="#2c3e50"))
-        self.btn_refresh.setToolTip("Filtrer")
-        self.btn_refresh.clicked.connect(self.load_data)
-        filter_layout.addWidget(self.btn_refresh)
-        
-        self.btn_delete = QPushButton()
-        self.btn_delete.setIcon(qta.icon("fa5s.trash", color="#e74c3c"))
-        self.btn_delete.setToolTip("Supprimer")
-        self.btn_delete.clicked.connect(self.delete_expense)
-        filter_layout.addWidget(self.btn_delete)
-
-        table_container.addWidget(filter_frame)
-
-        # --- الجدول ---
+        # ============================================================
+        # 2. جدول المصاريف (بكامل الشاشة مع عمود المقابل بالدينار)
+        # ============================================================
         self.table = QTableWidget()
-        cols = ["ID", "Date", "Type", "Source", "Catégorie", "Bénéficiaire", "Montant", "Devise", "Note"]
+        cols = ["ID", "Date", "Type", "Catégorie", "Bénéficiaire", "Montant", "Devise", "Équiv (DA)", "Caisse", "Actions"]
         self.table.setColumnCount(len(cols))
         self.table.setHorizontalHeaderLabels(cols)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        self.table.setSelectionBehavior(QTableWidget.SelectRows)
-        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(QHeaderView.Stretch)
+        hh.setSectionResizeMode(0, QHeaderView.ResizeToContents) # ID
+        hh.setSectionResizeMode(1, QHeaderView.ResizeToContents) # Date
+        hh.setSectionResizeMode(5, QHeaderView.ResizeToContents) # Montant
+        hh.setSectionResizeMode(6, QHeaderView.ResizeToContents) # Devise
+        hh.setSectionResizeMode(7, QHeaderView.ResizeToContents) # Equiv DA
+        hh.setSectionResizeMode(9, QHeaderView.ResizeToContents) # Actions
+        
         self.table.setAlternatingRowColors(True)
-        self.table.clicked.connect(self.on_table_click)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.verticalHeader().setDefaultSectionSize(50) 
+        self.table.setStyleSheet("""
+            QTableWidget { font-size: 14px; border: 1px solid #dcdde1; border-radius: 6px; background-color: white; }
+            QHeaderView::section { background-color: #ecf0f1; font-weight: bold; padding: 10px; border-bottom: 2px solid #2980b9; color: #2c3e50; font-size: 13px;}
+            QTableWidget::item { padding: 5px; }
+        """)
         
-        table_container.addWidget(self.table)
+        # 🟢 تفعيل حدث الـ Scroll للـ Lazy Loading
+        self.table.verticalScrollBar().valueChanged.connect(self.on_scroll)
 
-        self.lbl_total = QLabel("Total Période: 0.00 DA")
-        self.lbl_total.setStyleSheet("font-size: 16px; font-weight: bold; color: #c0392b; margin-top: 5px;")
-        self.lbl_total.setAlignment(Qt.AlignRight)
-        table_container.addWidget(self.lbl_total)
+        layout.addWidget(self.table, stretch=1)
 
         # ============================================================
-        # 2. القسم الأيسر: نموذج الإضافة
+        # 3. شريط الإجمالي بالأسفل (Footer)
         # ============================================================
-        form_wrapper = QGroupBox("Nouvelle Dépense")
-        form_wrapper.setFixedWidth(360)
-        form_layout = QVBoxLayout(form_wrapper)
+        self.footer_frame = QFrame()
+        self.footer_frame.setStyleSheet("background-color: #fef9e7; border: 1px solid #f1c40f; border-radius: 8px;")
+        footer_layout = QHBoxLayout(self.footer_frame)
+        footer_layout.setContentsMargins(15, 10, 15, 10)
         
-        form = QFormLayout()
-        form.setVerticalSpacing(10)
+        lbl_total_text = QLabel("💰 Total des dépenses affichées (Équivalent DA) :")
+        lbl_total_text.setStyleSheet("font-size: 16px; font-weight: bold; color: #d35400;")
         
-        self.combo_type = QComboBox()
-        self.combo_type.addItem("Frais Opérationnels", "OPERATIONAL")
-        self.combo_type.addItem("Retrait Personnel", "PERSONAL_DRAWING")
-        self.combo_type.addItem("Zakat", "ZAKAT")
-        self.combo_type.currentIndexChanged.connect(self.on_type_changed)
+        self.lbl_total_value = QLabel("0.00 DA")
+        self.lbl_total_value.setStyleSheet("font-size: 22px; font-weight: 900; color: #c0392b;")
+        
+        footer_layout.addStretch()
+        footer_layout.addWidget(lbl_total_text)
+        footer_layout.addWidget(self.lbl_total_value)
+        
+        layout.addWidget(self.footer_frame)
 
-        self.combo_location = QComboBox() 
-        self.combo_currency = QComboBox() 
+        self.refresh_data()
 
-        self.combo_category = QComboBox()
-        self.combo_category.setEditable(False) 
-        
-        # [تعديل] حفظ المرجع للتحكم في الظهور والاخفاء
-        self.lbl_category = QLabel("Catégorie:")
+    def refresh_data(self):
+        """ 🟢 تصفير المتغيرات وإعادة تحميل البيانات من الصفر """
+        self.load_data(reset=True)
 
-        self.spin_amount = QDoubleSpinBox()
-        self.spin_amount.setRange(0, 100000000)
-        self.spin_amount.setDecimals(2)
-        self.spin_amount.setStyleSheet("font-size: 14px; font-weight: bold; color: #c0392b;")
-        
-        self.inp_beneficiary = QLineEdit()
-        self.inp_beneficiary.setPlaceholderText("Nom du bénéficiaire")
-        self.lbl_beneficiary = QLabel("Bénéficiaire:")
-        
-        self.txt_desc = QTextEdit()
-        self.txt_desc.setPlaceholderText("Notes...")
-        self.txt_desc.setMaximumHeight(50)
+    def on_scroll(self, value):
+        """ 🟢 حدث السكرول: إذا وصل المستخدم للأسفل، نقوم بتحميل الدفعة التالية """
+        if value == self.table.verticalScrollBar().maximum():
+            if not self.is_loading and not self.all_loaded:
+                self.load_data(reset=False)
 
-        self.chk_deduct_cash = QCheckBox("Déduire de la Source (Auto)")
-        self.chk_deduct_cash.setChecked(True)
-        self.chk_deduct_cash.setStyleSheet("color: #27ae60; font-weight: bold;")
-        self.chk_deduct_cash.setToolTip("يخصم المبلغ تلقائياً من الخزنة أو الصندوق المختار")
-
-        form.addRow("Type:", self.combo_type)
-        form.addRow("Source:", self.combo_location)
-        form.addRow("Devise:", self.combo_currency)
-        form.addRow(self.lbl_category, self.combo_category) # [تعديل] استخدام المتغير
-        form.addRow("Montant:", self.spin_amount)
-        form.addRow(self.lbl_beneficiary, self.inp_beneficiary)
-        form.addRow("Note:", self.txt_desc)
-        form.addRow("", self.chk_deduct_cash)
+    def load_data(self, reset=True):
+        """ 🟢 دالة جلب البيانات مع دعم الـ Lazy Loading """
+        if reset:
+            self.current_offset = 0
+            self.all_loaded = False
+            self.total_displayed_dzd = 0.0
+            self.table.setRowCount(0)
+            self.lbl_total_value.setText("0.00 DA")
+            
+        if self.is_loading or self.all_loaded:
+            return
+            
+        self.is_loading = True
         
-        form_layout.addLayout(form)
+        month = self.filter_month.currentData()
+        year = int(self.filter_year.currentText())
+        exp_type = self.filter_type.currentText()
         
-        # أزرار
-        btn_layout = QHBoxLayout()
-        self.btn_save = QPushButton("Enregistrer")
-        self.btn_save.setIcon(qta.icon("fa5s.save", color="white"))
-        self.btn_save.setStyleSheet("background-color: #2980b9; color: white; font-weight: bold; padding: 8px;")
-        self.btn_save.setCursor(Qt.PointingHandCursor)
-        self.btn_save.clicked.connect(self.save_expense)
+        last_day = calendar.monthrange(year, month)[1]
+        start_date = f"{year}-{month:02d}-01"
+        end_date = f"{year}-{month:02d}-{last_day}"
         
-        self.btn_clear = QPushButton("Nouveau")
-        self.btn_clear.setIcon(qta.icon("fa5s.plus", color="#2c3e50"))
-        self.btn_clear.clicked.connect(self.clear_form)
-        
-        btn_layout.addWidget(self.btn_save)
-        btn_layout.addWidget(self.btn_clear)
-        
-        form_layout.addSpacing(10)
-        form_layout.addLayout(btn_layout)
-        form_layout.addStretch()
-
-        layout.addLayout(table_container, stretch=1)
-        layout.addWidget(form_wrapper)
-
-        self.populate_combos()
-        self.populate_categories()
-        self.on_type_changed()
-        self.load_data()
-
-    def populate_categories(self):
-        self.combo_category.clear()
         try:
-            cats = self.manager.expense_categories.get_all()
-            for c in cats:
-                self.combo_category.addItem(c['name'], c['id'])
+            expenses = self.manager.expenses.get_expenses_history(
+                start_date, end_date, exp_type, 
+                limit=self.batch_size, offset=self.current_offset
+            )
+            
+            # إذا لم يتم إرجاع بيانات أو كانت أقل من الحد، فهذا يعني أننا وصلنا للنهاية
+            if not expenses or len(expenses) < self.batch_size:
+                self.all_loaded = True
+                
+            for exp in expenses:
+                row = self.table.rowCount()
+                self.table.insertRow(row)
+                
+                self.table.setItem(row, 0, QTableWidgetItem(str(exp['id'])))
+                self.table.setItem(row, 1, QTableWidgetItem(str(exp['expense_date'])[:16]))
+                
+                type_item = QTableWidgetItem(exp['expense_type'])
+                if exp['expense_type'] == 'PERSONAL_DRAWING': type_item.setForeground(QColor("purple"))
+                elif exp['expense_type'] == 'ZAKAT': type_item.setForeground(QColor("green"))
+                type_item.setFont(QFont("", -1, QFont.Bold))
+                self.table.setItem(row, 2, type_item)
+                
+                self.table.setItem(row, 3, QTableWidgetItem(exp.get('category_name', 'N/A')))
+                self.table.setItem(row, 4, QTableWidgetItem(exp.get('beneficiary_name', '')))
+                
+                curr_code = exp.get('currency_code', 'DZD')
+                amt = float(exp['amount'])
+                if curr_code in ['OR', 'ARG']:
+                    amt_str = f"{amt:,.3f}"
+                else:
+                    amt_str = f"{amt:,.2f}"
+
+                amt_item = QTableWidgetItem(amt_str)
+                amt_item.setFont(QFont("Arial", 12, QFont.Bold))
+                amt_item.setForeground(QColor("#c0392b"))
+                amt_item.setTextAlignment(Qt.AlignCenter)
+                self.table.setItem(row, 5, amt_item)
+                
+                curr_item = QTableWidgetItem(curr_code)
+                curr_item.setTextAlignment(Qt.AlignCenter)
+                self.table.setItem(row, 6, curr_item)
+                
+                # 🟢 حساب الإجمالي بالدينار
+                rate = float(exp.get('exchange_rate_at_time', 1.0))
+                equiv_dzd = amt * rate
+                self.total_displayed_dzd += equiv_dzd # تحديث إجمالي الواجهة
+                
+                equiv_item = QTableWidgetItem(f"{equiv_dzd:,.2f} DA")
+                equiv_item.setFont(QFont("Arial", 11, QFont.Bold))
+                equiv_item.setForeground(QColor("#8e44ad"))
+                equiv_item.setTextAlignment(Qt.AlignCenter)
+                self.table.setItem(row, 7, equiv_item)
+                
+                self.table.setItem(row, 8, QTableWidgetItem(exp.get('location_name', 'N/A')))
+                
+                cell_widget = QWidget()
+                lay_btns = QHBoxLayout(cell_widget)
+                lay_btns.setContentsMargins(4, 4, 4, 4)
+                lay_btns.setSpacing(8)
+                
+                btn_edit = QPushButton()
+                btn_edit.setIcon(qta.icon("fa5s.pen", color="white"))
+                btn_edit.setFixedSize(35, 35) 
+                btn_edit.setCursor(Qt.PointingHandCursor)
+                btn_edit.setStyleSheet("background-color: #2980b9; border-radius: 6px;")
+                btn_edit.clicked.connect(lambda _, d=exp: self.open_edit_dialog(d))
+                
+                btn_del = QPushButton()
+                btn_del.setIcon(qta.icon("fa5s.trash", color="white"))
+                btn_del.setFixedSize(35, 35) 
+                btn_del.setCursor(Qt.PointingHandCursor)
+                btn_del.setStyleSheet("background-color: #e74c3c; border-radius: 6px;")
+                btn_del.clicked.connect(lambda _, eid=exp['id']: self.delete_expense(eid))
+
+                lay_btns.addWidget(btn_edit)
+                lay_btns.addWidget(btn_del)
+                self.table.setCellWidget(row, 9, cell_widget)
+                
+            # 🟢 تحديث نص الإجمالي بعد كل دفعة
+            self.lbl_total_value.setText(f"{self.total_displayed_dzd:,.2f} DA")
+            self.current_offset += len(expenses)
+                
         except Exception as e:
-            print(f"Error loading expense categories: {e}")
+            print(f"Erreur chargement dépenses: {e}")
+        finally:
+            self.is_loading = False
 
-    def populate_combos(self):
-        self.combo_location.clear()
-        self.filter_loc.clear()
-        self.filter_loc.addItem("Toutes Sources", None)
-        try:
-            locs = self.manager.treasury.get_all_locations(only_active=True)
-            for l in locs:
-                icon = "🔒" if l['type'] == 'SAFE' else "📦"
-                txt = f"{icon} {l['name']}"
-                self.combo_location.addItem(txt, l['id'])
-                self.filter_loc.addItem(txt, l['id'])
-        except: pass
-
-        self.combo_currency.clear()
-        self.filter_curr.clear()
-        self.filter_curr.addItem("Toutes", None)
-        try:
-            currs = self.manager.currencies.get_all_currencies()
-            for c in currs:
-                self.combo_currency.addItem(c['code'], c['id'])
-                self.filter_curr.addItem(c['code'], c['id'])
-        except: pass
-
-    def on_type_changed(self):
-        """تحديث الحقول بناءً على نوع المصروف"""
-        code = self.combo_type.currentData()
-        
-        # 1. المستفيد (Beneficiary)
-        if code == "OPERATIONAL":
-            self.inp_beneficiary.setVisible(False)
-            self.lbl_beneficiary.setVisible(False)
-        else:
-            self.inp_beneficiary.setVisible(True)
-            self.lbl_beneficiary.setVisible(True)
-
-        # 2. التصنيف (Category) - [تعديل] إخفاء التصنيف للزكاة
-        if code == "ZAKAT":
-            self.lbl_category.setVisible(False)
-            self.combo_category.setVisible(False)
-            # اختيار تصنيف "Zakat" تلقائياً في الخلفية لتجنب خطأ الحفظ
-            idx = self.combo_category.findText("Zakat", Qt.MatchContains)
-            if idx >= 0:
-                self.combo_category.setCurrentIndex(idx)
-        else:
-            self.lbl_category.setVisible(True)
-            self.combo_category.setVisible(True)
-
-    def load_data(self):
-        d_from = self.date_from.date().toPython()
-        d_to = self.date_to.date().toPython()
-        f_type = self.filter_type.currentData()
-        f_loc = self.filter_loc.currentData()
-        f_curr = self.filter_curr.currentData()
-        
-        expenses = self.manager.expenses.get_expenses_history(
-            start_date=d_from, end_date=d_to, 
-            expense_type=f_type, location_id=f_loc, currency_id=f_curr
-        )
-        
-        self.table.setRowCount(0)
-        total_period = 0.0
-        
-        for row, exp in enumerate(expenses):
-            self.table.insertRow(row)
-            self.table.setItem(row, 0, QTableWidgetItem(str(exp['id'])))
-            
-            dt = exp['expense_date']
-            dt_str = dt.strftime("%Y-%m-%d %H:%M") if isinstance(dt, (datetime.date, datetime.datetime)) else str(dt)
-            self.table.setItem(row, 1, QTableWidgetItem(dt_str))
-            
-            t_map = {'OPERATIONAL': 'Opérationnel', 'PERSONAL_DRAWING': 'Personnel', 'ZAKAT': 'Zakat'}
-            t_str = t_map.get(exp['expense_type'], exp['expense_type'])
-            type_item = QTableWidgetItem(t_str)
-            if exp['expense_type'] == 'PERSONAL_DRAWING': type_item.setForeground(QColor("#2980b9"))
-            elif exp['expense_type'] == 'ZAKAT': type_item.setForeground(QColor("#8e44ad"))
-            self.table.setItem(row, 2, type_item)
-            
-            self.table.setItem(row, 3, QTableWidgetItem(exp.get('location_name', '-') or '-'))
-            
-            cat_name = exp.get('category_name') or "Inconnu"
-            self.table.setItem(row, 4, QTableWidgetItem(cat_name))
-            
-            self.table.setItem(row, 5, QTableWidgetItem(exp.get('beneficiary_name', '') or '-'))
-            
-            amount = float(exp['amount'])
-            if not f_curr or f_curr == 1: 
-                 total_period += amount
-
-            amt_item = QTableWidgetItem(f"{amount:,.2f}")
-            amt_item.setForeground(QColor("#c0392b"))
-            amt_item.setFont(QFont("Arial", 10, QFont.Bold))
-            self.table.setItem(row, 6, amt_item)
-            
-            self.table.setItem(row, 7, QTableWidgetItem(exp.get('currency_code', '')))
-            self.table.setItem(row, 8, QTableWidgetItem(exp.get('description', '')))
-            
-            self.table.item(row, 0).setData(Qt.UserRole, exp)
-
-        suffix = "DA" if (not f_curr or f_curr == 1) else "Unités"
-        self.lbl_total.setText(f"Total: {total_period:,.2f} {suffix}")
-
-    def save_expense(self):
-        amount = self.spin_amount.value()
-        category_id = self.combo_category.currentData()
-        exp_type = self.combo_type.currentData()
-        loc_id = self.combo_location.currentData()
-        curr_id = self.combo_currency.currentData()
-        beneficiary = self.inp_beneficiary.text().strip()
-        desc = self.txt_desc.toPlainText().strip()
-        
-        if amount <= 0:
-            QMessageBox.warning(self, "Erreur", "Montant invalide.")
-            return
-        if not category_id:
-            QMessageBox.warning(self, "Erreur", "Veuillez sélectionner une catégorie.")
-            return
-
-        try:
-            if self.current_edit_id:
+    def open_add_dialog(self):
+        dlg = ExpenseDialog(self.manager, parent=self)
+        if dlg.exec():
+            data = dlg.get_data()
+            try:
+                exp_id = self.manager.expenses.add_expense(
+                    data['amount'], data['category_id'], data['desc'], 
+                    data['type'], data['beneficiary'], data['location_id'], data['currency_id']
+                )
+                if exp_id:
+                    if data['deduct_cash'] and data['location_id']:
+                        if data.get('is_metal'):
+                            # 🟢 سحب القطع الفيزيائية المختارة من الخزنة
+                            for m_id in data.get('metal_ids', []):
+                                self.manager.treasury_metals.consume_metal(m_id)
+                        else:
+                            # خصم الأموال النقدية
+                            cash_desc = f"Paiement Dépense: {data['category_name']} | {data['desc']}"
+                            self.manager.cash_box.add_transaction(
+                                location_id=data['location_id'],
+                                currency_id=data['currency_id'],
+                                amount=-data['amount'],
+                                transaction_type='EXPENSE',
+                                description=cash_desc,
+                                related_expense_id=exp_id
+                            )
+                    self.refresh_data() 
+            except Exception as e:
+                QMessageBox.critical(self, "Erreur", f"Erreur lors de l'enregistrement: {e}")
+                
+    def open_edit_dialog(self, exp_data):
+        dlg = ExpenseDialog(self.manager, edit_data=exp_data, parent=self)
+        if dlg.exec():
+            data = dlg.get_data()
+            try:
                 success = self.manager.expenses.update_expense(
-                    self.current_edit_id, amount, category_id, desc, exp_type, 
-                    beneficiary, loc_id, curr_id
+                    exp_data['id'], data['amount'], data['category_id'], data['desc'], 
+                    data['type'], data['beneficiary'], data['location_id'], data['currency_id']
                 )
                 if success:
-                    QMessageBox.information(self, "Succès", "Dépense mise à jour.")
+                    self.refresh_data()
+            except Exception as e:
+                QMessageBox.critical(self, "Erreur", f"Erreur lors de la modification: {e}")
+
+    def delete_expense(self, exp_id):
+        reply = QMessageBox.question(self, "Confirmation", 
+            "Voulez-vous vraiment supprimer cette dépense ?\n(Ceci ne restaurera pas l'argent dans la caisse)",
+            QMessageBox.Yes | QMessageBox.No)
+            
+        if reply == QMessageBox.Yes:
+            success = self.manager.expenses.delete_expense(exp_id)
+            if success:
+                self.refresh_data()
             else:
-                new_id = self.manager.expenses.add_expense(
-                    amount, category_id, desc, exp_type, beneficiary, 
-                    loc_id, curr_id
-                )
-                
-                if new_id:
-                    if self.chk_deduct_cash.isChecked() and loc_id:
-                        cat_text = self.combo_category.currentText()
-                        self.manager.cash_box.add_transaction(
-                            location_id=loc_id,
-                            currency_id=curr_id,
-                            amount=-amount,
-                            transaction_type='EXPENSE',
-                            description=f"Dépense: {cat_text} ({exp_type})",
-                            related_expense_id=new_id
-                        )
-                    QMessageBox.information(self, "Succès", "Dépense enregistrée.")
-                    self.clear_form()
-            
-            self.load_data()
-
-        except Exception as e:
-            QMessageBox.critical(self, "Erreur", f"Erreur:\n{str(e)}")
-
-    def delete_expense(self):
-        row = self.table.currentRow()
-        if row < 0: return
-        data = self.table.item(row, 0).data(Qt.UserRole)
-        
-        if QMessageBox.question(self, "Supprimer", "Confirmer la suppression ?", QMessageBox.Yes|QMessageBox.No) == QMessageBox.Yes:
-            if self.manager.expenses.delete_expense(data['id']):
-                self.load_data()
-                self.clear_form()
-
-    def on_table_click(self):
-        row = self.table.currentRow()
-        if row < 0: return
-        data = self.table.item(row, 0).data(Qt.UserRole)
-        
-        if data:
-            self.current_edit_id = data['id']
-            self.spin_amount.setValue(float(data['amount']))
-            
-            idx_cat = self.combo_category.findData(data.get('expense_category_id'))
-            if idx_cat >= 0: self.combo_category.setCurrentIndex(idx_cat)
-            
-            idx = self.combo_type.findData(data['expense_type'])
-            if idx >= 0: self.combo_type.setCurrentIndex(idx)
-            
-            idx_loc = self.combo_location.findData(data.get('location_id'))
-            if idx_loc >= 0: self.combo_location.setCurrentIndex(idx_loc)
-
-            idx_curr = self.combo_currency.findData(data.get('currency_id'))
-            if idx_curr >= 0: self.combo_currency.setCurrentIndex(idx_curr)
-            
-            self.inp_beneficiary.setText(data.get('beneficiary_name', ''))
-            self.txt_desc.setPlainText(data.get('description', ''))
-            
-            self.chk_deduct_cash.setChecked(False) 
-            self.btn_save.setText("Modifier")
-
-    def clear_form(self):
-        self.current_edit_id = None
-        self.spin_amount.setValue(0)
-        
-        # إعادة النوع إلى الافتراضي
-        idx_op = self.combo_type.findData("OPERATIONAL")
-        if idx_op >= 0: self.combo_type.setCurrentIndex(idx_op)
-        
-        self.combo_category.setCurrentIndex(-1)
-        self.inp_beneficiary.clear()
-        self.txt_desc.clear()
-        self.chk_deduct_cash.setChecked(True)
-        self.btn_save.setText("Enregistrer")
+                QMessageBox.critical(self, "Erreur", "Impossible de supprimer la dépense.")

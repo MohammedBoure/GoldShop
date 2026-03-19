@@ -49,20 +49,26 @@ class SupplierTransactionManager:
         converted = (raw_weight * raw_purity) / base_purity
         return round(converted, 3)
     
-
     def _ensure_columns_exist(self):
-        """تحديث جدول المعاملات لإضافة أعمدة المصنعية إذا لم تكن موجودة"""
+        """تحديث جدول المعاملات لإضافة جميع الأعمدة اللازمة للنظام المزدوج إذا لم تكن موجودة"""
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
-                # إضافة عمود سعر المصنعية للغرام
-                try:
-                    cursor.execute("ALTER TABLE SupplierTransactions ADD COLUMN labor_price_per_gram DECIMAL(10, 2) DEFAULT 0")
-                except: pass
-                # إضافة عمود نوع الذهب المدخل (للحفظ التاريخي)
-                try:
-                    cursor.execute("ALTER TABLE SupplierTransactions ADD COLUMN input_metal_type_id INT NULL")
-                except: pass
+                # قائمة بالأعمدة المفقودة في base.py والتي تحتاجها الواجهة
+                columns_to_add = [
+                    ("labor_price_per_gram", "DECIMAL(10, 2) DEFAULT 0"),
+                    ("input_metal_type_id", "INT NULL"),
+                    ("raw_weight", "DECIMAL(15, 3) DEFAULT 0"),
+                    ("amount_debit", "DECIMAL(15, 2) DEFAULT 0"),
+                    ("amount_credit", "DECIMAL(15, 2) DEFAULT 0"),
+                    ("accounted_weight_debit", "DECIMAL(15, 3) DEFAULT 0"),
+                    ("accounted_weight_credit", "DECIMAL(15, 3) DEFAULT 0")
+                ]
+                for col_name, col_def in columns_to_add:
+                    try:
+                        cursor.execute(f"ALTER TABLE SupplierTransactions ADD COLUMN {col_name} {col_def}")
+                    except:
+                        pass # العمود موجود مسبقاً
                 conn.commit()
         except Exception as e:
             logging.error(f"Error updating schema: {e}")
@@ -73,8 +79,6 @@ class SupplierTransactionManager:
         إضافة معاملة مورد (شراء، دفع، إرجاع) مع دعم العمليات المختلطة.
         """
         try:
-            # تحويل المدخلات إلى Decimal لتجنب خطأ العمليات الحسابية
-            # نستخدم str() لضمان دقة التحويل
             w_gold = Decimal(str(weight_gold)) if weight_gold else Decimal('0.0')
             labor_p = Decimal(str(labor_price)) if labor_price else Decimal('0.0')
             money = Decimal(str(amount_money)) if amount_money else Decimal('0.0')
@@ -100,44 +104,37 @@ class SupplierTransactionManager:
                     input_purity = Decimal(str(input_res[0])) if input_res else Decimal('0.0')
                     
                     if base_purity > 0:
-                        # المعادلة: الوزن * (العيار المدخل / عيار المورد)
                         accounted_weight = w_gold * (input_purity / base_purity)
 
                 # 2. تحديد الدائن والمدين
                 amount_debit = Decimal('0.0')
                 amount_credit = Decimal('0.0')
-                weight_debit = Decimal('0.0') # لنا (إنقاص الدين)
-                weight_credit = Decimal('0.0') # علينا (زيادة الدين)
+                weight_debit = Decimal('0.0') 
+                weight_credit = Decimal('0.0') 
                 
-                # حساب إجمالي المصنعية
                 total_labor_cost = w_gold * labor_p
-
                 final_description = f"{notes} | {w_gold}g"
 
-                if trans_type == "PURCHASE": 
-                    # شراء: يزيد الدين (وزن ومال)
+                if trans_type == "PURCHASE" or trans_type == "PURCHASE_GOODS": 
                     weight_credit = accounted_weight
-                    # الدين المالي = المصنعية + المبلغ الإضافي (إن وجد)
                     amount_credit = total_labor_cost + money
                     db_type = "PURCHASE_GOODS"
                     
-                elif trans_type == "PAYMENT":
-                    # دفع: ينقص الدين (وزن ومال معاً)
-                    # هنا التغيير الجوهري: نسمح بخصم الاثنين معاً
-                    weight_debit = accounted_weight # خصم الذهب المدفوع
-                    amount_debit = money            # خصم المال المدفوع
+                elif trans_type == "PAYMENT" or trans_type == "PAYMENT_MIXED" or trans_type == "PAYMENT_GOLD" or trans_type == "PAYMENT_CASH":
+                    weight_debit = accounted_weight 
+                    amount_debit = money            
                     
-                    # تحديد النوع للتوضيح في قاعدة البيانات
                     if w_gold > 0 and money > 0: db_type = "PAYMENT_MIXED"
                     elif w_gold > 0: db_type = "PAYMENT_GOLD"
                     else: db_type = "PAYMENT_CASH"
 
-                elif trans_type == "RETURN":
-                    # مرتجع: ينقص الدين (عكس الشراء تماماً)
+                elif trans_type == "RETURN" or trans_type == "RETURN_GOODS":
                     weight_debit = accounted_weight
-                    amount_debit = total_labor_cost + money # نسترجع المصنعية أيضاً
+                    amount_debit = total_labor_cost + money 
                     db_type = "RETURN_GOODS"
                     final_description = f"RETOURE: {notes}"
+                else:
+                    db_type = trans_type
 
                 # تنفيذ الإضافة في سجل الموردين
                 cursor.execute("""
@@ -153,18 +150,15 @@ class SupplierTransactionManager:
                       weight_debit, weight_credit,
                       labor_p, metal_id, w_gold))
                 
-                # التعامل مع الصندوق (CashBox)
-                # 1. إذا كان دفع مال (نقد خرج من الصندوق)
+                # التعامل مع الصندوق (CashBox) - إذا كان الجدول موجوداً
                 if trans_type == "PAYMENT" and money > 0:
-                     cursor.execute("""
-                        INSERT INTO CashBox (type, amount, description, transaction_date)
-                        VALUES ('OUT', %s, %s, NOW())
-                    """, (money, f"Paiement Fournisseur {supplier_id}"))
-                
-                # 2. إذا كان شراء ودفعنا عربون (Money في الشراء يعتبر دين علينا وليس دفعاً فورياً في هذا التصميم)
-                # ملاحظة: في نظامك الحالي "Achat" تعني شراء بالدين. المبلغ في خانة المال يضاف للدين.
-                # إذا كنت تريد اعتبار المبلغ في "الشراء" دفعة مقدمة، أخبرني لتعديلها.
-                # حالياً: Achat Money = تكلفة إضافية (مثل الكسر).
+                    try:
+                        cursor.execute("""
+                            INSERT INTO CashBox (type, amount, description, transaction_date)
+                            VALUES ('OUT', %s, %s, NOW())
+                        """, (money, f"Paiement Fournisseur {supplier_id}"))
+                    except:
+                        pass # تجاهل إذا لم يكن جدول CashBox مستخدماً في النسخة الحالية
 
                 conn.commit()
                 return True
@@ -178,7 +172,6 @@ class SupplierTransactionManager:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
-                # نستخدم الـ View للحصول على أدق نتيجة
                 cursor.execute("SELECT * FROM SupplierBalanceView WHERE supplier_id = %s", (supplier_id,))
                 return cursor.fetchone() or {'money_balance_dzd': 0, 'gold_balance_grams': 0}
         except:
@@ -197,7 +190,6 @@ class SupplierTransactionManager:
                     WHERE supplier_id = %s
                 """, (supplier_id,))
                 res = cursor.fetchone()
-                # إضافة الأرصدة الافتتاحية من جدول الموردين
                 cursor.execute("SELECT initial_balance_gold, initial_balance_money FROM Suppliers WHERE id=%s", (supplier_id,))
                 init = cursor.fetchone()
                 
@@ -213,48 +205,65 @@ class SupplierTransactionManager:
     def record_purchase(self, supplier_id: int, total_cost: float, weight: float, metal_type_id: int, description: str):
         """Achat de marchandise (Augmente la dette Or et Argent)."""
         return self.add_transaction(
-            supplier_id, 'PURCHASE_GOODS', description,
-            amount_credit=total_cost, # On doit l'argent
-            raw_weight=weight, raw_metal_type_id=metal_type_id
+            supplier_id=supplier_id, 
+            trans_type='PURCHASE', 
+            amount_money=total_cost, 
+            weight_gold=weight, 
+            metal_id=metal_type_id, 
+            labor_price=0.0, 
+            notes=description
         )
 
     def record_payment_cash(self, supplier_id: int, amount: float, description: str):
         """Paiement Espèces (Diminue la dette Argent)."""
         return self.add_transaction(
-            supplier_id, 'PAYMENT_CASH', description,
-            amount_debit=amount # On a payé
+            supplier_id=supplier_id, 
+            trans_type='PAYMENT', 
+            amount_money=amount, 
+            weight_gold=0.0, 
+            metal_id=None, 
+            labor_price=0.0, 
+            notes=description
         )
 
     def record_payment_gold(self, supplier_id: int, weight: float, metal_type_id: int, description: str):
         """Paiement en Or/Casse (Diminue la dette Or)."""
         return self.add_transaction(
-            supplier_id, 'PAYMENT_GOLD', description,
-            raw_weight=weight, raw_metal_type_id=metal_type_id
-            # La conversion se fait dans add_transaction pour remplir accounted_weight_debit
+            supplier_id=supplier_id, 
+            trans_type='PAYMENT', 
+            amount_money=0.0, 
+            weight_gold=weight, 
+            metal_id=metal_type_id, 
+            labor_price=0.0, 
+            notes=description
         )
 
     def record_labor_cost(self, supplier_id: int, amount: float, description: str):
         """Frais de façon (Afacon) (Augmente la dette Argent uniquement)."""
         return self.add_transaction(
-            supplier_id, 'LABOR_COST', description,
-            amount_credit=amount
+            supplier_id=supplier_id, 
+            trans_type='PURCHASE', 
+            amount_money=amount, 
+            weight_gold=0.0, 
+            metal_id=None, 
+            labor_price=0.0, 
+            notes=description
         )
 
     # --- Lecture et Historique ---
     def get_supplier_history(self, supplier_id, start_date=None, end_date=None):
-        """جلب السجل مع فلترة التاريخ"""
+        """جلب السجل مع فلترة التاريخ (مصحح لتجنب خطأ raw_metal_type_id)"""
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
                 query = """
                     SELECT t.*, mt.name as metal_name
                     FROM SupplierTransactions t
-                    LEFT JOIN MetalTypes mt ON t.raw_metal_type_id = mt.id
+                    LEFT JOIN MetalTypes mt ON t.input_metal_type_id = mt.id
                     WHERE t.supplier_id = %s
                 """
                 params = [supplier_id]
 
-                # إضافة شرط التاريخ إذا وجد
                 if start_date and end_date:
                     query += " AND DATE(t.transaction_date) BETWEEN %s AND %s"
                     params.append(start_date)
@@ -268,33 +277,40 @@ class SupplierTransactionManager:
             logging.error(f"History error: {e}")
             return []
         
-    def update_transaction(self, trans_id, new_weight, new_money, new_notes):
-        """تحديث بيانات المعاملة"""
+    def update_transaction(self, trans_id, new_weight=None, new_money=None, new_notes=None):
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
                 
-                # 1. أولاً نعرف نوع العملية لتحديد أي عمود نعدل (Debit أو Credit)
-                cursor.execute("SELECT type FROM SupplierTransactions WHERE id = %s", (trans_id,))
+                # 1. جلب البيانات الحالية للمعاملة
+                cursor.execute("""
+                    SELECT type, input_metal_type_id, supplier_id, raw_weight, 
+                           amount_debit, amount_credit, description 
+                    FROM SupplierTransactions WHERE id = %s
+                """, (trans_id,))
                 res = cursor.fetchone()
                 if not res: return False
-                t_type = res[0]
-
-                # تحديث الوزن (Accounted & Raw) والمال
-                # ملاحظة: هذا تحديث مبسط. في النظام المعقد جداً يجب إعادة حساب التحويل، 
-                # لكن هنا سنفترض أن المستخدم يعدل القيمة الصافية.
                 
+                t_type, metal_id, supplier_id, old_weight, old_debit, old_credit, old_desc = res
+
+                # 2. تحديد القيم النهائية (إذا لم يتم تمرير قيمة جديدة، نحتفظ بالقديمة)
+                final_weight = new_weight if new_weight is not None else old_weight
+                final_money = new_money if new_money is not None else (old_debit if "PAYMENT" in t_type else old_credit)
+                final_notes = new_notes if new_notes is not None else old_desc
+
+                # 3. حساب الوزن المحاسبي الجديد (Purity Conversion) 🟢 التعديل الأهم 🟢
+                new_accounted_weight = self._calculate_converted_weight(cursor, supplier_id, final_weight, metal_id)
+
+                # 4. التحديث بناءً على نوع المعاملة
                 sql = ""
-                # إذا كانت شراء (دين علينا) -> نعدل Credit
-                if "PURCHASE" in t_type:
+                if "PURCHASE" in t_type or "RETURN" in t_type: # الدائن
                     sql = """
                         UPDATE SupplierTransactions 
                         SET raw_weight = %s, accounted_weight_credit = %s, 
                             amount_credit = %s, description = %s
                         WHERE id = %s
                     """
-                # إذا كانت دفع أو إرجاع (دين لنا) -> نعدل Debit
-                else:
+                else: # المدين (PAYMENT)
                     sql = """
                         UPDATE SupplierTransactions 
                         SET raw_weight = %s, accounted_weight_debit = %s, 
@@ -302,14 +318,16 @@ class SupplierTransactionManager:
                         WHERE id = %s
                     """
                 
-                cursor.execute(sql, (new_weight, new_weight, new_money, new_notes, trans_id))
+                cursor.execute(sql, (final_weight, new_accounted_weight, final_money, final_notes, trans_id))
                 
-                # تحديث الصندوق أيضاً إذا كانت المعاملة مرتبطة به
-                # (إذا عدلت المبلغ في الدفع، يجب تعديل المبلغ في الصندوق)
-                cursor.execute("""
-                    UPDATE CashBox SET amount = %s 
-                    WHERE related_supplier_transaction_id = %s
-                """, (new_money, trans_id))
+                # 5. تحديث الصندوق إذا كان مرتبطاً
+                try:
+                    cursor.execute("""
+                        UPDATE CashBox SET amount = %s 
+                        WHERE related_supplier_transaction_id = %s
+                    """, (final_money, trans_id))
+                except:
+                    pass
 
                 conn.commit()
                 return True

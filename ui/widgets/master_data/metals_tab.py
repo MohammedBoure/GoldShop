@@ -139,12 +139,12 @@ class MetalsTab(QWidget):
                 # Mise à jour
                 success = self.manager.metal_types.update_metal_type(self.current_edit_id, name, purity, desc)
                 if success:
-                    QMessageBox.information(self, "Succès", "Données mises à jour avec succès.")
+                    pass
             else:
                 # Ajout
                 new_id = self.manager.metal_types.add_metal_type(name, purity, desc)
                 if new_id:
-                    QMessageBox.information(self, "Succès", "Nouveau métal ajouté avec succès.")
+                    pass
             
             self.clear_form()
             self.load_data()

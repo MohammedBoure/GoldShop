@@ -7,21 +7,15 @@ import json
 import logging
 from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
                                QStackedWidget, QLabel, QPushButton, QFrame, QButtonGroup, 
-                               QTabWidget, QMessageBox, QScrollArea)
-from PySide6.QtCore import Qt, QSize, QPropertyAnimation, QEasingCurve
+                               QTabWidget, QMessageBox, QScrollArea, QDialog, QGridLayout, QSizePolicy)
+from PySide6.QtCore import Qt, QDate, QSize, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import QPixmap, QIcon
 import qtawesome as qta
-
-
-# ============================================================
-# استيراد واجهات التبويبات (Widgets)
-# ============================================================
 
 # 0. Dashboard
 from .widgets.dashboard.dashboard_view import DashboardView
 # 1. Inventory
-from .widgets.inventory.inventory_view import InventoryView
-# 2. Sales (POS)
+from .widgets.inventory.inventory_view import InventoryListTab
 from .widgets.sales.sales_view import SalesView
 # 3. Partners
 from .widgets.partners.suppliers_view import SuppliersView
@@ -35,19 +29,29 @@ from .widgets.finance.expenses_view import ExpensesView
 from .widgets.master_data.metals_tab import MetalsTab
 from .widgets.master_data.categories_tab import CategoriesTab
 from .widgets.master_data.locations_tab import LocationsTab
-# 7. Settings
+from .widgets.master_data.currencies_tab import CurrenciesTab
+from .widgets.master_data.treasury_locations_tab import TreasuryLocationsTab
+from .widgets.master_data.expense_categories_tab import ExpenseCategoriesTab
+
+# 7. Settings & Users
 from .widgets.settings.settings_tab import SettingsTab
+from .widgets.settings.users_view import UsersManagementView
+
 # 8. Reports
 from .widgets.reports.reports_view import ReportsView
 
-# 9. History (Importation dynamique ou directe)
-# سنقوم باستيرادها داخل _load_page لتجنب الأخطاء إذا لم يكن الملف جاهزاً
+# 9. History Components
+from .widgets.history.products_history import ProductHistoryTab
+from .widgets.history.sales_history import SalesHistoryTab
+from .widgets.history.session_history import SessionHistoryTab
 
+# Tools
 from .tools.gold_calculator import GoldCalculatorDialog
 from .tools.zakat_calculator import ZakatCalculatorDialog
 from .tools.market_view import MarketView
 from .tools.audit_tool import GlobalAuditDialog
-
+from .tools.virtual_keyboard import VirtualKeyboardDialog
+from .tools.virtual_numpad import VirtualNumpad
 
 def get_resource_path(relative_path):
     try:
@@ -56,36 +60,100 @@ def get_resource_path(relative_path):
         base_path = os.path.abspath(".")
     return os.path.join(base_path, relative_path)
 
+
+# =============================================================================
+# نافذة الأدوات المنبثقة (Tools Dialog) - تعرض الأدوات الأربعة الأصلية فقط
+# =============================================================================
+class ToolsDialog(QDialog):
+    def __init__(self, main_window, parent=None):
+        super().__init__(parent)
+        self.main_window = main_window
+        self.setWindowTitle("Outils & Calculs")
+        self.setFixedSize(600, 350)
+        self.setStyleSheet("QDialog { background-color: #ecf0f1; }")
+        self.init_ui()
+
+    def init_ui(self):
+        layout = QGridLayout(self)
+        layout.setSpacing(15)
+        layout.setContentsMargins(20, 20, 20, 20)
+
+        btn_style = """
+            QPushButton { 
+                background-color: white; border: 2px solid #bdc3c7; border-radius: 10px; 
+                font-size: 16px; font-weight: bold; color: #2c3e50; padding: 15px; text-align: left;
+            }
+            QPushButton:hover { background-color: #3498db; color: white; border: 2px solid #2980b9; }
+        """
+
+        tools = [
+            ("Calculatrice Or", "fa5s.calculator", 'tool_calculator', self.main_window.open_calculator),
+            ("Contrôle Caisse", "fa5s.clipboard-list", 'tool_audit', self.main_window.open_global_audit),
+            ("Calculateur Zakat", "fa5s.hand-holding-heart", 'tool_zakat', self.main_window.open_zakat),
+            ("Marché (Devises)", "fa5s.globe-africa", 'tool_market_prices', self.main_window.open_market_tool),
+            ("Clavier Virtuel", "fa5s.keyboard", 'tool_calculator', self.main_window.open_keyboard),
+            ("Pavé Numérique", "fa5s.th", 'tool_calculator', self.main_window.open_numpad) 
+        ]
+
+        row, col = 0, 0
+        for title, icon, perm_key, action in tools:
+            if self.main_window.has_permission(perm_key):
+                btn = QPushButton(f"  {title}")
+                btn.setIcon(qta.icon(icon, color="#34495e"))
+                btn.setIconSize(QSize(30, 30))
+                btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+                btn.setStyleSheet(btn_style)
+                btn.clicked.connect(self.wrap_action(action))
+                layout.addWidget(btn, row, col)
+                col += 1
+                if col > 1:
+                    col = 0
+                    row += 1
+        
+        btn_close = QPushButton(" Fermer")
+        btn_close.setIcon(qta.icon("fa5s.times", color="white"))
+        btn_close.setStyleSheet("background-color: #e74c3c; color: white; font-weight: bold; font-size: 16px; border-radius: 10px; padding: 10px;")
+        btn_close.clicked.connect(self.reject)
+        layout.addWidget(btn_close, row + 1, 0, 1, 2)
+
+
+
+    def wrap_action(self, action):
+        def wrapper():
+            self.accept()
+            action()
+        return wrapper
+
+
 class MainWindow(QMainWindow):
     def __init__(self, data_manager, current_user): 
         super().__init__()
         self.data_manager = data_manager
         self.current_user = current_user 
 
+        # --- 1. تهيئة الصلاحيات ---
+        self.user_permissions = self._parse_permissions()
+
         self.config_file = "config.json"
         
-        # --- إعدادات الزووم ---
-        self.zoom_scale = 1.0  # 1.0 تعني 100% (الوضع الطبيعي)
-
+        # إعدادات الزووم
+        self.zoom_scale = 1.0 
         self.load_saved_zoom()
 
         self.base_sidebar_full = 250
         self.base_sidebar_compact = 70
-        # ---------------------
 
         self.loaded_pages = {} 
         self.is_sidebar_expanded = True
         
-        # نستخدم القيم المعدلة بناءً على الزووم
         self.sidebar_full_width = int(self.base_sidebar_full * self.zoom_scale)
         self.sidebar_compact_width = int(self.base_sidebar_compact * self.zoom_scale)
         self.button_texts = {} 
 
-        self.setWindowTitle(f"GoldShop Manager - {current_user['full_name']} ({current_user['role']})")
-        self.setMinimumSize(QSize(1024, 700)) # تقليل الحد الأدنى قليلاً للشاشات الصغيرة
+        role_display = current_user.get('role', 'User')
+        self.setWindowTitle(f"GoldShop Manager - {current_user['username']} ({role_display})")
+        self.setMinimumSize(QSize(1024, 700))
         self.setWindowState(Qt.WindowMaximized)
-
-        # ... (تحميل الأيقونة - لا تغيير) ...
 
         # Widget Principal
         self.main_widget = QWidget()
@@ -102,131 +170,105 @@ class MainWindow(QMainWindow):
         self.main_layout.addWidget(self.content_area)
         
         self._init_placeholders()
-        
-        # تحميل الستايل مع تطبيق الزووم الافتراضي
         self.refresh_ui_scaling() 
 
-        # الصفحة الافتراضية
-        self.switch_page(0) 
-        if self.nav_group.button(0): 
-            self.nav_group.button(0).setChecked(True)
+        # فتح أول صفحة متاحة للمستخدم
+        self._open_first_available_page()
 
+    def open_numpad(self):
+        # 🟢 دالة فتح لوحة الأرقام
+        if not hasattr(self, 'numpad_dialog') or self.numpad_dialog is None:
+            self.numpad_dialog = VirtualNumpad("Pavé Numérique", allow_decimal=True, parent=self)
+        
+        # تصفير الشاشة عند كل فتح
+        self.numpad_dialog.clear_display()
+        self.numpad_dialog.show()
+        self.numpad_dialog.raise_()
+        self.numpad_dialog.activateWindow()
+        
+    def open_keyboard(self):
+        if not hasattr(self, 'keyboard_dialog') or self.keyboard_dialog is None:
+            self.keyboard_dialog = VirtualKeyboardDialog(parent=self)
+        
+        # عند الفتح، نجعل مربع النص فارغاً
+        self.keyboard_dialog.display.clear()
+        self.keyboard_dialog.show()
+        self.keyboard_dialog.raise_()
+        self.keyboard_dialog.activateWindow()
+
+    def _parse_permissions(self):
+        """تفكيك الصلاحيات بشكل آمن ومتوافق مع نظام إدارة المستخدمين"""
+        if hasattr(self.data_manager.users, 'get_user_permissions'):
+            return self.data_manager.users.get_user_permissions(self.current_user)
+        
+        # Fallback إذا لم تكن الدالة موجودة
+        perms_str = self.current_user.get('permissions', '[]')
+        try:
+            if isinstance(perms_str, list):
+                return perms_str
+            return json.loads(perms_str)
+        except Exception as e:
+            logging.error(f"Error parsing permissions: {e}")
+            return []
+
+    def has_permission(self, perm_key):
+        """التحقق المباشر من امتلاك المستخدم لمفتاح صلاحية معين"""
+        return perm_key in self.user_permissions
+
+    def _open_first_available_page(self):
+        """فتح أول صفحة يملك المستخدم صلاحية الوصول إليها بدلاً من الصفر دائماً"""
+        for btn in self.nav_group.buttons():
+            page_id = self.nav_group.id(btn)
+            self.switch_page(page_id)
+            btn.setChecked(True)
+            return
+        
+    # ============================================================
+    # إعدادات الزووم والستايل
+    # ============================================================
     def load_saved_zoom(self):
-        """قراءة ملف التكوين وتطبيق نسبة الزووم عند البدء"""
         if os.path.exists(self.config_file):
             try:
                 with open(self.config_file, 'r', encoding='utf-8') as f:
                     config = json.load(f)
-                    
-                    # قراءة القيمة (عادة تكون محفوظة كنسبة مئوية 100, 120...)
-                    saved_zoom_level = config.get("zoom_level", 100)
-                    
-                    # تحويلها إلى رقم عشري (1.0, 1.2...)
-                    self.zoom_scale = float(saved_zoom_level) / 100.0
-                    
-            except Exception as e:
-                logging.error(f"Erreur chargement zoom: {e}")
-                self.zoom_scale = 1.0 # العودة للافتراضي في حال الخطأ
-
-    def load_stylesheet(self):
-        try:
-            style_path = get_resource_path("ui/styles.qss")
-            if os.path.exists(style_path):
-                with open(style_path, "r", encoding="utf-8") as f:
-                    style_content = f.read()
-                
-                # إذا كان هناك تكبير أو تصغير، نعدل حجم الخطوط
-                if self.current_zoom_step != 0:
-                    # دالة مساعدة لتغيير الرقم الموجود داخل النص
-                    def adjust_size(match):
-                        original_size = int(match.group(1))
-                        new_size = original_size + self.current_zoom_step
-                        # وضع حد أدنى وأقصى لعدم تشوه الواجهة (مثلاً بين 8px و 30px)
-                        new_size = max(8, min(new_size, 30))
-                        return f"font-size: {new_size}px"
-
-                    # البحث عن نمط "font-size: 13px" واستبدال الرقم
-                    style_content = re.sub(r'font-size:\s*(\d+)px', adjust_size, style_content)
-
-                self.setStyleSheet(style_content)
-            else:
-                logging.warning(f"Fichier de style introuvable: {style_path}")
-        except Exception as e:
-            logging.error(f"Erreur chargement style: {e}")
-
+                    self.zoom_scale = float(config.get("zoom_level", 100)) / 100.0
+            except: self.zoom_scale = 1.0
 
     def load_scaled_stylesheet(self):
-        """قراءة ملف QSS وضرب كل قيمة بكسل في معامل الزووم"""
         try:
             style_path = get_resource_path("ui/styles.qss")
             if os.path.exists(style_path):
                 with open(style_path, "r", encoding="utf-8") as f:
                     content = f.read()
-
-                # دالة لاستبدال الأرقام
-                def scale_pixel_value(match):
-                    original_val = int(match.group(1))
-                    # الحفاظ على 1px كما هي للحدود حتى لا تختفي
-                    if original_val <= 1: 
-                        return f"{original_val}px"
-                    
-                    new_val = int(original_val * self.zoom_scale)
-                    return f"{new_val}px"
-
-                # البحث عن أي رقم متبوع بـ px (مثلاً 13px, 250px, 10px)
-                # Regex: (\d+)px
-                scaled_content = re.sub(r'(\d+)px', scale_pixel_value, content)
-                
-                self.setStyleSheet(scaled_content)
-            else:
-                logging.warning(f"Fichier de style introuvable: {style_path}")
-        except Exception as e:
-            logging.error(f"Erreur chargement style: {e}")
+                def scale_px(m):
+                    val = int(m.group(1))
+                    return f"{val}px" if val <= 1 else f"{int(val * self.zoom_scale)}px"
+                self.setStyleSheet(re.sub(r'(\d+)px', scale_px, content))
+        except: pass
 
     def refresh_ui_scaling(self):
-        """وظيفة مركزية لتحديث كل شيء (CSS + Python Sizes)"""
-        
-        # 1. تحديث متغيرات Python (عرض القائمة الجانبية)
         self.sidebar_full_width = int(self.base_sidebar_full * self.zoom_scale)
         self.sidebar_compact_width = int(self.base_sidebar_compact * self.zoom_scale)
-        
-        # تطبيق العرض الجديد على القائمة فوراً
         current_width = self.sidebar_full_width if self.is_sidebar_expanded else self.sidebar_compact_width
-        if hasattr(self, 'sidebar_container'):
-            self.sidebar_container.setFixedWidth(current_width)
-
-        # 2. تحديث أحجام الأيقونات في القائمة الجانبية
-        icon_size = int(20 * self.zoom_scale) # الحجم الأصلي 20
+        if hasattr(self, 'sidebar_container'): self.sidebar_container.setFixedWidth(current_width)
+        icon_size = int(20 * self.zoom_scale)
         if hasattr(self, 'nav_group'):
-            for btn in self.nav_group.buttons():
-                btn.setIconSize(QSize(icon_size, icon_size))
+            for btn in self.nav_group.buttons(): btn.setIconSize(QSize(icon_size, icon_size))
         
-        # تحديث أيقونات الأزرار الأخرى في القائمة
-        if hasattr(self, 'btn_calc'): self.btn_calc.setIconSize(QSize(icon_size, icon_size))
-        if hasattr(self, 'btn_zakat') and self.btn_zakat: self.btn_zakat.setIconSize(QSize(icon_size, icon_size))
+        if hasattr(self, 'btn_tools_toggle') and self.btn_tools_toggle: self.btn_tools_toggle.setIconSize(QSize(icon_size, icon_size))
         if hasattr(self, 'btn_logout'): self.btn_logout.setIconSize(QSize(icon_size, icon_size))
 
-        # 3. تحديث ملف الستايل (CSS)
         self.load_scaled_stylesheet()
 
-
     def save_zoom_setting(self):
-        """حفظ نسبة الزووم الحالية في ملف config.json"""
         current_config = {}
-        
-        # 1. قراءة الإعدادات الحالية حتى لا نمسح البيانات الأخرى (مثل اسم الطابعة)
         if os.path.exists(self.config_file):
             try:
                 with open(self.config_file, 'r', encoding='utf-8') as f:
                     current_config = json.load(f)
-            except Exception:
-                pass # إذا كان الملف تالفاً سنكتب إعدادات جديدة
+            except Exception: pass
         
-        # 2. تحديث قيمة الزووم فقط
-        # نحفظها كعدد صحيح (مثلاً 1.2 تصبح 120) لتتوافق مع SettingsTab
         current_config["zoom_level"] = int(self.zoom_scale * 100)
-        
-        # 3. كتابة الملف
         try:
             with open(self.config_file, 'w', encoding='utf-8') as f:
                 json.dump(current_config, f, indent=4, ensure_ascii=False)
@@ -234,41 +276,26 @@ class MainWindow(QMainWindow):
             logging.error(f"Erreur sauvegarde zoom: {e}")
 
     def change_zoom(self, amount):
-        """تطبيق التغيير وإعادة رسم الواجهة وحفظ الإعدادات"""
-        new_scale = self.zoom_scale + amount
-        # حدود الزووم (0.6 إلى 1.8)
-        self.zoom_scale = max(0.6, min(new_scale, 1.8))
-        
+        self.zoom_scale = max(0.6, min(self.zoom_scale + amount, 1.8))
         self.refresh_ui_scaling()
-        
-        # حفظ الحالة الجديدة تلقائياً
-        self.save_zoom_setting()  # <--- الدالة الجديدة
-
+        self.save_zoom_setting()
 
     def wheelEvent(self, event):
-        """التقاط حدث العجلة مع زر CTRL"""
         if event.modifiers() == Qt.ControlModifier:
-            delta = event.angleDelta().y()
-            if delta > 0:
-                self.change_zoom(0.1) # تكبير بـ 10%
-            else:
-                self.change_zoom(-0.1) # تصغير بـ 10%
+            self.change_zoom(0.1 if event.angleDelta().y() > 0 else -0.1)
             event.accept()
-        else:
-            super().wheelEvent(event)
+        else: super().wheelEvent(event)
+
     def _setup_sidebar(self):
         self.sidebar_container = QFrame()
         self.sidebar_container.setObjectName("sidebar_container")
         self.sidebar_container.setFixedWidth(self.sidebar_full_width)
         
-        # التخطيط الرئيسي للقائمة (بدون هوامش)
         sidebar_main_layout = QVBoxLayout(self.sidebar_container)
         sidebar_main_layout.setContentsMargins(0, 0, 0, 0)
         sidebar_main_layout.setSpacing(0)
 
-        # ============================================
-        # 1. الجزء العلوي الثابت (Header)
-        # ============================================
+        # 1. Header
         self.header_container = QWidget()
         self.header_container.setObjectName("header_container")
         self.header_container.setFixedHeight(80)
@@ -285,45 +312,38 @@ class MainWindow(QMainWindow):
         
         sidebar_main_layout.addWidget(self.header_container)
 
-        # ============================================
-        # 2. الجزء الأوسط القابل للتمرير (Scroll Area)
-        # ============================================
+        # 2. Scroll Area
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
-        self.scroll_area.setFrameShape(QFrame.NoFrame) # إخفاء حدود السكرول
-        self.scroll_area.setObjectName("sidebar_scroll") # للتنسيق في CSS
+        self.scroll_area.setFrameShape(QFrame.NoFrame)
+        self.scroll_area.setObjectName("sidebar_scroll")
         
-        # الحاوية الداخلية للأزرار
         self.nav_content = QWidget()
-        self.nav_content.setObjectName("nav_content") # هام للستايل
+        self.nav_content.setObjectName("nav_content")
         self.nav_layout = QVBoxLayout(self.nav_content)
         self.nav_layout.setContentsMargins(0, 10, 0, 10)
         self.nav_layout.setSpacing(5)
 
-        # --- إضافة الأزرار ---
         self.nav_group = QButtonGroup(self)
         self.nav_group.idClicked.connect(self.switch_page)
 
+        # تعريف الأزرار والمفاتيح المطابقة لشجرة الصلاحيات
         buttons_info = [
-            (0, "Tableau de Bord", "fa5s.chart-line"),
-            (1, "Stock & Produits", "fa5s.ring"), 
-            (2, "Point de Vente (POS)", "fa5s.cash-register"),
-            (3, "Partenaires", "fa5s.users"),
-            (4, "Atelier & Services", "fa5s.tools"),
-            (5, "Finance & Caisse", "fa5s.wallet"),
-            (8, "Rapports (HLM)", "fa5s.chart-pie"),
-            (9, "Historique & Traçabilité", "fa5s.history"),
-            (6, "Données de Base", "fa5s.database"), 
-            (7, "Paramètres", "fa5s.cog")
+            (0, "Tableau de Bord", "fa5s.chart-line", "nav_dashboard"),
+            (1, "Stock & Produits", "fa5s.ring", "nav_inventory"), 
+            (2, "Point de Vente (POS)", "fa5s.cash-register", "nav_sales"),
+            (3, "Partenaires", "fa5s.users", "nav_partners"),
+            (4, "Atelier & Services", "fa5s.tools", "nav_services"),
+            (5, "Finance & Caisse", "fa5s.wallet", "nav_finance"),
+            (8, "Rapports (HLM)", "fa5s.chart-pie", "nav_reports"),
+            (9, "Historique & Traçabilité", "fa5s.history", "nav_history"),
+            (6, "Données de Base", "fa5s.database", "nav_data"), 
+            (7, "Paramètres & Utilisateurs", "fa5s.cog", "nav_settings") 
         ]
 
-        for btn_id, text, icon_name in buttons_info:
-            if self.current_user:
-                role = self.current_user['role']
-                if btn_id == 7 and role != 'Admin': continue
-                if btn_id == 8 and role not in ['Admin', 'Manager']: continue
-                if btn_id == 5 and role == 'Artisan': continue
-                if btn_id == 9 and role not in ['Admin', 'Manager']: continue 
+        for btn_id, text, icon_name, required_perm in buttons_info:
+            if not self.has_permission(required_perm):
+                continue
 
             btn = QPushButton(text)
             btn.setIcon(qta.icon(icon_name, color="#546e7a"))
@@ -336,77 +356,35 @@ class MainWindow(QMainWindow):
             self.nav_group.addButton(btn, btn_id)
             self.nav_layout.addWidget(btn)
 
-        # فاصل داخل السكرول
+        # فاصل الأدوات
         line = QFrame()
         line.setFrameShape(QFrame.HLine)
         line.setStyleSheet("background-color: #bdc3c7; margin: 10px 5px;")
         self.nav_layout.addWidget(line)
 
-        # --- قسم الأدوات المنسدل ---
-        self.btn_tools_toggle = QPushButton("Outils & Calculs")
-        self.btn_tools_toggle.setIcon(qta.icon("fa5s.toolbox", color="#d4af37"))
-        self.btn_tools_toggle.setIconSize(QSize(20, 20))
-        self.btn_tools_toggle.setProperty("class", "nav_button")
-        self.btn_tools_toggle.setCheckable(True)
-        self.btn_tools_toggle.setCursor(Qt.PointingHandCursor)
-        self.btn_tools_toggle.clicked.connect(self.toggle_tools_menu)
-        self.nav_layout.addWidget(self.btn_tools_toggle)
+        # --- زر الأدوات (يفتح النافذة المنبثقة) ---
+        tool_perms = ['tool_calculator', 'tool_audit', 'tool_zakat', 'tool_market_prices']
+        if any(self.has_permission(p) for p in tool_perms):
+            self.btn_tools_toggle = QPushButton("Outils & Calculs")
+            self.btn_tools_toggle.setIcon(qta.icon("fa5s.toolbox", color="#d4af37"))
+            self.btn_tools_toggle.setIconSize(QSize(20, 20))
+            self.btn_tools_toggle.setProperty("class", "nav_button")
+            self.btn_tools_toggle.setCursor(Qt.PointingHandCursor)
+            self.btn_tools_toggle.clicked.connect(self.open_tools_dialog)
+            
+            self.button_texts[self.btn_tools_toggle] = "Outils & Calculs"
+            self.nav_layout.addWidget(self.btn_tools_toggle)
 
-        self.tools_container = QWidget()
-        self.tools_container.setObjectName("tools_container")
-        self.tools_container.setVisible(False) 
-        tools_layout = QVBoxLayout(self.tools_container)
-        tools_layout.setContentsMargins(15, 0, 0, 0)
-        tools_layout.setSpacing(2)
-
-        # أزرار الأدوات
-        self.btn_calc = QPushButton("Calculatrice Or")
-        self.btn_calc.setIcon(qta.icon("fa5s.calculator", color="#d4af37"))
-        self.btn_calc.setIconSize(QSize(18, 18))
-        self.btn_calc.setProperty("class", "nav_button_sub")
-        self.btn_calc.clicked.connect(self.open_calculator)
-        tools_layout.addWidget(self.btn_calc)
-
-        self.btn_quick_audit = QPushButton("Contrôle Caisse")
-        self.btn_quick_audit.setIcon(qta.icon("fa5s.clipboard-list", color="#e67e22"))
-        self.btn_quick_audit.setIconSize(QSize(18, 18))
-        self.btn_quick_audit.setProperty("class", "nav_button_sub")
-        self.btn_quick_audit.clicked.connect(self.open_global_audit) # استدعاء الدالة
-        tools_layout.addWidget(self.btn_quick_audit)
-
-        if self.current_user and self.current_user['role'] in ['Admin', 'Manager']:
-            self.btn_zakat = QPushButton("Calculateur Zakat")
-            self.btn_zakat.setIcon(qta.icon("fa5s.hand-holding-heart", color="#27ae60"))
-            self.btn_zakat.setIconSize(QSize(18, 18))
-            self.btn_zakat.setProperty("class", "nav_button_sub")
-            self.btn_zakat.clicked.connect(self.open_zakat)
-            tools_layout.addWidget(self.btn_zakat)
-
-            self.btn_market = QPushButton("Marché (Devises)")
-            self.btn_market.setIcon(qta.icon("fa5s.globe-africa", color="#3498db"))
-            self.btn_market.setIconSize(QSize(18, 18))
-            self.btn_market.setProperty("class", "nav_button_sub")
-            self.btn_market.clicked.connect(self.open_market_tool) 
-            tools_layout.addWidget(self.btn_market)
-
-        self.nav_layout.addWidget(self.tools_container)
-        
-        # إضافة فراغ مرن في الأسفل لدفع العناصر للأعلى
         self.nav_layout.addStretch()
-
-        # إعداد السكرول
         self.scroll_area.setWidget(self.nav_content)
         sidebar_main_layout.addWidget(self.scroll_area)
 
-        # ============================================
-        # 3. الجزء السفلي الثابت (Footer)
-        # ============================================
+        # 3. Footer
         self.footer_container = QWidget()
         footer_layout = QVBoxLayout(self.footer_container)
         footer_layout.setContentsMargins(0, 5, 0, 5)
         footer_layout.setSpacing(5)
 
-        # زر الخروج
         self.btn_logout = QPushButton("Déconnexion")
         self.btn_logout.setIcon(qta.icon("fa5s.sign-out-alt", color="#c0392b"))
         self.btn_logout.setIconSize(QSize(20, 20))
@@ -421,7 +399,6 @@ class MainWindow(QMainWindow):
         line2.setStyleSheet("background-color: #bdc3c7; margin: 5px;")
         footer_layout.addWidget(line2)
         
-        # زر التصغير
         self.btn_toggle = QPushButton("Réduire")
         self.btn_toggle.setIcon(qta.icon("fa5s.chevron-left", color="#b0bec5"))
         self.btn_toggle.setFlat(True)
@@ -430,39 +407,25 @@ class MainWindow(QMainWindow):
         footer_layout.addWidget(self.btn_toggle)
 
         sidebar_main_layout.addWidget(self.footer_container)
-
         self.main_layout.addWidget(self.sidebar_container)
 
-    # داخل كلاس MainWindow
+    # ============================================================
+    # وظائف الواجهة والأدوات
+    # ============================================================
+
+    def open_tools_dialog(self):
+        dlg = ToolsDialog(self, self)
+        dlg.exec()
 
     def open_global_audit(self):
-        """فتح نافذة الفحص السريع من الملف المنفصل"""
-        # التأكد من عدم تكرار فتح النافذة
         if not hasattr(self, 'audit_dialog') or self.audit_dialog is None:
             self.audit_dialog = GlobalAuditDialog(self.data_manager, self.current_user, self)
-        
         self.audit_dialog.show()
         self.audit_dialog.raise_()
         self.audit_dialog.activateWindow()
 
-    def toggle_tools_menu(self):
-        """إظهار أو إخفاء قائمة الأدوات الفرعية"""
-        is_visible = self.tools_container.isVisible()
-        self.tools_container.setVisible(not is_visible)
-        
-        # تحديث حالة الزر (مضغوط أم لا)
-        self.btn_tools_toggle.setChecked(not is_visible)
-        
-        # تغيير الأيقونة للدلالة على الفتح/الغلق (اختياري)
-        if not is_visible:
-            self.btn_tools_toggle.setIcon(qta.icon("fa5s.angle-down", color="#d4af37"))
-        else:
-            self.btn_tools_toggle.setIcon(qta.icon("fa5s.angle-right", color="#d4af37"))
-
     def open_market_tool(self):
-        """فتح واجهة الماركت"""
         self.switch_page(10)
-        # إلغاء تحديد الأزرار الرئيسية لكي لا يحدث تضارب بصري
         if self.nav_group.checkedButton():
             self.nav_group.setExclusive(False)
             self.nav_group.checkedButton().setChecked(False)
@@ -484,6 +447,7 @@ class MainWindow(QMainWindow):
         self.zakat_dialog.activateWindow()
 
     def open_calculator(self):
+        # 🟢 تم إرجاعها تقبل self فقط بناءً على نسختك الأصلية لتفادي الخطأ
         if not hasattr(self, 'calc_dialog') or self.calc_dialog is None:
             self.calc_dialog = GoldCalculatorDialog(self)
         self.calc_dialog.show()
@@ -491,143 +455,149 @@ class MainWindow(QMainWindow):
         self.calc_dialog.activateWindow()
 
     def toggle_sidebar(self):
-        # تحديد العرض المستهدف بناءً على حالة التوسيع الحالية ومستوى الزووم
         if self.is_sidebar_expanded:
-            # إذا كانت مفتوحة، نريد إغلاقها (الحجم الصغير)
             target_width = self.sidebar_compact_width 
         else:
-            # إذا كانت مغلقة، نريد فتحها (الحجم الكامل)
             target_width = self.sidebar_full_width
 
-        # 1. إعداد وتشغيل أنيمشن العرض (Minimum Width)
         self.anim = QPropertyAnimation(self.sidebar_container, b"minimumWidth")
-        self.anim.setDuration(250) # مدة الحركة 250 ملي ثانية
+        self.anim.setDuration(250)
         self.anim.setEndValue(target_width)
         self.anim.setEasingCurve(QEasingCurve.InOutQuad)
         self.anim.start()
 
-        # 2. إعداد وتشغيل أنيمشن العرض الأقصى (Maximum Width)
-        # ضروري لضمان عدم بقاء الإطار عالقاً
         self.anim_max = QPropertyAnimation(self.sidebar_container, b"maximumWidth")
         self.anim_max.setDuration(250)
         self.anim_max.setEndValue(target_width)
         self.anim_max.start()
 
-        # 3. التعامل مع النصوص والأيقونات
         if self.is_sidebar_expanded:
-            # --- حالة الإغلاق (التحول إلى أيقونات فقط) ---
-            self.lbl_title.hide() # إخفاء العنوان الرئيسي
+            self.lbl_title.hide()
             self.btn_toggle.setIcon(qta.icon("fa5s.chevron-right", color="#b0bec5"))
-            
-            # إخفاء نصوص أزرار التنقل وتفعيل التلميحات (Tooltips)
+            self.btn_toggle.setText("")
             for btn in self.nav_group.buttons():
                 btn.setText("")
-                if btn in self.button_texts:
-                    btn.setToolTip(self.button_texts[btn])
+                if btn in self.button_texts: btn.setToolTip(self.button_texts[btn])
             
-            # زر الآلة الحاسبة
-            self.btn_calc.setText("")
-            if self.btn_calc in self.button_texts:
-                self.btn_calc.setToolTip(self.button_texts[self.btn_calc])
-            
-            # زر الزكاة (تحقق من وجوده أولاً)
-            if hasattr(self, 'btn_zakat') and self.btn_zakat:
-                self.btn_zakat.setText("")
-                if self.btn_zakat in self.button_texts:
-                    self.btn_zakat.setToolTip(self.button_texts[self.btn_zakat])
-            
-            # زر الخروج
+            if hasattr(self, 'btn_tools_toggle') and self.btn_tools_toggle:
+                self.btn_tools_toggle.setText("")
+                self.btn_tools_toggle.setToolTip("Outils")
+                
             self.btn_logout.setText("")
-            if self.btn_logout in self.button_texts:
-                self.btn_logout.setToolTip(self.button_texts[self.btn_logout])
+            if self.btn_logout in self.button_texts: self.btn_logout.setToolTip(self.button_texts[self.btn_logout])
 
         else:
-            # --- حالة الفتح (إظهار النصوص) ---
             self.lbl_title.show()
             self.btn_toggle.setIcon(qta.icon("fa5s.chevron-left", color="#b0bec5"))
-            
-            # استعادة نصوص الأزرار وإلغاء التلميحات (لأن النص ظاهر)
+            self.btn_toggle.setText("Réduire")
             for btn in self.nav_group.buttons():
-                if btn in self.button_texts:
-                    btn.setText(self.button_texts[btn])
+                if btn in self.button_texts: btn.setText(self.button_texts[btn])
                 btn.setToolTip("")
-            
-            # زر الآلة الحاسبة
-            if self.btn_calc in self.button_texts:
-                self.btn_calc.setText(self.button_texts[self.btn_calc])
-            self.btn_calc.setToolTip("")
-            
-            # زر الزكاة
-            if hasattr(self, 'btn_zakat') and self.btn_zakat:
-                if self.btn_zakat in self.button_texts:
-                    self.btn_zakat.setText(self.button_texts[self.btn_zakat])
-                self.btn_zakat.setToolTip("")
-            
-            # زر الخروج
-            if self.btn_logout in self.button_texts:
-                self.btn_logout.setText(self.button_texts[self.btn_logout])
+                
+            if hasattr(self, 'btn_tools_toggle') and self.btn_tools_toggle:
+                self.btn_tools_toggle.setText(self.button_texts.get(self.btn_tools_toggle, "Outils & Calculs"))
+                self.btn_tools_toggle.setToolTip("")
+
+            if self.btn_logout in self.button_texts: self.btn_logout.setText(self.button_texts[self.btn_logout])
             self.btn_logout.setToolTip("")
 
-        # 4. عكس الحالة الحالية
         self.is_sidebar_expanded = not self.is_sidebar_expanded
 
     def _init_placeholders(self):
-        # زيادة العدد لاستيعاب الصفحة رقم 10
         for i in range(12):
             label = QLabel(f"Chargement de la page {i}...")
             label.setAlignment(Qt.AlignCenter)
             self.content_area.addWidget(label)
 
-
-    def open_product_history(self, search_text):
-        """تستقبل طلب البحث من صفحة المخزون وتفتح السجل"""
-        # 1. الانتقال لصفحة السجل (رقم 9)
-        self.switch_page(9)
-        
-        # 2. تحديث الزر الجانبي ليظهر كمحدد
-        if self.nav_group.button(9):
-            self.nav_group.button(9).setChecked(True)
-
-        # 3. الوصول للكائن الخاص بصفحة السجل
-        history_widget = self.loaded_pages.get(9)
-        
-        if history_widget:
-            # 4. وضع النص في مربع البحث وتشغيل الفلترة
-            history_widget.search_input.setText(search_text)
-            history_widget.apply_local_filter()
-
+    # ============================================================
+    # تحميل الصفحات والتبويبات المسموحة فقط
+    # ============================================================
     def _load_page(self, page_id):
         if page_id in self.loaded_pages:
             return self.loaded_pages[page_id]
 
         widget = None
         
-        if page_id == 0: widget = DashboardView(self.data_manager)
+        # 0. Dashboard
+        if page_id == 0: 
+            widget = DashboardView(self.data_manager)
+
+        # 1. Inventory
         elif page_id == 1:
-            widget = InventoryView(self.data_manager)
-            widget.request_history.connect(self.open_product_history)
-        elif page_id == 2: widget = SalesView(self.data_manager, self.current_user)
+            from .widgets.inventory.inventory_view import InventoryListTab
+            from .widgets.inventory.tabs_batches import InventoryFormTab
+            
+            tabs = QTabWidget()
+            tabs.setStyleSheet("QTabBar::tab { height: 40px; width: 180px; font-weight: bold; font-size: 13px; }")
+            
+            tab_list = None
+            tab_form = None
+            
+            if self.has_permission('tab_inv_list'):
+                tab_list = InventoryListTab(self.data_manager)
+                tabs.addTab(tab_list, qta.icon("fa5s.box-open"), "Liste du Stock")
+                
+            if self.has_permission('tab_inv_form'):
+                tab_form = InventoryFormTab(self.data_manager)
+                tabs.addTab(tab_form, qta.icon("fa5s.plus-circle"), "Ajouter Produit")
+                
+            if tab_list and tab_form:
+                tab_form.item_saved.connect(tab_list.reset_and_load)
+
+            widget = tabs if tabs.count() > 0 else None
+            
+        # 2. Sales
+        elif page_id == 2: 
+            widget = SalesView(self.data_manager, self.current_user)
+
+        # 3. Partners
         elif page_id == 3:
             tabs = QTabWidget()
-            tabs.addTab(ClientsTab(self.data_manager), "Clients")
-            tabs.addTab(SuppliersView(self.data_manager), "Fournisseurs & Artisans")
-            widget = tabs
+            if self.has_permission('tab_clients'):
+                tabs.addTab(ClientsTab(self.data_manager), "Clients")
+            if self.has_permission('tab_suppliers'):
+                tabs.addTab(SuppliersView(self.data_manager), "Fournisseurs & Artisans")
+            widget = tabs if tabs.count() > 0 else None
+
+        # 4. Services
         elif page_id == 4:
             from .widgets.services.repairs_view import RepairsView
             from .widgets.services.artisans_tab import ArtisansTab 
             tabs = QTabWidget()
-            tabs.addTab(RepairsView(self.data_manager), "Liste des Réparations")
-            tabs.addTab(ArtisansTab(self.data_manager), "Gestion des Artisans")
-            widget = tabs
+            if self.has_permission('tab_repairs'):
+                tabs.addTab(RepairsView(self.data_manager), "Liste des Réparations")
+            if self.has_permission('tab_artisans'):
+                tabs.addTab(ArtisansTab(self.data_manager), "Gestion des Artisans")
+            widget = tabs if tabs.count() > 0 else None
+
+        # 5. Finance
         elif page_id == 5:
             from .widgets.finance.cashbox_view import CashBoxView
             from .widgets.finance.expenses_view import ExpensesView
             from .widgets.finance.treasury_dashboard import TreasuryDashboard
+            from .widgets.finance.customer_wallet_tab import CustomerWalletTab 
+            from .widgets.finance.treasury_operations_tab import TreasuryOperationsTab # 🟢 استدعاء التبويب الجديد
+            
             tabs = QTabWidget()
-            tabs.addTab(TreasuryDashboard(self.data_manager), "📊 Vue d'ensemble (Soldes)")
-            tabs.addTab(CashBoxView(self.data_manager), "Journal de Caisse")
-            tabs.addTab(ExpensesView(self.data_manager), "Dépenses & Charges")
-            widget = tabs
+            if self.has_permission('finance_view'):
+                tabs.addTab(TreasuryDashboard(self.data_manager), "📊 Vue d'ensemble")
+            
+            # 🟢 إضافة تبويب العمليات السريعة الجديد
+            if self.has_permission('tab_treasury_ops'):
+                tabs.addTab(TreasuryOperationsTab(self.data_manager), "⚡ Opérations Rapides")
+                
+            if self.has_permission('tab_cashbox'):
+                tabs.addTab(CashBoxView(self.data_manager), "Journal de Caisse")
+                
+            if self.has_permission('tab_expenses'):
+                tabs.addTab(ExpensesView(self.data_manager), "Dépenses & Charges")
+                
+            if self.has_permission('tab_customer_wallet'):
+                tabs.addTab(CustomerWalletTab(self.data_manager), "💳 Portefeuille Clients")
+
+            widget = tabs if tabs.count() > 0 else None
+
+        # 6. Master Data
         elif page_id == 6:
             from .widgets.master_data.metals_tab import MetalsTab
             from .widgets.master_data.categories_tab import CategoriesTab
@@ -635,26 +605,69 @@ class MainWindow(QMainWindow):
             from .widgets.master_data.currencies_tab import CurrenciesTab
             from .widgets.master_data.treasury_locations_tab import TreasuryLocationsTab
             from .widgets.master_data.expense_categories_tab import ExpenseCategoriesTab
-            tabs = QTabWidget()
-            tabs.addTab(MetalsTab(self.data_manager), "Types de Métaux")
-            tabs.addTab(CategoriesTab(self.data_manager), "Catégories (Produits)")
-            tabs.addTab(LocationsTab(self.data_manager), "Emplacements (Stock)")
-            tabs.addTab(CurrenciesTab(self.data_manager), "Devises (Change)")
-            tabs.addTab(TreasuryLocationsTab(self.data_manager), "Coffres & Caisses")
-            tabs.addTab(ExpenseCategoriesTab(self.data_manager), "Catégories Dépenses")
-            widget = tabs
-        elif page_id == 7: widget = SettingsTab(self.data_manager)
-        elif page_id == 8: widget = ReportsView(self.data_manager)
-        
-        elif page_id == 9: # History
-            from .widgets.history.global_history_view import GlobalHistoryView
-            widget = GlobalHistoryView(self.data_manager)
+            # 🟢 استدعاء ملف التبويب الجديد
+            from .widgets.master_data.product_names_tab import ProductNamesTab
             
-        elif page_id == 10: # [NEW] Market (Tools)
-            # تم تصحيح المسار هنا ليشير إلى المجلد tools
-            from .tools.market_view import MarketView
+            tabs = QTabWidget()
+            
+            if self.has_permission('tab_metals'):
+                tabs.addTab(MetalsTab(self.data_manager), "Types de Métaux")
+                
+            if self.has_permission('tab_categories'):
+                tabs.addTab(CategoriesTab(self.data_manager), "Catégories (Produits)")
+                
+            if self.has_permission('tab_product_names'):
+                tabs.addTab(ProductNamesTab(self.data_manager), "Désignations (Noms)")
+                
+            if self.has_permission('tab_locations'):
+                tabs.addTab(LocationsTab(self.data_manager), "Emplacements (Stock)")
+                
+            if self.has_permission('tab_currencies'):
+                tabs.addTab(CurrenciesTab(self.data_manager), "Devises (Change)")
+                
+            if self.has_permission('tab_treasury_locs'):
+                tabs.addTab(TreasuryLocationsTab(self.data_manager), "Coffres & Caisses")
+                
+            if self.has_permission('tab_exp_cats'):
+                tabs.addTab(ExpenseCategoriesTab(self.data_manager), "Catégories Dépenses")
+                
+            widget = tabs if tabs.count() > 0 else None
+
+        # 7. Settings & Users
+        elif page_id == 7:
+            tabs = QTabWidget()
+            tabs.setStyleSheet("QTabBar::tab { height: 40px; width: 150px; font-weight: bold; }")
+            
+            if self.has_permission('tab_config'):
+                settings_widget = SettingsTab(self.data_manager)
+                tabs.addTab(settings_widget, qta.icon("fa5s.cogs"), "Configuration")
+            
+            if self.has_permission('tab_users'):
+                users_widget = UsersManagementView(self.data_manager)
+                tabs.addTab(users_widget, qta.icon("fa5s.users-cog"), "Utilisateurs")
+            
+            widget = tabs if tabs.count() > 0 else None
+
+        # 8. Reports
+        elif page_id == 8: 
+            widget = ReportsView(self.data_manager)
+        
+        # 9. History
+        elif page_id == 9: 
+            tabs = QTabWidget()
+            if self.has_permission('tab_hist_sessions'):
+                tabs.addTab(SessionHistoryTab(self.data_manager), qta.icon("fa5s.cash-register"), "Sessions & Caisse")
+            if self.has_permission('tab_hist_sales'):
+                tabs.addTab(SalesHistoryTab(self.data_manager), qta.icon("fa5s.shopping-cart"), "Historique Ventes")
+            if self.has_permission('tab_hist_products'):
+                tabs.addTab(ProductHistoryTab(self.data_manager), qta.icon("fa5s.barcode"), "Traçabilité Produits")
+            widget = tabs if tabs.count() > 0 else None
+            
+        # 10. Market
+        elif page_id == 10: 
             widget = MarketView(self.data_manager)
 
+        # استبدال Placeholder بالواجهة الحقيقية
         if widget:
             old_widget = self.content_area.widget(page_id)
             self.content_area.removeWidget(old_widget)
@@ -663,50 +676,57 @@ class MainWindow(QMainWindow):
             return widget
         
         return None
-
+    
     def switch_page(self, page_id):
+        # خريطة الصلاحيات الأمنية لمنع الاستدعاء البرمجي العشوائي
+        allowed_pages = {
+            0: "nav_dashboard",
+            1: "nav_inventory",
+            2: "nav_sales",
+            3: "nav_partners",
+            4: "nav_services",
+            5: "nav_finance",
+            6: "nav_data",
+            7: "nav_settings",
+            8: "nav_reports",
+            9: "nav_history",
+            10: "nav_market"
+        }
+        
+        required_perm = allowed_pages.get(page_id)
+        if required_perm and not self.has_permission(required_perm):
+            QMessageBox.warning(self, "Accès refusé", "Vos autorisations ne vous permettent pas d'accéder à cette page.")
+            return
+
         try:
             widget = self._load_page(page_id)
-            self.content_area.setCurrentIndex(page_id)
-            
-            # استدعاء دالة التحديث الذكية
-            self.trigger_refresh(widget)
+            if widget:
+                self.content_area.setCurrentIndex(page_id)
+                self.trigger_refresh(widget)
+            else:
+                QMessageBox.warning(self, "Accès refusé", "Vous n'êtes pas autorisé à consulter les onglets internes de cette section.")
 
         except Exception as e:
             QMessageBox.critical(self, "Erreur", f"Erreur lors du chargement de la page {page_id}:\n{e}")
             logging.error(f"Page Load Error: {e}", exc_info=True)
 
     def trigger_refresh(self, widget):
-        """تحديث البيانات في الصفحة الحالية أو التبويب النشط"""
-        if not widget:
-            return
+        if not widget: return
 
-        # 1. إذا كان الودجت يحتوي على تبويبات (QTabWidget)
         if isinstance(widget, QTabWidget):
             current_tab = widget.currentWidget()
-            self.trigger_refresh(current_tab) # تحديث التبويب النشط
+            self.trigger_refresh(current_tab) 
             
-            # محاولة فك الربط القديم بأمان تام
-            try:
-                # نفحص إن كان هناك أي مستقبل للإشارة قبل محاولة فصلها
-                widget.currentChanged.disconnect()
-            except (TypeError, RuntimeError):
-                # نتجاهل الخطأ إذا لم تكن الإشارة متصلة أصلاً
-                pass
-                
-            # إعادة الربط
-            widget.currentChanged.connect(lambda: self.trigger_refresh(widget.currentWidget()))
+            if not getattr(widget, '_refresh_connected', False):
+                widget.currentChanged.connect(lambda index: self.trigger_refresh(widget.widget(index)))
+                widget._refresh_connected = True
             return
 
-        # 2. البحث عن دوال التحديث المتاحة في الصفحة
         refresh_methods = ['refresh_data', 'refresh_all_data', 'load_data', 'reset_and_load', 'load_inventory_data']
-        
         for method_name in refresh_methods:
             if hasattr(widget, method_name):
                 method = getattr(widget, method_name)
-                # حالة خاصة للمخزون
                 if method_name == 'reset_and_load' and hasattr(widget, 'load_combos'):
                     widget.load_combos()
-                
                 method()
                 return

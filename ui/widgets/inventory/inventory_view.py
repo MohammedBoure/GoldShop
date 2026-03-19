@@ -1,517 +1,718 @@
 # ui/widgets/inventory/inventory_view.py
 
+import os
+import json
+import random
+import datetime
+import io
+import copy
+
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem, 
     QHeaderView, QPushButton, QLineEdit, QFormLayout, QGroupBox, QDialog,
     QMessageBox, QComboBox, QDoubleSpinBox, QLabel, QFrame, QSpinBox,
-    QCheckBox, QSplitter
+    QCheckBox, QInputDialog, QTabWidget, QScrollArea, QApplication,
+    QSplitter, QGridLayout, QSizePolicy, QAbstractSpinBox,
+    QListWidget, QListWidgetItem 
 )
 from PySide6.QtCore import Qt, Signal, QTimer
-from PySide6.QtGui import QColor, QFont, QIcon
+from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPixmap 
 import qtawesome as qta
-import random
-import datetime
+
+from .price_update_dialog import PriceUpdateDialog
+from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+from .printer_label import LocalLabelPrinter,LabelPrintPreviewDialog
+from .Product_edit_dialog import ProductEditDialog
 
 
-class PriceUpdateDialog(QDialog):
+class SortableTableWidgetItem(QTableWidgetItem):
+    def __init__(self, text, sort_value=None):
+        super().__init__(text)
+        self.sort_value = sort_value if sort_value is not None else text
+
+    def __lt__(self, other):
+        try:
+            if isinstance(self.sort_value, (int, float)) and isinstance(other.sort_value, (int, float)):
+                return float(self.sort_value) < float(other.sort_value)
+            return str(self.sort_value).lower() < str(other.sort_value).lower()
+        except Exception:
+            return super().__lt__(other)
+
+
+class ProductNameSelectionDialog(QDialog):
     def __init__(self, manager, parent=None):
         super().__init__(parent)
         self.manager = manager
-        self.setWindowTitle("Mise à jour du Cours de l'Or")
-        self.setFixedWidth(400)
-        self.setStyleSheet("background-color: white;")
+        self.setWindowTitle("Sélectionner une Désignation")
+        self.setFixedSize(400, 500)
+        self.setStyleSheet("QDialog { background-color: #f4f7fa; }")
         self.init_ui()
+        self.load_names()
 
     def init_ui(self):
         layout = QVBoxLayout(self)
-        layout.setSpacing(15)
         
-        # العنوان
-        header = QLabel("Changement du Prix du Gramme")
-        header.setStyleSheet("font-size: 16px; font-weight: bold; color: #d35400;")
-        header.setAlignment(Qt.AlignCenter)
-        layout.addWidget(header)
+        # شريط البحث
+        self.search_bar = QLineEdit()
+        self.search_bar.setPlaceholderText("🔍 Rechercher une désignation...")
+        self.search_bar.setFixedHeight(40)
+        self.search_bar.setStyleSheet("font-size: 14px; padding: 5px; border: 2px solid #bdc3c7; border-radius: 8px;")
+        self.search_bar.textChanged.connect(self.filter_names)
+        layout.addWidget(self.search_bar)
         
-        form = QFormLayout()
+        self.list_widget = QListWidget()
+        self.list_widget.setStyleSheet("""
+            QListWidget { font-size: 16px; font-weight: bold; border: 2px solid #bdc3c7; border-radius: 8px; background-color: white; }
+            QListWidget::item { padding: 10px; border-bottom: 1px solid #ecf0f1; }
+            QListWidget::item:selected { background-color: #3498db; color: white; }
+            QListWidget::item:hover { background-color: #ecf0f1; color: #2c3e50; }
+        """)
+        self.list_widget.itemDoubleClicked.connect(self.accept) 
+        layout.addWidget(self.list_widget)
         
-        # اختيار العيار (المعدن)
-        self.combo_metal = QComboBox()
-        self.load_metals()
-        
-        # السعر الجديد للغرام
-        self.spin_price = QDoubleSpinBox()
-        self.spin_price.setRange(0, 1000000)
-        self.spin_price.setDecimals(2)
-        self.spin_price.setSuffix(" DA/g")
-        self.spin_price.setStyleSheet("font-size: 14px; font-weight: bold; color: #2c3e50;")
-        
-        form.addRow("Type de Métal (ex: 18K):", self.combo_metal)
-        form.addRow("Nouveau Prix du Gramme:", self.spin_price)
-        
-        layout.addLayout(form)
-        
-        # تنبيه
-        lbl_info = QLabel("⚠️ Attention: Cela va recalculer le prix de vente de TOUS les articles en stock pour ce métal.")
-        lbl_info.setWordWrap(True)
-        lbl_info.setStyleSheet("color: #7f8c8d; font-size: 11px; margin-top: 10px;")
-        layout.addWidget(lbl_info)
-        
-        # أزرار
-        btn_box = QHBoxLayout()
-        btn_cancel = QPushButton("Annuler")
+        btn_layout = QHBoxLayout()
+        btn_cancel = QPushButton(" Annuler")
+        btn_cancel.setIcon(qta.icon("fa5s.times", color="#c0392b"))
+        btn_cancel.setStyleSheet("padding: 8px; font-weight: bold; font-size: 14px;")
         btn_cancel.clicked.connect(self.reject)
         
-        btn_apply = QPushButton("Appliquer le nouveau prix")
-        btn_apply.setIcon(qta.icon("fa5s.chart-line", color="white"))
-        btn_apply.setStyleSheet("background-color: #d35400; color: white; font-weight: bold; padding: 10px;")
-        btn_apply.clicked.connect(self.apply_update)
+        btn_select = QPushButton(" Sélectionner")
+        btn_select.setIcon(qta.icon("fa5s.check", color="white"))
+        btn_select.setStyleSheet("background-color: #27ae60; color: white; padding: 8px; font-weight: bold; font-size: 14px;")
+        btn_select.clicked.connect(self.accept)
         
-        btn_box.addWidget(btn_cancel)
-        btn_box.addWidget(btn_apply)
-        layout.addLayout(btn_box)
+        btn_layout.addWidget(btn_cancel)
+        btn_layout.addWidget(btn_select)
+        layout.addLayout(btn_layout)
 
-    def load_metals(self):
+    def load_names(self):
+        self.list_widget.clear()
         try:
-            metals = self.manager.metal_types.get_all_metal_types()
-            for m in metals:
-                self.combo_metal.addItem(f"{m['name']}", m['id'])
-        except: pass
-
-    def update_gold_price_by_metal(self, metal_type_id, new_price_per_gram):
-        """
-        تحديث سعر البيع بناءً على نوع المعدن.
-        تم التصحيح لاستخدام COALESCE لتجنب إنتاج قيم NULL.
-        """
-        try:
-            with self.db.get_db_connection() as conn:
-                cursor = conn.cursor()
-                
-                # المعادلة الآمنة: (الوزن * السعر) + (تكلفة الصياغة أو 0)
-                # COALESCE(col, 0) تعني: لو القيمة NULL اعتبرها 0
-                query = """
-                    UPDATE Inventory
-                    SET selling_price = (COALESCE(weight, 0) * %s) + COALESCE(labor_cost_per_gram, 0)
-                    WHERE metal_type_id = %s AND status = 'Available'
-                """
-                cursor.execute(query, (new_price_per_gram, metal_type_id))
-                rows_affected = cursor.rowcount
-                
-                # خطوة إضافية: إصلاح أي قيم NULL قديمة قد تكون نتجت عن العملية السابقة
-                cursor.execute("""
-                    UPDATE Inventory 
-                    SET selling_price = 0 
-                    WHERE selling_price IS NULL
-                """)
-                
-                conn.commit()
-                
-                logging.info(f"Mise à jour prix métal {metal_type_id}: {rows_affected} articles.")
-                return rows_affected, "Mise à jour réussie."
-
+            names = self.manager.product_names.get_all_product_names()
+            for item in names:
+                list_item = QListWidgetItem(item['name'])
+                self.list_widget.addItem(list_item)
         except Exception as e:
-            logging.error(f"Erreur update_gold_price: {e}")
-            return False, f"Erreur: {e}"
+            pass
 
-    def apply_update(self):
-        price = self.spin_price.value()
-        metal_id = self.combo_metal.currentData()
-        metal_name = self.combo_metal.currentText()
-        
-        if price <= 0:
-            QMessageBox.warning(self, "Erreur", "Veuillez entrer un prix valide.")
-            return
-            
-        confirm = QMessageBox.question(self, "Confirmation", 
-            f"Voulez-vous vraiment mettre à jour le prix de vente pour :\n\n"
-            f"Métal: {metal_name}\n"
-            f"Base: {price:,.2f} DA/g\n\n"
-            f"Formule: (Poids x {price}) + Façon",
-            QMessageBox.Yes | QMessageBox.No)
-            
-        if confirm == QMessageBox.Yes:
-            count, msg = self.manager.inventory.update_gold_price_by_metal(metal_id, price)
-            if count is not False:
-                QMessageBox.information(self, "Succès", f"{msg}\n({count} articles mis à jour)")
-                self.accept()
-            else:
-                QMessageBox.critical(self, "Erreur", msg)
+    def filter_names(self, text):
+        search_text = text.lower()
+        for i in range(self.list_widget.count()):
+            item = self.list_widget.item(i)
+            item.setHidden(search_text not in item.text().lower())
 
-
-
-class InventoryView(QWidget):
-    # إشارة لفتح سجل التتبع
+    def get_selected_name(self):
+        current_item = self.list_widget.currentItem()
+        if current_item:
+            return current_item.text()
+        return None
+    
+class InventoryListTab(QWidget):
     request_history = Signal(str)
 
     def __init__(self, manager):
         super().__init__()
         self.manager = manager
         
-        # --- متغيرات Lazy Loading ---
-        self.limit = 50       # عدد العناصر في كل دفعة
-        self.offset = 0       # نقطة البداية الحالية
-        self.is_loading = False  # لمنع التكرار أثناء التحميل
-        self.all_loaded = False  # هل انتهت البيانات؟
+        self.limit = 50       
+        self.offset = 0       
+        self.is_loading = False  
+        self.all_loaded = False  
         
-        self.current_edit_id = None
         self.init_ui()
 
     def init_ui(self):
-        layout = QHBoxLayout(self)
+        layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(10)
 
-        # =========================================================
-        # 1. القسم الأيمن: الجدول والبحث
-        # =========================================================
-        table_container = QWidget()
-        table_layout = QVBoxLayout(table_container)
-        table_layout.setContentsMargins(0, 0, 0, 0)
-
-        # --- شريط الأدوات العلوي ---
         toolbar = QHBoxLayout()
         
-        # بحث
         self.search_input = QLineEdit()
         self.search_input.setPlaceholderText("🔍 Recherche (Code-barres, Nom)...")
-        # نستخدم مؤقت لمنع التحديث مع كل حرف (لتحسين الأداء)
+        self.search_input.setFixedHeight(35)
         self.search_timer = QTimer()
         self.search_timer.setSingleShot(True)
-        self.search_timer.setInterval(300) # انتظار 300ms بعد الكتابة
+        self.search_timer.setInterval(300) 
         self.search_timer.timeout.connect(self.reset_and_load)
         self.search_input.textChanged.connect(self.search_timer.start)
-        
         toolbar.addWidget(self.search_input, 2)
 
-        # فلتر التصنيف
         self.filter_category = QComboBox()
+        self.filter_category.setFixedHeight(35)
         self.filter_category.addItem("Toutes Catégories", None)
         self.filter_category.currentIndexChanged.connect(self.reset_and_load)
         toolbar.addWidget(self.filter_category, 1)
 
         self.btn_update_price = QPushButton("Mise à jour Cours Or")
+        self.btn_update_price.setFixedHeight(35)
         self.btn_update_price.setIcon(qta.icon("fa5s.chart-line", color="#d35400"))
         self.btn_update_price.setStyleSheet("color: #d35400; font-weight: bold; border: 1px solid #d35400; padding: 5px 10px; border-radius: 4px;")
-        self.btn_update_price.setToolTip("Mettre à jour les prix de vente selon le cours du gramme")
         self.btn_update_price.clicked.connect(self.open_price_update_dialog)
         toolbar.addWidget(self.btn_update_price) 
-
-        self.btn_refresh = QPushButton()
 
         self.chk_show_zero = QCheckBox("Afficher Stock Épuisé")
         self.chk_show_zero.setStyleSheet("font-weight: bold; color: #c0392b;")
         self.chk_show_zero.stateChanged.connect(self.reset_and_load)
         toolbar.addWidget(self.chk_show_zero)
 
-        # زر تحديث
+        self.btn_refresh = QPushButton()
+        self.btn_refresh.setFixedHeight(35)
         self.btn_refresh.setIcon(qta.icon("fa5s.sync-alt", color="#2c3e50"))
-        self.btn_refresh.setToolTip("Actualiser")
         self.btn_refresh.clicked.connect(lambda: (self.load_combos(), self.reset_and_load()))
         toolbar.addWidget(self.btn_refresh)
 
-        table_layout.addLayout(toolbar)
+        layout.addLayout(toolbar)
 
-        # --- الجدول ---
+        # 🟢 تمت إضافة Pds Reste (الوزن المتبقي)
         self.table = QTableWidget()
-        columns = ["ID", "Code-barres", "Article", "Catégorie", "Métal", "Poids (g)", "Qté", "P.Vente", "Statut", "Actions"]
+        columns = ["ID", "Code-barres", "Article", "Type", "Catégorie", "Métal", "Poids U.", "Pds Reste", "Qté Init", "Qté Reste", "P.Vente", "Réservé", "Statut", "Actions"]
         self.table.setColumnCount(len(columns))
         self.table.setHorizontalHeaderLabels(columns)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents) # ID small
-        self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeToContents) # Qty small
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        
+        self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeToContents)  # Poids U.
+        self.table.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeToContents)  # Pds Reste
+        self.table.horizontalHeader().setSectionResizeMode(8, QHeaderView.ResizeToContents)  # Qté Init
+        self.table.horizontalHeader().setSectionResizeMode(9, QHeaderView.ResizeToContents)  # Qté Reste
+        self.table.horizontalHeader().setSectionResizeMode(13, QHeaderView.Fixed)            # Actions (عمود 13 الآن)
+        self.table.setColumnWidth(13, 60)
+        
+        self.table.verticalHeader().setDefaultSectionSize(40)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
-        self.table.clicked.connect(self.on_table_click)
         
-        # --- ربط شريط التمرير بآلية Lazy Loading ---
+        self.table.setSortingEnabled(True)
+        self.table.clicked.connect(self.on_table_click)
         self.table.verticalScrollBar().valueChanged.connect(self.check_scroll_position)
         
-        table_layout.addWidget(self.table)
+        layout.addWidget(self.table)
 
-        # شريط الحالة السفلي (يعرض العدد الإجمالي)
         self.lbl_status = QLabel("Chargement...")
-        self.lbl_status.setStyleSheet("color: #7f8c8d; font-size: 11px;")
-        table_layout.addWidget(self.lbl_status)
-
-        # =========================================================
-        # 2. القسم الأيسر: النموذج
-        # =========================================================
-        form_wrapper = QGroupBox("Détails de l'Article")
-        form_wrapper.setFixedWidth(380)
-        form_layout = QVBoxLayout(form_wrapper)
-        
-        form = QFormLayout()
-        form.setVerticalSpacing(10)
-        
-        barcode_layout = QHBoxLayout()
-        self.inp_barcode = QLineEdit()
-        self.inp_barcode.setPlaceholderText("Scan ou Génération Auto")
-        self.btn_gen_barcode = QPushButton()
-        self.btn_gen_barcode.setIcon(qta.icon("fa5s.magic", color="#d4af37"))
-        self.btn_gen_barcode.setFixedWidth(40)
-        self.btn_gen_barcode.clicked.connect(self.generate_barcode)
-        barcode_layout.addWidget(self.inp_barcode)
-        barcode_layout.addWidget(self.btn_gen_barcode)
-        
-        self.inp_name = QLineEdit()
-        self.combo_category = QComboBox()
-        self.combo_metal = QComboBox()
-        self.combo_location = QComboBox()
-        self.combo_supplier = QComboBox()
-
-        self.spin_weight = QDoubleSpinBox()
-        self.spin_weight.setRange(0, 10000); self.spin_weight.setDecimals(3); self.spin_weight.setSuffix(" g")
-        
-        self.spin_qty = QSpinBox()
-        self.spin_qty.setRange(0, 10000); self.spin_qty.setValue(1); self.spin_qty.setSuffix(" pcs")
-        
-        self.spin_labor_cost = QDoubleSpinBox()
-        self.spin_labor_cost.setRange(0, 1000000); self.spin_labor_cost.setSuffix(" DA")
-
-        self.spin_total_cost = QDoubleSpinBox()
-        self.spin_total_cost.setRange(0, 100000000); self.spin_total_cost.setSuffix(" DA")
-        
-        self.spin_selling_price = QDoubleSpinBox()
-        self.spin_selling_price.setRange(0, 100000000); self.spin_selling_price.setSuffix(" DA")
-
-        form.addRow("Code-barres:", barcode_layout)
-        form.addRow("Désignation:", self.inp_name)
-        form.addRow("Catégorie:", self.combo_category)
-        form.addRow("Métal:", self.combo_metal)
-        form.addRow("Poids (g):", self.spin_weight)
-        form.addRow("Quantité:", self.spin_qty)
-        form.addRow("Coût Façon:", self.spin_labor_cost)
-        form.addRow("Prix Vente:", self.spin_selling_price)
-        form.addRow("Emplacement:", self.combo_location)
-        form.addRow("Fournisseur:", self.combo_supplier)
-
-        form_layout.addLayout(form)
-        
-        btn_box = QHBoxLayout()
-        self.btn_save = QPushButton("Enregistrer")
-        self.btn_save.setIcon(qta.icon("fa5s.save", color="white"))
-        self.btn_save.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; padding: 8px;")
-        self.btn_save.setCursor(Qt.PointingHandCursor)
-        self.btn_save.clicked.connect(self.save_item)
-        
-        self.btn_clear = QPushButton("Nouveau")
-        self.btn_clear.setIcon(qta.icon("fa5s.plus", color="#2c3e50"))
-        self.btn_clear.clicked.connect(self.clear_form)
-        
-        btn_box.addWidget(self.btn_save)
-        btn_box.addWidget(self.btn_clear)
-        form_layout.addLayout(btn_box)
-        
-        self.btn_history = QPushButton("Voir Historique")
-        self.btn_history.setIcon(qta.icon("fa5s.history", color="#34495e"))
-        self.btn_history.clicked.connect(self.show_product_history)
-        self.btn_history.setEnabled(False)
-        form_layout.addWidget(self.btn_history)
-        
-        self.btn_delete = QPushButton("Supprimer")
-        self.btn_delete.setIcon(qta.icon("fa5s.trash", color="#c0392b"))
-        self.btn_delete.setStyleSheet("color: #c0392b; border: 1px solid #c0392b; padding: 5px;")
-        self.btn_delete.clicked.connect(self.delete_item)
-        form_layout.addWidget(self.btn_delete)
-
-        form_layout.addStretch()
-
-        layout.addWidget(table_container, 1)
-        layout.addWidget(form_wrapper)
+        self.lbl_status.setStyleSheet("color: #7f8c8d; font-size: 12px; font-weight: bold;")
+        layout.addWidget(self.lbl_status)
 
         self.load_combos()
-        self.reset_and_load() # التحميل الأولي
 
-    # =========================================================================
-    # منطق Lazy Loading (القلب النابض)
-    # =========================================================================
-
+    def load_combos(self):
+        self.filter_category.clear()
+        self.filter_category.addItem("Toutes Catégories", None)
+        try:
+            for c in self.manager.categories.get_all_categories():
+                self.filter_category.addItem(c['name'], c['id'])
+        except Exception: pass
 
     def open_price_update_dialog(self):
-        """فتح نافذة تحديث أسعار الذهب الجماعية"""
         dlg = PriceUpdateDialog(self.manager, self)
         if dlg.exec():
-            # إعادة تحميل الجدول لرؤية الأسعار الجديدة
             self.reset_and_load()
-    
+
     def reset_and_load(self):
-        """إعادة تعيين الجدول والبدء من الصفر (عند البحث أو الفلتر)"""
-        self.table.setRowCount(0) # مسح الجدول
-        self.offset = 0           # تصفير العداد
-        self.all_loaded = False   # السماح بالتحميل
-        self.load_batch()         # تحميل الدفعة الأولى
+        self.table.setRowCount(0) 
+        self.offset = 0           
+        self.all_loaded = False   
+        self.load_batch()         
 
     def check_scroll_position(self, value):
-        """فحص هل وصل السكرول للنهاية؟"""
-        if self.is_loading or self.all_loaded:
-            return
-            
-        # إذا وصل المستخدم إلى 90% من الأسفل، نحمل المزيد
+        if self.is_loading or self.all_loaded: return
         max_val = self.table.verticalScrollBar().maximum()
         if max_val > 0 and value >= (max_val * 0.9):
             self.load_batch()
 
     def load_batch(self):
-        """تحميل دفعة بيانات وإضافتها للجدول"""
         self.is_loading = True
         self.lbl_status.setText("Chargement en cours...")
         
-        # إعداد الفلاتر
         search_txt = self.search_input.text().strip()
         show_zero = self.chk_show_zero.isChecked()
         cat_id = self.filter_category.currentData()
 
         try:
-            # استدعاء الباك-إند
             items, total_count = self.manager.inventory.get_inventory_paginated(
-                limit=self.limit,
-                offset=self.offset,
-                search_text=search_txt,
-                show_zero_stock=show_zero,
-                category_id=cat_id
+                limit=self.limit, offset=self.offset, search_text=search_txt,
+                show_zero_stock=show_zero, category_id=cat_id
             )
             
             if items:
                 self.append_to_table(items)
-                self.offset += len(items) # تحديث الأوفست
-                
-                # تحديث التسمية
-                current_count = self.table.rowCount()
-                self.lbl_status.setText(f"Affichage: {current_count} / {total_count} articles")
+                self.offset += len(items) 
+                self.lbl_status.setText(f"Affichage: {self.table.rowCount()} / {total_count} articles")
             else:
                 self.all_loaded = True
                 self.lbl_status.setText(f"Fin de la liste ({total_count} articles).")
-
         except Exception as e:
-            print(f"Error loading batch: {e}")
             self.lbl_status.setText("Erreur de chargement.")
         
         self.is_loading = False
 
     def append_to_table(self, items):
-        """إضافة أسطر جديدة للجدول مع حماية ضد القيم الفارغة"""
+        self.table.setSortingEnabled(False)
+        
         start_row = self.table.rowCount()
         self.table.setRowCount(start_row + len(items))
         
         for i, item in enumerate(items):
             row = start_row + i
             
-            # ID
-            self.table.setItem(row, 0, QTableWidgetItem(str(item.get('id'))))
-            # Code-barres (مع حماية None)
+            self.table.setItem(row, 0, SortableTableWidgetItem(str(item.get('id')), item.get('id')))
             self.table.setItem(row, 1, QTableWidgetItem(str(item.get('barcode') or "-")))
-            # Name
-            self.table.setItem(row, 2, QTableWidgetItem(str(item.get('name') or "")))
-            # Category
-            self.table.setItem(row, 3, QTableWidgetItem(str(item.get('category_name') or "-")))
-            # Metal
-            self.table.setItem(row, 4, QTableWidgetItem(str(item.get('metal_type_name') or "-")))
             
-            # --- تصحيح الخطأ هنا (Weight) ---
-            # نستخدم (or 0) لضمان وجود رقم دائماً
+            name_item = QTableWidgetItem(str(item.get('name') or ""))
+            name_item.setData(Qt.UserRole, item) 
+            self.table.setItem(row, 2, name_item)
+            
+            i_type = item.get('item_type', 'WEIGHT')
+            type_str = "Poids" if i_type == 'WEIGHT' else "Pièce"
+            type_ui = QTableWidgetItem(type_str)
+            type_ui.setForeground(QColor("#d35400") if i_type == 'WEIGHT' else QColor("#2980b9"))
+            self.table.setItem(row, 3, type_ui)
+            
+            self.table.setItem(row, 4, QTableWidgetItem(str(item.get('category_name') or "-")))
+            self.table.setItem(row, 5, QTableWidgetItem(str(item.get('metal_type_name') or "-")))
+            
+            # 🟢 1. عمود وزن القطعة (Poids U.)
             weight_val = float(item.get('weight') or 0)
-            w_item = QTableWidgetItem(f"{weight_val:.2f}")
-            w_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            self.table.setItem(row, 5, w_item)
+            weight_str = f"{weight_val:.2f} g" if i_type == 'WEIGHT' else "-"
+            weight_item = SortableTableWidgetItem(weight_str, weight_val)
+            weight_item.setTextAlignment(Qt.AlignCenter)
+            self.table.setItem(row, 6, weight_item)
+
+            # 🟢 2. عمود الوزن المتبقي (Pds Reste) - تمت إعادته
+            rem_weight_val = float(item.get('remaining_weight') or 0)
+            rem_weight_str = f"{rem_weight_val:.2f} g" if i_type == 'WEIGHT' else "-"
+            rem_weight_item = SortableTableWidgetItem(rem_weight_str, rem_weight_val)
+            rem_weight_item.setTextAlignment(Qt.AlignCenter)
+            if i_type == 'WEIGHT' and rem_weight_val <= 0:
+                rem_weight_item.setBackground(QColor("#ffebee"))
+                rem_weight_item.setForeground(QColor("#c0392b"))
+            elif i_type == 'WEIGHT':
+                rem_weight_item.setForeground(QColor("#27ae60"))
+                rem_weight_item.setFont(QFont("Arial", 10, QFont.Bold))
+            self.table.setItem(row, 7, rem_weight_item)
             
-            # Quantity
-            qty = int(item.get('quantity') or 0)
-            q_item = QTableWidgetItem(str(qty))
-            q_item.setTextAlignment(Qt.AlignCenter)
-            if qty <= 0:
-                q_item.setBackground(QColor("#ffebee"))
-                q_item.setForeground(QColor("#c0392b"))
-            self.table.setItem(row, 6, q_item)
+            # 🟢 3. عمود الكمية الأولية (Qté Init)
+            init_qty = int(item.get('quantity') or 0)
+            init_qty_item = SortableTableWidgetItem(f"{init_qty} pcs", init_qty)
+            init_qty_item.setTextAlignment(Qt.AlignCenter)
+            self.table.setItem(row, 8, init_qty_item)
+
+            # 🟢 4. عمود الكمية المتبقية (Qté Reste)
+            rem_qty = int(item.get('remaining_quantity') or 0)
+            rem_qty_item = SortableTableWidgetItem(f"{rem_qty} pcs", rem_qty)
+            rem_qty_item.setTextAlignment(Qt.AlignCenter)
+            is_zero = (rem_qty <= 0) if i_type == 'PIECE' else (rem_weight_val <= 0)
             
-            # --- تصحيح الخطأ هنا (Selling Price) ---
+            if rem_qty <= 0:
+                rem_qty_item.setBackground(QColor("#ffebee"))
+                rem_qty_item.setForeground(QColor("#c0392b"))
+            else:
+                rem_qty_item.setForeground(QColor("#27ae60"))
+                rem_qty_item.setFont(QFont("Arial", 10, QFont.Bold))
+            self.table.setItem(row, 9, rem_qty_item)
+            
+            # السعر
             price_val = float(item.get('selling_price') or 0)
-            p_item = QTableWidgetItem(f"{price_val:,.2f}")
+            p_item = SortableTableWidgetItem(f"{price_val:,.2f}", price_val)
             p_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            self.table.setItem(row, 7, p_item)
+            self.table.setItem(row, 10, p_item)
+
+            # محجوز لـ
+            reserved_name = str(item.get('reserved_client_name') or '-')
+            res_item = QTableWidgetItem(reserved_name)
+            res_item.setTextAlignment(Qt.AlignCenter)
+            if reserved_name != '-':
+                res_item.setForeground(QColor("#8e44ad")) 
+                res_item.setFont(QFont("Arial", 10, QFont.Bold))
+            self.table.setItem(row, 11, res_item)
             
-            # Statut
+            # الحالة
             status = str(item.get('status') or 'Available')
             status_item = QTableWidgetItem(status)
-            if status == 'Available' and qty > 0:
-                status_item.setForeground(QColor("green"))
+            if status == 'Partially_Sold':
+                status_item.setForeground(QColor("#d35400"))
             else:
-                status_item.setForeground(QColor("red"))
-            self.table.setItem(row, 8, status_item)
+                status_item.setForeground(QColor("green") if status == 'Available' and not is_zero else QColor("red"))
+            self.table.setItem(row, 12, status_item)
 
-            # Actions
+            # الأزرار
             btn_print = QPushButton()
             btn_print.setIcon(qta.icon("fa5s.print", color="#34495e"))
-            btn_print.setToolTip("Imprimer")
-            btn_print.clicked.connect(self.print_barcode_action)
-            self.table.setCellWidget(row, 9, btn_print)
+            btn_print.setCursor(Qt.PointingHandCursor)
+            btn_print.setFixedSize(28, 28) 
+            btn_print.setStyleSheet("QPushButton { background-color: transparent; border: none; margin: 0px; padding: 0px; } QPushButton:hover { background-color: #e0e0e0; border-radius: 4px; }")
+            btn_print.clicked.connect(lambda checked=False, data=item: self.print_barcode_action(data))
 
-            # تخزين البيانات الأصلية
-            self.table.item(row, 2).setData(Qt.UserRole, item)
-    # =========================================================================
-    # بقية الدوال (CRUD, Forms) - كما هي
-    # =========================================================================
-    
-    def load_combos(self):
-        self.combo_category.clear()
-        self.filter_category.clear()
-        self.filter_category.addItem("Toutes Catégories", None)
-        cats = self.manager.categories.get_all_categories()
-        for c in cats:
-            self.combo_category.addItem(c['name'], c['id'])
-            self.filter_category.addItem(c['name'], c['id'])
-        self.combo_metal.clear()
-        metals = self.manager.metal_types.get_all_metal_types()
-        for m in metals:
-            self.combo_metal.addItem(f"{m['name']} ({m['purity_value']})", m['id'])
-        self.combo_location.clear()
-        locs = self.manager.storage_locations.get_all_locations()
-        for l in locs:
-            self.combo_location.addItem(l['name'], l['id'])
-        self.combo_supplier.clear()
-        sups = self.manager.suppliers.get_all_suppliers()
-        for s in sups:
-            self.combo_supplier.addItem(s['name'], s['id'])
+            container = QWidget()
+            container.setStyleSheet("background-color: transparent;")
+            layout = QHBoxLayout(container)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(0)
+            layout.setAlignment(Qt.AlignCenter) 
+            layout.addWidget(btn_print)
+            self.table.setCellWidget(row, 13, container) 
+            
+        self.table.setSortingEnabled(True)
 
     def on_table_click(self):
         row = self.table.currentRow()
-        if row < 0: 
-            return
-            
+        if row < 0: return
         item = self.table.item(row, 2)
-        if not item: 
-            return
-            
-        data = item.data(Qt.UserRole)
-        
-        if data:
-            # معرف العنصر الحالي
-            self.current_edit_id = data.get('id')
-            
-            # النصوص: نستخدم str() و or '' لضمان عدم وضع None في الحقل
-            self.inp_barcode.setText(str(data.get('barcode') or ''))
-            self.inp_name.setText(str(data.get('name') or ''))
-            
-            # القوائم المنسدلة (Combobox)
-            self.set_combo_index(self.combo_category, data.get('category_id'))
-            self.set_combo_index(self.combo_metal, data.get('metal_type_id'))
-            self.set_combo_index(self.combo_location, data.get('location_id'))
-            self.set_combo_index(self.combo_supplier, data.get('supplier_id'))
-            
-            # الحقول الرقمية: التحويل الآمن لتجنب خطأ float() argument must be a string or a real number, not 'NoneType'
-            self.spin_weight.setValue(float(data.get('weight') or 0))
-            self.spin_qty.setValue(int(data.get('quantity') or 1))
-            self.spin_labor_cost.setValue(float(data.get('labor_cost_per_gram') or 0))
-            self.spin_total_cost.setValue(float(data.get('total_cost') or 0))
-            self.spin_selling_price.setValue(float(data.get('selling_price') or 0))
-            
-            # تحديث واجهة الأزرار
-            self.btn_save.setText("Modifier")
-            self.btn_history.setEnabled(True)
+        if item and item.data(Qt.UserRole):
+            data = item.data(Qt.UserRole)
+            dialog = ProductEditDialog(self.manager, data, self)
+            if dialog.exec():
+                self.reset_and_load() 
 
-    def set_combo_index(self, combo, value):
-        if value is None: return
-        idx = combo.findData(value)
-        if idx >= 0: combo.setCurrentIndex(idx)
+    def print_barcode_action(self, item_data):
+        if not item_data: return
+
+        config_file = "config.json"
+        if not os.path.exists(config_file):
+            QMessageBox.warning(self, "Erreur", "Fichier de configuration introuvable.")
+            return
+
+        try:
+            with open(config_file, 'r', encoding='utf-8') as f:
+                config = json.load(f)
+        except Exception as e:
+            QMessageBox.warning(self, "Erreur", f"Erreur de lecture: {e}")
+            return
+
+        label_config = config.get("label_config", {})
+        printer_name = label_config.get("printer_name", "")
+
+        if not printer_name:
+            QMessageBox.warning(self, "Erreur", "Aucune imprimante d'étiquettes n'est sélectionnée.")
+            return
+
+        dlg = LabelPrintPreviewDialog(label_config, item_data, self)
+        dlg.exec()
+
+    def refresh_data(self):
+        self.load_combos()
+        self.reset_and_load()
+
+# =======================================================
+# 🟢 2. تبويب إضافة المخزون السريع (الواجهة المحدثة لشاشة اللمس)
+# =======================================================
+class InventoryFormTab(QWidget):
+    item_saved = Signal() 
+
+    def __init__(self, manager):
+        super().__init__()
+        self.manager = manager
+        self.session_added_items = [] 
+        self.vkb = None 
+        self.init_ui()
+
+    # ==========================================
+    # التحكم الذكي بالكيبورد (إخفاء الجدول السفلي)
+    # ==========================================
+    def show_virtual_keyboard(self):
+        if not self.vkb:
+            self.vkb = VirtualKeyboardDialog(self.window())
+            self.vkb.finished.connect(self.restore_layout)
+        
+        self.recent_wrapper.hide() # إخفاء الجدول لترك مساحة واسعة
+        self.vkb.show()
+        self.vkb.raise_()
+
+    def close_keyboard(self):
+        if self.vkb and self.vkb.isVisible():
+            self.vkb.close()
+
+    def restore_layout(self):
+        self.recent_wrapper.show() # إرجاع الجدول عند الإغلاق
+
+    def init_ui(self):
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(10, 10, 10, 10)
+        
+        self.splitter = QSplitter(Qt.Vertical) 
+        
+        # ==========================================
+        # القسم العلوي: نموذج الإدخال (تصميم 3 أعمدة)
+        # ==========================================
+        form_wrapper = QGroupBox("📝 Ajouter un Nouvel Article (Saisie Rapide)")
+        form_wrapper.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        form_wrapper.setStyleSheet("""
+            QGroupBox { font-weight: bold; font-size: 16px; color: #2980b9; 
+            border: 2px solid #bdc3c7; border-radius: 8px; margin-top: 10px; padding-top: 20px; background-color: white; }
+        """)
+        
+        form_wrapper_layout = QVBoxLayout(form_wrapper)
+        form_wrapper_layout.setContentsMargins(10, 10, 10, 10)
+        
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setStyleSheet("QScrollArea { border: none; background-color: transparent; }")
+        
+        scroll_content = QWidget()
+        grid = QGridLayout(scroll_content)
+        grid.setVerticalSpacing(15)
+        grid.setHorizontalSpacing(25) 
+        
+        input_style = "font-size: 16px; font-weight: bold; padding: 5px 10px; border: 2px solid #bdc3c7; border-radius: 8px; background-color: #f9f9f9;"
+        focus_style = "QLineEdit:focus, QDoubleSpinBox:focus, QSpinBox:focus, QComboBox:focus { border: 2px solid #3498db; background-color: white; }"
+
+        def create_vbox(label_text, widget):
+            vlay = QVBoxLayout()
+            vlay.setSpacing(3)
+            lbl = QLabel(label_text)
+            lbl.setStyleSheet("font-size: 14px; font-weight: bold; color: #34495e;")
+            vlay.addWidget(lbl)
+            vlay.addWidget(widget)
+            return vlay
+
+        self.inp_barcode = QLineEdit(); self.inp_barcode.setFixedHeight(45); self.inp_barcode.setStyleSheet(input_style + focus_style)
+        self.btn_gen_barcode = QPushButton()
+        self.btn_gen_barcode.setIcon(qta.icon("fa5s.magic", color="#d4af37"))
+        self.btn_gen_barcode.setFixedSize(50, 45)
+        self.btn_gen_barcode.setCursor(Qt.PointingHandCursor)
+        self.btn_gen_barcode.setStyleSheet("background-color: #ecf0f1; border: 2px solid #bdc3c7; border-radius: 8px;")
+        self.btn_gen_barcode.clicked.connect(self.generate_barcode)
+        
+        bc_lay = QHBoxLayout()
+        bc_lay.setSpacing(5); bc_lay.setContentsMargins(0,0,0,0)
+        bc_lay.addWidget(self.inp_barcode)
+        bc_lay.addWidget(self.btn_gen_barcode)
+        bc_widget = QWidget(); bc_widget.setLayout(bc_lay)
+
+        # 🟢 تعديل حقل الاسم ليحتوي على زر الاختيار من القائمة
+        self.inp_name = QLineEdit()
+        self.inp_name.setFixedHeight(45)
+        self.inp_name.setPlaceholderText("Saisir manuellement ou choisir...")
+        self.inp_name.setStyleSheet(input_style + focus_style)
+        
+        self.btn_choose_name = QPushButton()
+        self.btn_choose_name.setIcon(qta.icon("fa5s.list-ul", color="#2980b9"))
+        self.btn_choose_name.setFixedSize(50, 45)
+        self.btn_choose_name.setCursor(Qt.PointingHandCursor)
+        self.btn_choose_name.setToolTip("Choisir depuis la liste pré-définie")
+        self.btn_choose_name.setStyleSheet("background-color: #ecf0f1; border: 2px solid #bdc3c7; border-radius: 8px;")
+        self.btn_choose_name.clicked.connect(self.open_name_selection_dialog)
+        
+        name_lay = QHBoxLayout()
+        name_lay.setSpacing(5); name_lay.setContentsMargins(0,0,0,0)
+        name_lay.addWidget(self.inp_name)
+        name_lay.addWidget(self.btn_choose_name)
+        name_widget = QWidget(); name_widget.setLayout(name_lay)
+        
+        self.combo_item_type = QComboBox(); self.combo_item_type.setFixedHeight(45); self.combo_item_type.setStyleSheet(input_style + focus_style)
+        self.combo_item_type.addItem("Au Poids (Or/Argent)", "WEIGHT")
+        self.combo_item_type.addItem("À la Pièce (Montres, Accessoires)", "PIECE")
+        self.combo_item_type.currentIndexChanged.connect(self.toggle_type_fields)
+
+        self.combo_category = QComboBox(); self.combo_category.setFixedHeight(45); self.combo_category.setStyleSheet(input_style + focus_style)
+        self.combo_metal = QComboBox(); self.combo_metal.setFixedHeight(45); self.combo_metal.setStyleSheet(input_style + focus_style)
+        self.combo_location = QComboBox(); self.combo_location.setFixedHeight(45); self.combo_location.setStyleSheet(input_style + focus_style)
+        self.combo_supplier = QComboBox(); self.combo_supplier.setFixedHeight(45); self.combo_supplier.setStyleSheet(input_style + focus_style)
+
+        self.spin_weight = QDoubleSpinBox(); self.spin_weight.setFixedHeight(45); self.spin_weight.setRange(0, 10000); self.spin_weight.setDecimals(3); self.spin_weight.setSuffix(" g")
+        self.spin_weight.setButtonSymbols(QAbstractSpinBox.NoButtons); self.spin_weight.setStyleSheet(input_style + focus_style)
+
+        self.spin_qty = QSpinBox(); self.spin_qty.setFixedHeight(45); self.spin_qty.setRange(0, 10000); self.spin_qty.setValue(1); self.spin_qty.setSuffix(" pcs")
+        self.spin_qty.setButtonSymbols(QAbstractSpinBox.NoButtons); self.spin_qty.setStyleSheet(input_style + focus_style)
+        
+        self.spin_metal_cost = QDoubleSpinBox(); self.spin_metal_cost.setFixedHeight(45); self.spin_metal_cost.setRange(0, 1000000); self.spin_metal_cost.setSuffix(" DA/g")
+        self.spin_metal_cost.setButtonSymbols(QAbstractSpinBox.NoButtons); self.spin_metal_cost.setStyleSheet(input_style + focus_style)
+
+        self.spin_labor_cost = QDoubleSpinBox(); self.spin_labor_cost.setFixedHeight(45); self.spin_labor_cost.setRange(0, 1000000); self.spin_labor_cost.setSuffix(" DA/g")
+        self.spin_labor_cost.setButtonSymbols(QAbstractSpinBox.NoButtons); self.spin_labor_cost.setStyleSheet(input_style + focus_style)
+
+        self.combo_margin_type = QComboBox(); self.combo_margin_type.setFixedHeight(45); self.combo_margin_type.setStyleSheet(input_style + focus_style)
+        self.combo_margin_type.addItem("Fixe (DA)", "FIXED")
+        self.combo_margin_type.addItem("Pourcentage (%)", "PERCENTAGE")
+
+        self.spin_profit_margin = QDoubleSpinBox(); self.spin_profit_margin.setFixedHeight(45); self.spin_profit_margin.setRange(0, 100000000); self.spin_profit_margin.setSuffix(" DA/g")
+        self.spin_profit_margin.setButtonSymbols(QAbstractSpinBox.NoButtons); self.spin_profit_margin.setStyleSheet(input_style + focus_style)
+
+        self.spin_total_cost = QDoubleSpinBox(); self.spin_total_cost.setFixedHeight(45); self.spin_total_cost.setRange(0, 100000000); self.spin_total_cost.setSuffix(" DA")
+        self.spin_total_cost.setButtonSymbols(QAbstractSpinBox.NoButtons); self.spin_total_cost.setStyleSheet(input_style + focus_style)
+        
+        self.spin_selling_price = QDoubleSpinBox(); self.spin_selling_price.setFixedHeight(45); self.spin_selling_price.setRange(0, 100000000); self.spin_selling_price.setSuffix(" DA")
+        self.spin_selling_price.setButtonSymbols(QAbstractSpinBox.NoButtons); self.spin_selling_price.setStyleSheet(input_style + focus_style)
+
+        self.spin_weight.valueChanged.connect(self.calculate_totals)
+        self.spin_metal_cost.valueChanged.connect(self.calculate_totals)
+        self.spin_labor_cost.valueChanged.connect(self.calculate_totals)
+        self.spin_profit_margin.valueChanged.connect(self.calculate_totals)
+        self.combo_margin_type.currentIndexChanged.connect(self.update_margin_suffix)
+
+        margin_lay = QHBoxLayout()
+        margin_lay.setSpacing(5); margin_lay.setContentsMargins(0,0,0,0)
+        margin_lay.addWidget(self.combo_margin_type, 1)
+        margin_lay.addWidget(self.spin_profit_margin, 2)
+        margin_widget = QWidget(); margin_widget.setLayout(margin_lay)
+
+        # 🟢 توزيع الحقول بذكاء على 3 أعمدة
+        grid.addLayout(create_vbox("Code-barres:", bc_widget), 0, 0)
+        grid.addLayout(create_vbox("Désignation:", name_widget), 0, 1) # 🟢 استخدام name_widget بدلاً من inp_name
+        grid.addLayout(create_vbox("Type d'Article:", self.combo_item_type), 0, 2)
+
+        grid.addLayout(create_vbox("Catégorie:", self.combo_category), 1, 0)
+        grid.addLayout(create_vbox("Métal:", self.combo_metal), 1, 1)
+        grid.addLayout(create_vbox("Emplacement:", self.combo_location), 1, 2)
+
+        grid.addLayout(create_vbox("Fournisseur:", self.combo_supplier), 2, 0)
+        grid.addLayout(create_vbox("Poids (g):", self.spin_weight), 2, 1)
+        grid.addLayout(create_vbox("Quantité (pcs):", self.spin_qty), 2, 2)
+
+        grid.addLayout(create_vbox("Coût Métal (par g):", self.spin_metal_cost), 3, 0)
+        grid.addLayout(create_vbox("Coût Façon (par g):", self.spin_labor_cost), 3, 1)
+        grid.addLayout(create_vbox("Marge Bénéfice:", margin_widget), 3, 2) 
+
+        grid.addLayout(create_vbox("Coût Total / Achat:", self.spin_total_cost), 4, 0)
+        grid.addLayout(create_vbox("Prix Vente Fixe / Auto:", self.spin_selling_price), 4, 1)
+
+        self.scroll_area.setWidget(scroll_content)
+        form_wrapper_layout.addWidget(self.scroll_area)
+        
+        btn_box = QHBoxLayout()
+        btn_box.setSpacing(15)
+        
+        self.btn_clear = QPushButton(" Vider")
+        self.btn_clear.setIcon(qta.icon("fa5s.eraser", color="#2c3e50"))
+        self.btn_clear.setFixedHeight(55)
+        self.btn_clear.setCursor(Qt.PointingHandCursor)
+        self.btn_clear.setStyleSheet("background-color: #ecf0f1; color: #2c3e50; font-weight: bold; font-size: 16px; border-radius: 8px;")
+        self.btn_clear.clicked.connect(self.clear_form)
+        
+        btn_kb = QPushButton(" ⌨️ Clavier")
+        btn_kb.setFixedSize(140, 55)
+        btn_kb.setCursor(Qt.PointingHandCursor)
+        btn_kb.setStyleSheet("background-color: #34495e; color: white; font-size: 16px; font-weight: bold; border-radius: 8px;")
+        btn_kb.clicked.connect(self.show_virtual_keyboard)
+
+        self.btn_save = QPushButton(" Ajouter le Produit")
+        self.btn_save.setIcon(qta.icon("fa5s.plus-circle", color="white"))
+        self.btn_save.setFixedHeight(55)
+        self.btn_save.setCursor(Qt.PointingHandCursor)
+        self.btn_save.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; font-size: 18px; border-radius: 8px;")
+        self.btn_save.clicked.connect(self.save_item)
+        
+        btn_box.addWidget(self.btn_clear)
+        btn_box.addWidget(btn_kb)
+        btn_box.addWidget(self.btn_save, stretch=1)
+        
+        form_wrapper_layout.addLayout(btn_box)
+        self.splitter.addWidget(form_wrapper)
+        
+        self.recent_wrapper = QGroupBox("📦 Articles ajoutés lors de cette session")
+        self.recent_wrapper.setStyleSheet("QGroupBox { font-weight: bold; font-size: 16px; color: #2c3e50; border: 2px solid #bdc3c7; border-radius: 8px; margin-top: 10px; background-color: white; }")
+        recent_layout = QVBoxLayout(self.recent_wrapper)
+        
+        self.table_recent = QTableWidget()
+        # 🟢 تمت إضافة Pds Reste هنا أيضاً
+        cols = ["Code", "Article", "Type", "Poids U.", "Pds Reste", "Quantité", "P.Vente", "Actions"]
+        self.table_recent.setColumnCount(len(cols))
+        self.table_recent.setHorizontalHeaderLabels(cols)
+        
+        header = self.table_recent.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.Stretch)
+        header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(7, QHeaderView.Fixed) # عمود الأزرار أصبح رقم 7
+        self.table_recent.setColumnWidth(7, 140) 
+        
+        self.table_recent.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table_recent.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table_recent.setAlternatingRowColors(True)
+        self.table_recent.verticalHeader().setVisible(False)
+        self.table_recent.verticalHeader().setDefaultSectionSize(55)
+        self.table_recent.setSortingEnabled(True)
+
+        self.table_recent.setStyleSheet("""
+            QTableWidget { font-size: 15px; background-color: white; border: none; }
+            QHeaderView::section { font-weight: bold; background-color: #ecf0f1; padding: 10px; border-bottom: 2px solid #bdc3c7; color: #2c3e50; font-size: 14px;}
+        """)
+
+        recent_layout.addWidget(self.table_recent)
+        self.splitter.addWidget(self.recent_wrapper)
+
+        
+        self.splitter.setSizes([700, 300])
+        main_layout.addWidget(self.splitter)
+
+        self.load_combos()
+        self.toggle_type_fields()
+
+    def update_margin_suffix(self):
+        if self.combo_margin_type.currentData() == "PERCENTAGE":
+            self.spin_profit_margin.setSuffix(" %")
+        else:
+            self.spin_profit_margin.setSuffix(" DA/g")
+        self.calculate_totals()
+
+    # 🟢 الدالة الخاصة بفتح قائمة الأسماء
+    def open_name_selection_dialog(self):
+        dialog = ProductNameSelectionDialog(self.manager, self)
+        if dialog.exec() == QDialog.Accepted:
+            selected_name = dialog.get_selected_name()
+            if selected_name:
+                self.inp_name.setText(selected_name)
+                # نقل التركيز إلى الحقل التالي (نوع العنصر) لتسريع الإدخال
+                self.combo_item_type.setFocus()
+
+    def toggle_type_fields(self):
+        is_weight = self.combo_item_type.currentData() == "WEIGHT"
+        
+        self.spin_weight.setEnabled(is_weight)
+        self.spin_metal_cost.setEnabled(is_weight)
+        self.spin_labor_cost.setEnabled(is_weight)
+        self.spin_profit_margin.setEnabled(is_weight)
+        self.combo_margin_type.setEnabled(is_weight)
+        
+        self.spin_total_cost.setReadOnly(is_weight)
+        self.spin_selling_price.setReadOnly(is_weight)
+        
+        base_style = "font-size: 16px; font-weight: bold; padding: 5px; border-radius: 8px; border: 2px solid #bdc3c7;"
+        
+        if is_weight:
+            self.spin_total_cost.setStyleSheet(base_style + "background-color: #ecf0f1; color: #7f8c8d;")
+            self.spin_selling_price.setStyleSheet(base_style + "background-color: #d4efdf; color: #1e8449;")
+            self.calculate_totals()
+        else:
+            self.spin_total_cost.setStyleSheet(base_style + "background-color: #ffffff; color: #2c3e50;")
+            self.spin_selling_price.setStyleSheet(base_style + "background-color: #ffffff; color: #27ae60;")
+
+    def calculate_totals(self):
+        if not hasattr(self, 'combo_item_type') or self.combo_item_type.currentData() == "PIECE":
+            return 
+            
+        w = self.spin_weight.value()
+        mc = self.spin_metal_cost.value()
+        lc = self.spin_labor_cost.value()
+        margin = self.spin_profit_margin.value()
+        margin_type = self.combo_margin_type.currentData()
+        
+        total_cost = (mc + lc) * w
+        
+        if margin_type == 'PERCENTAGE':
+            profit_per_gram = (mc + lc) * (margin / 100.0)
+        else:
+            profit_per_gram = margin
+            
+        selling_price = total_cost + (profit_per_gram * w)
+        
+        self.spin_total_cost.setValue(total_cost)
+        self.spin_selling_price.setValue(selling_price)
+
+    def load_combos(self):
+        try:
+            self.combo_category.clear()
+            for c in self.manager.categories.get_all_categories(): self.combo_category.addItem(c['name'], c['id'])
+                
+            self.combo_metal.clear()
+            for m in self.manager.metal_types.get_all_metal_types(): self.combo_metal.addItem(f"{m['name']} ({m['purity_value']})", m['id'])
+                
+            self.combo_location.clear()
+            for l in self.manager.storage_locations.get_all_locations(): self.combo_location.addItem(l['name'], l['id'])
+                
+            self.combo_supplier.clear()
+            for s in self.manager.suppliers.get_all_suppliers(): self.combo_supplier.addItem(s['name'], s['id'])
+        except Exception: pass
 
     def save_item(self):
         name = self.inp_name.text().strip()
@@ -519,84 +720,194 @@ class InventoryView(QWidget):
             QMessageBox.warning(self, "Erreur", "Le nom est obligatoire.")
             return
             
+        barcode = self.inp_barcode.text().strip() or None
+        item_type = self.combo_item_type.currentData()
+        category_id = self.combo_category.currentData()
+        metal_type_id = self.combo_metal.currentData()
+        weight = self.spin_weight.value()
+        quantity = self.spin_qty.value() 
+        metal_cost = self.spin_metal_cost.value()
+        labor_cost = self.spin_labor_cost.value()
+        profit_margin = self.spin_profit_margin.value()
+        margin_type = self.combo_margin_type.currentData()
+        total_cost = self.spin_total_cost.value()
+        selling_price = self.spin_selling_price.value()
+        location_id = self.combo_location.currentData()
+        supplier_id = self.combo_supplier.currentData()
+
+
         data = {
-            "barcode": self.inp_barcode.text().strip() or None,
-            "name": name,
-            "category_id": self.combo_category.currentData(),
-            "metal_type_id": self.combo_metal.currentData(),
-            "location_id": self.combo_location.currentData(),
-            "supplier_id": self.combo_supplier.currentData(),
-            "weight": self.spin_weight.value(),
-            "quantity": self.spin_qty.value(),
-            "labor_cost": self.spin_labor_cost.value(),
-            "total_cost": self.spin_total_cost.value(),
-            "selling_price": self.spin_selling_price.value()
+            "barcode": barcode, "name": name, "item_type": item_type,
+            "category_id": category_id, "metal_type_id": metal_type_id,
+            "weight": weight, "quantity": quantity,
+            "metal_cost_per_gram": metal_cost, "labor_cost_per_gram": labor_cost, 
+            "profit_margin": profit_margin, "margin_type": margin_type, 
+            "total_cost": total_cost, "selling_price": selling_price,
+            "location_id": location_id, "supplier_id": supplier_id
         }
         
-        if self.current_edit_id:
-            if self.manager.inventory.update_item(self.current_edit_id, **data):
-                QMessageBox.information(self, "Succès", "Article mis à jour.")
-                # نحدث السطر المحدد فقط أو نعيد التحميل
-                self.reset_and_load()
-                self.clear_form()
-        else:
-            if self.manager.inventory.add_item(**data):
-                QMessageBox.information(self, "Succès", "Article ajouté.")
-                self.reset_and_load()
-                self.clear_form()
+        try:
+            new_id = self.manager.inventory.add_item(**data)
+            if new_id:
+                self.item_saved.emit() 
+                new_item_data = self.manager.inventory.get_item_by_id(new_id)
+                
+                if not new_item_data:
+                    new_item_data = {
+                        'id': new_id, 'barcode': barcode or "-", 'name': name, 'item_type': item_type,
+                        'weight': weight, 'quantity': quantity, 'selling_price': selling_price
+                    }
+                    
+                self.session_added_items.insert(0, new_item_data)
+                self.update_recent_table()
 
-    def delete_item(self):
-        if not self.current_edit_id: return
-        confirm = QMessageBox.question(self, "Confirmation", "Supprimer cet article ?", QMessageBox.Yes | QMessageBox.No)
-        if confirm == QMessageBox.Yes:
-            if self.manager.inventory.delete_item(self.current_edit_id):
-                self.reset_and_load()
-                self.clear_form()
+                self.save_last_state()  
+                self.clear_form(full_clear=False)
+                self.inp_barcode.setFocus()
+        except Exception as e:
+            QMessageBox.critical(self, "Erreur", f"Impossible d'ajouter le produit : {e}")
+            
+    def update_recent_table(self):
+        self.table_recent.setSortingEnabled(False)
+        
+        self.table_recent.setRowCount(len(self.session_added_items))
+        
+        for row, item in enumerate(self.session_added_items):
+            self.table_recent.setItem(row, 0, QTableWidgetItem(str(item.get('barcode') or "-")))
+            
+            name_item = QTableWidgetItem(str(item.get('name') or ""))
+            name_item.setData(Qt.UserRole, item) 
+            self.table_recent.setItem(row, 1, name_item)
+            
+            i_type = item.get('item_type', 'WEIGHT')
+            type_str = "Poids" if i_type == 'WEIGHT' else "Pièce"
+            self.table_recent.setItem(row, 2, QTableWidgetItem(type_str))
+            
+            # 🟢 عمود وزن القطعة
+            weight_val = float(item.get('weight') or 0)
+            weight_str = f"{weight_val:.2f} g" if i_type == 'WEIGHT' else "-"
+            w_item = SortableTableWidgetItem(weight_str, weight_val)
+            w_item.setTextAlignment(Qt.AlignCenter)
+            self.table_recent.setItem(row, 3, w_item)
+
+            # 🟢 عمود الوزن المتبقي الإجمالي
+            rem_weight_val = float(item.get('remaining_weight') or 0)
+            rem_weight_str = f"{rem_weight_val:.2f} g" if i_type == 'WEIGHT' else "-"
+            rem_w_item = SortableTableWidgetItem(rem_weight_str, rem_weight_val)
+            rem_w_item.setTextAlignment(Qt.AlignCenter)
+            rem_w_item.setForeground(QColor("#27ae60"))
+            rem_w_item.setFont(QFont("", 11, QFont.Bold))
+            self.table_recent.setItem(row, 4, rem_w_item)
+            
+            # 🟢 عمود الكمية
+            qty_val = int(item.get('quantity') or 0)
+            qty_item = SortableTableWidgetItem(f"{qty_val} pcs", qty_val)
+            qty_item.setTextAlignment(Qt.AlignCenter)
+            qty_item.setFont(QFont("", 11, QFont.Bold))
+            self.table_recent.setItem(row, 5, qty_item)
+            
+            # عمود السعر
+            price_val = float(item.get('selling_price') or 0)
+            price_item = SortableTableWidgetItem(f"{price_val:,.2f} DA", price_val)
+            price_item.setForeground(QColor("#27ae60"))
+            price_item.setFont(QFont("", 12, QFont.Bold))
+            price_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            self.table_recent.setItem(row, 6, price_item)
+            
+            # الأزرار
+            btn_container = QWidget()
+            btn_layout = QHBoxLayout(btn_container)
+            btn_layout.setContentsMargins(5, 5, 5, 5)
+            btn_layout.setSpacing(10)
+            
+            btn_print = QPushButton()
+            btn_print.setIcon(qta.icon("fa5s.print", color="#34495e"))
+            btn_print.setFixedSize(40, 40)
+            btn_print.setStyleSheet("background-color: #ecf0f1; border-radius: 8px;")
+            btn_print.clicked.connect(lambda _, d=item: self.print_recent_item(d))
+            
+            btn_edit = QPushButton()
+            btn_edit.setIcon(qta.icon("fa5s.edit", color="#f39c12"))
+            btn_edit.setFixedSize(40, 40)
+            btn_edit.setStyleSheet("background-color: #fdf2e9; border-radius: 8px;")
+            btn_edit.clicked.connect(lambda _, d=item: self.edit_recent_item(d))
+            
+            btn_delete = QPushButton()
+            btn_delete.setIcon(qta.icon("fa5s.trash", color="#c0392b"))
+            btn_delete.setFixedSize(40, 40)
+            btn_delete.setStyleSheet("background-color: #fadbd8; border-radius: 8px;")
+            btn_delete.clicked.connect(lambda _, d=item: self.delete_recent_item(d))
+            
+            btn_layout.addWidget(btn_print)
+            btn_layout.addWidget(btn_edit)
+            btn_layout.addWidget(btn_delete)
+            
+            self.table_recent.setCellWidget(row, 7, btn_container)
+
+        self.table_recent.setSortingEnabled(True)
+
+    def print_recent_item(self, item_data):
+        if not item_data: return
+        config_file = "config.json"
+        if not os.path.exists(config_file): return
+
+        try:
+            with open(config_file, 'r', encoding='utf-8') as f:
+                config = json.load(f)
+        except Exception: return
+
+        label_config = config.get("label_config", {})
+        printer_name = label_config.get("printer_name", "")
+
+        if not printer_name:
+            QMessageBox.warning(self, "Erreur", "Aucune imprimante sélectionnée.")
+            return
+
+        dlg = LabelPrintPreviewDialog(label_config, item_data, self)
+        dlg.exec()
+
+    def edit_recent_item(self, item_data):
+        dialog = ProductEditDialog(self.manager, item_data, self)
+        if dialog.exec():
+            updated_data = self.manager.inventory.get_item_by_id(item_data['id'])
+            if updated_data:
+                for i, itm in enumerate(self.session_added_items):
+                    if itm['id'] == item_data['id']:
+                        self.session_added_items[i] = updated_data
+                        break
+                self.update_recent_table()
+                self.item_saved.emit()
+
+    def delete_recent_item(self, item_data):
+        reply = QMessageBox.question(self, "Confirmation", f"Voulez-vous vraiment supprimer '{item_data['name']}' ?", QMessageBox.Yes | QMessageBox.No)
+        if reply == QMessageBox.Yes:
+            if self.manager.inventory.delete_item(item_data['id']):
+                self.session_added_items = [itm for itm in self.session_added_items if itm['id'] != item_data['id']]
+                self.update_recent_table()
+                self.item_saved.emit()
 
     def clear_form(self):
-        self.current_edit_id = None
         self.inp_barcode.clear()
         self.inp_name.clear()
         self.spin_weight.setValue(0)
         self.spin_qty.setValue(1)
+        self.spin_metal_cost.setValue(0)
         self.spin_labor_cost.setValue(0)
-        self.spin_total_cost.setValue(0)
-        self.spin_selling_price.setValue(0)
-        self.btn_save.setText("Enregistrer")
-        self.btn_history.setEnabled(False)
+        
+        self.combo_margin_type.setCurrentIndex(0)
+        self.spin_profit_margin.setValue(0)
+        
+        if self.combo_item_type.currentData() == "PIECE":
+            self.spin_total_cost.setValue(0)
+            self.spin_selling_price.setValue(0)
+            
+        self.calculate_totals() 
 
     def generate_barcode(self):
-        prefix = "21"
         now = datetime.datetime.now()
-        seed = f"{now.strftime('%y%j%H%M%S')}{random.randint(10, 99)}" 
-        rand_part = seed[-10:]
-        code_12 = prefix + rand_part
-        sum_odd = sum(int(code_12[i]) for i in range(len(code_12)) if i % 2 == 0)
-        sum_even = sum(int(code_12[i]) for i in range(len(code_12)) if i % 2 != 0)
-        total = sum_odd + (sum_even * 3)
-        check_digit = (10 - (total % 10)) % 10
-        self.inp_barcode.setText(f"{code_12}{check_digit}")
-
-    def show_product_history(self):
-        if not self.current_edit_id:
-            row = self.table.currentRow()
-            if row >= 0:
-                item_data = self.table.item(row, 2).data(Qt.UserRole)
-                if item_data: self.current_edit_id = item_data['id']
-
-        if self.current_edit_id:
-            self.request_history.emit(str(self.current_edit_id))
-        else:
-            QMessageBox.warning(self, "Sélection", "Veuillez sélectionner un article.")
-
-    def print_barcode_action(self):
-        row = self.table.currentRow()
-        if row < 0: return
-        name = self.table.item(row, 2).text()
-        barcode = self.table.item(row, 1).text()
-        QMessageBox.information(self, "Impression", f"Impression étiquette pour:\n{name}\n[{barcode}]")
+        code_12 = f"21{now.strftime('%y%j%H%M%S')}{random.randint(10, 99)}"[-12:]
+        check = (10 - ((sum(int(code_12[i]) for i in range(12) if i%2==0) + sum(int(code_12[i]) for i in range(12) if i%2!=0)*3) % 10)) % 10
+        self.inp_barcode.setText(f"{code_12}{check}")
 
     def refresh_data(self):
-        """تحديث بيانات المخزون والقوائم المنسدلة"""
         self.load_combos()
-        self.reset_and_load()

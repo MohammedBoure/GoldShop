@@ -2,19 +2,17 @@
 
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, 
-    QPushButton, QComboBox, QTabWidget, QWidget, QFrame, QApplication,
-    QCompleter
+    QPushButton, QComboBox, QTabWidget, QWidget, QFrame, QApplication
 )
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon, QClipboard, QDoubleValidator
+from PySide6.QtGui import QIcon, QClipboard
 import qtawesome as qta
 
 class GoldCalculatorDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Calculatrice du Bijoutier (Hsab Dhab)")
-        self.setFixedSize(400, 520) # زيادة طفيفة في الارتفاع
-        # جعل النافذة تبقى فوق النوافذ الأخرى دائماً
+        self.setFixedSize(400, 520)
         self.setWindowFlags(self.windowFlags() | Qt.WindowStaysOnTopHint) 
         
         self.init_ui()
@@ -22,7 +20,6 @@ class GoldCalculatorDialog(QDialog):
     def init_ui(self):
         layout = QVBoxLayout(self)
         
-        # التبويبات
         tabs = QTabWidget()
         tabs.addTab(self.create_money_tab(), "Argent <-> Or")
         tabs.addTab(self.create_purity_tab(), "Conversion Titre (Casse)")
@@ -92,9 +89,9 @@ class GoldCalculatorDialog(QDialog):
         layout = QVBoxLayout(widget)
         layout.setSpacing(20)
         
-        info = QLabel("Convertir le poids selon le titre.\nVous pouvez sélectionner ou écrire le titre manuellement (ex: 714).")
+        info = QLabel("Convertir le poids selon le titre.\nSélectionnez dans la liste ou tapez directement un chiffre (ex: 800).")
         info.setWordWrap(True)
-        info.setStyleSheet("color: #555; font-style: italic; font-size: 11px;")
+        info.setStyleSheet("color: #555; font-style: italic; font-size: 12px;")
         layout.addWidget(info)
 
         # المدخلات
@@ -111,13 +108,12 @@ class GoldCalculatorDialog(QDialog):
         self.combo_from = QComboBox()
         self.combo_to = QComboBox()
         
-        # [تعديل] تفعيل الكتابة اليدوية في المصدر
+        # تفعيل الكتابة اليدوية بدون QDoubleValidator لمنع التعارض مع النصوص
         self.combo_from.setEditable(True)
-        self.combo_from.lineEdit().setPlaceholderText("ex: 714")
-        # التحقق من المدخلات (أرقام فقط)
-        validator = QDoubleValidator(0.0, 1000.0, 2, self)
-        validator.setNotation(QDoubleValidator.StandardNotation)
-        self.combo_from.lineEdit().setValidator(validator)
+        self.combo_from.lineEdit().setPlaceholderText("ex: 750")
+        
+        self.combo_to.setEditable(True)
+        self.combo_to.lineEdit().setPlaceholderText("ex: 705")
 
         # تعبئة العيارات المعروفة
         purities = [("24k (999)", 999.9), ("21k (875)", 875.0), ("18k Imp (750)", 750.0), 
@@ -127,7 +123,7 @@ class GoldCalculatorDialog(QDialog):
             self.combo_from.addItem(name, val)
             self.combo_to.addItem(name, val)
             
-        # الافتراضي: من 750 إلى 705 (الأكثر شيوعاً)
+        # الافتراضي: من 750 إلى 705
         self.combo_from.setCurrentIndex(2) # 750
         self.combo_to.setCurrentIndex(4)   # 705
         
@@ -186,22 +182,20 @@ class GoldCalculatorDialog(QDialog):
             return 0.0
 
     def get_combo_value(self, combo):
-        """دالة مساعدة لجلب القيمة سواء كانت مختارة أو مكتوبة يدوياً"""
-        # 1. محاولة جلب القيمة المخزنة (إذا اختار المستخدم من القائمة)
-        # ملاحظة: عند الكتابة اليدوية، currentIndex قد يصبح -1
-        idx = combo.currentIndex()
-        if idx != -1:
-            val = combo.itemData(idx)
-            if val is not None:
-                return float(val)
-        
-        # 2. إذا لم يكن هناك اختيار، نحاول قراءة النص المكتوب
+        """دالة ذكية: تقرأ ما كتبه المستخدم أولاً، وإذا لم يكن رقماً تأخذ القيمة من القائمة"""
         text = combo.currentText().strip()
+        
+        # 1. نحاول تحويل النص المكتوب إلى رقم (مثلاً كتب المستخدم 800)
         try:
-            # تنظيف النص (في حال كتب 750 بدلاً من 750.0)
             return float(text.replace(',', '.'))
         except ValueError:
-            return 0.0
+            # 2. إذا فشل التحويل (لأن النص هو "18k (750)"), نأخذ القيمة المخزنة في القائمة
+            idx = combo.currentIndex()
+            if idx != -1:
+                val = combo.itemData(idx)
+                if val is not None:
+                    return float(val)
+        return 0.0
 
     def calc_money_to_weight(self):
         amount = self.get_float(self.inp_amount.text())
@@ -223,12 +217,10 @@ class GoldCalculatorDialog(QDialog):
     def calc_purity(self):
         weight = self.get_float(self.inp_purity_weight.text())
         
-        # استخدام الدالة المساعدة الجديدة
         p_from = self.get_combo_value(self.combo_from)
         p_to = self.get_combo_value(self.combo_to)
         
         if p_to > 0 and p_from > 0:
-            # معادلة التحويل: الوزن الجديد = الوزن القديم * (العيار القديم / العيار الجديد)
             new_weight = weight * (p_from / p_to)
             self.lbl_purity_res.setText(f"{new_weight:.3f}")
         else:

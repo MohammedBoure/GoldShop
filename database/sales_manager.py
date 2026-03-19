@@ -1,261 +1,309 @@
-# database/sales_manager.py
+# database/managers/sales_manager.py
 
-import mysql.connector
 import logging
 from typing import List, Dict, Tuple, Optional
 from datetime import datetime
 
 class SalesManager:
-    """
-    Gère les opérations de vente (Sales, SaleItems, Paiements).
-    C'est le module transactionnel qui transforme le stock en argent.
-    """
-
     def __init__(self, db_instance):
         self.db = db_instance
 
     def create_sale_transaction(self, client_id, items, discount, paid_amount):
-        """
-        إنشاء عملية بيع كاملة (Transaction).
-        مصححة للتعامل مع القيم الفارغة ومسميات المفاتيح المختلفة.
-        """
-        try:
-            with self.db.get_db_connection() as conn:
-                cursor = conn.cursor()
-                
-                # 1. حساب الإجماليات بأمان
-                # نستخدم .get() مع قيمة افتراضية 0 لضمان عدم حدوث خطأ NoneType
-                total_amount = sum(float(item.get('selling_price') or item.get('sold_price') or 0) for item in items)
-                
-                # ضمان أن الخصم والمبلغ المدفوع أرقام وليست None
-                discount = float(discount or 0)
-                paid_amount = float(paid_amount or 0)
-                
-                final_amount = total_amount - discount
-                
-                # تحديد حالة الدفع
-                payment_status = 'Paid' if paid_amount >= (final_amount - 0.01) else 'Partial'
-                if paid_amount <= 0 and final_amount > 0:
-                    payment_status = 'Unpaid'
-
-                # 2. إدخال رأس الفاتورة
-                query_sale = """
-                    INSERT INTO Sales (client_id, total_amount, discount, final_amount, paid_amount, payment_status, sale_date)
-                    VALUES (%s, %s, %s, %s, %s, %s, NOW())
-                """
-                cursor.execute(query_sale, (client_id, total_amount, discount, final_amount, paid_amount, payment_status))
-                sale_id = cursor.lastrowid
-
-                # 3. إدخال العناصر وتحديث المخزون
-                for item in items:
-                    # التحقق من مفتاح المعرف (قد يكون 'id' أو 'inventory_id')
-                    inventory_id = item.get('id') or item.get('inventory_id')
-                    price = float(item.get('selling_price') or item.get('sold_price') or 0)
-                    weight = float(item.get('weight') or item.get('sold_weight') or 0)
-
-                    # أ. إضافة للسجل SaleItems
-                    query_item = """
-                        INSERT INTO SaleItems (sale_id, inventory_id, sold_price, sold_weight)
-                        VALUES (%s, %s, %s, %s)
-                    """
-                    cursor.execute(query_item, (sale_id, inventory_id, price, weight))
-
-                    # ب. تحديث المخزون (إنقاص الكمية)
-                    cursor.execute("UPDATE Inventory SET quantity = quantity - 1 WHERE id = %s", (inventory_id,))
-
-                    # ج. وسم المنتج كـ 'Sold' إذا انتهت الكمية
-                    cursor.execute("SELECT quantity FROM Inventory WHERE id = %s", (inventory_id,))
-                    res = cursor.fetchone()
-                    if res and res[0] <= 0:
-                        cursor.execute("""
-                            UPDATE Inventory 
-                            SET status = 'Sold', sold_at = NOW(), sold_price = %s 
-                            WHERE id = %s
-                        """, (price, inventory_id))
-
-                conn.commit()
-                logging.info(f"Vente #{sale_id} enregistrée avec succès.")
-                return True, sale_id
-
-        except Exception as e:
-            logging.error(f"General Error in create_sale_transaction: {e}")
-            return False, str(e)
-        
-    def get_all_sales(self, start_date=None, end_date=None) -> List[Dict]:
-        """
-        Récupère l'historique des ventes.
-        هذه هي الدالة التي كانت ناقصة وتسبب الخطأ.
-        """
-        try:
-            with self.db.get_db_connection() as conn:
-                cursor = conn.cursor(dictionary=True)
-                query = """
-                    SELECT s.*, c.name as client_name 
-                    FROM Sales s
-                    LEFT JOIN Clients c ON s.client_id = c.id
-                    WHERE 1=1
-                """
-                params = []
-                
-                if start_date:
-                    query += " AND DATE(s.sale_date) >= %s"
-                    params.append(start_date)
-                
-                if end_date:
-                    query += " AND DATE(s.sale_date) <= %s"
-                    params.append(end_date)
-                
-                query += " ORDER BY s.sale_date DESC"
-                
-                cursor.execute(query, tuple(params))
-                return cursor.fetchall()
-        except Exception as e:
-            logging.error(f"Erreur historique ventes: {e}")
-            return []
-
-    def get_sale_details(self, sale_id: int) -> Dict:
-        """
-        Récupère les détails complets d'une vente (Header + Items).
-        """
-        try:
-            with self.db.get_db_connection() as conn:
-                cursor = conn.cursor(dictionary=True)
-                
-                # Header
-                query_header = """
-                    SELECT s.*, c.name as client_name, c.phone as client_phone
-                    FROM Sales s
-                    LEFT JOIN Clients c ON s.client_id = c.id
-                    WHERE s.id = %s
-                """
-                cursor.execute(query_header, (sale_id,))
-                sale = cursor.fetchone()
-                
-                if not sale: return None
-
-                # Items
-                # نستخدم inventory_item_id لأن هذا هو الاسم في Create Tables
-                query_items = """
-                    SELECT si.*, i.name as item_name, i.barcode, i.weight, m.name as metal_name
-                    FROM SaleItems si
-                    JOIN Inventory i ON si.inventory_id = i.id 
-                    LEFT JOIN MetalTypes m ON i.metal_type_id = m.id
-                    WHERE si.sale_id = %s
-                """
-                cursor.execute(query_items, (sale_id,))
-                items = cursor.fetchall()
-                
-                sale['items'] = items
-                return sale
-        except Exception as e:
-            logging.error(f"Erreur détails vente {sale_id}: {e}")
-            return None
-
-    def add_payment(self, sale_id: int, amount: float, notes: str = "") -> bool:
-        """
-        Ajoute un paiement ultérieur pour une vente (Dette).
-        """
         conn = None
         try:
-            conn = self.db.get_db_connection()
-            if hasattr(conn, 'start_transaction'):
-                conn.start_transaction()
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+            
+            total_amount = 0.0
+            total_cost = 0.0
+            total_weight = 0.0
+            total_pure_gold_value = 0.0
+
+            for item in items:
+                item_type = item.get('item_type', 'WEIGHT')
+                sell_price = float(item.get('selling_price') or item.get('sold_price') or item.get('cart_line_total') or 0)
+                weight = float(item.get('weight') or item.get('sold_weight') or item.get('cart_sold_weight') or 0)
+                qty = int(item.get('quantity') or item.get('sold_qty') or item.get('cart_sold_qty') or 1)
+                
+                if item_type == 'WEIGHT':
+                    metal_rate = float(item.get('metal_cost_per_gram') or 0)
+                    labor_rate = float(item.get('labor_cost_per_gram') or 0)
+                    real_item_cost = (metal_rate + labor_rate) * weight
+                    pure_gold = metal_rate * weight
+                else:
+                    orig_cost = float(item.get('total_cost') or item.get('initial_cost') or item.get('cost_price') or 0)
+                    orig_qty = int(item.get('cart_max_qty') or item.get('remaining_quantity') or 1)
+                    unit_cost = (orig_cost / orig_qty) if orig_qty > 0 else orig_cost
+                    real_item_cost = unit_cost * qty
+                    pure_gold = 0.0
+
+                item['real_calculated_cost'] = real_item_cost
+                total_amount += sell_price
+                total_cost += real_item_cost
+                total_weight += weight
+                total_pure_gold_value += pure_gold
+            
+            discount = round(float(discount or 0), 2)
+            paid_amount = round(float(paid_amount or 0), 2)
+            final_amount = round(total_amount - discount, 2)
+            total_facon = max(0.0, round(final_amount - total_pure_gold_value, 2))
+            total_weight = round(total_weight, 3)
+
+            if paid_amount >= (final_amount - 0.05):
+                payment_status = 'Paid'
+                paid_amount = final_amount
+                payment_ratio = 1.0
+                paid_weight = total_weight
+                remaining_weight = 0.0
+            else:
+                payment_status = 'Partial' if paid_amount > 0.01 else 'Unpaid'
+                payment_ratio = (paid_amount / final_amount) if final_amount > 0 else 1.0
+                payment_ratio = min(1.0, max(0.0, payment_ratio))
+                paid_weight = round(total_weight * payment_ratio, 3)
+                remaining_weight = max(0.0, round(total_weight - paid_weight, 3))
+
+            if not client_id: client_id = 1 
+
+            query_sale = """
+                INSERT INTO Sales (
+                    client_id, total_cost, total_amount, discount, total_facon,
+                    final_amount, paid_amount, paid_weight, remaining_weight, 
+                    payment_status, sale_date
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+            """
+            cursor.execute(query_sale, (
+                client_id, total_cost, total_amount, discount, total_facon, 
+                final_amount, paid_amount, paid_weight, remaining_weight, payment_status
+            ))
+            sale_id = cursor.lastrowid
+
+            for item in items:
+                inventory_id = item.get('id') or item.get('inventory_id')
+                price = float(item.get('selling_price') or item.get('sold_price') or item.get('cart_line_total') or 0)
+                weight = float(item.get('weight') or item.get('sold_weight') or item.get('cart_sold_weight') or 0)
+                qty = int(item.get('quantity') or item.get('sold_qty') or item.get('cart_sold_qty') or 1)
+                
+                allocated_payment = float(item.get('allocated_payment', price))
+                item_paid_ratio = (allocated_payment / price) if price > 0 else 1.0
+                item_paid_weight = weight * item_paid_ratio
+                
+                item_cost = float(item.get('real_calculated_cost') or 0)
+                metal_rate = float(item.get('metal_cost_per_gram') or item.get('metal_rate_at_sale') or 0)
+                item_type = item.get('item_type', 'WEIGHT')
+
+                cursor.execute("""
+                    INSERT INTO SaleItems (sale_id, inventory_id, sold_price, sold_weight, cost_price, metal_rate_at_sale)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                """, (sale_id, inventory_id, price, weight, item_cost, metal_rate))
+
+                cursor.execute("SELECT remaining_weight, remaining_quantity FROM Inventory WHERE id = %s FOR UPDATE", (inventory_id,))
+                inv_data = cursor.fetchone()
+                
+                if inv_data:
+                    old_rem_w = float(inv_data['remaining_weight'] or 0)
+                    old_rem_q = int(inv_data['remaining_quantity'] or 0)
+                    
+                    new_rem_w = max(0.0, old_rem_w - item_paid_weight)
+                    
+                    if item_type == 'WEIGHT':
+                        is_empty = (new_rem_w <= 0.005)
+                        new_rem_q = 0 if is_empty else 1
+                    else:
+                        is_empty = (old_rem_q - qty <= 0)
+                        new_rem_q = max(0, old_rem_q - qty) if item_paid_ratio >= 0.99 else old_rem_q
+                        
+                    if not is_empty:
+                        if item_paid_ratio < 0.99:
+                            new_status = 'Partially_Sold'
+                            reserved_client = client_id if client_id != 1 else None
+                        else:
+                            new_status = 'Available'
+                            reserved_client = None
+                    else:
+                        new_status = 'Sold'
+                        reserved_client = None
+
+                    cursor.execute("""
+                        UPDATE Inventory 
+                        SET remaining_weight = %s, remaining_quantity = %s, status = %s, 
+                            sold_at = IF(%s = 'Sold', NOW(), sold_at), 
+                            sold_price = IF(%s = 'Sold', %s, sold_price),
+                            reserved_for_client_id = COALESCE(reserved_for_client_id, %s)
+                        WHERE id = %s
+                    """, (new_rem_w, new_rem_q, new_status, new_status, new_status, price, reserved_client, inventory_id))
+
+            # 🟢 تسجيل التسبيق (Acompte) كـ DEPOSIT مع كود سري في الوصف لتجنب خطأ قاعدة البيانات
+            if paid_amount > 0.001 and client_id != 1:
+                cursor.execute("""
+                    INSERT INTO ClientWalletTransactions 
+                    (client_id, currency_id, transaction_type, amount, description, user_id, transaction_date)
+                    VALUES (%s, 1, 'DEPOSIT', %s, %s, 1, NOW())
+                """, (client_id, paid_amount, f"ACOMPTE_VENTE|Acompte à l'achat - Vente #{sale_id}"))
+
+            conn.commit()
+            return True, sale_id
+
+        except Exception as e:
+            if conn: conn.rollback()
+            return False, str(e)
+        finally:
+            if conn: conn.close()
+        
+    def add_payment(self, sale_id: int, amount: float, current_gold_rate: float = None, notes: str = "") -> bool:
+        conn = None
+        try:
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
             cursor = conn.cursor(dictionary=True)
 
-            # 1. Get Sale info
-            cursor.execute("SELECT id, client_id, final_total, paid_amount FROM Sales WHERE id = %s FOR UPDATE", (sale_id,))
+            cursor.execute("SELECT id, client_id, final_amount, paid_amount, remaining_weight, paid_weight FROM Sales WHERE id = %s FOR UPDATE", (sale_id,))
             sale = cursor.fetchone()
-            
             if not sale:
                 conn.rollback()
                 return False
 
-            # لاحظ استخدام final_total لتوافق قاعدة البيانات
-            final_price = float(sale.get('final_total') or sale.get('final_price') or 0)
-            current_paid = float(sale['paid_amount'])
-            new_paid_amount = current_paid + amount
+            # 1. تقريب المبالغ إلى فاصلتين عشريتين (للعملة)
+            final_price = round(float(sale.get('final_amount') or 0), 2)
+            current_paid = round(float(sale.get('paid_amount') or 0), 2)
+            new_paid_amount = round(current_paid + amount, 2)
+            
+            total_weight = round(float(sale.get('paid_weight') or 0) + float(sale.get('remaining_weight') or 0), 3)
+            
+            # 2. إضافة هامش تسامح صغير جداً (0.05 دينار) لامتصاص أخطاء الفاصلة
+            if new_paid_amount >= (final_price - 0.05):
+                new_status = 'Paid'
+                new_paid_amount = final_price # إجبار المبلغ ليكون مطابقاً تماماً
+                new_paid_weight = total_weight
+                new_remaining_weight = 0.0
+            else:
+                new_status = 'Partial'
+                ratio = new_paid_amount / final_price if final_price > 0 else 1.0
+                ratio = min(1.0, max(0.0, ratio))
+                
+                # 3. تقريب الأوزان إلى 3 فواصل عشرية (للذهب)
+                new_paid_weight = round(total_weight * ratio, 3)
+                new_remaining_weight = max(0.0, round(total_weight - new_paid_weight, 3))
 
-            new_status = 'Paid' if new_paid_amount >= final_price else 'Partial'
-
-            # 2. Update Sales
             cursor.execute("""
                 UPDATE Sales 
-                SET paid_amount = %s, payment_status = %s 
+                SET paid_amount = %s, payment_status = %s, paid_weight = %s, remaining_weight = %s 
                 WHERE id = %s
-            """, (new_paid_amount, new_status, sale_id))
+            """, (new_paid_amount, new_status, new_paid_weight, new_remaining_weight, sale_id))
 
-            # 3. Add to ClientPayments
-            cursor.execute("""
-                INSERT INTO ClientPayments (client_id, payment_date, amount, notes)
-                VALUES (%s, NOW(), %s, %s)
-            """, (sale['client_id'], amount, f"Règlement Vente #{sale_id}. {notes}"))
+            rate_note = f" | Taux: {current_gold_rate} DA/g" if current_gold_rate else ""
+            cursor.execute("INSERT INTO ClientPayments (client_id, payment_date, amount, notes) VALUES (%s, NOW(), %s, %s)", 
+                           (sale['client_id'], amount, f"Règlement Vente #{sale_id}{rate_note}. {notes}"))
 
             conn.commit()
             return True
-
         except Exception as e:
             if conn: conn.rollback()
-            logging.error(f"Erreur ajout paiement: {e}")
             return False
         finally:
             if conn: conn.close()
 
-    def delete_sale(self, sale_id: int) -> bool:
-        """
-        Annule une vente et remet les articles en stock.
-        """
-        conn = None
-        try:
-            conn = self.db.get_db_connection()
-            if hasattr(conn, 'start_transaction'):
-                conn.start_transaction()
-            cursor = conn.cursor()
-
-            # 1. Get items to restore
-            cursor.execute("SELECT inventory_item_id FROM SaleItems WHERE sale_id = %s", (sale_id,))
-            items = cursor.fetchall()
-
-            # 2. Restore Inventory
-            for (inv_id,) in items:
-                cursor.execute("""
-                    UPDATE Inventory 
-                    SET status = 'Available', sold_at = NULL, sold_price = NULL 
-                    WHERE id = %s
-                """, (inv_id,))
-
-            # 3. Delete Sale Items
-            cursor.execute("DELETE FROM SaleItems WHERE sale_id = %s", (sale_id,))
-
-            # 4. Delete Sale Header
-            cursor.execute("DELETE FROM Sales WHERE id = %s", (sale_id,))
-
-            conn.commit()
-            logging.info(f"Vente #{sale_id} annulée.")
-            return True
-
-        except Exception as e:
-            if conn: conn.rollback()
-            logging.error(f"Erreur annulation vente {sale_id}: {e}")
-            return False
-        finally:
-            if conn: conn.close()
-
-    def get_sales_history(self):
-        """
-        جلب سجل المبيعات لعرضه في لوحة القيادة والتقارير.
-        """
+    def get_all_sales(self, start_date=None, end_date=None) -> List[Dict]:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
-                # جلب البيانات مع اسم الزبون
-                query = """
-                    SELECT s.*, c.name as client_name 
-                    FROM Sales s
-                    LEFT JOIN Clients c ON s.client_id = c.id
-                    ORDER BY s.sale_date DESC
-                """
-                cursor.execute(query)
+                query = "SELECT s.*, c.name as client_name FROM Sales s LEFT JOIN Clients c ON s.client_id = c.id WHERE 1=1"
+                params = []
+                if start_date: query += " AND DATE(s.sale_date) >= %s"; params.append(start_date)
+                if end_date: query += " AND DATE(s.sale_date) <= %s"; params.append(end_date)
+                query += " ORDER BY s.sale_date DESC"
+                cursor.execute(query, tuple(params))
                 return cursor.fetchall()
+        except Exception as e: return []
+
+    def get_sale_details(self, sale_id: int) -> Dict:
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                cursor.execute("SELECT s.*, c.name as client_name, c.phone as client_phone FROM Sales s LEFT JOIN Clients c ON s.client_id = c.id WHERE s.id = %s", (sale_id,))
+                sale = cursor.fetchone()
+                if not sale: return None
+                cursor.execute("SELECT si.*, i.name as item_name, i.barcode, i.weight, m.name as metal_name FROM SaleItems si JOIN Inventory i ON si.inventory_id = i.id LEFT JOIN MetalTypes m ON i.metal_type_id = m.id WHERE si.sale_id = %s", (sale_id,))
+                sale['items'] = cursor.fetchall()
+                return sale
+        except Exception as e: return None
+
+    def delete_sale(self, sale_id: int) -> bool:
+        conn = None
+        try:
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+
+            # 1. إرجاع المخزون وتسجيل حركة (Historique) لكل قطعة
+            cursor.execute("SELECT inventory_id, sold_weight, sold_price FROM SaleItems WHERE sale_id = %s", (sale_id,))
+            items = cursor.fetchall()
+
+            for row in items:
+                inv_id = row['inventory_id']
+                sold_w = float(row['sold_weight'] or 0)
+                sold_p = float(row['sold_price'] or 0)
+
+                cursor.execute("SELECT weight, selling_price FROM Inventory WHERE id = %s", (inv_id,))
+                inv_data = cursor.fetchone()
+                
+                qty_to_restore = 1
+                if inv_data:
+                    inv_w = float(inv_data['weight'] or 0)
+                    inv_p = float(inv_data['selling_price'] or 0)
+                    if sold_w > 0.005 and inv_w > 0.005:
+                        qty_to_restore = max(1, int(round(sold_w / inv_w)))
+                    elif sold_w <= 0.005 and inv_p > 0.005:
+                        qty_to_restore = max(1, int(round(sold_p / inv_p)))
+
+                cursor.execute("""
+                    INSERT INTO ProductHistory (inventory_id, user_id, action_type, old_value, new_value, notes, action_date)
+                    VALUES (%s, 1, 'ANNULATION_VENTE', 'Vendu', 'Disponible', %s, NOW())
+                """, (inv_id, f"Annulation complète de la Vente #{sale_id}"))
+
+                cursor.execute("""
+                    UPDATE Inventory 
+                    SET status = 'Available', 
+                        remaining_weight = CASE WHEN weight IS NOT NULL THEN LEAST(weight, remaining_weight + %s) ELSE remaining_weight + %s END,
+                        remaining_quantity = CASE WHEN quantity IS NOT NULL THEN LEAST(quantity, remaining_quantity + %s) ELSE remaining_quantity + %s END,
+                        sold_at = NULL, sold_price = NULL, reserved_for_client_id = NULL 
+                    WHERE id = %s
+                """, (sold_w, sold_w, qty_to_restore, qty_to_restore, inv_id))
+
+            # 2. إنشاء وصل سحب (Refund) من الجلسة المفتوحة حالياً للصندوق الأصلي
+            cursor.execute("SELECT location_id, currency_id, amount, session_id FROM MoneyTransactions WHERE related_sale_id = %s AND amount > 0", (sale_id,))
+            payments = cursor.fetchall()
+            
+            for p in payments:
+                loc_id = p['location_id']
+                
+                # 🟢 البحث عن الجلسة "المفتوحة حالياً" في هذا الصندوق لسحب المال منها!
+                cursor.execute("SELECT id FROM RegisterSessions WHERE location_id = %s AND status = 'OPEN' ORDER BY opened_at DESC LIMIT 1", (loc_id,))
+                active_sess = cursor.fetchone()
+                target_sess_id = active_sess['id'] if active_sess else p['session_id']
+
+                cursor.execute("""
+                    INSERT INTO MoneyTransactions 
+                    (transaction_date, location_id, currency_id, amount, transaction_type, description, session_id)
+                    VALUES (NOW(), %s, %s, %s, 'REFUND', %s, %s)
+                """, (loc_id, p['currency_id'], -p['amount'], f"Remboursement (Annulation Vente #{sale_id})", target_sess_id))
+
+            # 3. فك الارتباط بالفاتورة
+            cursor.execute("UPDATE MoneyTransactions SET related_sale_id = NULL WHERE related_sale_id = %s", (sale_id,))
+
+            # 4. مسح الفاتورة
+            cursor.execute("DELETE FROM SaleItems WHERE sale_id = %s", (sale_id,))
+            cursor.execute("DELETE FROM Sales WHERE id = %s", (sale_id,))
+            cursor.execute("DELETE FROM ClientWalletTransactions WHERE description LIKE %s", (f"%Vente #{sale_id}%",))
+
+            conn.commit()
+            return True
         except Exception as e:
-            logging.error(f"Erreur historique ventes: {e}")
-            return []
+            if conn: conn.rollback()
+            logging.error(f"Erreur delete_sale: {e}")
+            return False
+        finally:
+            if conn: conn.close()
+    def get_sales_history(self):
+        return self.get_all_sales()

@@ -8,6 +8,7 @@ from .user_manager import UserManager
 # --- Settings & Definitions ---
 from .metal_type_manager import MetalTypeManager
 from .category_manager import CategoryManager
+from .product_name_manager import ProductNameManager  
 from .storage_location_manager import StorageLocationManager
 # [NEW] الجدد
 from .currency_manager import CurrencyManager
@@ -41,9 +42,12 @@ from .reports_manager import ReportsManager
 from .statistics_manager import StatisticsManager
 from .history_manager import HistoryManager
 
-from .artisan_manager import ArtisanManager
 
 from .market_rates_manager import MarketRatesManager 
+
+from .customer_manager import CustomerManager
+
+from database.treasury_metals_manager import TreasuryMetalsManager
 
 
 class LabDataManager:
@@ -60,6 +64,7 @@ class LabDataManager:
         # 1. Master Data & Definitions
         self.metal_types = MetalTypeManager(db_instance)
         self.categories = CategoryManager(db_instance)
+        self.product_names = ProductNameManager(db_instance) 
         self.storage_locations = StorageLocationManager(db_instance)
         self.currencies = CurrencyManager(db_instance)
         self.treasury = TreasuryManager(db_instance)
@@ -95,6 +100,8 @@ class LabDataManager:
         self.stats = StatisticsManager(db_instance)
         self.history = HistoryManager(db_instance)
 
-        self.artisans = ArtisanManager(db_instance)
-
         self.market = MarketRatesManager(db_instance)
+
+        self.customers = CustomerManager(self.db)
+
+        self.treasury_metals = TreasuryMetalsManager(self.db)

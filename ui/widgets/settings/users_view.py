@@ -1,13 +1,115 @@
 # ui/widgets/settings/users_view.py
 
+import json
+import logging
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem, 
     QHeaderView, QPushButton, QLineEdit, QFormLayout, QGroupBox, 
-    QMessageBox, QComboBox, QLabel, QCheckBox, QInputDialog
+    QMessageBox, QComboBox, QCheckBox, QTreeWidget, QTreeWidgetItem,
+    QSplitter
 )
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QFont, QBrush
 import qtawesome as qta
+
+# ===========================================================
+# شجرة الصلاحيات الشاملة 
+# ===========================================================
+SYSTEM_PERMISSIONS = {
+    "1. MENU_SIDEBAR": {
+        "label": "Menu latéral (interfaces principales)",
+        "icon": "fa5s.bars",
+        "perms": {
+            "nav_dashboard": "Tableau de bord (Dashboard)",
+            "nav_inventory": "Stock et produits",
+            "nav_sales": "Point de vente (POS)",
+            "nav_partners": "Partenaires et clients",
+            "nav_services": "Atelier et services",
+            "nav_finance": "Finance et caisse",
+            "nav_reports": "Rapports",
+            "nav_history": "Historique et traçabilité",
+            "nav_data": "Données de base",
+            "nav_settings": "Paramètres et utilisateurs",
+        }
+    },
+    "1_2. TOOLS_ACCESS": {
+        "label": "Accès aux Outils Rapides",
+        "icon": "fa5s.tools",
+        "perms": {
+            "tool_calculator": "Calculatrice Or",
+            "tool_audit": "Contrôle Caisse",
+            "tool_zakat": "Calculateur Zakat",
+            "tool_market_prices": "Marché (Devises)"
+        }
+    },
+    "1_5. INVENTORY_TABS": {
+        "label": "Onglets du stock",
+        "icon": "fa5s.boxes",
+        "perms": {
+            "tab_inv_list": "Liste du stock (affichage et recherche)",
+            "tab_inv_form": "Ajouter des produits"
+        }
+    },
+    "2. PARTNERS_TABS": {
+        "label": "Onglets des partenaires",
+        "icon": "fa5s.users",
+        "perms": {
+            "tab_clients": "Gestion des clients",
+            "tab_suppliers": "Gestion des fournisseurs et artisans"
+        }
+    },
+    "3. SERVICES_TABS": {
+        "label": "Onglets de l’atelier",
+        "icon": "fa5s.tools",
+        "perms": {
+            "tab_repairs": "Gestion des réparations",
+            "tab_artisans": "Comptes des artisans"
+        }
+    },
+    "4. FINANCE_TABS": {
+        "label": "Onglets financiers",
+        "icon": "fa5s.wallet",
+        "perms": {
+            "finance_view": "Résumé financier général",
+            "tab_treasury_ops": "Opérations Rapides (Caisses/Coffres)",
+            "tab_cashbox": "Registre de caisse",
+            "tab_expenses": "Gestion des dépenses",
+            "tab_customer_wallet": "Gestion Portefeuille Clients (Dépôts/Retraits)" 
+        }
+    },
+    "5. DATA_TABS": {
+        "label": "Onglets des données de base",
+        "icon": "fa5s.database",
+        "perms": {
+            "tab_metals": "Types de métaux",
+            "tab_categories": "Catégories de produits",
+            
+            "tab_product_names": "Désignations (Noms des produits)", 
+            
+            "tab_locations": "Emplacements de stockage",
+            "tab_currencies": "Devises",
+            "tab_treasury_locs": "Coffres et caisses",
+            "tab_exp_cats": "Catégories de dépenses"
+        }
+    },
+    "6. HISTORY_TABS": {
+        "label": "Onglets d’historique",
+        "icon": "fa5s.history",
+        "perms": {
+            "tab_hist_sessions": "Historique des sessions",
+            "tab_hist_sales": "Historique des ventes",
+            "tab_hist_products": "Historique des produits"
+        }
+    },
+    "7. SETTINGS_TABS": {
+        "label": "Onglets des paramètres",
+        "icon": "fa5s.cogs",
+        "perms": {
+            "tab_config": "Paramètres généraux du système",
+            "tab_users": "Gestion des permissions et des utilisateurs"
+        }
+    }
+}
 
 class UsersManagementView(QWidget):
     def __init__(self, manager):
@@ -17,256 +119,262 @@ class UsersManagementView(QWidget):
         self.init_ui()
 
     def init_ui(self):
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(15)
-
-        # ============================================================
-        # 1. القائمة (جدول المستخدمين) - يمين
-        # ============================================================
-        table_layout = QVBoxLayout()
+        main_layout = QHBoxLayout(self)
+        splitter = QSplitter(Qt.Horizontal)
         
-        # أدوات
-        btn_layout = QHBoxLayout()
+        # --- اللوحة اليسرى ---
+        left_widget = QWidget()
+        l_layout = QVBoxLayout(left_widget)
+        
+        btn_lay = QHBoxLayout()
         self.btn_refresh = QPushButton("Actualiser")
-        self.btn_refresh.setIcon(qta.icon("fa5s.sync-alt", color="#2c3e50"))
+        self.btn_refresh.setIcon(qta.icon("fa5s.sync"))
         self.btn_refresh.clicked.connect(self.load_users)
         
         self.btn_delete = QPushButton("Supprimer")
-        self.btn_delete.setIcon(qta.icon("fa5s.trash", color="#e74c3c"))
-        self.btn_delete.setProperty("class", "btn_danger")
+        self.btn_delete.setIcon(qta.icon("fa5s.trash"))
+        self.btn_delete.setStyleSheet("color: #c0392b; font-weight: bold;")
         self.btn_delete.clicked.connect(self.delete_user)
-
-        btn_layout.addWidget(self.btn_refresh)
-        btn_layout.addStretch()
-        btn_layout.addWidget(self.btn_delete)
         
-        table_layout.addLayout(btn_layout)
-
-        # الجدول
+        btn_lay.addWidget(self.btn_refresh)
+        btn_lay.addWidget(self.btn_delete)
+        
         self.table = QTableWidget()
-        cols = ["ID", "Nom d'utilisateur", "Nom Complet", "Rôle", "Statut", "Créé le"]
-        self.table.setColumnCount(len(cols))
-        self.table.setHorizontalHeaderLabels(cols)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.table.setColumnCount(2)
+        self.table.setHorizontalHeaderLabels(["Utilisateur", "Rôle"])
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
-        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.clicked.connect(self.on_table_click)
         
-        table_layout.addWidget(self.table)
+        l_layout.addLayout(btn_lay)
+        l_layout.addWidget(self.table)
+        splitter.addWidget(left_widget)
 
-        # ============================================================
-        # 2. نموذج البيانات (يسار)
-        # ============================================================
-        form_box = QGroupBox("Détails de l'Utilisateur")
-        form_box.setFixedWidth(350)
-        form_layout = QVBoxLayout(form_box)
+        # --- اللوحة اليمنى ---
+        right_widget = QWidget()
+        r_layout = QVBoxLayout(right_widget)
         
-        form = QFormLayout()
-        form.setVerticalSpacing(15)
-        
+        form_box = QGroupBox("Détails de l'utilisateur")
+        form = QFormLayout(form_box)
         self.inp_username = QLineEdit()
-        self.inp_username.setPlaceholderText("Identifiant unique")
-        
         self.inp_fullname = QLineEdit()
-        self.inp_fullname.setPlaceholderText("Nom et Prénom")
-        
         self.inp_password = QLineEdit()
         self.inp_password.setEchoMode(QLineEdit.Password)
-        self.inp_password.setPlaceholderText("Mot de passe")
+        self.inp_password.setPlaceholderText("Laisser vide pour garder l'ancien")
         
         self.combo_role = QComboBox()
-        self.combo_role.addItem("Vendeur (Sales)", "Sales")
-        self.combo_role.addItem("Gérant (Manager)", "Manager")
-        self.combo_role.addItem("Artisan", "Artisan")
-        self.combo_role.addItem("Administrateur", "Admin")
+        self.combo_role.addItems(["Sales", "Manager", "Admin", "Artisan"])
         
         self.chk_active = QCheckBox("Compte Actif")
         self.chk_active.setChecked(True)
-
-        form.addRow("Username:", self.inp_username)
-        form.addRow("Nom Complet:", self.inp_fullname)
         
-        # حقل كلمة المرور (نحفظه في متغير لنخفيه عند التعديل)
-        self.lbl_pwd = QLabel("Mot de passe:")
-        form.addRow(self.lbl_pwd, self.inp_password)
-        
+        form.addRow("Nom d'utilisateur:", self.inp_username)
+        form.addRow("Nom complet:", self.inp_fullname)
+        form.addRow("Mot de passe:", self.inp_password)
         form.addRow("Rôle:", self.combo_role)
         form.addRow("", self.chk_active)
+        r_layout.addWidget(form_box)
         
-        form_layout.addLayout(form)
+        # شجرة الصلاحيات
+        self.tree_perms = QTreeWidget()
+        self.tree_perms.setHeaderLabel("Accès aux Interfaces (Cochez pour autoriser)")
+        self.tree_perms.itemChanged.connect(self.handle_item_changed) # ربط المنطق اليدوي
+        self.build_permissions_tree()
+        r_layout.addWidget(self.tree_perms)
         
-        # أزرار التحكم
-        self.btn_save = QPushButton("Créer Utilisateur")
-        self.btn_save.setIcon(qta.icon("fa5s.user-plus", color="white"))
-        self.btn_save.setProperty("class", "btn_primary")
+        # أزرار الحفظ
+        h_btns = QHBoxLayout()
+        self.btn_cancel = QPushButton("Nouveau")
+        self.btn_cancel.setIcon(qta.icon("fa5s.plus"))
+        self.btn_cancel.clicked.connect(self.clear_form)
+        
+        self.btn_save = QPushButton("Enregistrer")
+        self.btn_save.setIcon(qta.icon("fa5s.save"))
+        self.btn_save.setStyleSheet("background-color: #007572; color: white; padding: 6px; font-weight: bold;")
         self.btn_save.clicked.connect(self.save_user)
         
-        self.btn_reset_pwd = QPushButton("Réinitialiser Mot de passe")
-        self.btn_reset_pwd.setIcon(qta.icon("fa5s.key", color="#2c3e50"))
-        self.btn_reset_pwd.clicked.connect(self.reset_password_action)
-        self.btn_reset_pwd.setVisible(False) # مخفي افتراضياً
+        h_btns.addWidget(self.btn_cancel)
+        h_btns.addWidget(self.btn_save)
+        r_layout.addLayout(h_btns)
         
-        self.btn_clear = QPushButton("Nouveau")
-        self.btn_clear.clicked.connect(self.clear_form)
-        
-        form_layout.addSpacing(20)
-        form_layout.addWidget(self.btn_save)
-        form_layout.addWidget(self.btn_reset_pwd)
-        form_layout.addWidget(self.btn_clear)
-        form_layout.addStretch()
-
-        # التجميع
-        layout.addLayout(table_layout, stretch=1)
-        layout.addWidget(form_box)
+        splitter.addWidget(right_widget)
+        splitter.setStretchFactor(1, 2)
+        main_layout.addWidget(splitter)
         
         self.load_users()
 
-    # ============================================================
-    # المنطق (Logic)
-    # ============================================================
+    def build_permissions_tree(self):
+        """بناء الشجرة باستخدام منطق يدوي صارم لتجنب أخطاء PySide6"""
+        self.tree_perms.blockSignals(True)
+        self.tree_perms.clear()
+        
+        header_font = QFont()
+        header_font.setBold(True)
+        header_font.setPointSize(10)
+
+        for group_id, content in sorted(SYSTEM_PERMISSIONS.items()):
+            group_item = QTreeWidgetItem(self.tree_perms)
+            group_item.setText(0, content["label"])
+            group_item.setIcon(0, qta.icon(content["icon"], color="#d4af37"))
+            
+            # إزالة AutoTristate تماماً
+            group_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
+            group_item.setCheckState(0, Qt.Unchecked)
+            
+            group_item.setFont(0, header_font)
+            group_item.setForeground(0, QBrush(QColor("#2c3e50")))
+            group_item.setBackground(0, QBrush(QColor("#f4f7fa")))
+
+            if "perms" in content:
+                for key, label in content["perms"].items():
+                    child = QTreeWidgetItem(group_item)
+                    child.setText(0, label)
+                    child.setData(0, Qt.UserRole, key)
+                    child.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
+                    child.setCheckState(0, Qt.Unchecked)
+                    
+                    if key.startswith("nav_"): icon = "fa5s.th-large"
+                    elif key.startswith("tab_"): icon = "fa5s.folder"
+                    elif key == "finance_view": icon = "fa5s.chart-bar"
+                    else: icon = "fa5s.check-circle"
+                    child.setIcon(0, qta.icon(icon, color="#7f8c8d"))
+
+        self.tree_perms.expandAll()
+        self.tree_perms.blockSignals(False)
+
+    def handle_item_changed(self, item, column):
+        """منطق يدوي قوي لربط الآباء بالأبناء لتفادي ثغرات الواجهة"""
+        self.tree_perms.blockSignals(True)
+        
+        # إذا كان العنصر "أب" (مجموعة)
+        if item.childCount() > 0:
+            state = item.checkState(0)
+            for i in range(item.childCount()):
+                item.child(i).setCheckState(0, state)
+        
+        # إذا كان العنصر "ابن" (تبويب)
+        else:
+            parent = item.parent()
+            if parent:
+                checked_count = sum(1 for i in range(parent.childCount()) if parent.child(i).checkState(0) == Qt.Checked)
+                if checked_count == 0:
+                    parent.setCheckState(0, Qt.Unchecked)
+                elif checked_count == parent.childCount():
+                    parent.setCheckState(0, Qt.Checked)
+                else:
+                    parent.setCheckState(0, Qt.PartiallyChecked)
+                    
+        self.tree_perms.blockSignals(False)
+
+    def get_selected_permissions(self):
+        """جلب المفاتيح من الأبناء فقط بدقة"""
+        selected = []
+        for i in range(self.tree_perms.topLevelItemCount()):
+            group = self.tree_perms.topLevelItem(i)
+            for j in range(group.childCount()):
+                child = group.child(j)
+                if child.checkState(0) == Qt.Checked:
+                    key = child.data(0, Qt.UserRole)
+                    if key: selected.append(key)
+        return json.dumps(selected)
+
+    def set_permissions_from_json(self, json_str):
+        """إسقاط البيانات المحفوظة على الشجرة بأمان تام"""
+        self.tree_perms.blockSignals(True) # منع الإشارات أثناء التحميل لتفادي التداخل
+        try:
+            perms_list = json.loads(json_str) if json_str else []
+            if isinstance(perms_list, str): 
+                perms_list = json.loads(perms_list)
+        except:
+            perms_list = []
+
+        for i in range(self.tree_perms.topLevelItemCount()):
+            group = self.tree_perms.topLevelItem(i)
+            checked_children = 0
+            
+            # تحديد الأبناء
+            for j in range(group.childCount()):
+                child = group.child(j)
+                key = child.data(0, Qt.UserRole)
+                if key and key in perms_list:
+                    child.setCheckState(0, Qt.Checked)
+                    checked_children += 1
+                else:
+                    child.setCheckState(0, Qt.Unchecked)
+            
+            # تحديد الأب بناءً على أبنائه
+            if checked_children == 0:
+                group.setCheckState(0, Qt.Unchecked)
+            elif checked_children == group.childCount():
+                group.setCheckState(0, Qt.Checked)
+            else:
+                group.setCheckState(0, Qt.PartiallyChecked)
+
+        self.tree_perms.blockSignals(False)
 
     def load_users(self):
         self.table.setRowCount(0)
-        users = self.manager.users.get_all_users()
-        
-        for row, user in enumerate(users):
-            self.table.insertRow(row)
-            
-            self.table.setItem(row, 0, QTableWidgetItem(str(user['id'])))
-            self.table.setItem(row, 1, QTableWidgetItem(user['username']))
-            self.table.setItem(row, 2, QTableWidgetItem(user['full_name']))
-            
-            # تلوين الدور
-            role_item = QTableWidgetItem(user['role'])
-            if user['role'] == 'Admin':
-                role_item.setForeground(QColor("red"))
-                role_item.setFont(self.font_bold())
-            self.table.setItem(row, 3, role_item)
-            
-            # الحالة
-            status = "Actif" if user['is_active'] else "Inactif"
-            status_item = QTableWidgetItem(status)
-            if user['is_active']:
-                status_item.setForeground(QColor("green"))
-            else:
-                status_item.setForeground(QColor("gray"))
-            self.table.setItem(row, 4, status_item)
-            
-            self.table.setItem(row, 5, QTableWidgetItem(str(user['created_at'])))
-            
-            # تخزين البيانات
-            self.table.item(row, 0).setData(Qt.UserRole, user)
-
-    def font_bold(self):
-        f = self.font()
-        f.setBold(True)
-        return f
-
-    def save_user(self):
-        username = self.inp_username.text().strip()
-        full_name = self.inp_fullname.text().strip()
-        role = self.combo_role.currentData()
-        is_active = self.chk_active.isChecked()
-        password = self.inp_password.text().strip()
-        
-        if not username or not full_name:
-            QMessageBox.warning(self, "Erreur", "Le nom d'utilisateur et le nom complet sont obligatoires.")
-            return
-
-        # إضافة جديد
-        if self.current_edit_id is None:
-            if not password:
-                QMessageBox.warning(self, "Erreur", "Le mot de passe est obligatoire pour un nouvel utilisateur.")
-                return
-            
-            success, msg = self.manager.users.add_user(username, password, full_name, role)
-            if success:
-                QMessageBox.information(self, "Succès", msg)
-                self.clear_form()
-                self.load_users()
-            else:
-                QMessageBox.critical(self, "Erreur", msg)
-        
-        # تعديل موجود
-        else:
-            if self.manager.users.update_user(self.current_edit_id, full_name, role, is_active):
-                QMessageBox.information(self, "Succès", "Utilisateur mis à jour.")
-                self.clear_form()
-                self.load_users()
-            else:
-                QMessageBox.critical(self, "Erreur", "Échec de la mise à jour.")
+        try:
+            users = self.manager.users.get_all_users()
+            for r, u in enumerate(users):
+                self.table.insertRow(r)
+                
+                item_username = QTableWidgetItem(u['username'])
+                item_username.setData(Qt.UserRole, u) 
+                
+                self.table.setItem(r, 0, item_username)
+                self.table.setItem(r, 1, QTableWidgetItem(u['role']))
+        except Exception as e:
+            logging.error(f"Error loading users: {e}")
 
     def on_table_click(self):
         row = self.table.currentRow()
         if row < 0: return
-        
         data = self.table.item(row, 0).data(Qt.UserRole)
-        if data:
-            self.current_edit_id = data['id']
-            self.inp_username.setText(data['username'])
-            self.inp_username.setDisabled(True) # لا يمكن تغيير اسم المستخدم بعد الإنشاء
-            self.inp_fullname.setText(data['full_name'])
-            
-            idx = self.combo_role.findData(data['role'])
-            if idx >= 0: self.combo_role.setCurrentIndex(idx)
-            
-            self.chk_active.setChecked(bool(data['is_active']))
-            
-            # إخفاء حقل كلمة المرور في وضع التعديل (نستخدم زر إعادة التعيين بدلاً منه)
-            self.inp_password.setVisible(False)
-            self.lbl_pwd.setVisible(False)
-            self.btn_reset_pwd.setVisible(True)
-            
-            self.btn_save.setText("Mettre à jour")
+        self.current_edit_id = data['id']
+        self.inp_username.setText(data['username'])
+        self.inp_fullname.setText(data.get('full_name', ''))
+        self.combo_role.setCurrentText(data['role'])
+        self.chk_active.setChecked(bool(data['is_active']))
+        self.set_permissions_from_json(data.get('permissions', '[]'))
+        self.btn_save.setText("Modifier l'utilisateur")
 
-    def reset_password_action(self):
-        if not self.current_edit_id: return
+    def save_user(self):
+        username = self.inp_username.text().strip()
+        if not username: return
         
-        text, ok = QInputDialog.getText(self, "Réinitialiser Mot de passe", 
-                                        f"Nouveau mot de passe pour {self.inp_username.text()}:", 
-                                        QLineEdit.Password)
-        if ok and text:
-            if self.manager.users.change_password(self.current_edit_id, text):
-                QMessageBox.information(self, "Succès", "Mot de passe modifié.")
+        perms = self.get_selected_permissions()
+        
+        try:
+            if self.current_edit_id:
+                self.manager.users.update_user(self.current_edit_id, self.inp_fullname.text(), 
+                                               self.combo_role.currentText(), self.chk_active.isChecked())
+                self.manager.users.update_permissions(self.current_edit_id, perms)
+                if self.inp_password.text():
+                    self.manager.users.change_password(self.current_edit_id, self.inp_password.text())
             else:
-                QMessageBox.critical(self, "Erreur", "Impossible de modifier le mot de passe.")
+                if not self.inp_password.text():
+                    QMessageBox.warning(self, "Erreur", "Le mot de passe est obligatoire pour un nouveau compte.")
+                    return
+                self.manager.users.add_user(username, self.inp_password.text(), self.inp_fullname.text(), 
+                                            self.combo_role.currentText(), permissions=perms)
+            
+            self.load_users()
+            self.clear_form()
+        except Exception as e:
+            QMessageBox.critical(self, "Erreur", str(e))
 
     def delete_user(self):
-        row = self.table.currentRow()
-        if row < 0:
-            QMessageBox.warning(self, "Sélection", "Veuillez sélectionner un utilisateur.")
-            return
-            
-        data = self.table.item(row, 0).data(Qt.UserRole)
-        
-        if data['username'] == 'admin':
-            QMessageBox.warning(self, "Interdit", "Impossible de supprimer l'administrateur principal.")
-            return
-
-        confirm = QMessageBox.question(self, "Confirmer", 
-                                       f"Supprimer l'utilisateur '{data['username']}' ?",
-                                       QMessageBox.Yes | QMessageBox.No)
-        
-        if confirm == QMessageBox.Yes:
-            if self.manager.users.delete_user(data['id']):
-                self.load_users()
-                self.clear_form()
-                QMessageBox.information(self, "Succès", "Utilisateur supprimé.")
-            else:
-                QMessageBox.critical(self, "Erreur", "Erreur lors de la suppression.")
+        if not self.current_edit_id: return
+        if QMessageBox.question(self, "Confirmation", "Voulez-vous supprimer cet utilisateur ?") == QMessageBox.Yes:
+            self.manager.users.delete_user(self.current_edit_id)
+            self.load_users()
+            self.clear_form()
 
     def clear_form(self):
         self.current_edit_id = None
         self.inp_username.clear()
-        self.inp_username.setDisabled(False)
         self.inp_fullname.clear()
         self.inp_password.clear()
-        
-        # إعادة إظهار حقل كلمة المرور
-        self.inp_password.setVisible(True)
-        self.lbl_pwd.setVisible(True)
-        self.btn_reset_pwd.setVisible(False)
-        
-        self.chk_active.setChecked(True)
-        self.btn_save.setText("Créer Utilisateur")
+        self.set_permissions_from_json("[]")
+        self.btn_save.setText("Enregistrer")

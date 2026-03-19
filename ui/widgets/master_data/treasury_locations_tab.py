@@ -130,11 +130,11 @@ class TreasuryLocationsTab(QWidget):
             if self.current_edit_id:
                 # Update logic (Update name/desc only)
                 if self.manager.treasury.update_location(self.current_edit_id, name, desc):
-                    QMessageBox.information(self, "Succès", "Mis à jour avec succès.")
+                    pass
             else:
                 # Create logic
                 if self.manager.treasury.create_location(name, loc_type, desc):
-                    QMessageBox.information(self, "Succès", "Ajouté avec succès.")
+                    pass
             
             self.clear_form()
             self.load_data()

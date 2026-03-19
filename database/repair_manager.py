@@ -155,11 +155,9 @@ class RepairManager:
             logging.error(f"Erreur suppression réparation {repair_id}: {e}")
             return False
 
-    def get_all_repairs(self, status_filter: str = None) -> List[Dict]:
+    def get_all_repairs(self, status_filter: str = None, start_date=None, end_date=None) -> List[Dict]:
         """
-        Récupère la liste des réparations.
-        status_filter='Active' -> Affiche en cours (tout sauf Delivered/Cancelled).
-        status_filter=None -> Affiche TOUT (Historique).
+        جلب قائمة الإصلاحات مع دعم الفلترة حسب الحالة والنطاق الزمني.
         """
         try:
             with self.db.get_db_connection() as conn:
@@ -173,11 +171,18 @@ class RepairManager:
                 """
                 params = []
                 
+                # 1. فلترة الحالة
                 if status_filter == 'Active':
                     query += " AND r.status NOT IN ('Delivered', 'Cancelled')"
                 elif status_filter:
                     query += " AND r.status = %s"
                     params.append(status_filter)
+
+                # 2. فلترة التاريخ (إضافة النطاق الزمني)
+                if start_date and end_date:
+                    # نستخدم DATE() لضمان المقارنة مع اليوم فقط وتجاهل الوقت
+                    query += " AND DATE(r.received_date) BETWEEN %s AND %s"
+                    params.extend([start_date, end_date])
                 
                 query += " ORDER BY r.received_date DESC"
                 
@@ -202,3 +207,58 @@ class RepairManager:
         except Exception as e:
             logging.error(f"Erreur get réparation {repair_id}: {e}")
             return None
+    
+    def get_repair_statistics(self, start_date=None, end_date=None) -> Dict:
+        """
+        [NEW] حساب إحصائيات الإصلاحات (مداخيل، مصاريف الحرفيين، والفوائد)
+        بالإضافة إلى تفصيل لكل حرفي.
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                
+                params = []
+                date_filter = ""
+                if start_date and end_date:
+                    date_filter = " AND DATE(r.received_date) BETWEEN %s AND %s "
+                    params.extend([start_date, end_date])
+                
+                # 1. الإحصائيات العامة (فقط للقطع التي تم تسليمها للزبون Delivered ليكون الربح حقيقياً)
+                query_stats = f"""
+                    SELECT 
+                        COALESCE(SUM(client_price), 0) as total_revenue,
+                        COALESCE(SUM(labor_cost), 0) as total_cost
+                    FROM Repairs r
+                    WHERE r.status = 'Delivered' {date_filter}
+                """
+                cursor.execute(query_stats, tuple(params))
+                stats = cursor.fetchone()
+                
+                total_revenue = float(stats['total_revenue'])
+                total_cost = float(stats['total_cost'])
+                net_profit = total_revenue - total_cost
+                
+                # 2. تفصيل المصلحين (الحرفيين)
+                query_artisans = f"""
+                    SELECT 
+                        COALESCE(s.name, 'Artisan Inconnu') as artisan_name,
+                        COUNT(r.id) as repairs_count,
+                        COALESCE(SUM(r.labor_cost), 0) as total_paid
+                    FROM Repairs r
+                    LEFT JOIN Suppliers s ON r.artisan_id = s.id
+                    WHERE r.status = 'Delivered' AND r.labor_cost > 0 {date_filter}
+                    GROUP BY r.artisan_id, s.name
+                    ORDER BY total_paid DESC
+                """
+                cursor.execute(query_artisans, tuple(params))
+                artisan_breakdown = cursor.fetchall()
+                
+                return {
+                    'total_revenue': total_revenue,
+                    'total_cost': total_cost,
+                    'net_profit': net_profit,
+                    'artisan_breakdown': artisan_breakdown
+                }
+        except Exception as e:
+            logging.error(f"Erreur get_repair_statistics : {e}")
+            return {'total_revenue': 0, 'total_cost': 0, 'net_profit': 0, 'artisan_breakdown': []}
