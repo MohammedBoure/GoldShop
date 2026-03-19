@@ -1,12 +1,8 @@
-refactor(sales): simplify POS flow by replacing Amanat/Acompte with direct Debt logic
+feat(caisse): amélioration globale du POS, correction des poids et refonte de l'historique
 
-- client_selection_dialog.py: 
-  * Replaced "Amanat / Avances" column with "Dettes Actuelles".
-  * Updated table logic to fetch and display `total_debt` and `total_gold_debt` instead of amanat.
-  * Adjusted UI colors and labels (Red for existing debts, Green for "Aucune dette").
-
-- multi_currency_payment_dialog.py:
-  * Removed "Acompte" and "Réservé" terminology from the checkout flow.
-  * Replaced remaining balance concepts with direct "Dette" (Debt) logic.
-  * Renamed action buttons and labels (e.g., updated to "Liquider sans Dette").
-  * Simplified the UI to focus strictly on sales and debt recording, removing versement complexities.
+- Redesigned POS dialogs (`DailySalesDialog`, `MultiCurrencyPaymentDialog`) with a modern, flat UI theme for better visibility.
+- Integrated `QSplitter` in the daily sales history to seamlessly display selected sale details (allocated items and specific payment history) in a single unified view.
+- Added virtual keyboard integration (`VirtualKeyboardDialog`) across sales dialogs for optimized touch-screen search functionality.
+- Implemented top-screen anchoring (`y=0`) for dialogs to improve the POS user experience.
+- Improved debt tracking logic to strictly separate DZD (currency/labor) and Gold (weight) remaining balances.
+- Enhanced the payment history tracking to accurately fetch and display specific partial payments (versements/acomptes) linked to a target sale ID.
