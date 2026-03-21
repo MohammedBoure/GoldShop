@@ -52,7 +52,6 @@ class ProductNameSelectionDialog(QDialog):
     def init_ui(self):
         layout = QVBoxLayout(self)
         
-        # شريط البحث
         self.search_bar = QLineEdit()
         self.search_bar.setPlaceholderText("🔍 Rechercher une désignation...")
         self.search_bar.setFixedHeight(40)
@@ -164,19 +163,20 @@ class InventoryListTab(QWidget):
 
         layout.addLayout(toolbar)
 
-        # 🟢 تمت إضافة Pds Reste (الوزن المتبقي)
+        # 🟢 تعديل الأعمدة وحذف الكمية والنوع وإضافة المصنعية والفائدة
         self.table = QTableWidget()
-        columns = ["ID", "Code-barres", "Article", "Type", "Catégorie", "Métal", "Poids U.", "Pds Reste", "Qté Init", "Qté Reste", "P.Vente", "Réservé", "Statut", "Actions"]
+        columns = ["ID", "Code-barres", "Article", "Catégorie", "Métal", "Poids U.", "Pds Reste", "Coût Façon", "Type Marge", "Marge", "P.Vente", "Réservé", "Statut", "Actions"]
         self.table.setColumnCount(len(columns))
         self.table.setHorizontalHeaderLabels(columns)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         
-        self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeToContents)  # Poids U.
-        self.table.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeToContents)  # Pds Reste
-        self.table.horizontalHeader().setSectionResizeMode(8, QHeaderView.ResizeToContents)  # Qté Init
-        self.table.horizontalHeader().setSectionResizeMode(9, QHeaderView.ResizeToContents)  # Qté Reste
-        self.table.horizontalHeader().setSectionResizeMode(13, QHeaderView.Fixed)            # Actions (عمود 13 الآن)
+        self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeToContents)  # Poids U.
+        self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.ResizeToContents)  # Pds Reste
+        self.table.horizontalHeader().setSectionResizeMode(7, QHeaderView.ResizeToContents)  # Coût Façon
+        self.table.horizontalHeader().setSectionResizeMode(8, QHeaderView.ResizeToContents)  # Type Marge
+        self.table.horizontalHeader().setSectionResizeMode(9, QHeaderView.ResizeToContents)  # Marge
+        self.table.horizontalHeader().setSectionResizeMode(13, QHeaderView.Fixed)            # Actions
         self.table.setColumnWidth(13, 60)
         
         self.table.verticalHeader().setDefaultSectionSize(40)
@@ -264,22 +264,18 @@ class InventoryListTab(QWidget):
             self.table.setItem(row, 2, name_item)
             
             i_type = item.get('item_type', 'WEIGHT')
-            type_str = "Poids" if i_type == 'WEIGHT' else "Pièce"
-            type_ui = QTableWidgetItem(type_str)
-            type_ui.setForeground(QColor("#d35400") if i_type == 'WEIGHT' else QColor("#2980b9"))
-            self.table.setItem(row, 3, type_ui)
             
-            self.table.setItem(row, 4, QTableWidgetItem(str(item.get('category_name') or "-")))
-            self.table.setItem(row, 5, QTableWidgetItem(str(item.get('metal_type_name') or "-")))
+            self.table.setItem(row, 3, QTableWidgetItem(str(item.get('category_name') or "-")))
+            self.table.setItem(row, 4, QTableWidgetItem(str(item.get('metal_type_name') or "-")))
             
-            # 🟢 1. عمود وزن القطعة (Poids U.)
+            # Poids U.
             weight_val = float(item.get('weight') or 0)
             weight_str = f"{weight_val:.2f} g" if i_type == 'WEIGHT' else "-"
             weight_item = SortableTableWidgetItem(weight_str, weight_val)
             weight_item.setTextAlignment(Qt.AlignCenter)
-            self.table.setItem(row, 6, weight_item)
+            self.table.setItem(row, 5, weight_item)
 
-            # 🟢 2. عمود الوزن المتبقي (Pds Reste) - تمت إعادته
+            # Pds Reste
             rem_weight_val = float(item.get('remaining_weight') or 0)
             rem_weight_str = f"{rem_weight_val:.2f} g" if i_type == 'WEIGHT' else "-"
             rem_weight_item = SortableTableWidgetItem(rem_weight_str, rem_weight_val)
@@ -290,27 +286,29 @@ class InventoryListTab(QWidget):
             elif i_type == 'WEIGHT':
                 rem_weight_item.setForeground(QColor("#27ae60"))
                 rem_weight_item.setFont(QFont("Arial", 10, QFont.Bold))
-            self.table.setItem(row, 7, rem_weight_item)
+            self.table.setItem(row, 6, rem_weight_item)
             
-            # 🟢 3. عمود الكمية الأولية (Qté Init)
-            init_qty = int(item.get('quantity') or 0)
-            init_qty_item = SortableTableWidgetItem(f"{init_qty} pcs", init_qty)
-            init_qty_item.setTextAlignment(Qt.AlignCenter)
-            self.table.setItem(row, 8, init_qty_item)
+            # 🟢 التكلفة المصنعية
+            labor_val = float(item.get('labor_cost_per_gram') or 0)
+            labor_item = SortableTableWidgetItem(f"{labor_val:,.2f} DA", labor_val)
+            labor_item.setTextAlignment(Qt.AlignCenter)
+            self.table.setItem(row, 7, labor_item)
 
-            # 🟢 4. عمود الكمية المتبقية (Qté Reste)
-            rem_qty = int(item.get('remaining_quantity') or 0)
-            rem_qty_item = SortableTableWidgetItem(f"{rem_qty} pcs", rem_qty)
-            rem_qty_item.setTextAlignment(Qt.AlignCenter)
-            is_zero = (rem_qty <= 0) if i_type == 'PIECE' else (rem_weight_val <= 0)
-            
-            if rem_qty <= 0:
-                rem_qty_item.setBackground(QColor("#ffebee"))
-                rem_qty_item.setForeground(QColor("#c0392b"))
-            else:
-                rem_qty_item.setForeground(QColor("#27ae60"))
-                rem_qty_item.setFont(QFont("Arial", 10, QFont.Bold))
-            self.table.setItem(row, 9, rem_qty_item)
+            # 🟢 نوع الفائدة
+            margin_type = item.get('margin_type', 'FIXED')
+            m_type_str = "%" if margin_type == "PERCENTAGE" else "Fixe"
+            m_type_item = QTableWidgetItem(m_type_str)
+            m_type_item.setTextAlignment(Qt.AlignCenter)
+            self.table.setItem(row, 8, m_type_item)
+
+            # 🟢 الفائدة
+            margin_val = float(item.get('profit_margin') or 0)
+            suffix = "%" if margin_type == "PERCENTAGE" else "DA"
+            margin_item = SortableTableWidgetItem(f"{margin_val:,.2f} {suffix}", margin_val)
+            margin_item.setTextAlignment(Qt.AlignCenter)
+            margin_item.setForeground(QColor("#2980b9"))
+            margin_item.setFont(QFont("Arial", 10, QFont.Bold))
+            self.table.setItem(row, 9, margin_item)
             
             # السعر
             price_val = float(item.get('selling_price') or 0)
@@ -328,6 +326,7 @@ class InventoryListTab(QWidget):
             self.table.setItem(row, 11, res_item)
             
             # الحالة
+            is_zero = (rem_weight_val <= 0)
             status = str(item.get('status') or 'Available')
             status_item = QTableWidgetItem(status)
             if status == 'Partially_Sold':
@@ -395,7 +394,7 @@ class InventoryListTab(QWidget):
         self.reset_and_load()
 
 # =======================================================
-# 🟢 2. تبويب إضافة المخزون السريع (الواجهة المحدثة لشاشة اللمس)
+# 🟢 2. تبويب إضافة المخزون السريع 
 # =======================================================
 class InventoryFormTab(QWidget):
     item_saved = Signal() 
@@ -407,15 +406,12 @@ class InventoryFormTab(QWidget):
         self.vkb = None 
         self.init_ui()
 
-    # ==========================================
-    # التحكم الذكي بالكيبورد (إخفاء الجدول السفلي)
-    # ==========================================
     def show_virtual_keyboard(self):
         if not self.vkb:
             self.vkb = VirtualKeyboardDialog(self.window())
             self.vkb.finished.connect(self.restore_layout)
         
-        self.recent_wrapper.hide() # إخفاء الجدول لترك مساحة واسعة
+        self.recent_wrapper.hide()
         self.vkb.show()
         self.vkb.raise_()
 
@@ -424,7 +420,7 @@ class InventoryFormTab(QWidget):
             self.vkb.close()
 
     def restore_layout(self):
-        self.recent_wrapper.show() # إرجاع الجدول عند الإغلاق
+        self.recent_wrapper.show()
 
     def init_ui(self):
         main_layout = QVBoxLayout(self)
@@ -432,9 +428,6 @@ class InventoryFormTab(QWidget):
         
         self.splitter = QSplitter(Qt.Vertical) 
         
-        # ==========================================
-        # القسم العلوي: نموذج الإدخال (تصميم 3 أعمدة)
-        # ==========================================
         form_wrapper = QGroupBox("📝 Ajouter un Nouvel Article (Saisie Rapide)")
         form_wrapper.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         form_wrapper.setStyleSheet("""
@@ -480,7 +473,6 @@ class InventoryFormTab(QWidget):
         bc_lay.addWidget(self.btn_gen_barcode)
         bc_widget = QWidget(); bc_widget.setLayout(bc_lay)
 
-        # 🟢 تعديل حقل الاسم ليحتوي على زر الاختيار من القائمة
         self.inp_name = QLineEdit()
         self.inp_name.setFixedHeight(45)
         self.inp_name.setPlaceholderText("Saisir manuellement ou choisir...")
@@ -547,9 +539,8 @@ class InventoryFormTab(QWidget):
         margin_lay.addWidget(self.spin_profit_margin, 2)
         margin_widget = QWidget(); margin_widget.setLayout(margin_lay)
 
-        # 🟢 توزيع الحقول بذكاء على 3 أعمدة
         grid.addLayout(create_vbox("Code-barres:", bc_widget), 0, 0)
-        grid.addLayout(create_vbox("Désignation:", name_widget), 0, 1) # 🟢 استخدام name_widget بدلاً من inp_name
+        grid.addLayout(create_vbox("Désignation:", name_widget), 0, 1) 
         grid.addLayout(create_vbox("Type d'Article:", self.combo_item_type), 0, 2)
 
         grid.addLayout(create_vbox("Catégorie:", self.combo_category), 1, 0)
@@ -604,17 +595,17 @@ class InventoryFormTab(QWidget):
         self.recent_wrapper.setStyleSheet("QGroupBox { font-weight: bold; font-size: 16px; color: #2c3e50; border: 2px solid #bdc3c7; border-radius: 8px; margin-top: 10px; background-color: white; }")
         recent_layout = QVBoxLayout(self.recent_wrapper)
         
+        # 🟢 تعديل جدول الإضافة الحديثة
         self.table_recent = QTableWidget()
-        # 🟢 تمت إضافة Pds Reste هنا أيضاً
-        cols = ["Code", "Article", "Type", "Poids U.", "Pds Reste", "Quantité", "P.Vente", "Actions"]
+        cols = ["Code", "Article", "Poids U.", "Pds Reste", "Coût Façon", "Type Marge", "Marge", "P.Vente", "Actions"]
         self.table_recent.setColumnCount(len(cols))
         self.table_recent.setHorizontalHeaderLabels(cols)
         
         header = self.table_recent.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.Stretch)
         header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(7, QHeaderView.Fixed) # عمود الأزرار أصبح رقم 7
-        self.table_recent.setColumnWidth(7, 140) 
+        header.setSectionResizeMode(8, QHeaderView.Fixed) # عمود الأزرار
+        self.table_recent.setColumnWidth(8, 140) 
         
         self.table_recent.setSelectionBehavior(QTableWidget.SelectRows)
         self.table_recent.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -631,7 +622,6 @@ class InventoryFormTab(QWidget):
         recent_layout.addWidget(self.table_recent)
         self.splitter.addWidget(self.recent_wrapper)
 
-        
         self.splitter.setSizes([700, 300])
         main_layout.addWidget(self.splitter)
 
@@ -645,14 +635,12 @@ class InventoryFormTab(QWidget):
             self.spin_profit_margin.setSuffix(" DA/g")
         self.calculate_totals()
 
-    # 🟢 الدالة الخاصة بفتح قائمة الأسماء
     def open_name_selection_dialog(self):
         dialog = ProductNameSelectionDialog(self.manager, self)
         if dialog.exec() == QDialog.Accepted:
             selected_name = dialog.get_selected_name()
             if selected_name:
                 self.inp_name.setText(selected_name)
-                # نقل التركيز إلى الحقل التالي (نوع العنصر) لتسريع الإدخال
                 self.combo_item_type.setFocus()
 
     def toggle_type_fields(self):
@@ -755,21 +743,20 @@ class InventoryFormTab(QWidget):
                 if not new_item_data:
                     new_item_data = {
                         'id': new_id, 'barcode': barcode or "-", 'name': name, 'item_type': item_type,
-                        'weight': weight, 'quantity': quantity, 'selling_price': selling_price
+                        'weight': weight, 'quantity': quantity, 'selling_price': selling_price,
+                        'labor_cost_per_gram': labor_cost, 'margin_type': margin_type, 'profit_margin': profit_margin
                     }
                     
                 self.session_added_items.insert(0, new_item_data)
                 self.update_recent_table()
 
-                self.save_last_state()  
-                self.clear_form(full_clear=False)
+                self.clear_form()
                 self.inp_barcode.setFocus()
         except Exception as e:
             QMessageBox.critical(self, "Erreur", f"Impossible d'ajouter le produit : {e}")
             
     def update_recent_table(self):
         self.table_recent.setSortingEnabled(False)
-        
         self.table_recent.setRowCount(len(self.session_added_items))
         
         for row, item in enumerate(self.session_added_items):
@@ -780,39 +767,52 @@ class InventoryFormTab(QWidget):
             self.table_recent.setItem(row, 1, name_item)
             
             i_type = item.get('item_type', 'WEIGHT')
-            type_str = "Poids" if i_type == 'WEIGHT' else "Pièce"
-            self.table_recent.setItem(row, 2, QTableWidgetItem(type_str))
             
-            # 🟢 عمود وزن القطعة
+            # Poids U.
             weight_val = float(item.get('weight') or 0)
             weight_str = f"{weight_val:.2f} g" if i_type == 'WEIGHT' else "-"
             w_item = SortableTableWidgetItem(weight_str, weight_val)
             w_item.setTextAlignment(Qt.AlignCenter)
-            self.table_recent.setItem(row, 3, w_item)
+            self.table_recent.setItem(row, 2, w_item)
 
-            # 🟢 عمود الوزن المتبقي الإجمالي
+            # Pds Reste
             rem_weight_val = float(item.get('remaining_weight') or 0)
             rem_weight_str = f"{rem_weight_val:.2f} g" if i_type == 'WEIGHT' else "-"
             rem_w_item = SortableTableWidgetItem(rem_weight_str, rem_weight_val)
             rem_w_item.setTextAlignment(Qt.AlignCenter)
             rem_w_item.setForeground(QColor("#27ae60"))
             rem_w_item.setFont(QFont("", 11, QFont.Bold))
-            self.table_recent.setItem(row, 4, rem_w_item)
+            self.table_recent.setItem(row, 3, rem_w_item)
             
-            # 🟢 عمود الكمية
-            qty_val = int(item.get('quantity') or 0)
-            qty_item = SortableTableWidgetItem(f"{qty_val} pcs", qty_val)
-            qty_item.setTextAlignment(Qt.AlignCenter)
-            qty_item.setFont(QFont("", 11, QFont.Bold))
-            self.table_recent.setItem(row, 5, qty_item)
+            # 🟢 التكلفة المصنعية
+            labor_val = float(item.get('labor_cost_per_gram') or 0)
+            labor_item = SortableTableWidgetItem(f"{labor_val:,.2f} DA", labor_val)
+            labor_item.setTextAlignment(Qt.AlignCenter)
+            self.table_recent.setItem(row, 4, labor_item)
+
+            # 🟢 نوع الفائدة
+            margin_type = item.get('margin_type', 'FIXED')
+            m_type_str = "%" if margin_type == "PERCENTAGE" else "Fixe"
+            m_type_item = QTableWidgetItem(m_type_str)
+            m_type_item.setTextAlignment(Qt.AlignCenter)
+            self.table_recent.setItem(row, 5, m_type_item)
+
+            # 🟢 الفائدة
+            margin_val = float(item.get('profit_margin') or 0)
+            suffix = "%" if margin_type == "PERCENTAGE" else "DA"
+            margin_item = SortableTableWidgetItem(f"{margin_val:,.2f} {suffix}", margin_val)
+            margin_item.setTextAlignment(Qt.AlignCenter)
+            margin_item.setForeground(QColor("#2980b9"))
+            margin_item.setFont(QFont("", 11, QFont.Bold))
+            self.table_recent.setItem(row, 6, margin_item)
             
-            # عمود السعر
+            # السعر
             price_val = float(item.get('selling_price') or 0)
             price_item = SortableTableWidgetItem(f"{price_val:,.2f} DA", price_val)
             price_item.setForeground(QColor("#27ae60"))
             price_item.setFont(QFont("", 12, QFont.Bold))
             price_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            self.table_recent.setItem(row, 6, price_item)
+            self.table_recent.setItem(row, 7, price_item)
             
             # الأزرار
             btn_container = QWidget()
@@ -842,7 +842,7 @@ class InventoryFormTab(QWidget):
             btn_layout.addWidget(btn_edit)
             btn_layout.addWidget(btn_delete)
             
-            self.table_recent.setCellWidget(row, 7, btn_container)
+            self.table_recent.setCellWidget(row, 8, btn_container)
 
         self.table_recent.setSortingEnabled(True)
 

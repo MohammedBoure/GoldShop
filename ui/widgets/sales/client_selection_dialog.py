@@ -9,7 +9,6 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont, QColor
 import qtawesome as qta
 
-# 🟢 استدعاء لوحة المفاتيح الافتراضية
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 
 class ClientSelectionDialog(QDialog):
@@ -19,16 +18,16 @@ class ClientSelectionDialog(QDialog):
         self.selected_client_id = None
         self.vkb = None
         
-        # --- متغيرات التحميل التدريجي (Lazy Loading) ---
+        # --- Lazy Loading Variables ---
         self.current_offset = 0
         self.page_limit = 50
         self.is_loading = False
         self.has_more_data = True
         
-        # --- مؤقت البحث لمنع التشنج أثناء الكتابة (Debounce) ---
+        # --- Search Timer (Debounce) ---
         self.search_timer = QTimer(self)
         self.search_timer.setSingleShot(True)
-        self.search_timer.setInterval(400) # الانتظار 400ms بعد آخر ضغطة زر
+        self.search_timer.setInterval(400) 
         self.search_timer.timeout.connect(lambda: self.load_clients(reset=True))
         
         self.setWindowTitle("Sélection du Client")
@@ -69,7 +68,7 @@ class ClientSelectionDialog(QDialog):
         main_layout.addWidget(self.stack)
         
         # ==========================================
-        # 🟢 الواجهة الأولى: قائمة العملاء
+        # Page 1: Client List
         # ==========================================
         page_list = QWidget()
         list_layout = QVBoxLayout(page_list)
@@ -81,7 +80,6 @@ class ClientSelectionDialog(QDialog):
         self.inp_search.setFixedHeight(50)
         self.inp_search.setStyleSheet("font-size: 18px; padding: 10px; border: 2px solid #bdc3c7; border-radius: 8px;")
         
-        # ربط الكتابة بالمؤقت بدلاً من الفلترة المباشرة
         self.inp_search.textChanged.connect(self.on_search_text_changed)
         
         btn_kb_search = QPushButton("⌨️")
@@ -101,16 +99,15 @@ class ClientSelectionDialog(QDialog):
         top_bar.addWidget(btn_add_new)
         list_layout.addLayout(top_bar)
         
-        self.table = QTableWidget(0, 4)
-        # 🟢 تم تغيير العنوان إلى الديون الحالية
-        self.table.setHorizontalHeaderLabels(["Client", "Téléphone", "Dettes Actuelles", "Action"])
+        # Changed to 3 columns: Client, Phone, Action
+        self.table = QTableWidget(0, 3)
+        self.table.setHorizontalHeaderLabels(["Client", "Téléphone", "Action"])
         
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.Stretch)
         header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(3, QHeaderView.Fixed)
-        self.table.setColumnWidth(3, 120)
+        header.setSectionResizeMode(2, QHeaderView.Fixed)
+        self.table.setColumnWidth(2, 120)
         
         self.table.verticalHeader().setDefaultSectionSize(70) 
         self.table.verticalHeader().setVisible(False)
@@ -121,7 +118,7 @@ class ClientSelectionDialog(QDialog):
             QHeaderView::section { font-weight: bold; background-color: #ecf0f1; padding: 10px; font-size: 15px; }
         """)
         
-        # مراقبة شريط التمرير لجلب المزيد من البيانات (Lazy Loading)
+        # Lazy Loading Scroll Event
         self.table.verticalScrollBar().valueChanged.connect(self.on_table_scroll)
         
         list_layout.addWidget(self.table)
@@ -135,7 +132,7 @@ class ClientSelectionDialog(QDialog):
         self.stack.addWidget(page_list)
         
         # ==========================================
-        # 🟢 الواجهة الثانية: إضافة عميل جديد
+        # Page 2: Add New Client
         # ==========================================
         page_add = QWidget()
         add_layout = QVBoxLayout(page_add)
@@ -199,20 +196,17 @@ class ClientSelectionDialog(QDialog):
         self.stack.addWidget(page_add)
 
     # ==========================================
-    # 🟢 دوال التحميل التدريجي (Lazy Loading)
+    # Lazy Loading Methods
     # ==========================================
     def on_search_text_changed(self, text):
-        """يبدأ المؤقت عند كل ضغطة، وعند توقف المستخدم عن الكتابة يتم البحث"""
         self.search_timer.start()
 
     def on_table_scroll(self, value):
-        """يتحقق مما إذا كان المستخدم قد وصل لأسفل الجدول لجلب المزيد"""
         scroll_bar = self.table.verticalScrollBar()
         if value == scroll_bar.maximum() and self.has_more_data and not self.is_loading:
             self.load_clients(reset=False)
 
     def load_clients(self, reset=False):
-        """دالة جلب البيانات من قاعدة البيانات"""
         if reset:
             self.current_offset = 0
             self.has_more_data = True
@@ -237,18 +231,16 @@ class ClientSelectionDialog(QDialog):
                 self.append_to_table(new_clients)
                 self.current_offset += self.page_limit
                 
-                # إذا كانت النتيجة أقل من الحد الأقصى، يعني أنه لا يوجد المزيد
                 if len(new_clients) < self.page_limit:
                     self.has_more_data = False
 
         except Exception as e:
-            print(f"Erreur de chargement des clients: {e}")
+            print(f"Loading error: {e}")
             
         finally:
             self.is_loading = False
 
     def append_to_table(self, data):
-        """إضافة البيانات الجديدة إلى نهاية الجدول"""
         start_row = self.table.rowCount()
         
         for i, c in enumerate(data):
@@ -263,25 +255,7 @@ class ClientSelectionDialog(QDialog):
             it_phone.setTextAlignment(Qt.AlignCenter)
             self.table.setItem(row, 1, it_phone)
             
-            # 🟢 قراءة الديون بدلاً من الأمانات
-            dinar_debt = float(c.get('total_debt') or 0)
-            gold_debt = float(c.get('total_gold_debt') or 0)
-            
-            debt_texts = []
-            if dinar_debt > 0.001: debt_texts.append(f"{dinar_debt:,.2f} DA")
-            if gold_debt > 0.001:  debt_texts.append(f"{gold_debt:,.3f} g")
-            
-            if debt_texts:
-                debt_str = " | ".join(debt_texts)
-                it_debt = QTableWidgetItem(debt_str)
-                it_debt.setForeground(QColor("#c0392b")) # أحمر للدلالة على الدين
-                it_debt.setFont(QFont("", 11, QFont.Bold))
-            else:
-                it_debt = QTableWidgetItem("Aucune dette")
-                it_debt.setForeground(QColor("#27ae60")) # أخضر إذا كان حسابه صافياً
-            
-            it_debt.setTextAlignment(Qt.AlignCenter)
-            self.table.setItem(row, 2, it_debt)
+            # Debt parsing logic completely removed
             
             btn_select = QPushButton("Choisir")
             btn_select.setCursor(Qt.PointingHandCursor)
@@ -296,7 +270,8 @@ class ClientSelectionDialog(QDialog):
             btn_lay.setContentsMargins(10, 10, 10, 10)
             btn_lay.addWidget(btn_select)
             
-            self.table.setCellWidget(row, 3, btn_container)
+            # Action button is now in column 2
+            self.table.setCellWidget(row, 2, btn_container)
             
     def select_client(self, client_id):
         self.selected_client_id = client_id
