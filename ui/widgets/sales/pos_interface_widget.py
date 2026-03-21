@@ -452,16 +452,8 @@ class POSInterfaceWidget(QWidget):
         client_btns_layout.addWidget(self.btn_select_client)
         client_btns_layout.addStretch()
 
-        debt_hbox = QHBoxLayout()
-        self.lbl_client_debt = QLabel("")
-        self.lbl_client_debt.setStyleSheet("color: #e74c3c; font-weight: bold; font-size: 13px;")
-        
-        debt_hbox.addWidget(self.lbl_client_debt)
-        debt_hbox.addStretch()
-        
         client_vbox.addWidget(lbl_client)
-        client_vbox.addLayout(client_btns_layout) # Replaced widget with layout here
-        client_vbox.addLayout(debt_hbox)
+        client_vbox.addLayout(client_btns_layout) 
         
         input_row.addWidget(client_container, alignment=Qt.AlignTop)
         input_row.addSpacing(20)
@@ -709,16 +701,6 @@ class POSInterfaceWidget(QWidget):
                     QPushButton:hover { border: 2px solid #3498db; background-color: #f1f8ff; }
                 """)
                 
-            if client_id != 1: 
-                debts = [b for b in client.get('balances', []) if float(b.get('balance') or 0) < -0.001]
-                if debts:
-                    debt_texts = [f"{abs(float(d['balance'])):,.2f} {d['symbol']}" for d in debts]
-                    self.lbl_client_debt.setText("Dettes: " + " | ".join(debt_texts))
-                else:
-                    self.lbl_client_debt.setText("Aucune dette.")
-                    self.lbl_client_debt.setStyleSheet("color: #27ae60; font-size: 13px;")
-            else:
-                self.lbl_client_debt.setText("")
 
     def open_numpad_for_barcode(self):
         pad = VirtualNumpad("Saisir Code", allow_decimal=False, parent=self)
