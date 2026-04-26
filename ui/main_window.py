@@ -7,15 +7,18 @@ import json
 import logging
 from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
                                QStackedWidget, QLabel, QPushButton, QFrame, QButtonGroup, 
-                               QTabWidget, QMessageBox, QScrollArea, QDialog, QGridLayout, QSizePolicy)
+                               QTabWidget, QMessageBox, QScrollArea, QDialog, QGridLayout, QSizePolicy,
+                               QScroller) 
 from PySide6.QtCore import Qt, QDate, QSize, QPropertyAnimation, QEasingCurve
 from PySide6.QtGui import QPixmap, QIcon
 import qtawesome as qta
 
+from database import active_user_id
+
 # 0. Dashboard
 from .widgets.dashboard.dashboard_view import DashboardView
 # 1. Inventory
-from .widgets.inventory.inventory_view import InventoryListTab
+from .widgets.inventory.inventory_list import InventoryListTab
 from .widgets.sales.sales_view import SalesView
 # 3. Partners
 from .widgets.partners.suppliers_view import SuppliersView
@@ -41,9 +44,10 @@ from .widgets.settings.users_view import UsersManagementView
 from .widgets.reports.reports_view import ReportsView
 
 # 9. History Components
-from .widgets.history.products_history import ProductHistoryTab
+from .widgets.history.achievements_tab import AchievementsTab
 from .widgets.history.sales_history import SalesHistoryTab
 from .widgets.history.session_history import SessionHistoryTab
+from database.auto_backup_worker import AutoBackupWorker
 
 # Tools
 from .tools.gold_calculator import GoldCalculatorDialog
@@ -131,6 +135,8 @@ class MainWindow(QMainWindow):
         self.data_manager = data_manager
         self.current_user = current_user 
 
+        active_user_id.set(self.current_user['id'])
+
         # --- 1. تهيئة الصلاحيات ---
         self.user_permissions = self._parse_permissions()
 
@@ -172,8 +178,16 @@ class MainWindow(QMainWindow):
         self._init_placeholders()
         self.refresh_ui_scaling() 
 
-        # فتح أول صفحة متاحة للمستخدم
         self._open_first_available_page()
+
+        self.auto_backup_thread = AutoBackupWorker(self.data_manager)
+        self.auto_backup_thread.start()
+
+    def closeEvent(self, event):
+        """يتم استدعاؤها تلقائياً عند إغلاق نافذة البرنامج"""
+        if hasattr(self, 'auto_backup_thread') and self.auto_backup_thread.isRunning():
+            self.auto_backup_thread.stop()
+        event.accept()
 
     def open_numpad(self):
         # 🟢 دالة فتح لوحة الأرقام
@@ -318,6 +332,9 @@ class MainWindow(QMainWindow):
         self.scroll_area.setFrameShape(QFrame.NoFrame)
         self.scroll_area.setObjectName("sidebar_scroll")
         
+        # 🟢 تفعيل التمرير باللمس (السحب بالإصبع) للشريط الجانبي
+        QScroller.grabGesture(self.scroll_area.viewport(), QScroller.LeftMouseButtonGesture)
+        
         self.nav_content = QWidget()
         self.nav_content.setObjectName("nav_content")
         self.nav_layout = QVBoxLayout(self.nav_content)
@@ -327,18 +344,19 @@ class MainWindow(QMainWindow):
         self.nav_group = QButtonGroup(self)
         self.nav_group.idClicked.connect(self.switch_page)
 
-        # تعريف الأزرار والمفاتيح المطابقة لشجرة الصلاحيات
+        # تعريف الأزرار والمفاتيح المطابقة لشجرة الصلاحيات (تمت إضافة Versement هنا)
         buttons_info = [
             (0, "Tableau de Bord", "fa5s.chart-line", "nav_dashboard"),
-            (1, "Stock & Produits", "fa5s.ring", "nav_inventory"), 
+            (1, "Stock", "fa5s.ring", "nav_inventory"), 
             (2, "Point de Vente (POS)", "fa5s.cash-register", "nav_sales"),
+            (11, "Versement", "fa5s.hand-holding-usd", "nav_versement"), # 🟢 تمت الإضافة
             (3, "Partenaires", "fa5s.users", "nav_partners"),
-            (4, "Atelier & Services", "fa5s.tools", "nav_services"),
-            (5, "Finance & Caisse", "fa5s.wallet", "nav_finance"),
-            (8, "Rapports (HLM)", "fa5s.chart-pie", "nav_reports"),
-            (9, "Historique & Traçabilité", "fa5s.history", "nav_history"),
+            (4, "Atelier", "fa5s.tools", "nav_services"),
+            (5, "Finance", "fa5s.wallet", "nav_finance"),
+            (8, "Rapports", "fa5s.chart-pie", "nav_reports"),
+            (9, "Traçabilité", "fa5s.history", "nav_history"),
             (6, "Données de Base", "fa5s.database", "nav_data"), 
-            (7, "Paramètres & Utilisateurs", "fa5s.cog", "nav_settings") 
+            (7, "Paramètres", "fa5s.cog", "nav_settings") 
         ]
 
         for btn_id, text, icon_name, required_perm in buttons_info:
@@ -356,35 +374,30 @@ class MainWindow(QMainWindow):
             self.nav_group.addButton(btn, btn_id)
             self.nav_layout.addWidget(btn)
 
-        # فاصل الأدوات
-        line = QFrame()
-        line.setFrameShape(QFrame.HLine)
-        line.setStyleSheet("background-color: #bdc3c7; margin: 10px 5px;")
-        self.nav_layout.addWidget(line)
+        self.nav_layout.addStretch()
+        self.scroll_area.setWidget(self.nav_content)
+        sidebar_main_layout.addWidget(self.scroll_area)
 
-        # --- زر الأدوات (يفتح النافذة المنبثقة) ---
+        # 3. Footer (القسم السفلي الثابت)
+        self.footer_container = QWidget()
+        footer_layout = QVBoxLayout(self.footer_container)
+        footer_layout.setContentsMargins(0, 5, 0, 5)
+        footer_layout.setSpacing(5)
+
+        # 🟢 إضافة زر الأدوات ليكون ثابتاً في الأسفل فوق تسجيل الخروج
         tool_perms = ['tool_calculator', 'tool_audit', 'tool_zakat', 'tool_market_prices']
         if any(self.has_permission(p) for p in tool_perms):
-            self.btn_tools_toggle = QPushButton("Outils & Calculs")
+            self.btn_tools_toggle = QPushButton("Outils")
             self.btn_tools_toggle.setIcon(qta.icon("fa5s.toolbox", color="#d4af37"))
             self.btn_tools_toggle.setIconSize(QSize(20, 20))
             self.btn_tools_toggle.setProperty("class", "nav_button")
             self.btn_tools_toggle.setCursor(Qt.PointingHandCursor)
             self.btn_tools_toggle.clicked.connect(self.open_tools_dialog)
             
-            self.button_texts[self.btn_tools_toggle] = "Outils & Calculs"
-            self.nav_layout.addWidget(self.btn_tools_toggle)
+            self.button_texts[self.btn_tools_toggle] = "Outils"
+            footer_layout.addWidget(self.btn_tools_toggle)
 
-        self.nav_layout.addStretch()
-        self.scroll_area.setWidget(self.nav_content)
-        sidebar_main_layout.addWidget(self.scroll_area)
-
-        # 3. Footer
-        self.footer_container = QWidget()
-        footer_layout = QVBoxLayout(self.footer_container)
-        footer_layout.setContentsMargins(0, 5, 0, 5)
-        footer_layout.setSpacing(5)
-
+        # زر تسجيل الخروج
         self.btn_logout = QPushButton("Déconnexion")
         self.btn_logout.setIcon(qta.icon("fa5s.sign-out-alt", color="#c0392b"))
         self.btn_logout.setIconSize(QSize(20, 20))
@@ -408,7 +421,6 @@ class MainWindow(QMainWindow):
 
         sidebar_main_layout.addWidget(self.footer_container)
         self.main_layout.addWidget(self.sidebar_container)
-
     # ============================================================
     # وظائف الواجهة والأدوات
     # ============================================================
@@ -504,7 +516,7 @@ class MainWindow(QMainWindow):
         self.is_sidebar_expanded = not self.is_sidebar_expanded
 
     def _init_placeholders(self):
-        for i in range(12):
+        for i in range(13): 
             label = QLabel(f"Chargement de la page {i}...")
             label.setAlignment(Qt.AlignCenter)
             self.content_area.addWidget(label)
@@ -524,8 +536,8 @@ class MainWindow(QMainWindow):
 
         # 1. Inventory
         elif page_id == 1:
-            from .widgets.inventory.inventory_view import InventoryListTab
-            from .widgets.inventory.tabs_batches import InventoryFormTab
+            from .widgets.inventory.inventory_list import InventoryListTab
+            from .widgets.inventory.tabs_batches.tabs_batches import InventoryFormTab
             
             tabs = QTabWidget()
             tabs.setStyleSheet("QTabBar::tab { height: 40px; width: 180px; font-weight: bold; font-size: 13px; }")
@@ -535,7 +547,7 @@ class MainWindow(QMainWindow):
             
             if self.has_permission('tab_inv_list'):
                 tab_list = InventoryListTab(self.data_manager)
-                tabs.addTab(tab_list, qta.icon("fa5s.box-open"), "Liste du Stock")
+                tabs.addTab(tab_list, qta.icon("fa5s.box-open"), "Stock")
                 
             if self.has_permission('tab_inv_form'):
                 tab_form = InventoryFormTab(self.data_manager)
@@ -556,7 +568,7 @@ class MainWindow(QMainWindow):
             if self.has_permission('tab_clients'):
                 tabs.addTab(ClientsTab(self.data_manager), "Clients")
             if self.has_permission('tab_suppliers'):
-                tabs.addTab(SuppliersView(self.data_manager), "Fournisseurs & Artisans")
+                tabs.addTab(SuppliersView(self.data_manager), "Fournisseurs")
             widget = tabs if tabs.count() > 0 else None
 
         # 4. Services
@@ -565,9 +577,9 @@ class MainWindow(QMainWindow):
             from .widgets.services.artisans_tab import ArtisansTab 
             tabs = QTabWidget()
             if self.has_permission('tab_repairs'):
-                tabs.addTab(RepairsView(self.data_manager), "Liste des Réparations")
+                tabs.addTab(RepairsView(self.data_manager), "Réparations")
             if self.has_permission('tab_artisans'):
-                tabs.addTab(ArtisansTab(self.data_manager), "Gestion des Artisans")
+                tabs.addTab(ArtisansTab(self.data_manager), "Artisans")
             widget = tabs if tabs.count() > 0 else None
 
         # 5. Finance
@@ -575,14 +587,12 @@ class MainWindow(QMainWindow):
             from .widgets.finance.cashbox_view import CashBoxView
             from .widgets.finance.expenses_view import ExpensesView
             from .widgets.finance.treasury_dashboard import TreasuryDashboard
-            from .widgets.finance.customer_wallet_tab import CustomerWalletTab 
-            from .widgets.finance.treasury_operations_tab import TreasuryOperationsTab # 🟢 استدعاء التبويب الجديد
+            from .widgets.finance.treasury_operations_tab import TreasuryOperationsTab
             
             tabs = QTabWidget()
             if self.has_permission('finance_view'):
                 tabs.addTab(TreasuryDashboard(self.data_manager), "📊 Vue d'ensemble")
             
-            # 🟢 إضافة تبويب العمليات السريعة الجديد
             if self.has_permission('tab_treasury_ops'):
                 tabs.addTab(TreasuryOperationsTab(self.data_manager), "⚡ Opérations Rapides")
                 
@@ -590,10 +600,8 @@ class MainWindow(QMainWindow):
                 tabs.addTab(CashBoxView(self.data_manager), "Journal de Caisse")
                 
             if self.has_permission('tab_expenses'):
-                tabs.addTab(ExpensesView(self.data_manager), "Dépenses & Charges")
+                tabs.addTab(ExpensesView(self.data_manager), "Dépenses")
                 
-            if self.has_permission('tab_customer_wallet'):
-                tabs.addTab(CustomerWalletTab(self.data_manager), "💳 Portefeuille Clients")
 
             widget = tabs if tabs.count() > 0 else None
 
@@ -605,8 +613,8 @@ class MainWindow(QMainWindow):
             from .widgets.master_data.currencies_tab import CurrenciesTab
             from .widgets.master_data.treasury_locations_tab import TreasuryLocationsTab
             from .widgets.master_data.expense_categories_tab import ExpenseCategoriesTab
-            # 🟢 استدعاء ملف التبويب الجديد
             from .widgets.master_data.product_names_tab import ProductNamesTab
+            from .widgets.master_data.invoice_notes_tab import InvoiceNotesTab
             
             tabs = QTabWidget()
             
@@ -631,12 +639,16 @@ class MainWindow(QMainWindow):
             if self.has_permission('tab_exp_cats'):
                 tabs.addTab(ExpenseCategoriesTab(self.data_manager), "Catégories Dépenses")
                 
+            if self.has_permission('tab_invoice_notes'):  # ou utilisez une autre permission existante si vous préférez
+                tabs.addTab(InvoiceNotesTab(self.data_manager), "Notes Facture")
+                
             widget = tabs if tabs.count() > 0 else None
 
         # 7. Settings & Users
         elif page_id == 7:
             tabs = QTabWidget()
-            tabs.setStyleSheet("QTabBar::tab { height: 40px; width: 150px; font-weight: bold; }")
+            # قمنا بزيادة العرض قليلاً (160px بدلاً من 150px) ليتسع لاسم التبويبة الجديدة
+            tabs.setStyleSheet("QTabBar::tab { height: 40px; width: 160px; font-weight: bold; }")
             
             if self.has_permission('tab_config'):
                 settings_widget = SettingsTab(self.data_manager)
@@ -645,6 +657,13 @@ class MainWindow(QMainWindow):
             if self.has_permission('tab_users'):
                 users_widget = UsersManagementView(self.data_manager)
                 tabs.addTab(users_widget, qta.icon("fa5s.users-cog"), "Utilisateurs")
+
+            # 🟢 إضافة تبويبة السجلات (System Logs) في نفس المستوى
+            # نتحقق من صلاحية جديدة (tab_system_logs) أو نستخدم صلاحية الإعدادات كبديل
+            if self.has_permission('tab_system_logs') or self.has_permission('tab_config'):
+                from .widgets.settings.system_logs_tab import SystemLogsTab
+                system_logs_widget = SystemLogsTab(self.data_manager)
+                tabs.addTab(system_logs_widget, qta.icon("fa5s.clipboard-list"), "Logs Système")
             
             widget = tabs if tabs.count() > 0 else None
 
@@ -660,12 +679,16 @@ class MainWindow(QMainWindow):
             if self.has_permission('tab_hist_sales'):
                 tabs.addTab(SalesHistoryTab(self.data_manager), qta.icon("fa5s.shopping-cart"), "Historique Ventes")
             if self.has_permission('tab_hist_products'):
-                tabs.addTab(ProductHistoryTab(self.data_manager), qta.icon("fa5s.barcode"), "Traçabilité Produits")
+                tabs.addTab(AchievementsTab(self.data_manager), qta.icon("fa5s.barcode"), "Tableau des Réalisations")
             widget = tabs if tabs.count() > 0 else None
             
         # 10. Market
         elif page_id == 10: 
             widget = MarketView(self.data_manager)
+
+        elif page_id == 11:
+            from .widgets.payment.clients import ClientExcelTab
+            widget = ClientExcelTab(self.data_manager)
 
         # استبدال Placeholder بالواجهة الحقيقية
         if widget:
@@ -678,7 +701,6 @@ class MainWindow(QMainWindow):
         return None
     
     def switch_page(self, page_id):
-        # خريطة الصلاحيات الأمنية لمنع الاستدعاء البرمجي العشوائي
         allowed_pages = {
             0: "nav_dashboard",
             1: "nav_inventory",
@@ -690,7 +712,8 @@ class MainWindow(QMainWindow):
             7: "nav_settings",
             8: "nav_reports",
             9: "nav_history",
-            10: "nav_market"
+            10: "nav_market",
+            11: "nav_versement" 
         }
         
         required_perm = allowed_pages.get(page_id)
@@ -703,6 +726,14 @@ class MainWindow(QMainWindow):
             if widget:
                 self.content_area.setCurrentIndex(page_id)
                 self.trigger_refresh(widget)
+                
+                if page_id == 2:
+                    if hasattr(widget, 'pos_tab'):
+                        if hasattr(widget.pos_tab, 'refresh_data'):
+                            widget.pos_tab.refresh_data()
+                    elif hasattr(widget, 'refresh_data'):
+                         widget.refresh_data()
+                         
             else:
                 QMessageBox.warning(self, "Accès refusé", "Vous n'êtes pas autorisé à consulter les onglets internes de cette section.")
 

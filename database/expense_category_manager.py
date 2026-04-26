@@ -2,7 +2,9 @@
 
 import logging
 import mysql.connector
+from .system_logger import log_methods 
 
+@log_methods("ExpenseCategoryManager")
 class ExpenseCategoryManager:
     def __init__(self, db_instance):
         self.db = db_instance

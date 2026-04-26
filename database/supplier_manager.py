@@ -2,7 +2,9 @@
 
 import logging
 from typing import List, Dict, Optional
+from .system_logger import log_methods 
 
+@log_methods("SupplierManager")
 class SupplierManager:
     """
     إدارة الموردين والحرفيين بنظام الأصول الموحد.

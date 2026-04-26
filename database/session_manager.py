@@ -4,7 +4,9 @@ import mysql.connector
 import logging
 from typing import List, Dict, Optional
 from datetime import datetime
+from .system_logger import log_methods 
 
+@log_methods("SessionManager")
 class SessionManager:
     """
     Gère l'ouverture et la fermeture des sessions de caisse (Shifts).

@@ -3,7 +3,9 @@
 import mysql.connector
 import logging
 from typing import List, Dict, Optional
+from .system_logger import log_methods 
 
+@log_methods("ClientManager")
 class ClientManager:
     """
     Gère les opérations pour la table Clients.
@@ -294,15 +296,13 @@ class ClientManager:
                 """
                 params = []
 
-                # فلتر البحث
                 if search_text:
                     query += " WHERE c.name LIKE %s OR c.phone LIKE %s"
                     search_pattern = f"%{search_text}%"
                     params.extend([search_pattern, search_pattern])
 
-                # الترتيب والتقسيم (Pagination)
-                query += " ORDER BY c.name ASC LIMIT %s OFFSET %s"
-                params.extend([limit, offset])
+                # دمج الأرقام مباشرة لتجنب خطأ MySQL
+                query += f" ORDER BY c.name ASC LIMIT {int(limit)} OFFSET {int(offset)}"
 
                 cursor.execute(query, tuple(params))
                 return cursor.fetchall()
@@ -310,4 +310,4 @@ class ClientManager:
         except Exception as e:
             import logging
             logging.error(f"Erreur get clients paginated: {e}")
-            return []
+            raise e # 🟢 قمنا بإضافة هذا السطر لكي يرسل الخطأ للواجهة ولا يخفيه

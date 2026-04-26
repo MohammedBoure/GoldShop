@@ -1,0 +1,279 @@
+from PySide6.QtWidgets import QMessageBox, QPushButton, QTableWidgetItem, QWidget, QHBoxLayout, QDialog
+from PySide6.QtCore import Qt, QSize
+from PySide6.QtGui import QFont, QColor
+import qtawesome as qta
+
+
+class POSCartManager:
+    """
+    Mixin — إدارة سلة المشتريات:
+    إضافة عناصر، تعديل الكميات / الأوزان، حذف، تحديث الجدول.
+    يعتمد على: self.cart_items, self.cart_table, self.clients_data,
+               self.load_clients(), self.update_totals(), self.inp_barcode
+    """
+
+    def add_item_to_cart_logic(self, item):
+        cart_item = dict(item)
+        item_type = cart_item.get('item_type', 'WEIGHT')
+
+        # إذا كان المنتج محجوزاً لعميل محدد، نحدّث العميل الحالي تلقائياً
+        reserved_client_id = cart_item.get('reserved_for_client_id')
+        if reserved_client_id and str(reserved_client_id) != '1':
+            client_id_int = int(reserved_client_id)
+            self.load_clients(keep_client_id=client_id_int, is_reserved_auto=True)
+            
+            # جلب بيانات العميل بالكامل لفتح النافذة الخاصة به
+            client_data = next(
+                (c for c in self.clients_data if c['id'] == client_id_int),
+                None
+            )
+            client_name = client_data['name'] if client_data else "Inconnu"
+            
+            # إنشاء نافذة تنبيه مخصصة مع زرين
+            msg_box = QMessageBox(self)
+            msg_box.setWindowTitle("Produit Réservé")
+            msg_box.setText(f"Ce produit est réservé pour le client : {client_name}.")
+            msg_box.setIcon(QMessageBox.Information)
+            
+            btn_ok = msg_box.addButton("Continuer", QMessageBox.AcceptRole)
+            btn_details = msg_box.addButton("Voir Détails Client", QMessageBox.ActionRole)
+            
+            msg_box.exec()
+            
+            # إذا ضغط المستخدم على زر عرض التفاصيل
+            if msg_box.clickedButton() == btn_details and client_data:
+                try:
+                    # بناءً على التعليق الموجود داخل الملف الذي أرسلته
+                    from ui.widgets.finance.customer_detail_dialog import CustomerDetailDialog
+                except ImportError:
+                    # كمسار احتياطي بناءً على ما كتبته في رسالتك
+                    from ui.dialogs.customer_detail_dialog import CustomerDetailDialog
+                    
+                dlg = CustomerDetailDialog(client_data, self.manager, self)
+                dlg.exec()
+
+        if item_type == 'WEIGHT':
+            rem_qty    = int(cart_item.get('remaining_quantity') or cart_item.get('quantity') or 1)
+            unit_weight = float(cart_item.get('weight') or 0.0)
+            rem_weight  = float(cart_item.get('remaining_weight') or cart_item.get('weight') or 0.0)
+
+            metal_cost   = float(cart_item.get('metal_cost_per_gram') or 0)
+            labor        = float(cart_item.get('labor_cost_per_gram') or 0)
+            margin       = float(cart_item.get('profit_margin') or 0)
+            margin_type  = cart_item.get('margin_type', 'FIXED')
+
+            if margin_type == 'PERCENTAGE':
+                profit_per_gram = (metal_cost + labor) * (margin / 100.0)
+            else:
+                profit_per_gram = margin
+
+            # استخراج السعر الجديد للغرام الواحد
+            unit_price_per_gram = metal_cost + labor + profit_per_gram
+            price_per_piece     = unit_price_per_gram * unit_weight
+
+            if cart_item.get('status') == 'Partially_Sold':
+                # إذا كان محجوزاً، نضرب (الوزن المتبقي × السعر الجديد للغرام)
+                cart_item['cart_line_total'] = unit_price_per_gram * rem_weight
+                cart_item['exact_remaining_debt'] = cart_item['cart_line_total'] # تحديث الدين الوهمي
+            else:
+                # إذا كان متاحاً بالكامل
+                cart_item['cart_line_total'] = unit_price_per_gram * rem_weight
+                
+            cart_item['cart_max_qty']      = rem_qty
+            cart_item['cart_max_weight']   = rem_weight
+            cart_item['cart_sold_qty']     = 1
+            cart_item['cart_unit_weight']  = unit_weight
+            cart_item['cart_sold_weight']  = rem_weight
+            cart_item['cart_unit_price']   = price_per_piece
+
+        else:  # UNIT
+            rem_q      = int(cart_item.get('remaining_quantity') or cart_item.get('quantity') or 1)
+            actual_qty = 1 if rem_q > 0 else 0
+
+            if cart_item.get('status') == 'Partially_Sold' and 'exact_remaining_debt' in cart_item:
+                unit_price = cart_item['exact_remaining_debt']
+            else:
+                unit_price = float(cart_item.get('selling_price') or 0.0)
+
+            cart_item['cart_max_qty']     = rem_q
+            cart_item['cart_sold_qty']    = actual_qty
+            cart_item['cart_sold_weight'] = 0.0
+            cart_item['cart_unit_price']  = unit_price
+            cart_item['cart_line_total']  = unit_price * actual_qty
+
+        self.cart_items.append(cart_item)
+        self.refresh_cart()
+
+    # ------------------------------------------------------------------ edit qty
+    def edit_cart_amount(self, idx):
+        if idx < 0 or idx >= len(self.cart_items):
+            return
+
+        from ui.tools.virtual_numpad import VirtualNumpad
+
+        cart_item = self.cart_items[idx]
+        is_weight = (cart_item.get('item_type', 'WEIGHT') == 'WEIGHT')
+
+        if is_weight:
+            initial_val = cart_item.get('cart_sold_weight', 0.0)
+            max_val     = float(cart_item.get('cart_max_weight', 0.0))
+            pad_title   = "Poids à vendre (g)"
+            allow_dec   = True
+        else:
+            initial_val = cart_item.get('cart_sold_qty', 1)
+            max_val     = int(cart_item.get('cart_max_qty', 1))
+            pad_title   = "Quantité à vendre (pcs)"
+            allow_dec   = False
+
+        pad = VirtualNumpad(pad_title, allow_decimal=allow_dec, initial_value=initial_val, parent=self)
+        if pad.exec() == QDialog.Accepted:
+            val_str = pad.get_value()
+            if not val_str:
+                return
+            try:
+                val = float(val_str) if is_weight else int(val_str)
+            except ValueError:
+                return
+
+            if val > max_val:
+                unit_str   = "g" if is_weight else "pcs"
+                format_max = f"{max_val:.2f}" if is_weight else f"{max_val}"
+                QMessageBox.warning(
+                    self, "Stock Insuffisant",
+                    f"Le maximum disponible (Dispo) est de {format_max} {unit_str}."
+                )
+                val = max_val
+
+            if val <= 0:
+                return
+
+            if is_weight:
+                cart_item['cart_sold_weight'] = val
+                unit_weight      = cart_item.get('cart_unit_weight', 0.0)
+                price_per_piece  = cart_item.get('cart_unit_price', 0.0)
+                price_per_gram   = (price_per_piece / unit_weight) if unit_weight > 0 else 0
+                cart_item['cart_line_total'] = price_per_gram * val
+            else:
+                cart_item['cart_sold_qty']   = val
+                cart_item['cart_line_total'] = cart_item.get('cart_unit_price', 0.0) * val
+
+            self.refresh_cart()
+
+    # ------------------------------------------------------------------ delete
+    def on_delete_clicked(self, idx):
+        if idx is not None and 0 <= idx < len(self.cart_items):
+            del self.cart_items[idx]
+            self.refresh_cart()
+        self.inp_barcode.setFocus()
+
+    # ------------------------------------------------------------------ refresh
+    def refresh_cart(self):
+        self.cart_table.setRowCount(0)
+
+        for i, item in enumerate(reversed(self.cart_items)):
+            self.cart_table.insertRow(i)
+
+            barcode_str   = str(item.get('barcode') or '')
+            name_str      = str(item.get('name') or '')
+            category_str  = str(item.get('category_name') or 'N/A')
+            metal_str     = str(item.get('metal_type_name') or 'N/A')
+            supplier_str  = str(item.get('supplier_name') or 'N/A')
+
+            is_weight   = (item.get('item_type', 'WEIGHT') == 'WEIGHT')
+            is_reserved = bool(
+                item.get('reserved_for_client_id') and
+                str(item.get('reserved_for_client_id')) != '1'
+            )
+
+            name_display     = name_str + ("  🔒 (Acompte)" if is_reserved else "")
+            details_display  = f"Cat: {category_str} | Métal: {metal_str} | Fourn: {supplier_str}"
+            full_item_display = f"{name_display}\n{details_display}"
+
+            if is_weight:
+                dispo_str = f"{item.get('cart_max_weight', 0):.2f} g"
+                vendu_str = f"{item.get('cart_sold_weight', 0):.2f} g"
+            else:
+                dispo_str = f"{item.get('cart_max_qty', 0)} pcs"
+                vendu_str = f"{item.get('cart_sold_qty', 0)} pcs"
+
+            total_price = float(item.get('cart_line_total', 0.0))
+
+            it_code = QTableWidgetItem(barcode_str)
+            it_code.setFont(QFont("", 11, QFont.Bold))
+
+            it_name = QTableWidgetItem(full_item_display)
+            it_name.setFont(QFont("", 10, QFont.Bold))
+            if is_reserved:
+                it_name.setForeground(QColor("#8e44ad"))
+
+            self.cart_table.setItem(i, 0, it_code)
+            self.cart_table.setItem(i, 1, it_name)
+
+            dispo_item = QTableWidgetItem(dispo_str)
+            dispo_item.setTextAlignment(Qt.AlignCenter)
+            dispo_item.setFont(QFont("", 11))
+            self.cart_table.setItem(i, 2, dispo_item)
+
+            real_index = len(self.cart_items) - 1 - i
+
+            btn_edit_qty = QPushButton(vendu_str)
+            btn_edit_qty.setStyleSheet(
+                "background-color: #3498db; color: white; font-weight: bold; "
+                "font-size: 14px; border-radius: 6px; padding: 5px;"
+            )
+            btn_edit_qty.setCursor(Qt.PointingHandCursor)
+            btn_edit_qty.clicked.connect(
+                lambda checked=False, idx=real_index: self.edit_cart_amount(idx)
+            )
+            qty_container = QWidget()
+            qty_lay = QHBoxLayout(qty_container)
+            qty_lay.setContentsMargins(5, 5, 5, 5)
+            qty_lay.addWidget(btn_edit_qty)
+            self.cart_table.setCellWidget(i, 3, qty_container)
+
+            p_item = QTableWidgetItem(f"{total_price:,.2f}")
+            p_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            p_item.setFont(QFont("", 11, QFont.Bold))
+            p_item.setForeground(Qt.darkGreen)
+            self.cart_table.setItem(i, 4, p_item)
+
+            btn_delete = QPushButton()
+            btn_delete.setIcon(qta.icon("fa5s.trash", color="white"))
+            btn_delete.setIconSize(QSize(20, 20))
+            btn_delete.setCursor(Qt.PointingHandCursor)
+            btn_delete.setFixedSize(50, 45)
+            btn_delete.setStyleSheet("background-color: #e74c3c; border-radius: 6px;")
+            btn_delete.clicked.connect(
+                lambda checked=False, idx=real_index: self.on_delete_clicked(idx)
+            )
+            del_container = QWidget()
+            del_layout = QHBoxLayout(del_container)
+            del_layout.setContentsMargins(0, 0, 0, 0)
+            del_layout.setAlignment(Qt.AlignCenter)
+            del_layout.addWidget(btn_delete)
+            self.cart_table.setCellWidget(i, 5, del_container)
+
+        self.update_totals()
+        self.inp_barcode.setFocus()
+    # ------------------------------------------------------------------ clear cart
+    def clear_cart_with_confirmation(self):
+        # التحقق مما إذا كانت السلة فارغة أصلاً
+        if not self.cart_items:
+            return
+
+        # إظهار رسالة التأكيد
+        reply = QMessageBox.question(
+            self, 
+            "Confirmation",
+            "Voulez-vous vraiment vider tout le panier ?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No  # جعل خيار "لا" هو الافتراضي لتجنب الحذف بالخطأ
+        )
+
+        # إذا وافق المستخدم، قم بالتفريغ والتحديث
+        if reply == QMessageBox.Yes:
+            self.cart_items.clear()
+            self.refresh_cart()
+            
+        # إعادة التركيز على حقل الباركود في كلتا الحالتين
+        self.inp_barcode.setFocus()

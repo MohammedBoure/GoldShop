@@ -6,6 +6,9 @@ from typing import List, Dict, Optional
 from datetime import datetime
 from decimal import Decimal
 
+from .system_logger import log_methods 
+
+@log_methods("CashBoxManager")
 class CashBoxManager:
     """
     Gestionnaire avancé de la trésorerie (Multi-Devises & Multi-Emplacements).
@@ -26,7 +29,8 @@ class CashBoxManager:
                         related_payment_id: int = None,
                         related_expense_id: int = None,
                         related_supplier_transaction_id: int = None,
-                        transfer_related_id: int = None) -> Optional[int]:
+                        transfer_related_id: int = None,
+                        client_id: int = None) -> Optional[int]: # 🟢 تمت إضافة client_id هنا
         """
         Enregistre une transaction financière.
         NOTE: 'amount' doit être POSITIF pour les entrées, NÉGATIF pour les sorties.
@@ -34,22 +38,23 @@ class CashBoxManager:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
+                # 🟢 تمت إضافة client_id إلى الاستعلام
                 query = """
                     INSERT INTO MoneyTransactions 
                     (transaction_date, location_id, currency_id, amount, transaction_type, 
                      description, session_id, related_sale_id, related_payment_id, 
-                     related_expense_id, related_supplier_transaction_id, transfer_related_id)
-                    VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                     related_expense_id, related_supplier_transaction_id, transfer_related_id, client_id)
+                    VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """
                 params = (location_id, currency_id, amount, transaction_type, 
                           description, session_id, related_sale_id, related_payment_id, 
-                          related_expense_id, related_supplier_transaction_id, transfer_related_id)
+                          related_expense_id, related_supplier_transaction_id, transfer_related_id, client_id)
                 
                 cursor.execute(query, params)
                 trans_id = cursor.lastrowid
                 conn.commit()
                 
-                logging.info(f"💰 Transaction [{transaction_type}] Loc:{location_id} Cur:{currency_id} Amt:{amount}")
+                logging.info(f"💰 Transaction [{transaction_type}] Loc:{location_id} Cur:{currency_id} Amt:{amount} Client:{client_id}")
                 return trans_id
 
         except mysql.connector.Error as e:
@@ -107,7 +112,7 @@ class CashBoxManager:
                 result = cursor.fetchone()
                 
                 total_in = float(result['total_in'] or 0)
-                total_out = abs(float(result['total_out'] or 0)) # تحويل السالب لموجب للعرض
+                total_out = abs(float(result['total_out'] or 0)) 
                 
                 return {
                     'total_in': total_in,
@@ -120,17 +125,20 @@ class CashBoxManager:
 
     def get_transactions(self, start_date=None, end_date=None, limit=100, location_id=None) -> List[Dict]:
         """
-        Historique détaillé des transactions.
+        Historique détaillé des transactions avec le nom du client s'il existe.
         """
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
                 
+                # 🟢 تم إضافة ربط (LEFT JOIN) بجدول العملاء لجلب اسم العميل في السجل
                 query = """
-                    SELECT mt.*, c.code as currency_code, loc.name as location_name
+                    SELECT mt.*, c.code as currency_code, loc.name as location_name,
+                           cl.name as client_name
                     FROM MoneyTransactions mt
                     JOIN Currencies c ON mt.currency_id = c.id
                     JOIN TreasuryLocations loc ON mt.location_id = loc.id
+                    LEFT JOIN Clients cl ON mt.client_id = cl.id
                     WHERE 1=1
                 """
                 params = []
@@ -148,7 +156,6 @@ class CashBoxManager:
                 params.append(limit)
 
                 cursor.execute(query, tuple(params))
-                # إضافة حقل 'type' للتوافق مع العرض القديم
                 results = cursor.fetchall()
                 for row in results:
                     row['type'] = 'IN' if row['amount'] > 0 else 'OUT'
@@ -164,23 +171,23 @@ class CashBoxManager:
 
     # --- WRAPPERS (Helpers pour faciliter l'usage) ---
 
-    def register_sale(self, location_id: int, currency_id: int, amount: float, sale_id: int):
+    def register_sale(self, location_id: int, currency_id: int, amount: float, sale_id: int, client_id: int = None):
         """Encaissement Vente (Montant POSITIF)"""
         return self.add_transaction(
             location_id, currency_id, abs(amount), 'SALE', 
-            f"Vente #{sale_id}", related_sale_id=sale_id
+            f"Vente #{sale_id}", related_sale_id=sale_id, client_id=client_id
         )
         
-    def register_sale_cash(self, sale_id: int, amount: float):
+    def register_sale_cash(self, sale_id: int, amount: float, client_id: int = None):
         """Wrapper compatible legacy (DZD, Caisse Default)"""
-        return self.register_sale(2, 1, amount, sale_id)
+        return self.register_sale(2, 1, amount, sale_id, client_id=client_id)
 
     def register_payment_in(self, location_id: int, currency_id: int, amount: float, 
-                            client_name: str, payment_id: int):
+                            client_name: str, payment_id: int, client_id: int = None):
         """Encaissement dette client (Montant POSITIF)"""
         return self.add_transaction(
             location_id, currency_id, abs(amount), 'DEBT_PAYMENT', 
-            f"Paiement Client: {client_name}", related_payment_id=payment_id
+            f"Paiement Client: {client_name}", related_payment_id=payment_id, client_id=client_id
         )
 
     def register_expense(self, location_id: int, currency_id: int, amount: float, 
@@ -255,7 +262,6 @@ class CashBoxManager:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
                 
-                # 1. تسجيل الخروج (من المصدر)
                 query_out = """
                     INSERT INTO MoneyTransactions 
                     (transaction_date, location_id, currency_id, amount, transaction_type, description)
@@ -265,7 +271,6 @@ class CashBoxManager:
                 cursor.execute(query_out, (from_loc_id, currency_id, -amount, desc_out))
                 out_id = cursor.lastrowid
                 
-                # 2. تسجيل الدخول (إلى الوجهة)
                 query_in = """
                     INSERT INTO MoneyTransactions 
                     (transaction_date, location_id, currency_id, amount, transaction_type, description, transfer_related_id)
@@ -275,7 +280,6 @@ class CashBoxManager:
                 cursor.execute(query_in, (to_loc_id, currency_id, amount, desc_in, out_id))
                 in_id = cursor.lastrowid
                 
-                # ربط العملية الأولى بالثانية
                 cursor.execute("UPDATE MoneyTransactions SET transfer_related_id=%s WHERE id=%s", (in_id, out_id))
                 
                 conn.commit()
@@ -288,12 +292,10 @@ class CashBoxManager:
     def process_batch_transfer(self, transfer_list, user_id, notes=""):
         """
         تنفيذ مجموعة تحويلات دفعة واحدة (Batch Transfer) في معاملة واحدة.
-        تستخدمها نافذة TransferDialog الجديدة.
         """
         conn = None
         cursor = None
         try:
-            # نستخدم get_raw_connection للتحكم اليدوي في الـ Transaction
             conn = self.db.get_raw_connection()
             conn.start_transaction()
             cursor = conn.cursor()
@@ -304,7 +306,6 @@ class CashBoxManager:
                 curr_id = item['currency_id']
                 amount = float(item['amount'])
                 
-                # 1. تسجيل الخروج من المصدر (Debit)
                 query_out = """
                     INSERT INTO MoneyTransactions 
                     (location_id, currency_id, amount, transaction_type, description, transaction_date)
@@ -314,7 +315,6 @@ class CashBoxManager:
                 cursor.execute(query_out, (from_loc, curr_id, -abs(amount), desc_out))
                 id_out = cursor.lastrowid
 
-                # 2. تسجيل الدخول في الوجهة (Credit)
                 query_in = """
                     INSERT INTO MoneyTransactions 
                     (location_id, currency_id, amount, transaction_type, description, transaction_date, transfer_related_id)
@@ -324,7 +324,6 @@ class CashBoxManager:
                 cursor.execute(query_in, (to_loc, curr_id, abs(amount), desc_in, id_out))
                 id_in = cursor.lastrowid
                 
-                # ربط السجل الخارج بالسجل الداخل
                 cursor.execute("UPDATE MoneyTransactions SET transfer_related_id = %s WHERE id = %s", (id_in, id_out))
 
             conn.commit()

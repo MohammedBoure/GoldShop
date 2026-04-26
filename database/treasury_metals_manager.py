@@ -3,7 +3,9 @@
 import mysql.connector
 import logging
 from typing import List, Dict, Tuple, Optional
+from .system_logger import log_methods 
 
+@log_methods("TreasuryMetalsManager")
 class TreasuryMetalsManager:
     """
     Manager to handle Physical Metals (Gold & Silver pieces) in the Treasury.

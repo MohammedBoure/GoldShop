@@ -9,7 +9,6 @@ from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 import datetime
 
-# استدعاء النوافذ المنبثقة التي قمنا بفصلها سابقاً
 from ui.widgets.finance.transaction_dialog import TransactionDialog
 from ui.widgets.finance.transfer_dialog import TransferDialog
 
@@ -29,7 +28,7 @@ class TreasuryOperationsTab(QWidget):
         lbl_title.setStyleSheet("font-size: 22px; font-weight: bold; color: #2c3e50;")
         layout.addWidget(lbl_title)
 
-        # 2. Action buttons (large and clear)
+        # 2. Action buttons
         actions_layout = QHBoxLayout()
         actions_layout.setSpacing(15)
         
@@ -60,7 +59,8 @@ class TreasuryOperationsTab(QWidget):
         layout.addWidget(lbl_history)
 
         self.table = QTableWidget()
-        cols = ["ID", "Type", "Emplacement", "Devise", "Montant", "Description", "Date"]
+        # 🟢 إضافة عمود العميل
+        cols = ["ID", "Type", "Client", "Emplacement", "Devise", "Montant", "Description", "Date"]
         self.table.setColumnCount(len(cols))
         self.table.setHorizontalHeaderLabels(cols)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
@@ -74,7 +74,6 @@ class TreasuryOperationsTab(QWidget):
 
     def load_recent_history(self):
         try:
-            # جلب آخر العمليات للتوضيح
             trans = self.manager.cash_box.get_history()[:50] 
             loc_map = {l['id']: l['name'] for l in self.manager.treasury.get_all_locations()}
             
@@ -106,15 +105,19 @@ class TreasuryOperationsTab(QWidget):
                     
                 self.table.setItem(row, 1, typ_item)
                 
+                # 🟢 عرض اسم العميل
+                client_name = t.get('client_name') or "-"
+                self.table.setItem(row, 2, QTableWidgetItem(client_name))
+                
                 loc_name = loc_map.get(t['location_id'], f"Loc {t['location_id']}")
-                self.table.setItem(row, 2, QTableWidgetItem(loc_name))
-                self.table.setItem(row, 3, QTableWidgetItem(t.get('currency_code', '')))
+                self.table.setItem(row, 3, QTableWidgetItem(loc_name))
+                self.table.setItem(row, 4, QTableWidgetItem(t.get('currency_code', '')))
                 
                 amt_item = QTableWidgetItem(f"{abs(amt):,.3f}")
                 amt_item.setFont(QFont("Arial", 10, QFont.Bold))
-                self.table.setItem(row, 4, amt_item)
-                self.table.setItem(row, 5, QTableWidgetItem(t.get('description', '')))
-                self.table.setItem(row, 6, QTableWidgetItem(str(t['transaction_date'])[:16]))
+                self.table.setItem(row, 5, amt_item)
+                self.table.setItem(row, 6, QTableWidgetItem(t.get('description', '')))
+                self.table.setItem(row, 7, QTableWidgetItem(str(t['transaction_date'])[:16]))
         except Exception as e:
             print(f"Error loading history: {e}")
 
@@ -139,31 +142,40 @@ class TreasuryOperationsTab(QWidget):
         dlg = TransactionDialog(self.manager, t_type=t_type, parent=self)
         if dlg.exec():
             data = dlg.get_data()
+            client_id = data.get('client_id') # 🟢 جلب العميل من النافذة
             
             try:
-                # =========================================================
-                # 🟢 1. التعامل مع المخزون الفيزيائي (القطع الفعلية) أولاً
-                # =========================================================
                 if data.get('is_metal'):
                     if t_type == 'IN':
-                        success, result = self.manager.treasury_metals.add_metal(
+                        metal_id = self.manager.treasury.add_treasury_metal(
                             location_id=data['location_id'],
                             currency_id=data['currency_id'],
-                            gross_weight=data.get('metal_gross_weight', 0.0),
+                            gross_weight=data.get('metal_gross_weight', data.get('amount', 0.0)),
                             loss_weight=data.get('metal_loss_weight', 0.0),
                             purity=data.get('metal_purity', 730.0),
                             is_assayed=data.get('is_assayed', False),
-                            description=data.get('desc', 'Entrée manuelle'),
-                            user_id=1 
+                            description=data.get('desc', 'Entrée manuelle')
                         )
-                        if not success:
-                            QMessageBox.warning(self, "Erreur", f"Erreur lors de l'ajout du métal physique: {result}")
+                        
+                        if not metal_id:
+                            QMessageBox.warning(self, "Erreur", "Erreur lors de l'ajout du métal physique.")
                             return 
                             
                     elif t_type == 'OUT':
-                        selected_ids = data.get('selected_metal_ids', [])
-                        for metal_id in selected_ids:
-                            self.manager.treasury_metals.consume_metal(metal_id)
+                        if data.get('is_assayed'):
+                            selected_ids = data.get('selected_metal_ids', [])
+                            for metal_id in selected_ids:
+                                self.manager.treasury.consume_metal(metal_id)
+                        else:
+                            weight_to_withdraw = data['amount']
+                            success, msg = self.manager.treasury.withdraw_unassayed_metal(
+                                location_id=data['location_id'],
+                                currency_id=data['currency_id'],
+                                weight_to_withdraw=weight_to_withdraw
+                            )
+                            if not success:
+                                QMessageBox.warning(self, "Solde Insuffisant", msg)
+                                return 
 
                 # =========================================================
                 # 🔵 2. التعامل مع السجل المالي/المحاسبي
@@ -180,7 +192,8 @@ class TreasuryOperationsTab(QWidget):
                             currency_id=data['currency_id'],
                             amount=brut,
                             transaction_type='DEPOSIT',
-                            description=f"{data['desc']} [Entrée Brut]"
+                            description=f"{data['desc']} [Entrée Brut]",
+                            client_id=client_id # 🟢 إرسال العميل
                         )
                         if perte > 0:
                             exp_desc = f"Perte de Fonte au feu: Brut {brut:.3f}g -> Net {net:.3f}g"
@@ -191,7 +204,8 @@ class TreasuryOperationsTab(QWidget):
                             self.manager.cash_box.add_transaction(
                                 location_id=data['location_id'], currency_id=data['currency_id'],
                                 amount=-perte, transaction_type='EXPENSE', 
-                                description=exp_desc, related_expense_id=new_exp_id
+                                description=exp_desc, related_expense_id=new_exp_id,
+                                client_id=client_id # 🟢 إرسال العميل هنا أيضاً
                             )
                             
                     elif t_type == 'OUT':
@@ -200,7 +214,8 @@ class TreasuryOperationsTab(QWidget):
                             currency_id=data['currency_id'],
                             amount=-net,
                             transaction_type='WITHDRAWAL',
-                            description=f"{data['desc']} [Sortie Net]"
+                            description=f"{data['desc']} [Sortie Net]",
+                            client_id=client_id # 🟢 إرسال العميل
                         )
                         if perte > 0:
                             exp_desc = f"Perte de Fonte au feu: Brut {brut:.3f}g -> Net {net:.3f}g"
@@ -211,7 +226,8 @@ class TreasuryOperationsTab(QWidget):
                             self.manager.cash_box.add_transaction(
                                 location_id=data['location_id'], currency_id=data['currency_id'],
                                 amount=-perte, transaction_type='EXPENSE', 
-                                description=exp_desc, related_expense_id=new_exp_id
+                                description=exp_desc, related_expense_id=new_exp_id,
+                                client_id=client_id # 🟢 إرسال العميل
                             )
                 else:
                     raw_amount = data['amount']
@@ -223,7 +239,8 @@ class TreasuryOperationsTab(QWidget):
                         currency_id=data['currency_id'],
                         amount=final_amount,
                         transaction_type=trans_type,
-                        description=data['desc']
+                        description=data['desc'],
+                        client_id=client_id # 🟢 إرسال العميل هنا أيضاً
                     )
                     
                 self.load_recent_history()

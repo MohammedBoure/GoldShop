@@ -1,0 +1,50 @@
+{% extends "layout.html" %}
+
+{% block content %}
+<div class="flex justify-between items-center mb-6">
+    <h1 class="text-3xl font-bold text-white">سجل الدفعات (Versements & Acomptes)</h1>
+</div>
+
+<div class="overflow-x-auto bg-[#1a1a1a] rounded-lg shadow-xl border border-gray-800">
+    <table class="w-full text-right border-collapse">
+        <thead>
+            <tr class="bg-black text-gray-400 text-sm uppercase tracking-wider border-b border-gray-800">
+                <th class="p-4 font-medium">رقم</th>
+                <th class="p-4 font-medium">الزبون</th>
+                <th class="p-4 font-medium">نوع الدفعة</th>
+                <th class="p-4 font-medium">المنتج المرتبط</th>
+                <th class="p-4 font-medium">التاريخ</th>
+                <th class="p-4 font-medium">المبلغ (د.ج)</th>
+                <th class="p-4 font-medium">الوزن المعادل (غ)</th>
+                <th class="p-4 font-medium">ملاحظات</th>
+            </tr>
+        </thead>
+        <tbody class="text-sm divide-y divide-gray-800">
+            {% for payment in payments %}
+            <tr class="table-row-dark">
+                <td class="p-4 text-gray-300">#{{ payment.id }}</td>
+                <td class="p-4 font-semibold text-white">{{ payment.client_name }}</td>
+                <td class="p-4">
+                    {% if payment.payment_type == 'ACOMPTE_PRODUIT' %}
+                        <span class="px-2 py-1 bg-purple-900 text-purple-300 rounded text-xs">Acompte Produit</span>
+                    {% elif payment.payment_type == 'VERSEMENT_LIBRE' %}
+                        <span class="px-2 py-1 bg-blue-900 text-blue-300 rounded text-xs">Versement Libre</span>
+                    {% else %}
+                        <span class="px-2 py-1 bg-gray-700 text-gray-300 rounded text-xs">{{ payment.payment_type }}</span>
+                    {% endif %}
+                </td>
+                <td class="p-4 text-gray-300">{{ payment.product_name or '-' }}</td>
+                <td class="p-4 text-gray-400" dir="ltr">{{ payment.payment_date.strftime('%Y-%m-%d %H:%M') if payment.payment_date else '-' }}</td>
+                <td class="p-4 text-green-400 font-bold">{{ "{:,.2f}".format(payment.amount|float) }}</td>
+                <td class="p-4 gold-accent font-bold">{{ "%.2f"|format(payment.purchased_weight|float) if payment.purchased_weight else '-' }}</td>
+                <td class="p-4 text-gray-500">{{ payment.notes or '-' }}</td>
+            </tr>
+            {% else %}
+            <tr>
+                <td colspan="8" class="p-8 text-center text-gray-500">لا توجد دفعات مسجلة.</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endblock %}

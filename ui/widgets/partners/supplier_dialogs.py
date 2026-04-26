@@ -26,7 +26,7 @@ class SupplierEditTransactionDialog(QDialog):
         self.trans_data = trans_data
         mode_title = f"Modifier Opération #{trans_data['id']}"
         self.setWindowTitle(mode_title)
-        
+
         self.setFixedSize(650, 420)
         self.vkb = None
 
@@ -37,7 +37,7 @@ class SupplierEditTransactionDialog(QDialog):
         super().showEvent(event)
         screen_geom = QApplication.primaryScreen().availableGeometry()
         x = (screen_geom.width() - self.width()) // 2
-        y = 10 
+        y = 10
         self.move(x, y)
 
     def show_virtual_keyboard(self):
@@ -50,7 +50,7 @@ class SupplierEditTransactionDialog(QDialog):
         self.close_keyboard()
         pad = VirtualNumpad(title, mode="direct", target_widget=target_widget, parent=self)
         pad.exec()
-        
+
     def close_keyboard(self):
         if self.vkb and self.vkb.isVisible():
             self.vkb.close()
@@ -66,18 +66,18 @@ class SupplierEditTransactionDialog(QDialog):
     def init_ui(self, title_text):
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(15, 10, 15, 10)
-        
+
         lbl_title = QLabel(f"📝 {title_text}")
         lbl_title.setStyleSheet("font-size: 20px; font-weight: bold; color: #2c3e50;")
         main_layout.addWidget(lbl_title)
-        
+
         form_frame = QFrame()
         form_frame.setStyleSheet("background-color: white; border-radius: 8px; padding: 10px;")
         form = QFormLayout(form_frame)
-        form.setVerticalSpacing(15) 
-        
+        form.setVerticalSpacing(15)
+
         input_style = """
-            font-size: 16px; padding: 5px 10px; border: 2px solid #bdc3c7; 
+            font-size: 16px; padding: 5px 10px; border: 2px solid #bdc3c7;
             border-radius: 6px; background-color: #f9f9f9; color: #2c3e50;
         """
         lbl_style = "font-size: 15px; font-weight: bold; color: #34495e;"
@@ -126,29 +126,29 @@ class SupplierEditTransactionDialog(QDialog):
         main_layout.addStretch()
 
         btn_box = QHBoxLayout()
-        
+
         btn_cancel = QPushButton("Annuler")
         btn_cancel.setFixedHeight(50)
         btn_cancel.setCursor(Qt.PointingHandCursor)
         btn_cancel.setStyleSheet("background-color: #95a5a6; color: white; font-weight: bold; font-size: 16px; border-radius: 6px;")
         btn_cancel.clicked.connect(self.reject)
-        
+
         btn_kb = QPushButton("⌨️ Clavier")
         btn_kb.setFixedHeight(50)
         btn_kb.setCursor(Qt.PointingHandCursor)
         btn_kb.setStyleSheet("background-color: #34495e; color: white; font-weight: bold; font-size: 16px; border-radius: 6px;")
         btn_kb.clicked.connect(self.show_virtual_keyboard)
-        
+
         btn_save = QPushButton("✔ Enregistrer")
         btn_save.setFixedHeight(50)
         btn_save.setCursor(Qt.PointingHandCursor)
         btn_save.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; font-size: 16px; border-radius: 6px;")
         btn_save.clicked.connect(self.accept)
-        
+
         btn_box.addWidget(btn_cancel, 1)
         btn_box.addWidget(btn_kb, 1)
         btn_box.addWidget(btn_save, 2)
-        
+
         main_layout.addLayout(btn_box)
 
     def get_data(self):
@@ -167,7 +167,7 @@ class SupplierHistoryDialog(QDialog):
         self.setWindowFlags(Qt.Window)
         self.setWindowTitle(f"Historique Détaillé : {supplier_name}")
         self.resize(1200, 800)
-        self.showMaximized() 
+        self.showMaximized()
 
         self.manager = manager
         self.supplier_id = supplier_id
@@ -186,7 +186,7 @@ class SupplierHistoryDialog(QDialog):
         lbl_du = QLabel("Du :")
         lbl_du.setStyleSheet("font-size: 16px; font-weight: bold;")
         filter_layout.addWidget(lbl_du)
-        
+
         self.date_from = QDateEdit()
         self.date_from.setCalendarPopup(True)
         self.date_from.setDate(QDate(current_year, 1, 1))
@@ -196,7 +196,7 @@ class SupplierHistoryDialog(QDialog):
         lbl_au = QLabel("Au :")
         lbl_au.setStyleSheet("font-size: 16px; font-weight: bold;")
         filter_layout.addWidget(lbl_au)
-        
+
         self.date_to = QDateEdit()
         self.date_to.setCalendarPopup(True)
         self.date_to.setDate(QDate(current_year, 12, 31))
@@ -235,20 +235,20 @@ class SupplierHistoryDialog(QDialog):
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.verticalHeader().setDefaultSectionSize(65)
         self.table.setStyleSheet("""
-            QTableWidget { font-size: 15px; border: 1px solid #dcdde1; border-radius: 8px; background-color: white; } 
+            QTableWidget { font-size: 15px; border: 1px solid #dcdde1; border-radius: 8px; background-color: white; }
             QHeaderView::section { background-color: #ecf0f1; font-weight: bold; padding: 12px; border-bottom: 2px solid #2980b9; color: #2c3e50; font-size: 14px;}
             QTableWidget::item { padding: 5px; }
         """)
 
         layout.addWidget(self.table)
-        
+
         btn_close = QPushButton("Fermer")
         btn_close.setFixedHeight(55)
         btn_close.setCursor(Qt.PointingHandCursor)
         btn_close.setStyleSheet("background-color: #34495e; color: white; font-weight: bold; font-size: 18px; border-radius: 6px;")
         btn_close.clicked.connect(self.accept)
         layout.addWidget(btn_close)
-        
+
         self.load_history()
 
     def load_history(self):
@@ -383,16 +383,16 @@ class SupplierTransactionDialog(QDialog):
         self.payment_items   = []
         self.currencies      = self.manager.currencies.get_all_currencies()
         self.vkb = None
-        
+
         self.selected_metal_ids = []
         self.selected_physical_weight = 0.0
         self.selected_equiv_weight = 0.0
 
         self.setWindowTitle(f"Règlement : {supplier_name}")
-        
+
         screen = QApplication.primaryScreen().availableGeometry()
         w = min(1000, int(screen.width() * 0.95))
-        h = min(680, int(screen.height() * 0.95)) 
+        h = min(680, int(screen.height() * 0.95))
         self.setFixedSize(w, h)
 
         self.setStyleSheet("""
@@ -400,32 +400,32 @@ class SupplierTransactionDialog(QDialog):
             QGroupBox { font-size: 15px; font-weight: bold; color: #2c3e50; margin-top: 15px; border: 1px solid #dcdde1; border-radius: 8px; background-color: white;}
             QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 5px; color: #2980b9; }
             QComboBox, QDoubleSpinBox, QLineEdit {
-                font-size: 16px; font-weight: bold; min-height: 45px; 
-                padding: 5px 10px; border: 2px solid #e0e0e0; 
+                font-size: 16px; font-weight: bold; min-height: 45px;
+                padding: 5px 10px; border: 2px solid #e0e0e0;
                 border-radius: 6px; background-color: #f9f9f9; color: #2c3e50;
             }
-            QComboBox:focus, QDoubleSpinBox:focus, QLineEdit:focus { 
-                border: 2px solid #3498db; background-color: white; 
+            QComboBox:focus, QDoubleSpinBox:focus, QLineEdit:focus {
+                border: 2px solid #3498db; background-color: white;
             }
             QRadioButton { font-size: 15px; font-weight: bold; color: #2c3e50; padding: 5px; }
             QRadioButton::indicator { width: 22px; height: 22px; }
             QCheckBox { font-size: 15px; font-weight: bold; color: #2c3e50; padding: 5px; }
             QCheckBox::indicator { width: 22px; height: 22px; }
-            
+
             QScrollArea { border: none; background-color: transparent; }
             QScrollBar:vertical { border: none; background: #f1f1f1; width: 15px; margin: 0px; border-radius: 7px; }
             QScrollBar::handle:vertical { background: #bdc3c7; min-height: 30px; border-radius: 7px; }
             QScrollBar::handle:vertical:hover { background: #95a5a6; }
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }
         """)
-        
+
         self.init_ui()
 
     def showEvent(self, event):
         super().showEvent(event)
         screen_geom = QApplication.primaryScreen().availableGeometry()
         x = (screen_geom.width() - self.width()) // 2
-        y = 10 
+        y = 10
         self.move(x, y)
 
     def show_virtual_keyboard(self):
@@ -437,12 +437,12 @@ class SupplierTransactionDialog(QDialog):
     def close_keyboard(self):
         if self.vkb and self.vkb.isVisible():
             self.vkb.close()
-            
+
     def open_numpad(self, target_widget, title="Saisie"):
         self.close_keyboard()
         pad = VirtualNumpad(title, mode="direct", target_widget=target_widget, parent=self)
         pad.exec()
-        
+
     def create_numpad_row(self, widget, title):
         lay = QHBoxLayout()
         lay.setContentsMargins(0, 0, 0, 0)
@@ -453,7 +453,7 @@ class SupplierTransactionDialog(QDialog):
         btn.setCursor(Qt.PointingHandCursor)
         btn.setStyleSheet("background-color: #34495e; color: white; border-radius: 6px; font-size: 20px;")
         btn.clicked.connect(lambda: self.open_numpad(widget, title))
-        self.numpad_btn = btn 
+        self.numpad_btn = btn
         lay.addWidget(btn)
         return lay
 
@@ -472,29 +472,29 @@ class SupplierTransactionDialog(QDialog):
 
         # 1. HEADER
         header_frame = QFrame()
-        header_frame.setFixedHeight(75) 
+        header_frame.setFixedHeight(75)
         header_frame.setStyleSheet("background-color: #2c3e50;")
-        
+
         h_layout = QHBoxLayout(header_frame)
         h_layout.setContentsMargins(25, 5, 25, 5)
-        
+
         lbl_title = QLabel(f"RÈGLEMENT FOURNISSEUR : {self.supplier_name.upper()}")
         lbl_title.setStyleSheet("color: white; font-size: 18px; font-weight: bold;")
-        
+
         right_vbox = QVBoxLayout()
         right_vbox.setSpacing(0)
-        
+
         self.lbl_display_purity = QLabel(f"{self.supplier_purity:.0f} ‰")
-        self.lbl_display_purity.setStyleSheet("color: #f39c12; font-size: 28px; font-weight: 900; border: none;") 
+        self.lbl_display_purity.setStyleSheet("color: #f39c12; font-size: 28px; font-weight: 900; border: none;")
         self.lbl_display_purity.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        
+
         lbl_sub = QLabel("Titre de Base (Référence)")
         lbl_sub.setStyleSheet("color: #bdc3c7; font-size: 13px; font-weight: bold; border: none;")
         lbl_sub.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        
+
         right_vbox.addWidget(self.lbl_display_purity)
         right_vbox.addWidget(lbl_sub)
-        
+
         h_layout.addWidget(lbl_title, alignment=Qt.AlignVCenter)
         h_layout.addStretch()
         h_layout.addLayout(right_vbox)
@@ -503,7 +503,7 @@ class SupplierTransactionDialog(QDialog):
         # 2. CONTENT (QScrollArea)
         self.scroll_area = QScrollArea()
         self.scroll_area.setWidgetResizable(True)
-        
+
         content_widget = QWidget()
         content_widget.setStyleSheet("background-color: transparent;")
         content_layout = QVBoxLayout(content_widget)
@@ -522,27 +522,27 @@ class SupplierTransactionDialog(QDialog):
         type_layout.addWidget(self.btn_payment)
         content_layout.addWidget(type_group)
 
-        # ── Coffre 
+        # ── Coffre
         self.coffre_frame = QFrame()
         self.coffre_frame.setStyleSheet("background-color: white; border-radius: 8px; border: 1px solid #dcdde1;")
         coffre_lay = QHBoxLayout(self.coffre_frame)
         coffre_lay.setContentsMargins(10, 10, 10, 10)
-        
+
         self.chk_real_move = QCheckBox("Répercuter sur le Coffre/Caisse")
         self.chk_real_move.setChecked(True)
-        
+
         self.combo_coffre = QComboBox()
         self.combo_coffre.setFixedHeight(45)
         self.combo_coffre.setMinimumWidth(250)
-        self._load_coffres() 
-        
+        self._load_coffres()
+
         coffre_lay.addWidget(self.chk_real_move)
         coffre_lay.addSpacing(20)
         coffre_lay.addWidget(self.combo_coffre)
         coffre_lay.addStretch()
         content_layout.addWidget(self.coffre_frame)
 
-        # ── Ajout d'un versement 
+        # ── Ajout d'un versement
         add_frame  = QGroupBox("Ajouter une Opération (Panier)")
         add_layout = QVBoxLayout(add_frame)
 
@@ -556,7 +556,7 @@ class SupplierTransactionDialog(QDialog):
         self.combo_currency.currentIndexChanged.connect(self._on_currency_changed)
 
         self.lbl_val = QLabel("Quantité / Montant :")
-        
+
         self.spin_val = QDoubleSpinBox()
         self.spin_val.setRange(0, 999_999_999)
         self.spin_val.setDecimals(3)
@@ -586,15 +586,15 @@ class SupplierTransactionDialog(QDialog):
         self.fixing_frame.setStyleSheet("background-color: #e8f8f5; border: 1px dashed #1abc9c; border-radius: 8px;")
         fix_lay = QVBoxLayout(self.fixing_frame)
         fix_lay.setContentsMargins(15, 10, 15, 10)
-        
+
         self.chk_fixing = QCheckBox("💱 التسوية نقداً (Fixage) : دفع دين المعدن بالدينار")
         self.chk_fixing.setStyleSheet("color: #16a085; font-size: 16px; font-weight: bold;")
         self.chk_fixing.toggled.connect(self._on_fixing_toggled)
-        
+
         self.fixing_inputs = QWidget()
         f_inp_lay = QHBoxLayout(self.fixing_inputs)
         f_inp_lay.setContentsMargins(0, 10, 0, 0)
-        
+
         self.spin_fix_price = QDoubleSpinBox()
         self.spin_fix_price.setRange(0, 1000000)
         self.spin_fix_price.setDecimals(2)
@@ -602,15 +602,15 @@ class SupplierTransactionDialog(QDialog):
         self.spin_fix_price.setFixedHeight(45)
         self.spin_fix_price.valueChanged.connect(self._update_fixing_total)
         self.numpad_fix_price = self.create_numpad_row(self.spin_fix_price, "Prix / g")
-        
+
         self.lbl_fix_total = QLabel("Total: 0.00 DA")
         self.lbl_fix_total.setStyleSheet("font-weight: bold; color: #c0392b; font-size: 18px; padding-left: 15px;")
-        
+
         f_inp_lay.addWidget(QLabel("Prix unitaire :"))
         f_inp_lay.addLayout(self.numpad_fix_price)
         f_inp_lay.addWidget(self.lbl_fix_total)
         f_inp_lay.addStretch()
-        
+
         self.fixing_inputs.setVisible(False)
         fix_lay.addWidget(self.chk_fixing)
         fix_lay.addWidget(self.fixing_inputs)
@@ -637,7 +637,7 @@ class SupplierTransactionDialog(QDialog):
         add_layout.addLayout(row_btns)
         content_layout.addWidget(add_frame)
 
-        # ── Panier 
+        # ── Panier
         self.pay_table = QTableWidget(0, 5)
         self.pay_table.setHorizontalHeaderLabels(["Devise", "Quantité / Montant", f"Équiv. Dette ({self.supplier_purity:.0f}‰)", "Notes / Détails", "⛔"])
         hh = self.pay_table.horizontalHeader()
@@ -646,7 +646,7 @@ class SupplierTransactionDialog(QDialog):
         hh.setSectionResizeMode(2, QHeaderView.ResizeToContents)
         hh.setSectionResizeMode(3, QHeaderView.Stretch)
         hh.setSectionResizeMode(4, QHeaderView.ResizeToContents)
-        self.pay_table.verticalHeader().setDefaultSectionSize(55) 
+        self.pay_table.verticalHeader().setDefaultSectionSize(55)
         self.pay_table.setSelectionMode(QAbstractItemView.NoSelection)
         self.pay_table.setFocusPolicy(Qt.NoFocus)
         self.pay_table.setAlternatingRowColors(True)
@@ -662,25 +662,25 @@ class SupplierTransactionDialog(QDialog):
         self.inp_note.setStyleSheet("background-color: white; border: 2px solid #bdc3c7; border-radius: 6px; padding: 5px; font-size: 15px;")
         self.inp_note.setPlaceholderText("Saisissez une note globale (facultatif)…")
         content_layout.addWidget(self.inp_note)
-        
+
         self.scroll_area.setWidget(content_widget)
         layout.addWidget(self.scroll_area, stretch=1)
 
         # 3. FOOTER
         bottom_frame = QFrame()
         bottom_frame.setStyleSheet("background-color: #f8f9fa; border-top: 1px solid #eee;")
-        bottom_frame.setFixedHeight(80) 
-        
+        bottom_frame.setFixedHeight(80)
+
         bottom_layout = QHBoxLayout(bottom_frame)
         bottom_layout.setContentsMargins(20, 15, 20, 15)
         bottom_layout.setSpacing(15)
-        
+
         btn_cancel = QPushButton("Annuler")
         btn_cancel.setFixedHeight(50)
         btn_cancel.setCursor(Qt.PointingHandCursor)
         btn_cancel.setStyleSheet("background-color: white; border: 2px solid #bdc3c7; color: #7f8c8d; border-radius: 6px; font-weight: bold; font-size: 15px; padding: 0 20px;")
         btn_cancel.clicked.connect(self.reject)
-        
+
         btn_kb = QPushButton("⌨️ Clavier")
         btn_kb.setFixedHeight(50)
         btn_kb.setCursor(Qt.PointingHandCursor)
@@ -695,13 +695,13 @@ class SupplierTransactionDialog(QDialog):
         self.btn_validate.setCursor(Qt.PointingHandCursor)
         self.btn_validate.setStyleSheet("background-color: #2980b9; color: white; font-weight: bold; font-size: 15px; border-radius: 6px; padding: 0 20px;")
         self.btn_validate.clicked.connect(self.accept)
-        
+
         bottom_layout.addWidget(btn_cancel)
         bottom_layout.addWidget(btn_kb)
         bottom_layout.addStretch()
         bottom_layout.addWidget(self.lbl_totals)
         bottom_layout.addWidget(self.btn_validate)
-        
+
         layout.addWidget(bottom_frame)
 
         self._on_currency_changed()
@@ -747,10 +747,10 @@ class SupplierTransactionDialog(QDialog):
     def _on_currency_changed(self):
         curr = self.combo_currency.currentData()
         if not curr: return
-        
+
         is_metal = self._is_metal_currency(curr)
-        is_purchase = self.btn_purchase.isChecked() 
-        is_payment = self.btn_payment.isChecked()   
+        is_purchase = self.btn_purchase.isChecked()
+        is_payment = self.btn_payment.isChecked()
 
         self.selected_metal_ids = []
         self.selected_physical_weight = 0.0
@@ -791,7 +791,7 @@ class SupplierTransactionDialog(QDialog):
     def open_metal_selection(self):
         loc_id = self.combo_coffre.currentData()
         curr = self.combo_currency.currentData()
-        
+
         if not loc_id or not curr:
             QMessageBox.warning(self, "Erreur", "Veuillez sélectionner un coffre et une devise d'abord.")
             return
@@ -799,7 +799,7 @@ class SupplierTransactionDialog(QDialog):
         dlg = MetalSelectionDialog(self.manager, loc_id, curr['id'], curr['code'], self)
         if dlg.exec():
             self.selected_metal_ids = dlg.selected_ids
-            
+
             items = self.manager.treasury_metals.get_available_metals(loc_id, curr['id'])
             selected_items = [it for it in items if it['id'] in self.selected_metal_ids]
 
@@ -861,11 +861,11 @@ class SupplierTransactionDialog(QDialog):
 
             self._add_row(
                 mode="MONEY", src_id=curr['id'], src_code=curr['code'], src_name=curr['name'],
-                paid_val=val, equiv_val=val, note=f"Solde automatique : {val:,.2f}", 
+                paid_val=val, equiv_val=val, note=f"Solde automatique : {val:,.2f}",
                 curr=curr, metal_ids=[], titre_paye=0, is_fixing=False
             )
             added = True
-            
+
         if not added:
             QMessageBox.information(self, "Info", "Aucune dette en argent à solder (ou déjà dans la liste).")
 
@@ -910,7 +910,7 @@ class SupplierTransactionDialog(QDialog):
             else:
                 paid_val = self.spin_val.value()
                 if paid_val <= 0: return
-                equiv_val = paid_val 
+                equiv_val = paid_val
                 titre_paye = self.supplier_purity
                 note = f"Augmentation dette (Achat): {paid_val:.3f}g comptabilisé à {self.supplier_purity:.0f}‰"
         else:
@@ -981,11 +981,11 @@ class SupplierTransactionDialog(QDialog):
             "fixing_price": fixing_price,
             "source_id"   : src_id,
             "source_name" : src_code,
-            "value"       : equiv_val,     
-            "paid_value"  : paid_val,      
+            "value"       : equiv_val,
+            "paid_value"  : paid_val,
             "titre_paye"  : titre_paye,
             "note"        : note,
-            "metal_ids"   : metal_ids     
+            "metal_ids"   : metal_ids
         })
 
         self._refresh_summary()
@@ -994,7 +994,7 @@ class SupplierTransactionDialog(QDialog):
         # حساب الديون المعدنية (الذهب والفضة)
         gold = sum(i['value'] for i in self.payment_items if i['source_name'] in ('OR', 'OC'))
         silver = sum(i['value'] for i in self.payment_items if i['source_name'] == 'ARG')
-        
+
         # حساب الأموال المسحوبة من الدرج (تشمل الدفع النقدي المباشر + أموال الفيساج)
         money = sum(i['paid_value'] for i in self.payment_items if i['mode'] == 'MONEY')
         money += sum(i['paid_value'] for i in self.payment_items if i.get('is_fixing', False))
@@ -1016,7 +1016,7 @@ class SupplierTransactionDialog(QDialog):
             "is_purchase"   : self.btn_purchase.isChecked(),
             "items"         : self.payment_items,
             "coffre_id"     : self.combo_coffre.currentData(),
-            "apply_to_coffre": self.chk_real_move.isChecked() if self.coffre_frame.isVisible() else False, 
+            "apply_to_coffre": self.chk_real_move.isChecked() if self.coffre_frame.isVisible() else False,
             "supplier_purity": self.supplier_purity,
         }
 

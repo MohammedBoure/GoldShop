@@ -1,7 +1,9 @@
 # database/managers/expense_manager.py
 
 import logging
+from .system_logger import log_methods 
 
+@log_methods("ExpenseManager")
 class ExpenseManager:
     def __init__(self, db_instance):
         self.db = db_instance

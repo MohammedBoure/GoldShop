@@ -1,0 +1,348 @@
+# ui/tools/print_functions.py
+
+import os
+import io
+import json
+import logging
+import datetime
+from PySide6.QtCore import Qt, QRect
+from PySide6.QtGui import QPainter, QFont, QColor, QPen, QImage
+from PySide6.QtPrintSupport import QPrinterInfo, QPrinter
+
+logger = logging.getLogger(__name__)
+
+# =========================================================================
+# 🟢 دوال مساعدة لتوليد الصور (QR و Barcode) 🟢
+# =========================================================================
+def generate_qr_image(link, size):
+    try:
+        import qrcode
+        qr = qrcode.QRCode(version=1, box_size=10, border=1)
+        qr.add_data(link); qr.make(fit=True)
+        img = qr.make_image(fill_color="black", back_color="white").convert("RGBA")
+        qimg = QImage(img.tobytes("raw", "RGBA"), img.size[0], img.size[1], QImage.Format_RGBA8888)
+        return qimg.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    except Exception as e:
+        logger.error(f"Erreur QR: {e}")
+        return None
+
+def generate_barcode_image(data, width, height, with_text=False):
+    try:
+        import barcode; from barcode.writer import ImageWriter
+        CODE = barcode.get_barcode_class('code128')
+        writer = ImageWriter()
+        code = CODE(str(data), writer=writer)
+        options = {'module_width': 0.3, 'module_height': 8.0, 'font_size': 0 if not with_text else 6, 'text_distance': 1.0, 'quiet_zone': 1.0}
+        fp = io.BytesIO()
+        code.write(fp, options); fp.seek(0)
+        return QImage.fromData(fp.read()).scaled(width, height, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+    except Exception as e:
+        logger.error(f"Erreur Barcode: {e}")
+        return None
+
+def get_thermal_config():
+    tc = {}
+    if os.path.exists("config.json"):
+        try:
+            with open("config.json", 'r', encoding='utf-8') as f:
+                tc = json.load(f).get("thermal_config", {})
+        except: pass
+    return tc
+
+# =========================================================================
+# 🟢 محرك الرسم المركزي 🟢
+# =========================================================================
+def _draw_thermal_receipt(painter, width, data, tc, doc_type):
+    cx = tc.get("center_x", 288)
+    m = tc.get("margin", 20)
+    ls = 6; y = 20 
+    
+    f_title = tc.get("font_title", 32)
+    f_norm = tc.get("font_normal", 22)
+    f_small = max(12, f_norm - 6)
+    currency = data.get('currency', 'DA')
+
+    def draw_text_absolute(text, x, y_abs, size, bold=False, align_right=False, limit=None, italic=False):
+        font = QFont("Arial"); font.setPixelSize(size); font.setBold(bold); font.setItalic(italic); painter.setFont(font)
+        fm = painter.fontMetrics(); tw = fm.horizontalAdvance(str(text))
+        if align_right and limit: x = x + limit - tw
+        painter.drawText(x, y_abs + fm.ascent(), str(text))
+        return fm.height()
+
+    def draw_text_center(text, size, bold=False):
+        nonlocal y
+        font = QFont("Arial"); font.setPixelSize(size); font.setBold(bold); painter.setFont(font)
+        fm = painter.fontMetrics()
+        for line in str(text).split('\n'):
+            tw = fm.horizontalAdvance(line)
+            painter.drawText(cx - (tw // 2), y + fm.ascent(), line)
+            y += fm.height() + ls
+
+    def wrap_text_to_lines(text, max_width, font):
+        painter.setFont(font); fm = painter.fontMetrics()
+        words = str(text).split(' ')
+        lines = []; current_line = ""
+        for word in words:
+            test_line = f"{current_line} {word}".strip()
+            if fm.horizontalAdvance(test_line) <= max_width: current_line = test_line
+            else:
+                if current_line: lines.append(current_line)
+                current_line = word
+        if current_line: lines.append(current_line)
+        return lines
+
+    def draw_table(headers, ratios, rows):
+        nonlocal y
+        table_w = width - (2 * m)
+        cols = [int(table_w * r) for r in ratios]
+        x_c = [m]
+        for c in cols: x_c.append(x_c[-1] + c)
+        
+        painter.setPen(QPen(Qt.black, 1, Qt.SolidLine))
+        painter.drawLine(m, y, width - m, y) 
+        
+        font_header = QFont("Arial"); font_header.setPixelSize(f_small); font_header.setBold(True)
+        header_h = f_small + 10
+        for i, h in enumerate(headers): 
+            painter.setFont(font_header)
+            painter.drawText(QRect(x_c[i] + 4, y + 2, cols[i] - 8, header_h), Qt.AlignLeft | Qt.AlignVCenter, str(h))
+        y += header_h; painter.drawLine(m, y, width - m, y)
+
+        start_y = y 
+        font_cell = QFont("Arial"); font_cell.setPixelSize(f_small); font_cell.setBold(False)
+        font_note = QFont("Arial"); font_note.setPixelSize(f_small - 2); font_note.setItalic(True)
+
+        for row in rows:
+            cell_lines = []
+            for i in range(4):
+                lines = wrap_text_to_lines(str(row[i]), cols[i] - 8, font_cell)
+                cell_lines.append(lines)
+            
+            max_lines = max([len(lines) for lines in cell_lines])
+            line_height = f_small + 4
+            base_h = (max_lines * line_height) + 10
+            
+            show_barcode = tc.get("show_item_barcode", True)
+            if show_barcode: base_h = max(base_h, 45) 
+            
+            for i in range(4):
+                if i == 0 and show_barcode:
+                    b_w = cols[i] - 8; b_h = base_h - 10 
+                    b_img = generate_barcode_image(str(row[i]), b_w, b_h)
+                    if b_img: painter.drawImage(x_c[i] + 4, y + 5, b_img)
+                else:
+                    painter.setFont(font_cell); fm = painter.fontMetrics(); text_y = y + 5
+                    for line in cell_lines[i]:
+                        painter.drawText(x_c[i] + 4, text_y + fm.ascent(), line); text_y += line_height
+            
+            y += base_h
+            
+            if len(row) > 4 and row[4]:
+                note_text = str(row[4]); note_w = cols[1] - 8 
+                note_lines = wrap_text_to_lines(note_text, note_w, font_note)
+                note_h = (len(note_lines) * (f_small + 2)) + 5
+                painter.setFont(font_note); fm = painter.fontMetrics(); text_y = y
+                for line in note_lines:
+                    painter.drawText(x_c[1] + 4, text_y + fm.ascent(), line); text_y += f_small + 2
+                y += note_h
+
+            painter.drawLine(m, y, width - m, y) 
+
+        for x_pos in x_c: painter.drawLine(x_pos, start_y, x_pos, y)
+        y += 10
+
+    # --- 1. HEADER & LOGO ---
+    logo_path = tc.get("logo_path", "")
+    if logo_path and os.path.exists(logo_path):
+        img = QImage(logo_path)
+        logo_settings = tc.get("logo_settings", {'scale': 100, 'threshold': 127})
+        scale = logo_settings.get('scale', 100) / 100.0; thresh = logo_settings.get('threshold', 127)
+        img = img.scaledToWidth(int(img.width() * scale), Qt.SmoothTransformation).convertToFormat(QImage.Format_Grayscale8)
+        for iy in range(img.height()):
+            for ix in range(img.width()):
+                val = img.pixelColor(ix, iy).red()
+                img.setPixelColor(ix, iy, QColor(0,0,0) if val <= thresh else QColor(255,255,255))
+        painter.drawImage(cx - (img.width() // 2), y, img); y += img.height() + 5
+
+    draw_text_center(tc.get("store_name", data.get("shopName", "Bijouterie")), f_title, bold=True)
+
+    # --- 2. QR CODE & STORE INFO ---
+    link = tc.get("qr_link", "")
+    if link and tc.get("qr_pos", "") != "Désactivé":
+        qr_size = tc.get("qr_size", 70)
+        qimg = generate_qr_image(link, qr_size)
+        if qimg: painter.drawImage(m, y, qimg)
+        draw_text_absolute(tc.get("qr_text", ""), m + qr_size + 10, y + (qr_size//2) - (f_norm//2), f_norm, bold=True)
+        y += qr_size + 10
+    else:
+        y += 10
+
+    draw_text_center(tc.get("activity", ""), f_small)
+    draw_text_center(tc.get("address", data.get("shopAddress", "")), f_small)
+    y += 5
+    draw_text_absolute(f"TEL : {tc.get('phone', '')}", m, y, f_small)
+    draw_text_absolute(f"Mobile : {tc.get('mobile', '')}", cx, y, f_small)
+    y += f_small + 15
+
+    # --- 3. BARCODE (التصحيح هنا) ---
+    inv_num = data.get('sale_id', data.get('id', '0'))
+    # أخذ الرقم الفعلي وتنسيقه كـ 00000 بدون دمج التاريخ
+    inv_str = f"{int(inv_num):05d}" if str(inv_num).isdigit() else str(inv_num)
+    
+    if tc.get("show_barcode", True):
+        bw = int(width * 0.85); bh = tc.get("barcode_height", 50)
+        b_img = generate_barcode_image(inv_str, bw, bh)
+        if b_img: 
+            painter.drawImage(cx - (bw // 2), y, b_img)
+            y += bh + 5
+            draw_text_center(str(inv_str), f_small, bold=True)
+            y += 5
+        
+    doc_title = "FACTURE" if doc_type == "Facture" else ("BON DE VERSEMENT" if doc_type == "Versement" else "TICKET")
+    draw_text_center(doc_title, f_norm, bold=True); y += 15
+
+    # --- 4. DOC INFO ---
+    draw_text_absolute(f"Facture N° : {inv_str}", m, y, f_small, bold=True)
+    date_val = data.get('date', datetime.datetime.now().strftime('%Y-%m-%d %H:%M'))
+    date_only = str(date_val).split(' ')[0] if ' ' in str(date_val) else str(date_val)
+    time_only = str(date_val).split(' ')[1][:5] if ' ' in str(date_val) else ""
+    draw_text_absolute(date_only, width - m - 100, y, f_small, align_right=True, limit=100); y += f_small + 5
+    if time_only: draw_text_absolute(time_only, width - m - 100, y, f_small, align_right=True, limit=100); y += f_small + 15
+
+    client_name = data.get('client_name', data.get('customerFullName', 'Client Comptoir'))
+    draw_text_absolute(f"Client : {client_name}", m, y, f_norm, bold=True); y += f_norm + 15
+
+    # --- 5. TABLE & CONTENT ---
+    totals_x = cx - 20; totals_w = (width - m) - totals_x
+
+    if doc_type == "Facture":
+        headers = ["Code", "Désignation", "Poids", "Montant"]
+        ratios = [0.18, 0.40, 0.17, 0.25]
+        rows = []
+        for item in data.get('items', []):
+            code = str(item.get('barcode', item.get('id', '')))
+            name = str(item.get('name', item.get('itemName', 'Article')))
+            is_w = (item.get('item_type', 'WEIGHT') == 'WEIGHT')
+            qty = float(item.get('cart_sold_weight', item.get('weight', 0))) if is_w else float(item.get('cart_sold_qty', 0))
+            unit = "Gr" if is_w else "Pcs"
+            weight_str = f"{qty:.2f} {unit}"
+            amt = float(item.get('cart_line_total', item.get('amount', 0)))
+            amount_str = f"{amt:,.2f} {currency}"
+            note = str(item.get('custom_note', item.get('note', '')))
+            rows.append([code, name, weight_str, amount_str, note])
+
+        if rows:
+            draw_table(headers, ratios, rows)
+            draw_text_absolute(f"Nombre des articles :       {len(rows)}", m, y, f_small, bold=True); y += 20
+        
+        total_brut = float(data.get('total_brut', data.get('total', 0)))
+        remise = float(data.get('discount', 0))
+        net = float(data.get('net', data.get('net_to_pay', total_brut - remise)))
+
+        draw_text_absolute("Total TTC :", totals_x, y, f_norm)
+        draw_text_absolute(f"{total_brut:,.2f} {currency}", totals_x, y, f_norm, align_right=True, limit=totals_w); y += f_norm + 10
+        if remise > 0:
+            draw_text_absolute("Remise :", totals_x, y, f_norm)
+            draw_text_absolute(f"{remise:,.2f} {currency}", totals_x, y, f_norm, align_right=True, limit=totals_w); y += f_norm + 10
+        draw_text_absolute("Net à payer :", totals_x, y, f_norm)
+        draw_text_absolute(f"{net:,.2f} {currency}", totals_x, y, f_norm, align_right=True, limit=totals_w); y += f_norm + 25
+
+        t_weight = float(data.get('total_weight', 0))
+        if tc.get("show_weight", True) and t_weight > 0:
+            painter.drawLine(m, y, width - m, y); y += 10
+            draw_text_center("Bilan Poids / ميزان الوزن", f_norm, bold=True)
+            p_weight = float(data.get('paid_weight_equiv', 0))
+            r_weight = float(data.get('remainder_weight', t_weight - p_weight))
+            
+            draw_text_absolute("Poids Payé (الوزن المدفوع):", m, y, f_norm)
+            draw_text_absolute(f"{p_weight:.2f} Gr", m, y, f_norm, align_right=True, limit=width-(2*m)); y += f_norm + 5
+            
+            draw_text_absolute("Poids Reste (الوزن الباقي):", m, y, f_norm)
+            draw_text_absolute(f"{r_weight:.2f} Gr", m, y, f_norm, align_right=True, limit=width-(2*m)); y += f_norm + 15
+
+        history = data.get('payments_history', [])
+        if tc.get("show_history", True) and history:
+            painter.drawLine(m, y, width - m, y); y += 10
+            draw_text_center("Historique des Paiements", f_norm, bold=True)
+            for p in history:
+                d_str = str(p.get('payment_date', ''))[:10]
+                amt = float(p.get('amount', 0))
+                draw_text_absolute(d_str, m, y, f_small)
+                draw_text_absolute(f"{amt:,.2f} {currency}", totals_x, y, f_small, align_right=True, limit=totals_w); y += f_small + 5
+
+        y += 10
+        draw_text_absolute("Arrêter la présente facture à la somme de:", m, y, f_small-2); y += f_small + 5
+        draw_text_center(str(data.get('amount_in_words', '.............................................')), f_small)
+
+    elif doc_type == "Versement":
+        headers = ["Date", "Opération", "Poids", "Montant"]
+        ratios = [0.25, 0.35, 0.15, 0.25]
+        rows = []
+        for v in data.get('versements', []):
+            d_str = str(v.get('payment_date', ''))[:10]
+            op = "Versement"
+            w = float(v.get('weight', 0))
+            w_str = f"+{w:.2f} Gr" if w > 0 else "-"
+            amt = f"{float(v.get('amount', 0)):,.2f} {currency}"
+            note = str(v.get('note', ''))
+            rows.append([d_str, op, w_str, amt, note])
+
+        if rows: draw_table(headers, ratios, rows)
+        
+        if 'product_name' in data:
+            draw_text_absolute("Produit Concerné :", m, y, f_norm)
+            draw_text_absolute(str(data.get('product_name', '')), m + 150, y, f_norm, bold=True); y += f_norm + 15
+            tot_paid = float(data.get('total_paid', 0))
+            draw_text_absolute("Total Payé :", totals_x, y, f_norm)
+            draw_text_absolute(f"{tot_paid:,.2f} {currency}", totals_x, y, f_norm, align_right=True, limit=totals_w); y += f_norm + 15
+
+    elif doc_type == "Rapide":
+        draw_text_absolute("Opération:", m, y, f_norm); draw_text_absolute(str(data.get('operationType', '')), m+100, y, f_norm, bold=True); y += f_norm + 5
+        draw_text_absolute("Article:", m, y, f_norm); draw_text_absolute(str(data.get('itemName', '')), m+100, y, f_norm, bold=True, limit=width - (m+100+m)); y += f_norm + 5
+        draw_text_absolute("Poids:", m, y, f_norm); draw_text_absolute(f"{float(data.get('weight', 0)):.2f} Gr", m+100, y, f_norm, bold=True); y += f_norm + 15
+        draw_text_center("*** Paiement Comptant ***", f_norm, bold=True)
+
+    y += 20; painter.drawLine(m, y, width - m, y); y += 10
+    draw_text_center(tc.get("footer_text", "Merci de votre visite !"), f_small)
+    return y + 30
+
+# =========================================================================
+# 🟢 المحرك التوجيهي الرئيسي للطباعة 🟢
+# =========================================================================
+def _execute_qpainter_print(data, doc_type):
+    tc = get_thermal_config()
+    printer_name = tc.get("printer_name", "")
+    
+    if not printer_name:
+        raise ValueError("Aucune imprimante thermique n'a été sélectionnée dans les paramètres.")
+        
+    printer = QPrinter(QPrinter.PrinterResolution)
+    printer.setPrinterName(printer_name)
+    
+    painter = QPainter()
+    if not painter.begin(printer):
+        raise ValueError(f"Impossible de communiquer avec l'imprimante: {printer_name}")
+        
+    real_w = printer.pageRect(QPrinter.DevicePixel).width()
+    log_w = tc.get("page_width", 576)
+    
+    if real_w > 0:
+        scale_f = real_w / log_w
+        painter.scale(scale_f, scale_f)
+        
+    _draw_thermal_receipt(painter, log_w, data, tc, doc_type)
+    painter.end()
+    return 1
+
+def print_thermal_facture(data, calculate_only=False, hDC=None, theme='default', language='ar'):
+    if calculate_only: return 0
+    return _execute_qpainter_print(data, "Facture")
+
+def print_thermal_bon_versement(data, calculate_only=False, hDC=None, theme='default', language='ar'):
+    if calculate_only: return 0
+    data['sale_id'] = data.get('id', '000')
+    return _execute_qpainter_print(data, "Versement")
+
+def print_jewelry_transaction(data, calculate_only=False, hDC=None, theme='default', language='ar'):
+    if calculate_only: return 0
+    return _execute_qpainter_print(data, "Rapide")

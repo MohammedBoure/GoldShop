@@ -1,0 +1,342 @@
+"""
+database\sales_manager\sale_writer.py
+--------------
+عمليات الكتابة الأساسية للمبيعات:
+  - create_sale_transaction  ← إنشاء فاتورة جديدة
+  - delete_sale              ← حذف فاتورة وإعادة المخزون
+  - force_correct_sale_and_item ← تصحيح إداري لفاتورة موجودة
+"""
+
+import logging
+
+logger = logging.getLogger("JEWELLERY_SYS")
+
+
+class SaleWriter:
+    def __init__(self, db):
+        self.db = db
+
+    def create_sale_transaction(self, client_id, items, discount, paid_amount):
+        conn = None
+        try:
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+
+            total_amount = 0.0
+            total_cost   = 0.0
+            total_weight = 0.0
+            total_pure_gold_value = 0.0
+
+            # 1. Calculate totals and costs for each item
+            for item in items:
+                item_type  = item.get('item_type', 'WEIGHT')
+                sell_price = float(item.get('selling_price') or item.get('sold_price') or item.get('cart_line_total') or 0)
+                weight     = float(item.get('weight') or item.get('sold_weight') or item.get('cart_sold_weight') or 0)
+                qty        = int(item.get('quantity') or item.get('sold_qty') or item.get('cart_sold_qty') or 1)
+                allocated_payment = float(item.get('allocated_payment', 0))
+
+                if abs(sell_price - allocated_payment) <= 0.5:
+                    allocated_payment = sell_price
+                    item['allocated_payment'] = sell_price
+
+                if item_type == 'WEIGHT':
+                    metal_rate    = float(item.get('metal_cost_per_gram') or 0)
+                    labor_rate    = float(item.get('labor_cost_per_gram') or 0)
+                    real_item_cost = (metal_rate + labor_rate) * weight
+                    pure_gold     = metal_rate * weight
+                else:
+                    orig_cost = float(item.get('total_cost') or item.get('initial_cost') or item.get('cost_price') or 0)
+                    orig_qty  = int(item.get('cart_max_qty') or item.get('remaining_quantity') or 1)
+                    unit_cost = (orig_cost / orig_qty) if orig_qty > 0 else orig_cost
+                    real_item_cost = unit_cost * qty
+                    pure_gold = 0.0
+
+                item['real_calculated_cost'] = real_item_cost
+                total_amount           += sell_price
+                total_cost             += real_item_cost
+                total_weight           += weight
+                total_pure_gold_value  += pure_gold
+
+            # 2. Finalize sale amounts and payment status
+            discount     = round(float(discount or 0), 2)
+            paid_amount  = round(float(paid_amount or 0), 2)
+            final_amount = round(total_amount - discount, 2)
+            total_facon  = max(0.0, round(final_amount - total_pure_gold_value, 2))
+            total_weight = round(total_weight, 3)
+
+            if paid_amount >= (final_amount - 0.05):
+                payment_status   = 'Paid'
+                paid_amount      = final_amount
+                paid_weight      = total_weight
+                remaining_weight = 0.0
+            else:
+                payment_status   = 'Partial' if paid_amount > 0.01 else 'Unpaid'
+                payment_ratio    = min(1.0, max(0.0, (paid_amount / final_amount) if final_amount > 0 else 1.0))
+                paid_weight      = round(total_weight * payment_ratio, 3)
+                remaining_weight = max(0.0, round(total_weight - paid_weight, 3))
+
+            if not client_id:
+                client_id = 1
+
+            # 3. Insert into Sales table
+            cursor.execute("""
+                INSERT INTO Sales (
+                    client_id, total_weight, total_cost, total_amount, discount, total_facon,
+                    final_amount, paid_amount, paid_weight, remaining_weight,
+                    payment_status, sale_date
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+            """, (client_id, total_weight, total_cost, total_amount, discount, total_facon,
+                  final_amount, paid_amount, paid_weight, remaining_weight, payment_status))
+            sale_id = cursor.lastrowid
+
+            # 4. Insert Sale Items and Update Inventory
+            for item in items:
+                inventory_id      = item.get('id') or item.get('inventory_id')
+                price             = float(item.get('selling_price') or item.get('sold_price') or item.get('cart_line_total') or 0)
+                weight            = float(item.get('weight') or item.get('sold_weight') or item.get('cart_sold_weight') or 0)
+                qty               = int(item.get('quantity') or item.get('sold_qty') or item.get('cart_sold_qty') or 1)
+                item_type         = item.get('item_type', 'WEIGHT')
+                ratio_discount    = (final_amount / total_amount) if total_amount > 0 else 1.0
+                net_price         = price * ratio_discount
+                allocated_payment = float(item.get('allocated_payment', net_price))
+                item_paid_ratio   = min(1.0, max(0.0, (allocated_payment / net_price) if net_price > 0 else 1.0))
+                item_paid_weight  = round(weight * item_paid_ratio, 3)
+                item_cost         = float(item.get('real_calculated_cost') or 0)
+                metal_rate        = float(item.get('metal_cost_per_gram') or item.get('metal_rate_at_sale') or 0)
+                is_delivered      = item_paid_ratio >= 0.99
+
+                cursor.execute("""
+                    INSERT INTO SaleItems
+                    (sale_id, inventory_id, sold_price, sold_weight, cost_price, metal_rate_at_sale, item_paid_weight, is_delivered)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                """, (sale_id, inventory_id, price, weight, item_cost, metal_rate, item_paid_weight, is_delivered))
+
+                cursor.execute("SELECT remaining_weight, remaining_quantity FROM Inventory WHERE id = %s FOR UPDATE", (inventory_id,))
+                inv_data = cursor.fetchone()
+
+                if inv_data:
+                    old_rem_w = float(inv_data['remaining_weight'] or 0)
+                    old_rem_q = int(inv_data['remaining_quantity'] or 0)
+                    new_rem_w = max(0.0, round(old_rem_w - item_paid_weight, 3))
+
+                    if item_type == 'WEIGHT':
+                        is_empty  = (new_rem_w <= 0.005)
+                        new_rem_q = 0 if is_empty else 1
+                    else:
+                        is_empty  = (old_rem_q - qty <= 0)
+                        new_rem_q = max(0, old_rem_q - qty) if item_paid_ratio >= 0.99 else old_rem_q
+
+                    new_status = 'Sold' if is_empty else 'Partially_Sold'
+                    reserved_client = client_id if (not is_empty and client_id != 1) else None
+
+                    cursor.execute("""
+                        UPDATE Inventory
+                        SET remaining_weight = %s, remaining_quantity = %s, status = %s,
+                            sold_at   = IF(%s = 'Sold', NOW(), sold_at),
+                            sold_price = IF(%s = 'Sold', %s, sold_price),
+                            reserved_for_client_id = COALESCE(reserved_for_client_id, %s)
+                        WHERE id = %s
+                    """, (new_rem_w, new_rem_q, new_status, new_status, new_status, price, reserved_client, inventory_id))
+
+            # 5. 🟢 Handle Initial Payment
+            if paid_amount > 0.001:
+                # A. Register in ClientWalletTransactions (Legacy/Backwards Compatibility)
+                if client_id != 1:
+                    cursor.execute("""
+                        INSERT INTO ClientWalletTransactions
+                        (client_id, currency_id, transaction_type, amount, description, user_id, transaction_date)
+                        VALUES (%s, 1, 'DEPOSIT', %s, %s, 1, NOW())
+                    """, (client_id, paid_amount, f"ACOMPTE_VENTE|Acompte à l'achat - Vente #{sale_id}"))
+
+                # ❌ تم حذف الجزء B من هنا بالكامل:
+                # لم نعد نكتب الدفعة الإجمالية في جدول ClientPayments 
+                # لأن دالة `_record_payments_for_new_items` في واجهة البيع تتكفل بإدخالها مفصلة لكل منتج.
+
+            conn.commit()
+            return True, sale_id
+
+        except Exception as e:
+            if conn: conn.rollback()
+            return False, str(e)
+        finally:
+            if conn: conn.close()
+
+    # ══════════════════════════════════════════════════════════════
+    # حذف فاتورة
+    # ══════════════════════════════════════════════════════════════
+    def delete_sale(self, sale_id: int) -> bool:
+        conn = None
+        try:
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+
+            cursor.execute("SELECT client_id, paid_amount FROM Sales WHERE id = %s", (sale_id,))
+            sale_info = cursor.fetchone()
+            if not sale_info:
+                return False
+            client_id   = sale_info['client_id']
+            paid_amount = float(sale_info['paid_amount'] or 0)
+
+            cursor.execute("SELECT inventory_id, sold_weight, sold_price FROM SaleItems WHERE sale_id = %s", (sale_id,))
+            items = cursor.fetchall()
+
+            for row in items:
+                inv_id = row['inventory_id']
+                sold_w = float(row['sold_weight'] or 0)
+                sold_p = float(row['sold_price'] or 0)
+
+                cursor.execute("SELECT weight, selling_price FROM Inventory WHERE id = %s", (inv_id,))
+                inv_data = cursor.fetchone()
+
+                qty_to_restore = 1
+                if inv_data:
+                    inv_w = float(inv_data['weight'] or 0)
+                    inv_p = float(inv_data['selling_price'] or 0)
+                    if sold_w > 0.005 and inv_w > 0.005:
+                        qty_to_restore = max(1, int(round(sold_w / inv_w)))
+                    elif sold_w <= 0.005 and inv_p > 0.005:
+                        qty_to_restore = max(1, int(round(sold_p / inv_p)))
+
+                cursor.execute("""
+                    INSERT INTO ProductHistory (inventory_id, user_id, action_type, old_value, new_value, notes, action_date)
+                    VALUES (%s, 1, 'ANNULATION_VENTE', 'Vendu', 'Disponible', %s, NOW())
+                """, (inv_id, f"Annulation de la Vente #{sale_id} (Changement d'avis)"))
+
+                cursor.execute("""
+                    UPDATE Inventory
+                    SET status = 'Available',
+                        remaining_weight   = CASE WHEN weight IS NOT NULL THEN LEAST(weight, remaining_weight + %s) ELSE remaining_weight + %s END,
+                        remaining_quantity = CASE WHEN quantity IS NOT NULL THEN LEAST(quantity, remaining_quantity + %s) ELSE remaining_quantity + %s END,
+                        sold_at = NULL, sold_price = NULL, reserved_for_client_id = NULL
+                    WHERE id = %s
+                """, (sold_w, sold_w, qty_to_restore, qty_to_restore, inv_id))
+
+            cursor.execute("""
+                SELECT location_id, currency_id, amount, session_id
+                FROM MoneyTransactions
+                WHERE related_sale_id = %s AND amount > 0 AND transaction_type = 'SALE'
+            """, (sale_id,))
+            payments = cursor.fetchall()
+
+            target_sess_id = None
+            for p in payments:
+                loc_id = p['location_id']
+                cursor.execute("SELECT id FROM RegisterSessions WHERE location_id = %s AND status = 'OPEN' ORDER BY opened_at DESC LIMIT 1", (loc_id,))
+                active_sess    = cursor.fetchone()
+                target_sess_id = active_sess['id'] if active_sess else p['session_id']
+
+                cursor.execute("""
+                    INSERT INTO MoneyTransactions
+                    (transaction_date, location_id, currency_id, amount, transaction_type, description, session_id)
+                    VALUES (NOW(), %s, %s, %s, 'REFUND', %s, %s)
+                """, (loc_id, p['currency_id'], -p['amount'], f"Remboursement (Annulation Vente #{sale_id})", target_sess_id))
+
+            if client_id and client_id != 1 and paid_amount > 0:
+                
+                cursor.execute("""
+                    UPDATE ClientPayments
+                    SET sale_id = NULL,
+                        inventory_id = NULL,
+                        payment_type = 'VERSEMENT_LIBRE',
+                        purchased_weight = 0.0,
+                        notes = CONCAT(%s, COALESCE(notes, ''))
+                    WHERE sale_id = %s
+                """, (f"Récupéré (Annulation Vente #{sale_id}) | ", sale_id))
+
+                if payments:
+                    loc_id = payments[0]['location_id']
+                    cursor.execute("""
+                        INSERT INTO MoneyTransactions
+                        (transaction_date, location_id, currency_id, amount, transaction_type, description, session_id)
+                        VALUES (NOW(), %s, 1, %s, 'DEPOSIT', %s, %s)
+                    """, (loc_id, paid_amount, f"Transfert vers Versement Libre (Annulation Vente #{sale_id})", target_sess_id))
+
+            cursor.execute("UPDATE MoneyTransactions SET related_sale_id = NULL WHERE related_sale_id = %s", (sale_id,))
+            cursor.execute("DELETE FROM SaleItems WHERE sale_id = %s", (sale_id,))
+            cursor.execute("DELETE FROM Sales WHERE id = %s", (sale_id,))
+            cursor.execute("DELETE FROM ClientWalletTransactions WHERE description LIKE %s AND transaction_type = 'DEPOSIT'",
+                           (f"ACOMPTE_VENTE|%Vente #{sale_id}%",))
+
+            conn.commit()
+            return True
+
+        except Exception as e:
+            if conn: conn.rollback()
+            logger.error(f"Erreur delete_sale: {e}")
+            return False
+        finally:
+            if conn: conn.close()
+
+    # ══════════════════════════════════════════════════════════════
+    # تصحيح إداري لفاتورة موجودة
+    # ══════════════════════════════════════════════════════════════
+    def force_correct_sale_and_item(self, sale_id: int, new_data: dict) -> bool:
+        conn = None
+        try:
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+
+            cursor.execute("SELECT paid_amount, client_id FROM Sales WHERE id = %s FOR UPDATE", (sale_id,))
+            old_sale         = cursor.fetchone()
+            old_paid         = float(old_sale['paid_amount'] or 0)
+            new_paid         = float(new_data['paid_amount'])
+            client_id        = old_sale['client_id']
+            money_difference = new_paid - old_paid
+
+            cursor.execute("""
+                UPDATE Sales
+                SET final_amount = %s, paid_amount = %s, remaining_amount = %s,
+                    total_weight = %s, paid_weight = %s, remaining_weight = %s,
+                    payment_status = %s
+                WHERE id = %s
+            """, (new_data['final_amount'], new_data['paid_amount'], new_data['remaining_amount'],
+                  new_data['total_weight'], new_data['paid_weight'], new_data['remaining_weight'],
+                  new_data['payment_status'], sale_id))
+
+            if abs(money_difference) > 0.01:
+                trans_type = 'SALE_CORRECTION_DEPOSIT' if money_difference > 0 else 'SALE_CORRECTION_WITHDRAWAL'
+                cursor.execute("""
+                    INSERT INTO MoneyTransactions
+                    (location_id, currency_id, amount, transaction_type, description, related_sale_id, user_id, transaction_date)
+                    VALUES (
+                        (SELECT id FROM TreasuryLocations WHERE type = 'REGISTER' LIMIT 1),
+                        1, %s, %s, %s, %s, 1, NOW()
+                    )
+                """, (money_difference, trans_type, f"Correction Admin (Ajustement Vente #{sale_id})", sale_id))
+
+                cursor.execute("""
+                    INSERT INTO ClientPayments
+                    (client_id, sale_id, amount, payment_type, notes, user_id)
+                    VALUES (%s, %s, %s, 'CORRECTION_ADMIN', 'Ajustement forcé des paiements par l\'administrateur', 1)
+                """, (client_id, sale_id, money_difference))
+
+            if new_data.get('new_inventory_id'):
+                new_inv_id = new_data['new_inventory_id']
+                cursor.execute("SELECT id, inventory_id FROM SaleItems WHERE sale_id = %s LIMIT 1", (sale_id,))
+                sale_item = cursor.fetchone()
+                if sale_item:
+                    old_inv_id    = sale_item['inventory_id']
+                    sale_item_id  = sale_item['id']
+                    cursor.execute("UPDATE Inventory SET status = 'Available' WHERE id = %s", (old_inv_id,))
+                    cursor.execute("UPDATE SaleItems SET inventory_id = %s WHERE id = %s", (new_inv_id, sale_item_id))
+                    inv_status = 'Sold' if new_data['remaining_weight'] <= 0.005 else 'Partially_Sold'
+                    cursor.execute("UPDATE Inventory SET status = %s WHERE id = %s", (inv_status, new_inv_id))
+            else:
+                cursor.execute("SELECT inventory_id FROM SaleItems WHERE sale_id = %s LIMIT 1", (sale_id,))
+                sale_item = cursor.fetchone()
+                if sale_item:
+                    inv_status = 'Sold' if new_data['remaining_weight'] <= 0.005 else 'Partially_Sold'
+                    cursor.execute("UPDATE Inventory SET status = %s WHERE id = %s", (inv_status, sale_item['inventory_id']))
+
+            conn.commit()
+            return True
+
+        except Exception as e:
+            if conn: conn.rollback()
+            logger.error(f"Erreur force_correct_sale: {e}")
+            return False
+        finally:
+            if conn: conn.close()
