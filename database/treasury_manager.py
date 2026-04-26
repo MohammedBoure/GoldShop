@@ -3,7 +3,9 @@
 import mysql.connector
 import logging
 from typing import List, Dict, Optional
+from .system_logger import log_methods 
 
+@log_methods("TreasuryManager")
 class TreasuryManager:
     """
     Manager to handle Treasury Locations (Safes & Registers).
@@ -36,6 +38,100 @@ class TreasuryManager:
         except mysql.connector.Error as e:
             logging.error(f"❌ Error creating location: {e}")
             return False
+        
+
+    def add_treasury_metal(self, location_id: int, currency_id: int, 
+                           description: str, is_assayed: bool = False, 
+                           gross_weight: float = 0.0, loss_weight: float = 0.0, 
+                           purity: float = 0.0) -> Optional[int]: # Change None to 0.0
+        """
+        إضافة قطعة فيزيائية مع تجنب إدخال القيمة يدوياً في الأعمدة المولدة (net_weight).
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                # 🟢 إزالة net_weight من الاستعلام لأن قاعدة البيانات تحسبه تلقائياً
+                query = """
+                    INSERT INTO TreasuryMetals 
+                    (location_id, currency_id, description, gross_weight, loss_weight, purity, is_assayed, status, added_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, 'AVAILABLE', NOW())
+                """
+                # نرسل الإجمالي والخسارة، وسيقوم الجدول بحساب الصافي: net = gross - loss
+                params = (location_id, currency_id, description, gross_weight, loss_weight, purity, is_assayed)
+                cursor.execute(query, params)
+                metal_id = cursor.lastrowid
+                conn.commit()
+                
+                import logging
+                logging.info(f"✅ Pièce physique ajoutée: Loc {location_id}, Gross {gross_weight}g")
+                return metal_id
+                
+        except Exception as e:
+            import logging
+            logging.error(f"❌ Erreur lors de l'ajout du métal physique: {e}")
+            return None
+
+
+    def withdraw_unassayed_metal(self, location_id: int, currency_id: int, weight_to_withdraw: float) -> bool:
+        """
+        تقوم بخصم وزن محدد من الذهب "غير المعاير" (الكسر) من موقع معين.
+        تعمل بنظام (FIFO)، تستهلك القطع الأقدم فالأحدث حتى تصل للوزن المطلوب.
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                
+                # 1. جلب كل قطع الذهب غير المعاير المتاحة في هذا الصندوق
+                query = """
+                    SELECT id, gross_weight, loss_weight, net_weight 
+                    FROM TreasuryMetals 
+                    WHERE location_id = %s AND currency_id = %s AND is_assayed = 0 AND status = 'AVAILABLE'
+                    ORDER BY added_at ASC
+                """
+                cursor.execute(query, (location_id, currency_id))
+                available_metals = cursor.fetchall()
+                
+                remaining_to_withdraw = weight_to_withdraw
+                
+                # التحقق من وجود رصيد كافٍ
+                total_available = sum(float(m['net_weight'] or 0) for m in available_metals)
+                if total_available < remaining_to_withdraw:
+                    return False, f"Solde insuffisant. Disponible: {total_available:.3f}g"
+
+                for metal in available_metals:
+                    if remaining_to_withdraw <= 0:
+                        break
+                        
+                    metal_id = metal['id']
+                    current_net = float(metal['net_weight'] or 0)
+                    current_gross = float(metal['gross_weight'] or 0)
+                    
+                    if current_net <= remaining_to_withdraw:
+                        # استهلاك القطعة بالكامل
+                        cursor.execute("UPDATE TreasuryMetals SET status = 'CONSUMED', consumed_at = NOW() WHERE id = %s", (metal_id,))
+                        remaining_to_withdraw -= current_net
+                    else:
+                        # استهلاك جزئي للقطعة (تخفيض وزنها)
+                        # نسبة الخصم للحفاظ على نسبة الخسارة (Loss)
+                        ratio = remaining_to_withdraw / current_net
+                        deduct_gross = current_gross * ratio
+                        
+                        update_query = """
+                            UPDATE TreasuryMetals 
+                            SET gross_weight = gross_weight - %s,
+                                loss_weight = loss_weight - (loss_weight * %s)
+                            WHERE id = %s
+                        """
+                        cursor.execute(update_query, (deduct_gross, ratio, metal_id))
+                        remaining_to_withdraw = 0
+
+                conn.commit()
+                return True, "Retrait effectué avec succès."
+                
+        except Exception as e:
+            import logging
+            logging.error(f"Erreur withdraw_unassayed_metal: {e}")
+            return False, str(e)
 
     def get_all_locations(self, type_filter: str = None, only_active: bool = True) -> List[Dict]:
         """

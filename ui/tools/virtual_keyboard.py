@@ -114,12 +114,15 @@ class VirtualKeyboardDialog(QDialog):
             self.setWindowFlags(Qt.Tool | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.FramelessWindowHint)
             new_parent.installEventFilter(self)
             
-            # 🟢 إعادة فرض الحجم لأن تغيير الأب في Qt يقوم بتصفير الأبعاد أحياناً
             self.apply_size()
+            
+            # Force the layout engine to recalculate after reparenting
+            if self.layout():
+                self.layout().activate()
             
             if was_visible:
                 super().show()
-                QTimer.singleShot(10, self.move_to_bottom) # 🟢 استخدام التأخير هنا أيضاً
+                QTimer.singleShot(10, self.move_to_bottom)
         except RuntimeError: pass
 
     def eventFilter(self, obj, event):
@@ -140,12 +143,15 @@ class VirtualKeyboardDialog(QDialog):
 
     def get_target(self):
         target = KeyboardFocusTracker.last_input_widget
-        if target:
-            try:
-                target.isEnabled()
+        try:
+            # Check if the underlying C++ object is still valid
+            import shiboken6
+            if target and shiboken6.isValid(target) and target.isEnabled():
                 return target
-            except RuntimeError:
-                KeyboardFocusTracker.last_input_widget = None
+        except (RuntimeError, ImportError):
+            pass
+            
+        KeyboardFocusTracker.last_input_widget = None
         return None
 
     def init_ui(self):
@@ -188,16 +194,21 @@ class VirtualKeyboardDialog(QDialog):
 
             for char in row_chars:
                 btn = QPushButton(char.lower() if char.isalpha() else char)
-                btn.setProperty("is_vkb", True); btn.setFocusPolicy(Qt.NoFocus) 
+                btn.setProperty("is_vkb", True)
+                btn.setFocusPolicy(Qt.NoFocus) 
                 btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+                
+                # Add a minimum width to prevent horizontal squishing
                 btn.setMinimumHeight(38) 
+                btn.setMinimumWidth(35) 
+                
                 btn.setStyleSheet(btn_style)
                 btn.clicked.connect(lambda checked, c=char: self.add_char(c))
                 if char.isalpha(): self.letter_buttons.append((btn, char)) 
                 row_layout.addWidget(btn)
-            row_layout.addStretch()
+            
+            # row_layout.addStretch()  <--- REMOVE OR COMMENT THIS OUT
             keys_layout.addLayout(row_layout)
-
         bottom_row = QHBoxLayout(); bottom_row.setSpacing(4)
 
         self.btn_shift = QPushButton(" Maj")

@@ -55,22 +55,39 @@ class KPICardsSection(QWidget):
         while self.layout.count():
             child = self.layout.takeAt(0)
             if child.widget(): child.widget().deleteLater()
+            
+        # 1. حساب الوزن الكلي للذهب والفضة (في الواجهة فقط Vitrine، وبدون Casse)
+        total_gold_weight = 0.0
+        total_silver_weight = 0.0
         
-        # 1. المؤشرات المالية الأساسية
-        cash = data_dict.get('total_cash_dzd', 0)
-        c_debts = data_dict.get('client_debts', 0)
-        s_debts = data_dict.get('supplier_debts', 0)
+        # جمع أوزان الذهب من الواجهة فقط (مع استثناء Casse)
+        for item in data_dict.get('gold_inventory_by_karat', []):
+            name = str(item.get('name', '')).lower()
+            if 'casse' not in name:  # تجاهل الكسر
+                total_gold_weight += float(item.get('weight', 0) or 0)
+                
+        # جمع أوزان الفضة من الواجهة فقط (مع استثناء Casse)
+        for item in data_dict.get('silver_inventory_by_karat', []):
+            name = str(item.get('name', '')).lower()
+            if 'casse' not in name:  # تجاهل الكسر
+                total_silver_weight += float(item.get('weight', 0) or 0)
+
+        self.layout.addWidget(KPICard("POIDS OR (VITRINE)", f"{total_gold_weight:,.2f} g", "🥇", "#f39c12"))
+        self.layout.addWidget(KPICard("POIDS ARGENT (VITRINE)", f"{total_silver_weight:,.2f} g", "🥈", "#95a5a6"))
+
+        cash = data_dict.get('total_cash_dzd', 0) or 0
+        c_debts = data_dict.get('client_debts', 0) or 0
+        s_debts = data_dict.get('supplier_debts', 0) or 0
 
         self.layout.addWidget(KPICard("LIQUIDITÉ EN CAISSE", f"{cash:,.2f} DA", "💰", "#27ae60"))
         self.layout.addWidget(KPICard("CRÉANCES CLIENTS", f"{c_debts:,.2f} DA", "📉", "#2980b9"))
-        self.layout.addWidget(KPICard("DETTES FOURNISSEURS (DA)", f"{s_debts:,.2f} DA", "💸", "#c0392b"))
+        self.layout.addWidget(KPICard("DETTES FOURNISSEURS", f"{s_debts:,.2f} DA", "💸", "#c0392b"))
         
-        # 2. 🟢 إضافة مؤشرات ديون المعادن (ذهب وفضة) إذا كانت متوفرة من قاعدة البيانات
-        s_debts_gold = data_dict.get('supplier_debts_gold', 0)
-        s_debts_silver = data_dict.get('supplier_debts_silver', 0)
+        s_debts_gold = data_dict.get('supplier_debts_gold', 0) or 0
+        s_debts_silver = data_dict.get('supplier_debts_silver', 0) or 0
         
         if s_debts_gold > 0:
             self.layout.addWidget(KPICard("DETTES FOURN. (OR)", f"{s_debts_gold:,.2f} g", "🟡", "#d35400"))
         
         if s_debts_silver > 0:
-            self.layout.addWidget(KPICard("DETTES FOURN. (ARG)", f"{s_debts_silver:,.2f} g", "🥈", "#7f8c8d"))
+            self.layout.addWidget(KPICard("DETTES FOURN. (ARG)", f"{s_debts_silver:,.2f} g", "⚪", "#7f8c8d"))

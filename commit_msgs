@@ -89,3 +89,12 @@ refactor: streamline UI features and optimize data loading
 - clients: implement lazy loading (infinite scroll) and debounced search to handle large datasets efficiently
 - inventory: update table columns by removing 'Type' and 'Quantity'
 - inventory: add 'Coût Façon', 'Type Marge', and 'Marge' columns to reflect detailed pricing and manufacturing costs
+-----
+
+feat(core): massive refactor of database logic and UI components
+
+Restructured POS and Inventory modules into sub-packages.
+
+Integrated automated backups and advanced system logging.
+
+Enhanced multi-currency payment and financial reporting tools.

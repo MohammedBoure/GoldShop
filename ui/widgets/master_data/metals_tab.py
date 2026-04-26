@@ -37,10 +37,10 @@ class MetalsTab(QWidget):
 
         table_layout.addLayout(btn_layout)
 
-        # ✅ تعديل عدد الأعمدة
+        # ✅ زيادة عدد الأعمدة إلى 5 لإظهار اسم الفاتورة
         self.table = QTableWidget()
-        self.table.setColumnCount(4)
-        self.table.setHorizontalHeaderLabels(["ID", "Nom", "Pureté (‰)", "Type"])
+        self.table.setColumnCount(5)
+        self.table.setHorizontalHeaderLabels(["ID", "Nom", "Pureté (‰)", "Nom Facture", "Type"])
 
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
@@ -67,10 +67,13 @@ class MetalsTab(QWidget):
         self.inp_purity.setValue(750.0)
         self.inp_purity.setSuffix(" ‰")
 
-        # ✅ جديد: اختيار ذهب / فضة
         self.inp_category = QComboBox()
         self.inp_category.addItem("Or", "GOLD")
         self.inp_category.addItem("Argent", "SILVER")
+
+        # ✅ الحقل الجديد الخاص باسم الفاتورة
+        self.inp_invoice_name = QLineEdit()
+        self.inp_invoice_name.setPlaceholderText("Nom affiché sur la facture...")
 
         self.inp_desc = QLineEdit()
         self.inp_desc.setPlaceholderText("Description optionnelle...")
@@ -78,6 +81,7 @@ class MetalsTab(QWidget):
         form.addRow("Nom:", self.inp_name)
         form.addRow("Pureté:", self.inp_purity)
         form.addRow("Type:", self.inp_category)
+        form.addRow("Nom Facture:", self.inp_invoice_name) # إضافته للنموذج
         form.addRow("Description:", self.inp_desc)
 
         form_layout.addLayout(form)
@@ -113,8 +117,11 @@ class MetalsTab(QWidget):
             self.table.setItem(row_idx, 0, QTableWidgetItem(str(metal['id'])))
             self.table.setItem(row_idx, 1, QTableWidgetItem(metal['name']))
             self.table.setItem(row_idx, 2, QTableWidgetItem(str(metal['purity_value'])))
+            
+            # ✅ جلب وعرض اسم الفاتورة في الجدول
+            invoice_name = metal.get('invoice_display_name') or ""
+            self.table.setItem(row_idx, 3, QTableWidgetItem(invoice_name))
 
-            # ✅ عرض النوع
             category = metal.get("metal_category", "GOLD")
             display = "Or" if category == "GOLD" else "Argent"
 
@@ -122,26 +129,31 @@ class MetalsTab(QWidget):
             cat_item.setTextAlignment(Qt.AlignCenter)
             cat_item.setData(Qt.UserRole, metal)
 
-            self.table.setItem(row_idx, 3, cat_item)
+            # ✅ تغيير الفهرس إلى 4 بسبب إضافة عمود الفاتورة قبله
+            self.table.setItem(row_idx, 4, cat_item)
 
     def save_metal(self):
         name = self.inp_name.text().strip()
         purity = self.inp_purity.value()
         category = self.inp_category.currentData()
+        invoice_name = self.inp_invoice_name.text().strip() # ✅ جلب قيمة اسم الفاتورة
         desc = self.inp_desc.text().strip()
 
         if not name:
             QMessageBox.warning(self, "Attention", "Veuillez entrer une désignation.")
             return
 
+        # إذا ترك المستخدم الحقل فارغاً، نرسل None لقاعدة البيانات
+        invoice_display_val = invoice_name if invoice_name else None
+
         try:
             if self.current_edit_id:
                 self.manager.metal_types.update_metal_type(
-                    self.current_edit_id, name, purity, category, desc
+                    self.current_edit_id, name, purity, category, desc, invoice_display_val
                 )
             else:
                 self.manager.metal_types.add_metal_type(
-                    name, purity, category, desc
+                    name, purity, category, desc, invoice_display_val
                 )
 
             self.clear_form()
@@ -175,15 +187,18 @@ class MetalsTab(QWidget):
         if row < 0:
             return
 
-        data = self.table.item(row, 3).data(Qt.UserRole)
+        # ✅ تغيير الفهرس هنا إلى 4 لسحب البيانات المخفية
+        data = self.table.item(row, 4).data(Qt.UserRole)
 
         if data:
             self.current_edit_id = data['id']
             self.inp_name.setText(data['name'])
             self.inp_purity.setValue(float(data['purity_value']))
             self.inp_desc.setText(data.get('description', ''))
+            
+            # ✅ تعبئة حقل الفاتورة بالبيانات الموجودة
+            self.inp_invoice_name.setText(data.get('invoice_display_name') or "")
 
-            # ✅ تحديد النوع
             category = data.get("metal_category", "GOLD")
             index = self.inp_category.findData(category)
             if index >= 0:
@@ -196,6 +211,7 @@ class MetalsTab(QWidget):
         self.inp_name.clear()
         self.inp_purity.setValue(750.0)
         self.inp_category.setCurrentIndex(0)
+        self.inp_invoice_name.clear() # ✅ تفريغ حقل الفاتورة
         self.inp_desc.clear()
         self.btn_save.setText("Enregistrer")
 

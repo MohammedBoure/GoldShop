@@ -4,17 +4,183 @@
     "shop_phone": "0564345667",
     "shop_rc": "12314654656",
     "shop_nif": "123124464575675",
-    "receipt_header": "Bienvenue chez GoldShop",
-    "receipt_footer": "Merci de votre visite !",
-    "printer_name": "Xprinter XP-TT424B",
     "invoice_path": "./factures",
     "currency": "DA",
-    "backup_path": "./backups",
+    "backup_paths": [
+        "C:/",
+        "H:/"
+    ],
     "theme": "Standard (Gold)",
-    "zoom_level": 127,
+    "zoom_level": 109,
     "animations": true,
     "default_gold_purity": 730.0,
     "default_silver_purity": 925.0,
+    "auto_backup_enabled": true,
+    "auto_backup_interval": 60.0,
+    "auto_backup_password": "test",
+    "print_settings": {
+        "default": {
+            "page_width_pixels": 576,
+            "center_x": 288,
+            "margin": 20,
+            "line_spacing": 5,
+            "bottom_margin": 60,
+            "extra_bottom_feed_pixels": 100,
+            "fonts": {
+                "title": {
+                    "name": "Tahoma",
+                    "height": 40,
+                    "weight": 700,
+                    "face_name": "Arial"
+                },
+                "normal_bold": {
+                    "name": "Tahoma",
+                    "height": 28,
+                    "weight": 700,
+                    "face_name": "Arial"
+                },
+                "normal": {
+                    "name": "Tahoma",
+                    "height": 28,
+                    "weight": 400,
+                    "face_name": "Arial"
+                },
+                "small": {
+                    "name": "Tahoma",
+                    "height": 22,
+                    "weight": 400,
+                    "face_name": "Arial"
+                }
+            },
+            "y_offset_default": 35,
+            "columns_order": [
+                "product",
+                "quantity",
+                "price",
+                "total"
+            ],
+            "columns": {
+                "product": {
+                    "width_percent": 40,
+                    "align": "right",
+                    "offset": 0
+                },
+                "quantity": {
+                    "width_percent": 15,
+                    "align": "center",
+                    "offset": 0
+                },
+                "price": {
+                    "width_percent": 20,
+                    "align": "center",
+                    "offset": 0
+                },
+                "total": {
+                    "width_percent": 25,
+                    "align": "left",
+                    "offset": 0
+                }
+            }
+        },
+        "compact": {
+            "page_width_pixels": 576,
+            "center_x": 288,
+            "margin": 5,
+            "line_spacing": 5,
+            "bottom_margin": 15,
+            "extra_bottom_feed_pixels": 30,
+            "fonts": {
+                "title": {
+                    "name": "Tahoma",
+                    "height": 30,
+                    "weight": 700
+                },
+                "normal_bold": {
+                    "name": "Tahoma",
+                    "height": 24,
+                    "weight": 700
+                },
+                "normal": {
+                    "name": "Tahoma",
+                    "height": 22,
+                    "weight": 400
+                },
+                "small": {
+                    "name": "Tahoma",
+                    "height": 18,
+                    "weight": 400
+                }
+            }
+        },
+        "xprinter365b": {
+            "page_width_pixels": 566,
+            "center_x": 283,
+            "margin": 0,
+            "line_spacing": 8,
+            "bottom_margin": 40,
+            "extra_bottom_feed_pixels": 70,
+            "fonts": {
+                "title": {
+                    "name": "Tahoma",
+                    "height": 34,
+                    "weight": 700
+                },
+                "normal_bold": {
+                    "name": "Tahoma",
+                    "height": 26,
+                    "weight": 700
+                },
+                "normal": {
+                    "name": "Tahoma",
+                    "height": 24,
+                    "weight": 400
+                },
+                "small": {
+                    "name": "Tahoma",
+                    "height": 20,
+                    "weight": 400
+                }
+            }
+        }
+    },
+    "thermal_config": {
+        "printer_name": "XP-80C (copy 3)",
+        "print_profile": "xprinter365b",
+        "paper_width": "80mm",
+        "header_text": "Bienvenue chez GoldShop",
+        "footer_text": "Merci de votre visite !",
+        "cut_paper": true,
+        "open_drawer": false,
+        "store_name": "",
+        "location": "jijel konshvali",
+        "phone": "0564345667",
+        "whatsapp": "",
+        "logo_path": "C:/Users/AES/Desktop/aze.png",
+        "facebook": "",
+        "instagram": "",
+        "tiktok": "",
+        "activity": "Vente_Réparation_Transformation",
+        "address": "CAMP CHEVALIER_JIJEL_ALGERIA",
+        "mobile": "06.74.59.60.48",
+        "logo_settings": {
+            "scale": 28,
+            "threshold": 52
+        },
+        "qr_link": "https://gemini.google.com/app/b6ae493fc08a3785",
+        "qr_text": "JEWELllery & Gold",
+        "qr_size": 86,
+        "qr_pos": "Haut (À Gauche)",
+        "show_barcode": true,
+        "barcode_height": 50,
+        "show_item_barcode": true,
+        "show_weight": true,
+        "show_history": true,
+        "page_width": 576,
+        "center_x": 288,
+        "margin": 20,
+        "font_title": 32,
+        "font_normal": 22
+    },
     "label_config": {
         "server": {
             "port": 38476
@@ -98,6 +264,80 @@
                 "font_size": 13,
                 "font_family": "arial.ttf"
             }
+        }
+    },
+    "backup_path": "./backups",
+    "languages": {
+        "ar": {
+            "direction": "rtl",
+            "client": "العميل:",
+            "date": "التاريخ:",
+            "receipt_number": "رقم الوصل:",
+            "thanks": "شكراً لثقتكم بنا",
+            "product": "المنتج",
+            "quantity": "الكمية",
+            "price": "السعر",
+            "total": "المجموع",
+            "subtotal": "المجموع الفرعي",
+            "grand_total": "الإجمالي النهائي",
+            "remaining": "الباقي (كريدي)",
+            "labor_cost": "تكلفة العمل",
+            "delivery_cost": "توصيل",
+            "discount": "تخفيض",
+            "currency_note": "(المبالغ بالدينار الجزائري)"
+        }
+    },
+    "receipt_header": "Bienvenue chez GoldShop",
+    "receipt_footer": "Merci de votre visite !",
+    "printer_name": "XP-80C (copy 3)",
+    "pdf_config": {
+        "page_size": "A4",
+        "margin_mm": 3,
+        "fonts": {
+            "shop_name": 38,
+            "doc_title": 23,
+            "normal": 20,
+            "table_header": 13,
+            "qr_text": 20
+        },
+        "colors": {
+            "text_primary": "#333333",
+            "table_header_bg": "#f5f5f5",
+            "paid_green": "#27ae60",
+            "debt_red": "#c0392b"
+        },
+        "logo": {
+            "path": "C:/Users/AES/Desktop/aze.png",
+            "width": 135,
+            "use_bw_filter": true,
+            "threshold": 119,
+            "align": "À gauche du nom"
+        },
+        "codes": {
+            "qr_link": "https://gemini.google.com/app/10c23f11bc260ccb",
+            "qr_text": "Note",
+            "qr_size": 61,
+            "show_qr": true,
+            "invoice_barcode_mode": "Code-Barres + Texte"
+        },
+        "display": {
+            "show_rc_nif": true,
+            "show_history": true,
+            "show_weight_balance": true,
+            "show_item_note": true,
+            "show_item_code_column": true,
+            "item_code_format": "Code-Barres",
+            "reste_in_weight": true,
+            "item_barcode_w": 93,
+            "item_barcode_h": 20
+        },
+        "texts": {
+            "title_facture": "FACTURE",
+            "title_versement": "BON DE VERSEMENT",
+            "policy_paid": "Le produit vendu n'est ni repris ni échangé.",
+            "policy_debt": "Les versements ne sont ni remboursés ni échangés.",
+            "arabic_paid": "الوزن المدفوع",
+            "arabic_debt": "هذه الوثيقة تثبت الدفعات المسبقة الخاصة بالزبون، ومن الضروري إحضارها."
         }
     }
 }

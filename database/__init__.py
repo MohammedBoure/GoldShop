@@ -47,7 +47,12 @@ from .market_rates_manager import MarketRatesManager
 
 from .customer_manager import CustomerManager
 
-from database.treasury_metals_manager import TreasuryMetalsManager
+from .treasury_metals_manager import TreasuryMetalsManager
+
+from .invoice_note_manager import InvoiceNoteManager
+
+from .system_log_manager import SystemLogManager
+from .system_logger import active_user_id,log_methods
 
 
 class LabDataManager:
@@ -105,3 +110,7 @@ class LabDataManager:
         self.customers = CustomerManager(self.db)
 
         self.treasury_metals = TreasuryMetalsManager(self.db)
+
+        self.invoice_notes = InvoiceNoteManager(db_instance)
+
+        self.system_log = SystemLogManager(db_instance)

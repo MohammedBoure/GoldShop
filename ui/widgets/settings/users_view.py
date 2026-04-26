@@ -23,6 +23,7 @@ SYSTEM_PERMISSIONS = {
             "nav_dashboard": "Tableau de bord (Dashboard)",
             "nav_inventory": "Stock et produits",
             "nav_sales": "Point de vente (POS)",
+            "nav_versement": "Versement", 
             "nav_partners": "Partenaires et clients",
             "nav_services": "Atelier et services",
             "nav_finance": "Finance et caisse",
@@ -73,8 +74,7 @@ SYSTEM_PERMISSIONS = {
             "finance_view": "Résumé financier général",
             "tab_treasury_ops": "Opérations Rapides (Caisses/Coffres)",
             "tab_cashbox": "Registre de caisse",
-            "tab_expenses": "Gestion des dépenses",
-            "tab_customer_wallet": "Gestion Portefeuille Clients (Dépôts/Retraits)" 
+            "tab_expenses": "Gestion des dépenses"
         }
     },
     "5. DATA_TABS": {
@@ -83,9 +83,8 @@ SYSTEM_PERMISSIONS = {
         "perms": {
             "tab_metals": "Types de métaux",
             "tab_categories": "Catégories de produits",
-            
-            "tab_product_names": "Désignations (Noms des produits)", 
-            
+            "tab_product_names": "Désignations (Noms des produits)",
+            "tab_invoice_notes": "Notes de facture (الشروط والملاحظات)", 
             "tab_locations": "Emplacements de stockage",
             "tab_currencies": "Devises",
             "tab_treasury_locs": "Coffres et caisses",
@@ -98,7 +97,7 @@ SYSTEM_PERMISSIONS = {
         "perms": {
             "tab_hist_sessions": "Historique des sessions",
             "tab_hist_sales": "Historique des ventes",
-            "tab_hist_products": "Historique des produits"
+            "tab_hist_products": "Tableau des Réalisations (Événements)"
         }
     },
     "7. SETTINGS_TABS": {
@@ -106,7 +105,8 @@ SYSTEM_PERMISSIONS = {
         "icon": "fa5s.cogs",
         "perms": {
             "tab_config": "Paramètres généraux du système",
-            "tab_users": "Gestion des permissions et des utilisateurs"
+            "tab_users": "Gestion des permissions et des utilisateurs",
+            "tab_system_logs":"Logs"
         }
     }
 }

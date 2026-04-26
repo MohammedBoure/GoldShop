@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-width=1.0">
+    <title>نظام إدارة المجوهرات</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* تخصيص الألوان لتناسب النمط الليلي والذهبي */
+        body { background-color: #121212; color: #e0e0e0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .gold-accent { color: #D4AF37; }
+        .gold-bg { background-color: #D4AF37; }
+        .gold-border { border-color: #D4AF37; }
+        .table-row-dark { background-color: #1e1e1e; transition: all 0.2s; }
+        .table-row-dark:hover { background-color: #2a2a2a; }
+    </style>
+</head>
+<body class="antialiased min-h-screen flex flex-col">
+
+    <nav class="bg-black border-b border-gray-800 p-4 shadow-lg">
+        <div class="container mx-auto flex justify-between items-center">
+            <div class="text-2xl font-bold gold-accent tracking-wider">
+                ERP المبيعات
+            </div>
+            <div class="space-x-4 space-x-reverse">
+                <a href="/sales" class="px-4 py-2 rounded-md hover:bg-gray-800 transition {% if request.path == '/sales' %} gold-accent bg-gray-900 {% endif %}">المبيعات</a>
+                <a href="/versements" class="px-4 py-2 rounded-md hover:bg-gray-800 transition {% if request.path == '/versements' %} gold-accent bg-gray-900 {% endif %}">الدفعات (Versements)</a>
+            </div>
+        </div>
+    </nav>
+
+    <main class="container mx-auto p-6 flex-grow">
+        {% block content %}{% endblock %}
+    </main>
+
+</body>
+</html>

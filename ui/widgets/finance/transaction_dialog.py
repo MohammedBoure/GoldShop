@@ -13,6 +13,8 @@ from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 from ui.tools.virtual_numpad import VirtualNumpad 
 
 from ui.widgets.finance.transfer_dialog import MetalSelectionDialog
+# 🟢 استدعاء نافذة اختيار الزبون الاحترافية
+from ui.dialogs.client_selection import ClientSelectionDialog
 
 class TransactionDialog(QDialog):
     def __init__(self, manager, t_type='IN', default_loc_id=None, default_curr_id=None, parent=None):
@@ -21,9 +23,11 @@ class TransactionDialog(QDialog):
         self.t_type = t_type
         self.vkb = None
         
-        # 🟢 متغيرات لحفظ القطع المحددة ووزنها الإجمالي عند عملية السحب (OUT)
         self.selected_metal_ids = []
         self.selected_metal_weight = 0.0
+        
+        # 🟢 متغيرات لحفظ الزبون المختار
+        self.selected_client_id = None
         
         self._load_defaults()
         
@@ -107,20 +111,55 @@ class TransactionDialog(QDialog):
         self.form = QFormLayout(form_frame)
         self.form.setVerticalSpacing(15)
         
-        input_style = "font-size: 16px; font-weight: bold; min-height: 45px; padding: 5px 10px; border: 2px solid #bdc3c7; border-radius: 6px; background-color: #fcfcfc;"
-        focus_style = "QComboBox:focus, QDoubleSpinBox:focus, QTextEdit:focus { border: 2px solid #3498db; background-color: white; }"
+        base_style = "font-size: 16px; font-weight: bold; min-height: 45px; padding: 5px 10px; border: 2px solid #bdc3c7; border-radius: 6px; background-color: #fcfcfc;"
+        focus_style = "{ border: 2px solid #3498db; background-color: white; }"
         lbl_style = "font-size: 15px; font-weight: bold; color: #2c3e50;"
         
-        self.combo_loc = QComboBox(); self.combo_loc.setStyleSheet(input_style + focus_style)
+        # =======================================================
+        # 🟢 واجهة اختيار العميل الجديدة (بدلاً من القائمة المنسدلة)
+        # =======================================================
+        self.client_container = QFrame()
+        self.client_container.setStyleSheet("background-color: #f8f9fa; border: 1px dashed #bdc3c7; border-radius: 6px; padding: 5px;")
+        client_lay = QHBoxLayout(self.client_container)
+        client_lay.setContentsMargins(10, 5, 5, 5)
+        
+        self.lbl_selected_client = QLabel("👤 Aucun (Opération Libre)")
+        self.lbl_selected_client.setStyleSheet("font-size: 15px; font-weight: bold; color: #7f8c8d; border: none; background: transparent;")
+        
+        self.btn_clear_client = QPushButton("✖")
+        self.btn_clear_client.setCursor(Qt.PointingHandCursor)
+        self.btn_clear_client.setToolTip("Annuler la sélection du client")
+        self.btn_clear_client.setStyleSheet("color: #e74c3c; border: none; font-weight: bold; font-size: 16px; background: transparent;")
+        self.btn_clear_client.clicked.connect(self.clear_client_selection)
+        self.btn_clear_client.setVisible(False) # مخفي افتراضياً
+        
+        self.btn_select_client = QPushButton(" 🔍 Choisir")
+        self.btn_select_client.setCursor(Qt.PointingHandCursor)
+        self.btn_select_client.setStyleSheet("""
+            QPushButton { background-color: #34495e; color: white; font-weight: bold; border-radius: 4px; padding: 8px 15px; border: none; }
+            QPushButton:hover { background-color: #2c3e50; }
+        """)
+        self.btn_select_client.clicked.connect(self.open_client_selection)
+        
+        client_lay.addWidget(self.lbl_selected_client)
+        client_lay.addStretch()
+        client_lay.addWidget(self.btn_clear_client)
+        client_lay.addWidget(self.btn_select_client)
+        # =======================================================
+
+        self.combo_loc = QComboBox()
+        self.combo_loc.setStyleSheet(f"QComboBox {{ {base_style} }} QComboBox:focus {focus_style}")
         self._load_locations(self.default_loc_id)
         
-        self.combo_currency = QComboBox(); self.combo_currency.setStyleSheet(input_style + focus_style)
+        self.combo_currency = QComboBox()
+        self.combo_currency.setStyleSheet(f"QComboBox {{ {base_style} }} QComboBox:focus {focus_style}")
         self._load_currencies(self.default_curr_id)
         
         self.chk_assayed = QCheckBox("☑️ Titre Confirmé (Assayed)")
         self.chk_assayed.setStyleSheet("font-weight: bold; color: #27ae60; font-size: 15px; padding: 5px;")
         self.chk_assayed.setChecked(True)
         self.chk_assayed.setVisible(False)
+        self.chk_assayed.toggled.connect(self.on_context_change)
 
         self.amount_container = QWidget()
         amt_lay = QVBoxLayout(self.amount_container)
@@ -132,7 +171,7 @@ class TransactionDialog(QDialog):
         self.spin_amount.setButtonSymbols(QAbstractSpinBox.NoButtons)
         
         color = '#27ae60' if self.t_type=='IN' else '#c0392b'
-        self.spin_amount.setStyleSheet(input_style + focus_style + f"color: {color}; font-size: 22px;")
+        self.spin_amount.setStyleSheet(f"QDoubleSpinBox {{ {base_style} color: {color}; font-size: 22px; }} QDoubleSpinBox:focus {focus_style}")
         amt_lay.addLayout(self.create_numpad_row(self.spin_amount, "Montant / Poids"))
         
         self.chk_casse = QCheckBox("Métal Cassé (Fonte Physique)")
@@ -146,17 +185,17 @@ class TransactionDialog(QDialog):
         
         self.spin_poids_brut = QDoubleSpinBox(); self.spin_poids_brut.setButtonSymbols(QAbstractSpinBox.NoButtons)
         self.spin_poids_brut.setRange(0, 100000); self.spin_poids_brut.setDecimals(3); self.spin_poids_brut.setSuffix(" g")
-        self.spin_poids_brut.setStyleSheet(input_style + "color: #34495e;")
+        self.spin_poids_brut.setStyleSheet(f"QDoubleSpinBox {{ {base_style} color: #34495e; }}")
         self.spin_poids_brut.valueChanged.connect(self.calculate_net_weight)
 
         self.spin_perte = QDoubleSpinBox(); self.spin_perte.setButtonSymbols(QAbstractSpinBox.NoButtons)
         self.spin_perte.setRange(0, 10000); self.spin_perte.setDecimals(3); self.spin_perte.setSuffix(" g")
-        self.spin_perte.setStyleSheet(input_style + "color: #c0392b;")
+        self.spin_perte.setStyleSheet(f"QDoubleSpinBox {{ {base_style} color: #c0392b; }}")
         self.spin_perte.valueChanged.connect(self.calculate_net_weight)
 
         self.spin_titre_out = QDoubleSpinBox(); self.spin_titre_out.setButtonSymbols(QAbstractSpinBox.NoButtons)
         self.spin_titre_out.setRange(1, 1000); self.spin_titre_out.setDecimals(1); self.spin_titre_out.setSuffix(" ‰"); self.spin_titre_out.setValue(750.0) 
-        self.spin_titre_out.setStyleSheet(input_style + "color: #27ae60;")
+        self.spin_titre_out.setStyleSheet(f"QDoubleSpinBox {{ {base_style} color: #27ae60; }}")
         self.spin_titre_out.valueChanged.connect(self.calculate_net_weight)
 
         casse_layout.addRow(QLabel("Poids Brut:"), self.create_numpad_row(self.spin_poids_brut, "Poids Brut"))
@@ -174,7 +213,7 @@ class TransactionDialog(QDialog):
         self.txt_desc = QTextEdit()
         self.txt_desc.setPlaceholderText("Motif...")
         self.txt_desc.setMaximumHeight(80)
-        self.txt_desc.setStyleSheet(input_style + focus_style)
+        self.txt_desc.setStyleSheet(f"QTextEdit {{ {base_style} }} QTextEdit:focus {focus_style}")
         
         def add_row_styled(label_text, widget_or_layout):
             lbl = QLabel(label_text); lbl.setStyleSheet(lbl_style)
@@ -183,6 +222,7 @@ class TransactionDialog(QDialog):
             else:
                 self.form.addRow(lbl, widget_or_layout)
             
+        add_row_styled("Client (Optionnel):", self.client_container) # 🟢 استخدام الحاوية الجديدة
         add_row_styled("Emplacement:", self.combo_loc)
         add_row_styled("Devise:", self.combo_currency)
         
@@ -194,11 +234,10 @@ class TransactionDialog(QDialog):
         self.lbl_amount.setStyleSheet(lbl_style)
         self.form.addRow(self.lbl_amount, self.amount_container)
         
-        # 🟢 الزر الجديد الذي يفتح نافذة اختيار القطع
         self.lbl_table = QLabel("Sélection (Pièces):")
         self.lbl_table.setStyleSheet(lbl_style)
         self.btn_select_metals = QPushButton(" Sélect. Pièces")
-        self.btn_select_metals.setIcon(qta.icon("fa5s.tasks", color="white")) # تم تغيير الأيقونة لتفادي الخطأ
+        self.btn_select_metals.setIcon(qta.icon("fa5s.tasks", color="white"))
         self.btn_select_metals.setFixedHeight(45)
         self.btn_select_metals.setCursor(Qt.PointingHandCursor)
         self.btn_select_metals.setStyleSheet("""
@@ -207,7 +246,6 @@ class TransactionDialog(QDialog):
         """)
         self.btn_select_metals.clicked.connect(self.open_metal_selection)
         
-        # إخفاء التحديد مبدئياً
         self.btn_select_metals.setVisible(False)
         self.lbl_table.setVisible(False)
         
@@ -243,6 +281,34 @@ class TransactionDialog(QDialog):
         self.combo_loc.currentIndexChanged.connect(self.on_context_change)
         
         self.on_context_change()
+
+    # =======================================================
+    # 🟢 دوال التحكم باختيار العميل
+    # =======================================================
+    def open_client_selection(self):
+        dlg = ClientSelectionDialog(self.manager, self)
+        if dlg.exec():
+            if dlg.selected_client_id:
+                self.selected_client_id = dlg.selected_client_id
+                # جلب اسم العميل لعرضه
+                try:
+                    with self.manager.db.get_db_connection() as conn:
+                        cursor = conn.cursor(dictionary=True)
+                        cursor.execute("SELECT name FROM Clients WHERE id = %s", (self.selected_client_id,))
+                        client_data = cursor.fetchone()
+                        if client_data:
+                            self.lbl_selected_client.setText(f"👤 {client_data['name']}")
+                            self.lbl_selected_client.setStyleSheet("font-size: 15px; font-weight: bold; color: #27ae60; border: none; background: transparent;")
+                            self.btn_clear_client.setVisible(True)
+                except Exception as e:
+                    print(f"Erreur chargement nom client: {e}")
+
+    def clear_client_selection(self):
+        self.selected_client_id = None
+        self.lbl_selected_client.setText("👤 Aucun (Opération Libre)")
+        self.lbl_selected_client.setStyleSheet("font-size: 15px; font-weight: bold; color: #7f8c8d; border: none; background: transparent;")
+        self.btn_clear_client.setVisible(False)
+    # =======================================================
 
     def _load_locations(self, default_id):
         self.combo_loc.clear()
@@ -289,38 +355,50 @@ class TransactionDialog(QDialog):
                 self.lbl_amount.setVisible(True)
                 self.amount_container.setVisible(True)
                 self.spin_amount.setSuffix(" g")
+                self.spin_amount.setReadOnly(False) 
             else:
-                self.chk_assayed.setVisible(False)
+                self.chk_assayed.setVisible(True) 
                 self.chk_casse.setVisible(False)
                 self.casse_widget.setVisible(False)
                 self.lbl_converted_info.setVisible(False)
                 
-                self.lbl_amount.setVisible(False)
-                self.amount_container.setVisible(False)
+                is_assayed = self.chk_assayed.isChecked()
+                if is_assayed: 
+                    self.lbl_amount.setVisible(False)
+                    self.amount_container.setVisible(False)
+                    self.lbl_table.setVisible(True)
+                    self.btn_select_metals.setVisible(True)
+                else: 
+                    self.lbl_amount.setVisible(True)
+                    self.amount_container.setVisible(True)
+                    self.spin_amount.setSuffix(" g")
+                    self.spin_amount.setReadOnly(False) 
+                    self.lbl_table.setVisible(False)
+                    self.btn_select_metals.setVisible(False)
                 
-                self.lbl_table.setVisible(True)
-                self.btn_select_metals.setVisible(True)
-                
-                # 🟢 إعادة تعيين الاختيار عند تغيير العملة
                 self.selected_metal_ids = []
                 self.selected_metal_weight = 0.0
                 self.btn_select_metals.setText(" Sélect. Pièces")
+                
         else:
             self.chk_assayed.setVisible(False)
             self.chk_casse.setVisible(False)
+            
+            self.chk_casse.blockSignals(True)
             self.chk_casse.setChecked(False)
+            self.chk_casse.blockSignals(False)
             
             self.lbl_table.setVisible(False)
             self.btn_select_metals.setVisible(False)
             
             self.lbl_amount.setVisible(True)
             self.amount_container.setVisible(True)
+            self.spin_amount.setReadOnly(False)
             self.spin_amount.setSuffix(" DA" if curr_code == 'DZD' else "")
             
         self.calculate_net_weight()
 
     def open_metal_selection(self):
-        """ 🟢 فتح نافذة التحديد المنبثقة """
         loc_id = self.combo_loc.currentData()
         curr_id = self.combo_currency.currentData()
         curr_code = self.combo_currency.currentText()
@@ -329,7 +407,6 @@ class TransactionDialog(QDialog):
         if dlg.exec():
             self.selected_metal_ids = dlg.selected_ids
             self.selected_metal_weight = dlg.total_weight
-            # تحديث نص الزر ليعرض عدد القطع ووزنها
             self.btn_select_metals.setText(f" {len(self.selected_metal_ids)} Pièce(s) | {self.selected_metal_weight:.2f}g")
 
     def toggle_casse(self, checked):
@@ -337,11 +414,11 @@ class TransactionDialog(QDialog):
         self.lbl_converted_info.setVisible(checked)
         self.spin_amount.setReadOnly(checked)
         if checked:
-            self.spin_amount.setStyleSheet("font-size: 22px; font-weight: bold; min-height: 45px; padding: 5px; border: 2px solid #27ae60; border-radius: 6px; background-color: #e8f8f5; color: #27ae60;")
+            self.spin_amount.setStyleSheet("QDoubleSpinBox { font-size: 22px; font-weight: bold; min-height: 45px; padding: 5px; border: 2px solid #27ae60; border-radius: 6px; background-color: #e8f8f5; color: #27ae60; }")
             self.calculate_net_weight()
         else:
             color = '#27ae60' if self.t_type=='IN' else '#c0392b'
-            self.spin_amount.setStyleSheet(f"font-size: 22px; font-weight: bold; min-height: 45px; padding: 5px; border: 2px solid #bdc3c7; border-radius: 6px; background-color: white; color: {color};")
+            self.spin_amount.setStyleSheet(f"QDoubleSpinBox {{ font-size: 22px; font-weight: bold; min-height: 45px; padding: 5px; border: 2px solid #bdc3c7; border-radius: 6px; background-color: white; color: {color}; }}")
 
     def calculate_net_weight(self):
         if not self.chk_casse.isChecked() or not self.is_metal: return
@@ -363,7 +440,7 @@ class TransactionDialog(QDialog):
         self.lbl_converted_info.setText(f"⚖️ Poids Comptable ({target_purity}‰) :  <b>{conv_net:.3f} g</b>")
 
     def validate_and_accept(self):
-        if self.t_type == 'OUT' and self.is_metal:
+        if self.t_type == 'OUT' and self.is_metal and self.chk_assayed.isChecked():
             if not self.selected_metal_ids:
                 QMessageBox.warning(self, "Erreur", "Veuillez sélectionner au moins une pièce de métal à retirer.")
                 return
@@ -380,21 +457,23 @@ class TransactionDialog(QDialog):
         target_purity = self.default_gold_purity if curr_code in ['OR', 'OC'] else self.default_silver_purity
         if target_purity <= 0: target_purity = 730.0
         
+        # 🟢 استخدام id المختار من النافذة بدلاً من القائمة المنسدلة
         data = {
             'location_id': self.combo_loc.currentData(),
             'currency_id': self.combo_currency.currentData(),
+            'client_id': self.selected_client_id, 
             'desc': base_desc,
             'is_metal': self.is_metal,
-            't_type': self.t_type
+            't_type': self.t_type,
+            'is_assayed': self.chk_assayed.isChecked() 
         }
         
-        # 🟢 إذا كان سحب لمعادن، نرسل القطع + الوزن الصافي الخاص بها
-        if self.t_type == 'OUT' and self.is_metal:
+        if self.t_type == 'OUT' and self.is_metal and data['is_assayed']:
             data['selected_metal_ids'] = self.selected_metal_ids
             data['amount'] = self.selected_metal_weight  
             return data
 
-        if self.chk_casse.isChecked() and self.is_metal:
+        if self.chk_casse.isChecked() and self.is_metal and self.t_type == 'IN':
             brut_reel = self.spin_poids_brut.value()
             perte_reel = self.spin_perte.value()
             titre_out = self.spin_titre_out.value()
@@ -423,7 +502,7 @@ class TransactionDialog(QDialog):
                 'metal_gross_weight': val,
                 'metal_loss_weight': 0.0,
                 'metal_purity': target_purity,
-                'is_assayed': self.chk_assayed.isChecked() if hasattr(self, 'chk_assayed') else False
+                'is_assayed': self.chk_assayed.isChecked() 
             })
             
         return data

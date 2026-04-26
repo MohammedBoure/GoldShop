@@ -1,0 +1,347 @@
+"""
+database\sales_manager\sale_payment_processor.py
+--------------------------
+معالجة جميع أنواع الدفعات المرتبطة بالمبيعات:
+  - add_payment                   ← دفعة عادية على فاتورة
+  - process_installment_payment   ← توزيع دفعة على فواتير متعددة
+  - process_reserved_item_payment ← دفعة على منتج محجوز
+  - recalculate_sale_status       ← إعادة حساب حالة الفاتورة
+"""
+
+import logging
+from decimal import Decimal, ROUND_HALF_UP
+
+logger = logging.getLogger("JEWELLERY_SYS")
+
+
+class SalePaymentProcessor:
+    def __init__(self, db):
+        self.db = db
+
+    # ══════════════════════════════════════════════════════════════
+    # دفعة عادية على فاتورة واحدة
+    # ══════════════════════════════════════════════════════════════
+    def add_payment(self, sale_id: int, amount: float,
+                    current_gold_rate: float = None, notes: str = "") -> bool:
+        conn = None
+        try:
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+
+            cursor.execute("""
+                SELECT id, client_id, final_amount, paid_amount, remaining_weight, paid_weight
+                FROM Sales WHERE id = %s FOR UPDATE
+            """, (sale_id,))
+            sale = cursor.fetchone()
+            if not sale:
+                conn.rollback()
+                return False
+
+            final_price     = round(float(sale.get('final_amount') or 0), 2)
+            current_paid    = round(float(sale.get('paid_amount') or 0), 2)
+            new_paid_amount = round(current_paid + amount, 2)
+            total_weight    = round(float(sale.get('paid_weight') or 0) + float(sale.get('remaining_weight') or 0), 3)
+
+            if new_paid_amount >= (final_price - 0.05):
+                new_status        = 'Paid'
+                new_paid_amount   = final_price
+                new_paid_weight   = total_weight
+                new_remaining_w   = 0.0
+            else:
+                new_status      = 'Partial'
+                ratio           = min(1.0, max(0.0, (new_paid_amount / final_price) if final_price > 0 else 1.0))
+                new_paid_weight = round(total_weight * ratio, 3)
+                new_remaining_w = max(0.0, round(total_weight - new_paid_weight, 3))
+
+            cursor.execute("""
+                UPDATE Sales
+                SET paid_amount = %s, payment_status = %s, paid_weight = %s, remaining_weight = %s
+                WHERE id = %s
+            """, (new_paid_amount, new_status, new_paid_weight, new_remaining_w, sale_id))
+
+            rate_note = f" | Taux: {current_gold_rate} DA/g" if current_gold_rate else ""
+            cursor.execute("""
+                INSERT INTO ClientPayments (client_id, payment_date, amount, notes)
+                VALUES (%s, NOW(), %s, %s)
+            """, (sale['client_id'], amount, f"Règlement Vente #{sale_id}{rate_note}. {notes}"))
+
+            conn.commit()
+            return True
+
+        except Exception as e:
+            if conn: conn.rollback()
+            return False
+        finally:
+            if conn: conn.close()
+
+    # ══════════════════════════════════════════════════════════════
+    # توزيع دفعة على فواتير متعددة (أقساط)
+    # ══════════════════════════════════════════════════════════════
+    def process_installment_payment(self, client_id: int, total_paid: float,
+                                    allocations: list, session_id: int,
+                                    user_id: int = 1, current_gold_rate: float = 0.0) -> bool:
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+
+                total_paid_dec          = Decimal(str(total_paid))
+                current_gold_rate_dec   = Decimal(str(current_gold_rate)) if current_gold_rate > 0 else Decimal('0')
+                total_allocated_to_sales = Decimal('0')
+
+                for alloc in allocations:
+                    sale_id          = alloc['sale_id']
+                    amount_allocated = Decimal(str(alloc['amount_allocated']))
+                    inv_ids          = alloc.get('inventory_ids', '').split(',')
+                    first_inv_id     = inv_ids[0] if inv_ids else None
+
+                    if amount_allocated <= Decimal('0'):
+                        continue
+
+                    total_allocated_to_sales += amount_allocated
+
+                    purchased_w = (
+                        (amount_allocated / current_gold_rate_dec).quantize(Decimal('0.001'), rounding=ROUND_HALF_UP)
+                        if current_gold_rate_dec > Decimal('0') else Decimal('0.000')
+                    )
+
+                    cursor.execute("""
+                        UPDATE Sales
+                        SET paid_amount      = paid_amount + %s,
+                            paid_weight      = paid_weight + %s,
+                            remaining_weight = GREATEST(0, remaining_weight - %s)
+                        WHERE id = %s
+                    """, (float(amount_allocated), float(purchased_w), float(purchased_w), sale_id))
+
+                    cursor.execute("SELECT total_amount, final_amount FROM Sales WHERE id = %s", (sale_id,))
+                    sale_info      = cursor.fetchone()
+                    tot_amt        = Decimal(str(sale_info['total_amount'] or 0))
+                    fin_amt        = Decimal(str(sale_info['final_amount'] or 0))
+                    discount_ratio = (fin_amt / tot_amt) if tot_amt > Decimal('0') else Decimal('1')
+
+                    cursor.execute("""
+                        SELECT id as sale_item_id, inventory_id, sold_price, sold_weight, item_paid_weight, is_delivered
+                        FROM SaleItems
+                        WHERE sale_id = %s AND (is_delivered = FALSE OR is_delivered IS NULL)
+                        ORDER BY id ASC
+                    """, (sale_id,))
+                    unpaid_items = cursor.fetchall()
+
+                    rem_money = amount_allocated
+                    for u_item in unpaid_items:
+                        if rem_money <= Decimal('0.01'):
+                            break
+
+                        item_price_brut = Decimal(str(u_item['sold_price'] or 0))
+                        item_price_net  = item_price_brut * discount_ratio
+                        item_w          = Decimal(str(u_item['sold_weight'] or 1))
+                        paid_so_far_w   = Decimal(str(u_item['item_paid_weight'] or 0))
+                        item_rate       = item_price_net / item_w if item_w > Decimal('0') else Decimal('0')
+                        money_paid_so_far = paid_so_far_w * item_rate
+                        money_needed    = item_price_net - money_paid_so_far
+
+                        if money_needed <= Decimal('0.05'):
+                            continue
+
+                        pay_for_this = min(rem_money, money_needed)
+                        rem_money   -= pay_for_this
+
+                        weight_for_this = (
+                            (pay_for_this / item_rate).quantize(Decimal('0.001'), rounding=ROUND_HALF_UP)
+                            if item_rate > Decimal('0') else Decimal('0.000')
+                        )
+
+                        new_paid_w = paid_so_far_w + weight_for_this
+                        if new_paid_w > item_w:
+                            new_paid_w      = item_w
+                            weight_for_this = new_paid_w - paid_so_far_w
+
+                        is_delivered = new_paid_w >= (item_w - Decimal('0.005'))
+
+                        cursor.execute("""
+                            UPDATE SaleItems
+                            SET item_paid_weight = %s,
+                                is_delivered     = %s,
+                                delivery_date    = IF(%s, NOW(), delivery_date)
+                            WHERE id = %s
+                        """, (float(new_paid_w), is_delivered, is_delivered, u_item['sale_item_id']))
+
+                        new_status = 'Sold' if is_delivered else 'Partially_Sold'
+                        cursor.execute("""
+                            UPDATE Inventory
+                            SET remaining_weight = GREATEST(0, remaining_weight - %s), status = %s
+                            WHERE id = %s
+                        """, (float(weight_for_this), new_status, u_item['inventory_id']))
+
+                    self.recalculate_sale_status(sale_id)
+
+                    cursor.execute("SELECT payment_status FROM Sales WHERE id = %s", (sale_id,))
+                    is_paid = (cursor.fetchone()['payment_status'] == 'Paid')
+                    p_type  = 'PAIEMENT_FACTURE' if is_paid else 'ACOMPTE_PRODUIT'
+                    note_txt = "Règlement final de la facture" if is_paid else "Versement sur produit (Acompte)"
+
+                    cursor.execute("""
+                        INSERT INTO ClientPayments
+                        (client_id, sale_id, inventory_id, amount, payment_type, user_id, notes, metal_rate_at_payment, purchased_weight)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """, (client_id, sale_id, first_inv_id, float(amount_allocated),
+                          p_type, user_id, note_txt, float(current_gold_rate_dec), float(purchased_w)))
+
+                remaining_unallocated = total_paid_dec - total_allocated_to_sales
+                if remaining_unallocated > Decimal('0.01'):
+                    cursor.execute("""
+                        INSERT INTO ClientWalletTransactions
+                        (client_id, currency_id, transaction_type, amount, description, user_id, transaction_date)
+                        VALUES (%s, 1, 'DEPOSIT', %s, 'Versement Libre (Avance non alloué)', %s, NOW())
+                    """, (client_id, float(remaining_unallocated), user_id))
+
+                cursor.execute("""
+                    INSERT INTO MoneyTransactions
+                    (location_id, currency_id, amount, transaction_type, description, session_id, user_id)
+                    VALUES ((SELECT location_id FROM RegisterSessions WHERE id = %s), 1, %s, 'VERSEMENT_CLIENT', %s, %s, %s)
+                """, (session_id, float(total_paid_dec), f"Versement client ID: {client_id}", session_id, user_id))
+
+                conn.commit()
+                return True
+
+        except Exception as e:
+            logger.error(f"Error processing installment: {e}")
+            return False
+
+    # ══════════════════════════════════════════════════════════════
+    # دفعة على منتج محجوز
+    # ══════════════════════════════════════════════════════════════
+    def process_reserved_item_payment(self, client_id: int, inventory_id: int,
+                                      old_sale_id: int, amount_paid: float,
+                                      applied_discount: float, paid_weight: float,
+                                      metal_rate: float, user_id: int,
+                                      item_name: str) -> bool:
+        conn = None
+        try:
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+
+            cursor.execute("""
+                INSERT INTO ClientPayments
+                (client_id, sale_id, inventory_id, amount, used_amount, payment_type,
+                 user_id, notes, metal_rate_at_payment, purchased_weight)
+                VALUES (%s, %s, %s, %s, %s, 'ACOMPTE_PRODUIT', %s, %s, %s, %s)
+            """, (client_id, old_sale_id, inventory_id, amount_paid, amount_paid,
+                  user_id, f"Complément acompte sur: {item_name}", metal_rate, paid_weight))
+
+            if applied_discount > 0.01:
+                cursor.execute("""
+                    UPDATE Sales
+                    SET discount     = discount + %s,
+                        final_amount = GREATEST(0, final_amount - %s)
+                    WHERE id = %s
+                """, (applied_discount, applied_discount, old_sale_id))
+
+            cursor.execute("""
+                SELECT sold_weight, item_paid_weight
+                FROM SaleItems
+                WHERE sale_id = %s AND inventory_id = %s FOR UPDATE
+            """, (old_sale_id, inventory_id))
+            db_item = cursor.fetchone()
+
+            if db_item:
+                sold_weight_float      = float(db_item['sold_weight'] or 0)
+                item_paid_weight_float = float(db_item['item_paid_weight'] or 0)
+                new_total_paid_weight  = round(item_paid_weight_float + paid_weight, 3)
+
+                if new_total_paid_weight > sold_weight_float:
+                    new_total_paid_weight = sold_weight_float
+                    paid_weight           = round(new_total_paid_weight - item_paid_weight_float, 3)
+
+                is_delivered = new_total_paid_weight >= (sold_weight_float - 0.005)
+
+                cursor.execute("""
+                    UPDATE SaleItems
+                    SET item_paid_weight = %s,
+                        is_delivered     = %s,
+                        delivery_date    = IF(%s, NOW(), delivery_date)
+                    WHERE sale_id = %s AND inventory_id = %s
+                """, (new_total_paid_weight, is_delivered, is_delivered, old_sale_id, inventory_id))
+
+                if is_delivered:
+                    cursor.execute("UPDATE Inventory SET remaining_weight = 0, status = 'Sold' WHERE id = %s", (inventory_id,))
+                else:
+                    cursor.execute("""
+                        UPDATE Inventory
+                        SET remaining_weight = GREATEST(0, remaining_weight - %s), status = 'Partially_Sold'
+                        WHERE id = %s
+                    """, (paid_weight, inventory_id))
+
+            conn.commit()
+            self.recalculate_sale_status(old_sale_id)
+            return True
+
+        except Exception as e:
+            if conn: conn.rollback()
+            logger.error(f"Erreur process_reserved_item_payment: {e}")
+            return False
+        finally:
+            if conn: conn.close()
+
+    # ══════════════════════════════════════════════════════════════
+    # إعادة حساب حالة الفاتورة
+    # ══════════════════════════════════════════════════════════════
+    def recalculate_sale_status(self, sale_id: int) -> bool:
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+
+                cursor.execute("SELECT total_amount, final_amount, total_weight FROM Sales WHERE id = %s", (sale_id,))
+                sale = cursor.fetchone()
+                if not sale:
+                    return False
+
+                total_amount = float(sale['total_amount'] or 0)
+                final_amount = float(sale['final_amount'] or 0)
+                total_weight = float(sale['total_weight'] or 0)
+
+                cursor.execute("""
+                    SELECT SUM(amount) as total_paid, SUM(purchased_weight) as total_paid_weight
+                    FROM ClientPayments WHERE sale_id = %s
+                """, (sale_id,))
+                payments        = cursor.fetchone()
+                total_paid      = float(payments['total_paid'] or 0)
+                total_paid_w    = float(payments['total_paid_weight'] or 0)
+                
+                remaining_w     = max(0.0, total_weight - total_paid_w)
+
+                # -----------------------------------------------------------------
+                # 🟢 التصحيح المحاسبي الشامل للذهب:
+                # 1. إذا دفع العميل أكثر من الفاتورة (لتفادي الصرف الوهمي).
+                # 2. إذا استلم العميل كل ذهبه (الوزن المتبقي 0)، فإن إجمالي الفاتورة 
+                #    يجب أن ينغلق تماماً على مجموع ما دفعه فعلياً لكي تتطابق الحسابات.
+                # -----------------------------------------------------------------
+                if total_paid > final_amount + 0.05 or (remaining_w <= 0.005 and abs(final_amount - total_paid) > 0.05):
+                    final_amount = total_paid
+                    cursor.execute("""
+                        UPDATE Sales 
+                        SET final_amount = %s, discount = GREATEST(0, %s - %s) 
+                        WHERE id = %s
+                    """, (final_amount, total_amount, final_amount, sale_id))
+                
+                remaining_money = final_amount - total_paid
+
+                if remaining_money <= 0.05 and remaining_w <= 0.005:
+                    new_status = 'Paid'
+                elif total_paid > 0:
+                    new_status = 'Partial'
+                else:
+                    new_status = 'Unpaid'
+
+                cursor.execute("""
+                    UPDATE Sales
+                    SET paid_amount = %s, paid_weight = %s, remaining_weight = %s, payment_status = %s
+                    WHERE id = %s
+                """, (total_paid, total_paid_w, remaining_w, new_status, sale_id))
+                conn.commit()
+                return True
+
+        except Exception as e:
+            logger.error(f"Erreur recalculate_sale_status vente {sale_id}: {e}")
+            return False

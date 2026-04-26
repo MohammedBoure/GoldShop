@@ -294,3 +294,18 @@ QScrollArea#sidebar_scroll QScrollBar::sub-line:vertical {
     border: 2px solid #3498db; 
     background-color: white;
 }
+
+
+/* أزرار القائمة */
+QPushButton[class="nav_button"] {
+    background-color: transparent;
+    border: none;
+    border-radius: 0px;
+    text-align: left;
+    padding: 10px 15px;
+    min-height: 45px;  /* 🟢 هذا السطر سيحل المشكلة ويجبر الزر على أخذ ارتفاع كافٍ */
+    font-size: 15px;
+    font-weight: 600;
+    color: #34495e;
+    border-left: 4px solid transparent; 
+}

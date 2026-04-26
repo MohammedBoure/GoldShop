@@ -4,7 +4,9 @@ import mysql.connector
 import logging
 from typing import List, Dict, Optional
 from datetime import datetime
+from .system_logger import log_methods 
 
+@log_methods("RepairManager")
 class RepairManager:
     """
     Gère le cycle de vie des réparations (Atelier).
@@ -15,22 +17,24 @@ class RepairManager:
         self.db = db_instance
 
     def add_repair(self, client_name: str, item_description: str,
-                   client_phone: str = None, weight_in: float = 0.0,
+                   client_phone: str = None, task_type: str = 'Reparation', 
+                   task_description: str = "", weight_in: float = 0.0,
                    client_price: float = 0.0, expected_delivery: datetime = None) -> Optional[int]:
         """
         Crée une nouvelle fiche de réparation (Status: Received, Location: IN_STORE).
+        Inclut le type de tâche et sa description détaillée.
         """
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
                 query = """
                     INSERT INTO Repairs 
-                    (client_name, client_phone, item_description, weight_in, 
-                     client_price, delivery_date, status, current_location)
-                    VALUES (%s, %s, %s, %s, %s, %s, 'Received', 'IN_STORE')
+                    (client_name, client_phone, item_description, task_type, task_description,
+                     weight_in, client_price, delivery_date, status, current_location)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'Received', 'IN_STORE')
                 """
-                params = (client_name, client_phone, item_description, weight_in, 
-                          client_price, expected_delivery)
+                params = (client_name, client_phone, item_description, task_type, task_description,
+                          weight_in, client_price, expected_delivery)
                 
                 cursor.execute(query, params)
                 conn.commit()
@@ -44,11 +48,12 @@ class RepairManager:
             return None
 
     def update_repair(self, repair_id: int, client_name: str, client_phone: str, 
-                      item_description: str, weight_in: float, weight_out: float, 
+                      item_description: str, task_type: str, task_description: str,
+                      weight_in: float, weight_out: float, 
                       labor_cost: float, client_price: float) -> bool:
         """
-        [NEW] Mise à jour complète d'une fiche réparation (Correction d'erreurs).
-        Permet de modifier les infos client, description, poids et prix.
+        Mise à jour complète d'une fiche réparation (Correction d'erreurs).
+        Permet de modifier les infos client, description, type de tâche, poids et prix.
         """
         try:
             with self.db.get_db_connection() as conn:
@@ -58,13 +63,15 @@ class RepairManager:
                     SET client_name = %s,
                         client_phone = %s,
                         item_description = %s,
+                        task_type = %s,
+                        task_description = %s,
                         weight_in = %s,
                         weight_out = %s,
                         labor_cost = %s,
                         client_price = %s
                     WHERE id = %s
                 """
-                params = (client_name, client_phone, item_description, 
+                params = (client_name, client_phone, item_description, task_type, task_description,
                           weight_in, weight_out, labor_cost, client_price, repair_id)
                 
                 cursor.execute(query, params)
@@ -78,7 +85,6 @@ class RepairManager:
     def send_to_artisan(self, repair_id: int, artisan_id: int) -> bool:
         """
         Marque la réparation comme envoyée à l'artisan.
-        Change Status -> SentToArtisan et Location -> WITH_ARTISAN.
         """
         try:
             with self.db.get_db_connection() as conn:
@@ -124,7 +130,6 @@ class RepairManager:
     def deliver_to_client(self, repair_id: int) -> bool:
         """
         Marque la réparation comme livrée au client (Terminée).
-        Status -> Delivered.
         """
         try:
             with self.db.get_db_connection() as conn:
@@ -155,9 +160,37 @@ class RepairManager:
             logging.error(f"Erreur suppression réparation {repair_id}: {e}")
             return False
 
-    def get_all_repairs(self, status_filter: str = None, start_date=None, end_date=None) -> List[Dict]:
+    def get_repairs_count(self, status_filter: str = None, start_date=None, end_date=None) -> int:
         """
-        جلب قائمة الإصلاحات مع دعم الفلترة حسب الحالة والنطاق الزمني.
+        [NEW] حساب العدد الإجمالي للسجلات المطابقة للفلتر.
+        مهم جداً لدعم الـ Pagination أو Lazy Loading في الواجهة.
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                
+                query = "SELECT COUNT(id) FROM Repairs r WHERE 1=1"
+                params = []
+                
+                if status_filter == 'Active':
+                    query += " AND r.status NOT IN ('Delivered', 'Cancelled')"
+                elif status_filter:
+                    query += " AND r.status = %s"
+                    params.append(status_filter)
+
+                if start_date and end_date:
+                    query += " AND DATE(r.received_date) BETWEEN %s AND %s"
+                    params.extend([start_date, end_date])
+                
+                cursor.execute(query, tuple(params))
+                return cursor.fetchone()[0]
+        except Exception as e:
+            logging.error(f"Erreur comptage réparations : {e}")
+            return 0
+
+    def get_all_repairs(self, status_filter: str = None, start_date=None, end_date=None, limit: int = None, offset: int = 0) -> List[Dict]:
+        """
+        [MODIFIED] جلب قائمة الإصلاحات مع دعم الـ Lazy Loading عبر limit و offset.
         """
         try:
             with self.db.get_db_connection() as conn:
@@ -178,13 +211,17 @@ class RepairManager:
                     query += " AND r.status = %s"
                     params.append(status_filter)
 
-                # 2. فلترة التاريخ (إضافة النطاق الزمني)
+                # 2. فلترة التاريخ
                 if start_date and end_date:
-                    # نستخدم DATE() لضمان المقارنة مع اليوم فقط وتجاهل الوقت
                     query += " AND DATE(r.received_date) BETWEEN %s AND %s"
                     params.extend([start_date, end_date])
                 
                 query += " ORDER BY r.received_date DESC"
+                
+                # 3. دعم التحميل التدريجي (Pagination / Lazy Loading)
+                if limit is not None:
+                    query += " LIMIT %s OFFSET %s"
+                    params.extend([limit, offset])
                 
                 cursor.execute(query, tuple(params))
                 return cursor.fetchall()
@@ -210,8 +247,7 @@ class RepairManager:
     
     def get_repair_statistics(self, start_date=None, end_date=None) -> Dict:
         """
-        [NEW] حساب إحصائيات الإصلاحات (مداخيل، مصاريف الحرفيين، والفوائد)
-        بالإضافة إلى تفصيل لكل حرفي.
+        حساب إحصائيات الإصلاحات (مداخيل، مصاريف الحرفيين، والفوائد).
         """
         try:
             with self.db.get_db_connection() as conn:
@@ -223,7 +259,7 @@ class RepairManager:
                     date_filter = " AND DATE(r.received_date) BETWEEN %s AND %s "
                     params.extend([start_date, end_date])
                 
-                # 1. الإحصائيات العامة (فقط للقطع التي تم تسليمها للزبون Delivered ليكون الربح حقيقياً)
+                # 1. الإحصائيات العامة
                 query_stats = f"""
                     SELECT 
                         COALESCE(SUM(client_price), 0) as total_revenue,

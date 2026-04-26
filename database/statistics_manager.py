@@ -2,7 +2,9 @@
 
 import logging
 from datetime import datetime, timedelta, date
+from .system_logger import log_methods 
 
+@log_methods("StatisticsManager")
 class StatisticsManager:
     def __init__(self, db_instance):
         self.db = db_instance
@@ -23,7 +25,7 @@ class StatisticsManager:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
 
-                # 1. ذهب الواجهة (محدث ليدعم الوزن المتبقي والقطع المباعة جزئياً)
+                # 1. ذهب الواجهة (تجاهل الفضة حتى لو تم تصنيفها كذهب بالخطأ في قاعدة البيانات)
                 query_gold = """
                     SELECT COALESCE(mt.name, 'Or Inconnu') as name, 
                            SUM(CASE WHEN i.item_type = 'WEIGHT' THEN i.remaining_weight ELSE (i.weight * i.remaining_quantity) END) as weight
@@ -31,13 +33,14 @@ class StatisticsManager:
                     LEFT JOIN MetalTypes mt ON i.metal_type_id = mt.id
                     WHERE i.status IN ('Available', 'Partially_Sold') 
                       AND (i.remaining_weight > 0 OR i.remaining_quantity > 0)
-                      AND mt.id IN (1, 2, 3, 4, 5)
+                      AND (mt.metal_category = 'GOLD' OR mt.metal_category IS NULL)
+                      AND LOWER(COALESCE(mt.name, '')) NOT LIKE '%argent%'
                     GROUP BY mt.name
                 """
                 cursor.execute(query_gold)
                 metrics['gold_inventory_by_karat'] = cursor.fetchall()
 
-                # 2. فضة الواجهة (محدث ليدعم الوزن المتبقي)
+                # 2. فضة الواجهة (جلب الفضة بناءً على الفئة أو الاسم كإجراء وقائي)
                 query_silver = """
                     SELECT COALESCE(mt.name, 'Argent Inconnu') as name, 
                            SUM(CASE WHEN i.item_type = 'WEIGHT' THEN i.remaining_weight ELSE (i.weight * i.remaining_quantity) END) as weight
@@ -45,43 +48,37 @@ class StatisticsManager:
                     LEFT JOIN MetalTypes mt ON i.metal_type_id = mt.id
                     WHERE i.status IN ('Available', 'Partially_Sold') 
                       AND (i.remaining_weight > 0 OR i.remaining_quantity > 0)
-                      AND mt.id IN (6, 7)
+                      AND (mt.metal_category = 'SILVER' OR LOWER(COALESCE(mt.name, '')) LIKE '%argent%')
                     GROUP BY mt.name
                 """
                 cursor.execute(query_silver)
                 metrics['silver_inventory_by_karat'] = cursor.fetchall()
 
-                # 3. ذهب الخزنة والمصادر (كودك الأصلي الممتاز)
+                # 3. ذهب الخزنة والمصادر
                 query_oc = """
-                    SELECT 
-                        CONCAT(loc.name, ' (OR)') as name,
-                        SUM(t.amount) as weight
+                    SELECT CONCAT(loc.name, ' (OR)') as name, SUM(t.amount) as weight
                     FROM MoneyTransactions t
                     JOIN Currencies c ON t.currency_id = c.id
                     JOIN TreasuryLocations loc ON t.location_id = loc.id
                     WHERE c.code IN ('OC', 'OR', 'Or')
-                    GROUP BY loc.name
-                    HAVING SUM(t.amount) != 0
+                    GROUP BY loc.name HAVING SUM(t.amount) != 0
                 """
                 cursor.execute(query_oc)
                 metrics['coffre_gold_by_location'] = cursor.fetchall()
 
-                # 4. فضة الخزنة والمصادر (كودك الأصلي الممتاز)
+                # 4. فضة الخزنة والمصادر
                 query_arg = """
-                    SELECT 
-                        CONCAT(loc.name, ' (ARG)') as name,
-                        SUM(t.amount) as weight
+                    SELECT CONCAT(loc.name, ' (ARG)') as name, SUM(t.amount) as weight
                     FROM MoneyTransactions t
                     JOIN Currencies c ON t.currency_id = c.id
                     JOIN TreasuryLocations loc ON t.location_id = loc.id
                     WHERE c.code IN ('ARG', 'Argent')
-                    GROUP BY loc.name
-                    HAVING SUM(t.amount) != 0
+                    GROUP BY loc.name HAVING SUM(t.amount) != 0
                 """
                 cursor.execute(query_arg)
                 metrics['coffre_silver_by_location'] = cursor.fetchall()
 
-                # 5. السيولة النقدية DZD (كودك الأصلي الممتاز)
+                # 5. السيولة النقدية DZD
                 query_cash = """
                     SELECT SUM(t.amount) as balance
                     FROM MoneyTransactions t
@@ -92,7 +89,7 @@ class StatisticsManager:
                 cash_res = cursor.fetchone()
                 metrics['total_cash_dzd'] = float(cash_res['balance'] or 0) if cash_res else 0.0
 
-                # 6. ديون الزبائن (محدث ليشمل أرصدة المحفظة والديون الافتتاحية)
+                # 6. ديون الزبائن
                 query_client_debts = """
                     SELECT 
                         COALESCE((SELECT SUM(remaining_amount) FROM Sales WHERE payment_status != 'Paid'), 0) +
@@ -104,28 +101,25 @@ class StatisticsManager:
                 res_c_debts = cursor.fetchone()
                 metrics['client_debts'] = float(res_c_debts['debts'] or 0) if res_c_debts else 0.0
 
-                # 7. ديون الموردين (محدث ليتوافق مع الأعمدة الجديدة في جدول SupplierTransactions)
-                
-                # ديون المال (DZD)
+                # 7. ديون الموردين (DZD, GOLD, SILVER) - تم تصحيح أسماء الأعمدة لتطابق قاعدة البيانات!
                 query_supp_money = """
                     SELECT SUM(bal) as total_debt FROM (
                         SELECT 
                             (COALESCE((SELECT SUM(initial_amount) FROM PartnerInitialBalances WHERE partner_id=s.id AND partner_type='SUPPLIER' AND currency_id = 1), 0) +
-                             COALESCE((SELECT SUM(amount_credit) FROM SupplierTransactions WHERE supplier_id=s.id), 0) -
-                             COALESCE((SELECT SUM(amount_debit) FROM SupplierTransactions WHERE supplier_id=s.id), 0)) as bal
+                             COALESCE((SELECT SUM(amount) FROM SupplierTransactions WHERE supplier_id=s.id AND type='PURCHASE' AND currency_id=1), 0) -
+                             COALESCE((SELECT SUM(amount) FROM SupplierTransactions WHERE supplier_id=s.id AND type='PAYMENT' AND currency_id=1), 0)) as bal
                         FROM Suppliers s
                     ) as sub WHERE bal > 0
                 """
                 cursor.execute(query_supp_money)
                 metrics['supplier_debts'] = float(cursor.fetchone()['total_debt'] or 0)
 
-                # ديون الذهب (الوزن المحاسبي Accounted Weight)
                 query_supp_gold = """
                     SELECT SUM(bal) as total_debt FROM (
                         SELECT 
-                            (COALESCE((SELECT SUM(initial_amount) FROM PartnerInitialBalances WHERE partner_id=s.id AND partner_type='SUPPLIER' AND metal_type_id IN (1,2,3,4,5)), 0) +
-                             COALESCE((SELECT SUM(accounted_weight_credit) FROM SupplierTransactions WHERE supplier_id=s.id AND input_metal_type_id IN (1,2,3,4,5)), 0) -
-                             COALESCE((SELECT SUM(accounted_weight_debit) FROM SupplierTransactions WHERE supplier_id=s.id AND input_metal_type_id IN (1,2,3,4,5)), 0)) as bal
+                            (COALESCE((SELECT SUM(initial_amount) FROM PartnerInitialBalances WHERE partner_id=s.id AND partner_type='SUPPLIER' AND metal_type_id IN (SELECT id FROM MetalTypes WHERE metal_category='GOLD' AND LOWER(name) NOT LIKE '%argent%')), 0) +
+                             COALESCE((SELECT SUM(amount) FROM SupplierTransactions WHERE supplier_id=s.id AND type='PURCHASE' AND metal_type_id IN (SELECT id FROM MetalTypes WHERE metal_category='GOLD' AND LOWER(name) NOT LIKE '%argent%')), 0) -
+                             COALESCE((SELECT SUM(amount) FROM SupplierTransactions WHERE supplier_id=s.id AND type='PAYMENT' AND metal_type_id IN (SELECT id FROM MetalTypes WHERE metal_category='GOLD' AND LOWER(name) NOT LIKE '%argent%')), 0)) as bal
                         FROM Suppliers s
                     ) as sub WHERE bal > 0
                 """
@@ -135,9 +129,9 @@ class StatisticsManager:
                 query_supp_silver = """
                     SELECT SUM(bal) as total_debt FROM (
                         SELECT 
-                            (COALESCE((SELECT SUM(initial_amount) FROM PartnerInitialBalances WHERE partner_id=s.id AND partner_type='SUPPLIER' AND metal_type_id IN (6,7)), 0) +
-                             COALESCE((SELECT SUM(accounted_weight_credit) FROM SupplierTransactions WHERE supplier_id=s.id AND input_metal_type_id IN (6,7)), 0) -
-                             COALESCE((SELECT SUM(accounted_weight_debit) FROM SupplierTransactions WHERE supplier_id=s.id AND input_metal_type_id IN (6,7)), 0)) as bal
+                            (COALESCE((SELECT SUM(initial_amount) FROM PartnerInitialBalances WHERE partner_id=s.id AND partner_type='SUPPLIER' AND metal_type_id IN (SELECT id FROM MetalTypes WHERE metal_category='SILVER' OR LOWER(name) LIKE '%argent%')), 0) +
+                             COALESCE((SELECT SUM(amount) FROM SupplierTransactions WHERE supplier_id=s.id AND type='PURCHASE' AND metal_type_id IN (SELECT id FROM MetalTypes WHERE metal_category='SILVER' OR LOWER(name) LIKE '%argent%')), 0) -
+                             COALESCE((SELECT SUM(amount) FROM SupplierTransactions WHERE supplier_id=s.id AND type='PAYMENT' AND metal_type_id IN (SELECT id FROM MetalTypes WHERE metal_category='SILVER' OR LOWER(name) LIKE '%argent%')), 0)) as bal
                         FROM Suppliers s
                     ) as sub WHERE bal > 0
                 """
@@ -146,7 +140,7 @@ class StatisticsManager:
 
         except Exception as e:
             import logging
-            logging.error(f"Dashboard Metrics Error: {e}")
+            logging.error(f"Dashboard Metrics Error: {e}", exc_info=True)
             
         return metrics
     

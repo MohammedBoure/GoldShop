@@ -3,281 +3,562 @@
 import os
 import json
 import re  
+import io
+import base64
 from datetime import datetime
-from PySide6.QtGui import QTextDocument, QPageSize, QPageLayout, QDesktopServices
-from PySide6.QtCore import QMarginsF, QUrl
+from PySide6.QtGui import QTextDocument, QPageSize, QPageLayout, QDesktopServices, QImage, QColor
+from PySide6.QtCore import Qt, QMarginsF, QUrl, QByteArray, QBuffer
 from PySide6.QtPrintSupport import QPrinter
 
-def generate_invoice_pdf(sale_id, client_name, items, total_brut, discount, net, paid, remainder, show_discount=True):
-    """
-    Generates and opens a PDF invoice for a given sale.
-    :param show_discount: Boolean to hide/show the 'Total Brut' and 'Remise' fields.
-    """
-    # 1. Load shop configurations from config.json
-    config = {}
-    if os.path.exists("config.json"):
+# ==========================================
+# HELPER CLASS FOR PDF GENERATION (Images & Config)
+# ==========================================
+class PdfHelper:
+    @staticmethod
+    def get_base64_qr(data, size=60):
         try:
-            with open("config.json", 'r', encoding='utf-8') as f:
-                config = json.load(f)
-        except Exception as e:
-            print(f"Error reading config: {e}")
+            import qrcode
+            qr = qrcode.QRCode(version=1, box_size=5, border=0)
+            qr.add_data(data); qr.make(fit=True)
+            img = qr.make_image(fill_color="black", back_color="white")
+            fp = io.BytesIO(); img.save(fp, format="PNG")
+            return f"data:image/png;base64,{base64.b64encode(fp.getvalue()).decode()}"
+        except: return ""
 
-    shop_name    = config.get("shop_name", "Mon Magasin")
-    address      = config.get("shop_address", "")
-    phone        = config.get("shop_phone", "")
-    rc           = config.get("shop_rc", "")
-    nif          = config.get("shop_nif", "")
-    header_txt   = config.get("receipt_header", "")
-    footer_txt   = config.get("receipt_footer", "")
-    currency     = config.get("currency", "DA")
-    invoice_dir  = config.get("invoice_path", "./factures")
+    @staticmethod
+    def get_base64_barcode(data, height=10):
+        try:
+            import barcode; from barcode.writer import ImageWriter
+            CODE = barcode.get_barcode_class('code128')
+            writer = ImageWriter()
+            options = {'module_width': 0.2, 'module_height': height, 'font_size': 0, 'quiet_zone': 1.0}
+            fp = io.BytesIO(); CODE(str(data), writer=writer).write(fp, options)
+            return f"data:image/png;base64,{base64.b64encode(fp.getvalue()).decode()}"
+        except: return ""
 
-    # Check if fully paid or installment (Acompte) / Versement
-    is_fully_paid = (remainder <= 0.01)
+    @staticmethod
+    def get_logo_html(cfg_logo):
+        logo_html = ""
+        if cfg_logo.get("path") and os.path.exists(cfg_logo["path"]):
+            img = QImage(cfg_logo["path"]).scaledToWidth(cfg_logo.get("width", 100), Qt.SmoothTransformation)
+            if cfg_logo.get("use_bw_filter", False):
+                img = img.convertToFormat(QImage.Format_Grayscale8)
+                thresh = cfg_logo.get("threshold", 127)
+                for y in range(img.height()):
+                    for x in range(img.width()):
+                        val = img.pixelColor(x, y).red()
+                        img.setPixelColor(x, y, QColor(0,0,0) if val <= thresh else QColor(255,255,255))
+            ba = QByteArray(); buffer = QBuffer(ba); buffer.open(QBuffer.WriteOnly); img.save(buffer, "PNG")
+            logo_html = f"<img src='data:image/png;base64,{ba.toBase64().data().decode()}' />"
+        return logo_html
+
+    @staticmethod
+    def load_pdf_config():
+        config = {}
+        if os.path.exists("config.json"):
+            try:
+                with open("config.json", 'r', encoding='utf-8') as f: config = json.load(f)
+            except: pass
+        
+        default_pdf_config = {
+            "page_size": "A5", "margin_mm": 8,
+            "fonts": {"shop_name": 22, "doc_title": 18, "normal": 12, "table_header": 12, "qr_text": 10},
+            "colors": {"text_primary": "#333333", "table_header_bg": "#f5f5f5", "paid_green": "#27ae60", "debt_red": "#c0392b"},
+            "logo": {"path": "", "width": 100, "use_bw_filter": False, "threshold": 127, "align": "À gauche du nom"},
+            "codes": {"qr_link": "", "qr_text": "", "qr_size": 60, "show_qr": False, "invoice_barcode_mode": "Code-Barres + Texte"},
+            "display": {"show_rc_nif": True, "show_history": True, "show_weight_balance": True, "show_item_note": True, "show_item_code_column": True, "item_code_format": "Code-Barres", "reste_in_weight": True, "item_barcode_w": 70, "item_barcode_h": 20},
+            "texts": {"title_facture": "FACTURE", "title_versement": "BON DE VERSEMENT", "text_arrete": "Arrêté la présente somme de :", "policy_paid": "Le produit vendu n'est ni repris ni échangé.", "policy_debt": "Les versements ne sont ni remboursés ni échangés.", "arabic_paid": "الوزن المدفوع", "arabic_debt": "هذه الوثيقة تثبت الدفعات المسبقة الخاصة بالزبون."}
+        }
+        return config, config.get("pdf_config", default_pdf_config)
+
+
+# ==========================================
+# 1. MAIN INVOICE GENERATOR (Sales / Factures)
+# ==========================================
+def generate_invoice_pdf(sale_id, client_name, items, total_brut, discount, net, paid, remainder, show_discount=True, payments_history=None, exact_paid_weight=0.0, exact_remaining_weight=None):
+    if payments_history is None: payments_history = []
     
-    if not items:
-        invoice_title = "REÇU DE VERSEMENT"
-        file_prefix = "Versement" # 🟢 لتسمية الملف
-    else:
-        invoice_title = "FACTURE" if is_fully_paid else "VERSEMENT (ACOMPTE)"
-        file_prefix = "Facture" if is_fully_paid else "Acompte" # 🟢 لتسمية الملف
+    global_cfg, pdf_cfg = PdfHelper.load_pdf_config()
+    
+    shop_name = global_cfg.get("shop_name", "Mon Magasin")
+    address = global_cfg.get("shop_address", "")
+    phone = global_cfg.get("shop_phone", "")
+    rc = global_cfg.get("shop_rc", "")
+    nif = global_cfg.get("shop_nif", "")
+    invoice_dir = global_cfg.get("invoice_path", "./factures")
+    currency = global_cfg.get("currency", "DA")
+    
+    c_txt = pdf_cfg["colors"].get("text_primary", "#333"); c_th = pdf_cfg["colors"].get("table_header_bg", "#f5f5f5")
+    c_grn = pdf_cfg["colors"].get("paid_green", "#27ae60"); c_red = pdf_cfg["colors"].get("debt_red", "#c0392b")
+    f_shop = pdf_cfg["fonts"].get("shop_name", 22); f_title = pdf_cfg["fonts"].get("doc_title", 18)
+    f_norm = pdf_cfg["fonts"].get("normal", 12); f_th = pdf_cfg["fonts"].get("table_header", 12); f_qr = pdf_cfg["fonts"].get("qr_text", 10)
+    
+    bc_w = pdf_cfg["display"].get("item_barcode_w", 70)
+    bc_h = pdf_cfg["display"].get("item_barcode_h", 20)
+    
+    is_fully_paid = (remainder <= 0.01)
+    title = pdf_cfg["texts"].get("title_facture", "FACTURE") if is_fully_paid else pdf_cfg["texts"].get("title_versement", "BON DE VERSEMENT")
+    file_prefix = "Facture" if is_fully_paid else "Acompte"
+    
+    logo_html = PdfHelper.get_logo_html(pdf_cfg["logo"])
+    align_opt = pdf_cfg["logo"].get("align", "À gauche du nom")
+    cell_logo_l = f"<td width='1%' style='padding-right:15px; vertical-align:top;'>{logo_html}</td>" if align_opt == "À gauche du nom" and logo_html else ""
+    cell_logo_r = f"<td width='1%' style='padding-left:15px; vertical-align:top;'>{logo_html}</td>" if align_opt == "À droite du nom" and logo_html else ""
+    block_logo_top = f"<div style='text-align:center; margin-bottom:10px;'>{logo_html}</div>" if align_opt == "Au-dessus du nom (Centré)" and logo_html else ""
 
-    # 2. Build product rows and calculate totals
+    qr_html = ""
+    if pdf_cfg["codes"].get("show_qr", False) and pdf_cfg["codes"].get("qr_link", ""):
+        qr_b64 = PdfHelper.get_base64_qr(pdf_cfg["codes"]["qr_link"])
+        sz = pdf_cfg["codes"].get("qr_size", 60)
+        if qr_b64:
+            qr_html = f"<div style='margin-top:10px;'><table style='border:none; padding:0;'><tr><td style='padding:0;'><img src='{qr_b64}' width='{sz}' height='{sz}' /></td><td style='vertical-align:middle; padding-left:8px; font-weight:bold; font-size:{f_qr}px;'>{pdf_cfg['codes'].get('qr_text', '')}</td></tr></table></div>"
+
+    inv_mode = pdf_cfg["codes"].get("invoice_barcode_mode", "Code-Barres + Texte")
+    inv_barcode_str = f"{sale_id:05d}"
+    header_extras = ""
+    inv_barcode_b64 = PdfHelper.get_base64_barcode(inv_barcode_str, height=5)
+    
+    if inv_mode == "Code-Barres + Texte" and inv_barcode_b64:
+        header_extras = f"<div style='margin-top:8px;'><img src='{inv_barcode_b64}' width='120' height='30'/><br><span style='font-size:{int(f_norm*0.8)}px; font-weight:bold;'>{inv_barcode_str}</span></div>"
+    elif inv_mode == "Code-Barres uniquement" and inv_barcode_b64:
+        header_extras = f"<div style='margin-top:8px;'><img src='{inv_barcode_b64}' width='120' height='30'/></div>"
+    else:
+        header_extras = f"<div style='margin-top:5px; font-weight:bold; font-size:{f_norm}px;'>N° {inv_barcode_str}</div>"
+
+    show_code = pdf_cfg["display"].get("show_item_code_column", True)
+    code_format = pdf_cfg["display"].get("item_code_format", "Code-Barres")
+    
+    th_code = f'<th style="text-align:center; width:15%;">Code</th>' if show_code else ""
+    table_headers = f"""
+        {th_code}
+        <th style="text-align: left;">Désignation</th>
+        <th style="text-align: center;">Qté/Pds</th>
+        <th style="text-align: right;">Total</th>
+    """
+    if not is_fully_paid:
+        table_headers += f"""<th style="text-align: right; color: {c_grn};">Payé</th><th style="text-align: center; color: {c_red};">Reste</th>"""
+
     items_html = ""
     total_weight = 0.0
-    
     for item in items:
-        name          = item.get('name', 'Article')
-        is_weight     = (item.get('item_type', 'WEIGHT') == 'WEIGHT')
-        qty_or_weight = float(item.get('cart_sold_weight', 0)) if is_weight else float(item.get('cart_sold_qty', 0))
-        line_total    = float(item.get('cart_line_total', 0))
-        unit_label    = "g" if is_weight else "pcs"
+        orig_name = str(item.get('name') or item.get('item_name') or 'Article').strip()
+        cat_inv_name = str(item.get('category_invoice_name') or item.get('invoice_display_name') or '').strip()
+        met_inv_name = str(item.get('metal_invoice_name') or '').strip()
+        custom_note = str(item.get('custom_note') or '').strip()
+        barcode = str(item.get('barcode') or item.get('inventory_barcode') or '').strip()
 
-        if is_weight:
-            total_weight += qty_or_weight
+        main_name = orig_name
+        parts = [p for p in [cat_inv_name, met_inv_name] if p]
+        note_str = " - ".join(parts)
+        if custom_note: note_str = f"{note_str} - {custom_note}" if note_str else custom_note
+        prod_note = f"<br><span style='font-size:{int(f_norm*0.85)}px; color:#7f8c8d; font-style:italic;'>{note_str}</span>" if (pdf_cfg["display"].get("show_item_note", True) and note_str) else ""
+
+        td_code_content = barcode
+        if show_code and code_format == "Code-Barres" and barcode:
+            b64_prod = PdfHelper.get_base64_barcode(barcode, height=4)
+            if b64_prod: td_code_content = f'<img src="{b64_prod}" width="{bc_w}" height="{bc_h}"/>'
+        td_code = f'<td style="text-align:center; vertical-align:middle; font-size:{int(f_norm*0.9)}px;">{td_code_content}</td>' if show_code else ""
+
+        is_weight = (item.get('item_type', 'WEIGHT') == 'WEIGHT')
+        qty_or_weight = float(item.get('cart_sold_weight', 0)) if is_weight else float(item.get('cart_sold_qty', 0))
+        line_total = float(item.get('cart_line_total', 0))
+        unit_label = "g" if is_weight else "pcs"
+        if is_weight: total_weight += qty_or_weight
 
         allocated_payment = float(item.get('allocated_payment', line_total))
-        unpaid_amt = line_total - allocated_payment
-        
-        rem_weight = 0.0
-        if is_weight and line_total > 0:
-            item_rate = line_total / qty_or_weight
-            rem_weight = unpaid_amt / item_rate
-            reste_str = f"{rem_weight:.2f} g"
-        else:
-            reste_str = f"{unpaid_amt:,.0f} {currency}"
+        rem_weight = max(0.0, qty_or_weight - float(item.get('item_paid_weight', qty_or_weight)))
 
-        # Build table rows
+        if pdf_cfg["display"].get("reste_in_weight", True) and is_weight:
+            reste_val = f"{rem_weight:.3f} g"
+        else:
+            reste_val = f"{(line_total - allocated_payment):,.0f} {currency}"
+
         items_html += f"""
         <tr>
-            <td style="padding:4px 2px; border-bottom:1px solid #dddddd; font-size:10px; color:#333333;">{name}</td>
-            <td style="padding:4px 2px; border-bottom:1px solid #dddddd; font-size:10px; color:#333333; text-align:center;">{qty_or_weight:.2f} {unit_label}</td>
-            <td style="padding:4px 2px; border-bottom:1px solid #dddddd; font-size:10px; color:#000000; text-align:right; font-weight:bold;">{line_total:,.2f}</td>
+            {td_code}
+            <td style="vertical-align:middle;">{main_name}{prod_note}</td>
+            <td style="text-align:center; vertical-align:middle; white-space:nowrap;">{qty_or_weight:.2f} {unit_label}</td>
+            <td style="text-align:right; vertical-align:middle; font-weight:bold; white-space:nowrap;">{line_total:,.2f}</td>
         """
-        
         if not is_fully_paid:
             items_html += f"""
-            <td style="padding:4px 2px; border-bottom:1px solid #dddddd; font-size:10px; color:#27ae60; text-align:right; font-weight:bold;">{allocated_payment:,.2f}</td>
-            <td style="padding:4px 2px; border-bottom:1px solid #dddddd; font-size:10px; color:#c0392b; text-align:center; font-weight:bold;">{reste_str}</td>
+            <td style="text-align:right; color:{c_grn}; font-weight:bold; vertical-align:middle; white-space:nowrap;">{allocated_payment:,.2f}</td>
+            <td style="text-align:center; color:{c_red}; font-weight:bold; vertical-align:middle; white-space:nowrap;">{reste_val}</td>
             """
         items_html += "</tr>"
 
-    # 3. Calculate Equivalent Paid Weight (الوزن المدفوع ثمنه)
-    paid_weight_equiv = 0.0
-    if net > 0 and total_weight > 0:
-        paid_weight_equiv = (paid / net) * total_weight
+    payment_summary = ""
+    if show_discount and discount > 0.01:
+        payment_summary += f"<tr><td style='padding:6px; text-align:right;'>Total Brut :</td><td style='padding:6px; text-align:right; font-weight:bold;'>{total_brut:,.2f}</td></tr>"
+        payment_summary += f"<tr><td style='padding:6px; text-align:right;'>Remise :</td><td style='padding:6px; text-align:right; color:{c_red}; font-weight:bold;'>- {discount:,.2f}</td></tr>"
+    payment_summary += f"<tr><td style='padding:10px 6px; text-align:right; font-weight:bold; font-size:{int(f_norm*1.1)}px;'>NET À PAYER :</td><td style='padding:10px 6px; text-align:right; font-weight:bold; border:1px solid #ddd; background-color:#f9f9f9; font-size:{int(f_norm*1.1)}px;'>{net:,.2f}</td></tr>"
 
-    # Calculate total remaining weight (for the Reste summary)
-    remainder_weight = 0.0
-    price_base = net if net > 0 else total_brut
-    
-    if remainder > 0 and price_base > 0 and total_weight > 0:
-        avg_price_per_gram = price_base / total_weight
-        remainder_weight = remainder / avg_price_per_gram
+    history_html = ""
+    if not is_fully_paid and pdf_cfg["display"].get("show_history", True) and len(payments_history) > 0:
+        history_html += f"<h4 style='margin:0 0 8px 0; font-size:{f_th}px;'>Historique des Paiements</h4><table width='80%' style='border-collapse: collapse; font-size:{int(f_norm*0.9)}px; margin-bottom:15px;'>"
+        for p in payments_history:
+            d_str = p['payment_date'].strftime('%Y-%m-%d %H:%M') if hasattr(p['payment_date'], 'strftime') else str(p['payment_date'])
+            history_html += f"<tr><td style='border-bottom:1px dashed #ccc; padding:4px;'>{d_str}</td><td style='text-align:right; border-bottom:1px dashed #ccc; padding:4px; color:{c_grn}; font-weight:bold;'>{float(p['amount']):,.2f}</td></tr>"
+        history_html += "</table>"
 
-    if total_weight > 0:
-        reste_text = f"{remainder_weight:,.2f} g"
-    else:
-        reste_text = f"{remainder:,.2f} {currency}"
-
-    # Table headers logic
-    table_headers = f"""
-        <th style="padding: 4px 2px; background-color: #f5f5f5; border-top: 2px solid #333333; border-bottom: 2px solid #333333; text-align: left; font-size: 10px; color: #333333; text-transform: uppercase;">Désignation</th>
-        <th style="padding: 4px 2px; background-color: #f5f5f5; border-top: 2px solid #333333; border-bottom: 2px solid #333333; text-align: center; font-size: 10px; color: #333333; text-transform: uppercase;">Qté/Pds</th>
-        <th style="padding: 4px 2px; background-color: #f5f5f5; border-top: 2px solid #333333; border-bottom: 2px solid #333333; text-align: right; font-size: 10px; color: #333333; text-transform: uppercase;">Total</th>
-    """
-    if not is_fully_paid:
-        table_headers += f"""
-        <th style="padding: 4px 2px; background-color: #e8f8f5; border-top: 2px solid #333333; border-bottom: 2px solid #333333; text-align: right; font-size: 10px; color: #27ae60; text-transform: uppercase;">Payé</th>
-        <th style="padding: 4px 2px; background-color: #fdedec; border-top: 2px solid #333333; border-bottom: 2px solid #333333; text-align: center; font-size: 10px; color: #c0392b; text-transform: uppercase;">Reste</th>
+    weight_html = ""
+    if pdf_cfg["display"].get("show_weight_balance", True) and total_weight > 0:
+        paid_w = exact_paid_weight if exact_paid_weight > 0 else 0.0
+        txt_ar = pdf_cfg['texts'].get('arabic_paid', 'الوزن المدفوع')
+        weight_html = f"""
+        <div style="padding:10px; border:1px solid {c_grn}; border-radius:4px; width:80%; background-color:#f9fdfa; margin-bottom:15px;">
+            <span style="font-weight:bold; font-size:{int(f_norm*0.9)}px; color:#555;">BILAN POIDS ({txt_ar}):</span><br>
+            <span style="font-size:{int(f_norm*1.2)}px; color:{c_grn}; font-weight:bold;">{paid_w:.3f} g <span style="font-size:{int(f_norm*0.8)}px; color:#555;">sur</span> {total_weight:.3f} g</span>
+        </div>
         """
 
-    # Payment summary block (Conditional Discount)
-    payment_summary_html = ""
+    policy = pdf_cfg["texts"].get("policy_paid", "") if is_fully_paid else pdf_cfg["texts"].get("policy_debt", "")
+    txt_arabic_debt = pdf_cfg['texts'].get('arabic_debt', '')
+    arab_note = "" if is_fully_paid else f"<br><span dir='rtl' style='font-size:{f_norm}px;'>{txt_arabic_debt}</span>"
+
+    rc_nif_txt = f"{'RC: '+rc+' | NIF: '+nif if pdf_cfg['display'].get('show_rc_nif', True) else ''}"
     
-    if show_discount:
-        payment_summary_html += f"""
-        <tr>
-            <td style="padding: 4px; text-align: right; color: #555555;">Total Brut :</td>
-            <td style="padding: 4px; text-align: right; color: #000000; width: 100px;">{total_brut:,.2f}</td>
-        </tr>
-        <tr>
-            <td style="padding: 4px; text-align: right; color: #555555; border-bottom: 1px solid #eeeeee;">Remise :</td>
-            <td style="padding: 4px; text-align: right; color: #000000; border-bottom: 1px solid #eeeeee;">{discount:,.2f}</td>
-        </tr>
-        """
+    html = f"""
+    <html><head><style>
+        body {{ font-family: Arial, sans-serif; color: {c_txt}; font-size: {f_norm}px; }}
+        th {{ background-color: {c_th}; padding: 8px; border-bottom: 2px solid {c_txt}; font-size: {f_th}px; text-transform: uppercase; }}
+        td {{ padding: 8px; border-bottom: 1px solid #eee; }}
+    </style></head><body>
+        {block_logo_top}
+        <table width="100%" style="border: none; margin-bottom: 20px;">
+            <tr>
+                {cell_logo_l}
+                <td style="border:none; padding:0; vertical-align:top;">
+                    <div style="margin:0; font-weight:bold; font-size:{f_shop}px;">{shop_name}</div>
+                    <div style="margin-top:5px; font-size:{f_norm}px;">{address}<br>Tél: {phone}<br>{rc_nif_txt}</div>
+                    {qr_html}
+                </td>
+                {cell_logo_r}
+                <td width="40%" style="text-align:right; border:none; padding:0; vertical-align:top;">
+                    <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_grn if is_fully_paid else c_txt};">{title}</div>
+                    {header_extras}
+                    <div style="margin-top:5px; font-size:{f_norm}px;">Date: {datetime.now().strftime('%Y-%m-%d %H:%M')}</div>
+                    <div style="margin-top:5px; font-weight:bold; font-size:{f_norm}px;">Client: {client_name}</div>
+                </td>
+            </tr>
+        </table>
+
+        <table width="100%" style="border-collapse: collapse; margin-bottom:15px;">
+            <tr>{table_headers}</tr>
+            {items_html}
+        </table>
+
+        <table width="100%" style="border: none;">
+            <tr>
+                <td width="50%" style="vertical-align: top; padding-right: 10px;">
+                    <p style="font-size:{int(f_norm*0.9)}px;"><i>{pdf_cfg["texts"].get("text_arrete", "Arrêté la présente somme de :")}</i><br>.......................................................</p>
+                    {weight_html}
+                    {history_html}
+                </td>
+                <td width="50%" style="vertical-align: top; padding: 0;">
+                    <table width="100%" style="border-collapse: collapse;">{payment_summary}</table>
+                </td>
+            </tr>
+        </table>
         
-    payment_summary_html += f"""
-        <tr>
-            <td style="padding: 6px 4px; text-align: right; font-size: 12px; font-weight: bold; color: #000000;">NET À PAYER :</td>
-            <td style="padding: 6px 4px; text-align: right; font-size: 12px; font-weight: bold; color: #000000; background-color: #f9f9f9; border: 1px solid #dddddd;">{net:,.2f}</td>
-        </tr>
+        <div style='margin-top:25px; text-align:center; border-top:1px dashed #aaa; padding-top:15px;'><b style='font-size:{int(f_norm*0.9)}px;'>{policy}</b>{arab_note}</div>
+    </body></html>
     """
-    
-    if not is_fully_paid:
-        payment_summary_html += f"""
-        <tr>
-            <td style="padding: 4px; text-align: right; color: #555555; margin-top: 5px;">Montant Payé :</td>
-            <td style="padding: 4px; text-align: right; color: #27ae60; font-weight: bold;">{paid:,.2f}</td>
-        </tr>
-        <tr>
-            <td style="padding: 4px; text-align: right; color: #c0392b; font-weight: bold;">Reste (Acompte) :</td>
-            <td style="padding: 4px; text-align: right; color: #c0392b; font-weight: bold;">{reste_text}</td>
-        </tr>
-        """
 
-    # Left side summary (Text + Paid Weight Box)
-    left_summary_html = """
-        <p><i>Arrêté la présente à la somme de :</i><br>
-        .......................................................</p>
-    """
-    
-    if total_weight > 0:
-        left_summary_html += f"""
-        <div style="margin-top: 15px; padding: 8px; background-color: #e8f8f5; border: 1px solid #27ae60; border-radius: 5px; text-align: center; width: 90%;">
-            <span style="font-size: 10px; color: #2c3e50; font-weight: bold;">BILAN POIDS (الوزن المدفوع):</span><br>
-            <span style="font-size: 12px; color: #27ae60; font-weight: bold;">{paid_weight_equiv:.2f} g <span style="font-size: 10px; color: #666;">sur</span> {total_weight:.2f} g</span>
-        </div>
-        """
-
-    # Return policy (only if fully paid)
-    return_policy_html = ""
-    if is_fully_paid:
-        return_policy_html = """
-        <div style="margin-top: 30px; text-align: center; border-top: 1px dashed #aaaaaa; padding-top: 10px;">
-            <p style="margin: 0; font-size: 11px; font-weight: bold; color: #2c3e50;">
-                Le produit vendu n'est ni repris ni échangé.<br>
-                <span style="font-size: 13px;" dir="rtl">المنتج المباع لا يرد ولا يستبدل. شكراً لتفهمكم.</span>
-            </p>
-        </div>
-        """
-
-    # 4. Build final HTML structure
-    html = f"""<!DOCTYPE html>
-        <html>
-        <head><meta charset="UTF-8"></head>
-        <body style="font-family: Arial, sans-serif; margin: 0; padding: 0; background-color: #ffffff;">
-
-        <div style="padding: 0px; margin: 0px;">
-            
-            <table width="100%" style="border: none; margin-bottom: 15px;">
-                <tr>
-                    <td width="55%" style="vertical-align: top; padding: 0;">
-                        <h1 style="margin: 0; font-size: 20px; color: #000000; text-transform: uppercase; letter-spacing: 1px;">{shop_name}</h1>
-                        <div style="margin-top: 5px; font-size: 10px; color: #555555; line-height: 1.4;">
-                            {address}<br>
-                            <strong>Tél :</strong> {phone}<br>
-                            <strong>RC :</strong> {rc} &nbsp;|&nbsp; <strong>NIF :</strong> {nif}
-                        </div>
-                    </td>
-                    <td width="45%" style="vertical-align: top; text-align: right; padding: 0;">
-                        <h2 style="margin: 0; font-size: 18px; color: #333333; letter-spacing: 1px;">{invoice_title}</h2>
-                        <div style="margin-top: 5px; font-size: 12px; color: #000000;">
-                            <strong>N° {sale_id:05d}</strong>
-                        </div>
-                        <table width="100%" style="margin-top: 10px; font-size: 10px; color: #333333;">
-                            <tr>
-                                <td style="text-align: right; padding-bottom: 3px;"><strong>Date :</strong></td>
-                                <td style="text-align: right; padding-bottom: 3px;">{datetime.now().strftime('%Y-%m-%d')}</td>
-                            </tr>
-                            <tr>
-                                <td style="text-align: right; padding-bottom: 3px;"><strong>Heure :</strong></td>
-                                <td style="text-align: right; padding-bottom: 3px;">{datetime.now().strftime('%H:%M')}</td>
-                            </tr>
-                            <tr>
-                                <td style="text-align: right; padding-top: 3px; border-top: 1px solid #eeeeee;"><strong>Client :</strong></td>
-                                <td style="text-align: right; padding-top: 3px; border-top: 1px solid #eeeeee;"><strong>{client_name}</strong></td>
-                            </tr>
-                        </table>
-                    </td>
-                </tr>
-            </table>
-
-            <table width="100%" style="border-collapse: collapse; margin-bottom: 15px;">
-                <thead>
-                    <tr>
-                        {table_headers}
-                    </tr>
-                </thead>
-                <tbody>
-                    {items_html}
-                </tbody>
-            </table>
-
-            <table width="100%" style="border: none;">
-                <tr>
-                    <td width="40%" style="vertical-align: bottom; padding-right: 5px; font-size: 9px; color: #777777;">
-                        {left_summary_html}
-                    </td>
-                    <td width="60%" style="vertical-align: top; padding: 0;">
-                        <table width="100%" style="border-collapse: collapse; font-size: 11px;">
-                            {payment_summary_html}
-                        </table>
-                    </td>
-                </tr>
-            </table>
-
-            {return_policy_html}
-            
-            <div style="margin-top: 10px; text-align: center; font-size: 9px; color: #777777;">
-                {footer_txt}
-            </div>
-
-        </div>
-        </body>
-        </html>"""
-
-    # 🟢 5. Save and open the PDF (نظام المجلدات الجديد)
-    
-    # 5.1 تنظيف اسم الزبون من الرموز الممنوعة في الويندوز
-    safe_client_name = re.sub(r'[\\/*?:"<>|]', "", client_name).strip()
-    if not safe_client_name:
-        safe_client_name = "Client_Inconnu"
-        
-    # 5.2 إنشاء مجلد خاص بالزبون داخل مجلد الفواتير الرئيسي
+    safe_client_name = re.sub(r'[\\/*?:"<>|]', "", client_name).strip() or "Client_Inconnu"
     client_dir = os.path.join(invoice_dir, safe_client_name)
     os.makedirs(client_dir, exist_ok=True)
-
-    # 5.3 تسمية الملف بناءً على (التاريخ _ نوع العملية _ رقم العملية)
-    date_str = datetime.now().strftime('%Y-%m-%d_%H-%M-%S')
-    pdf_filename = f"{date_str}_{file_prefix}_N{sale_id:05d}.pdf"
-    
-    pdf_path = os.path.abspath(os.path.join(client_dir, pdf_filename))
+    pdf_path = os.path.abspath(os.path.join(client_dir, f"{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}_{file_prefix}_N{sale_id:05d}.pdf"))
 
     printer = QPrinter()
     printer.setOutputFormat(QPrinter.PdfFormat)
     printer.setOutputFileName(pdf_path)
-    printer.setPageSize(QPageSize(QPageSize.A5))
     
-    margins = QMarginsF(2, 2, 2, 2)
-    printer.setPageMargins(margins, QPageLayout.Millimeter)
-
+    ps = QPageSize(QPageSize.A4) if pdf_cfg["page_size"] == "A4" else (QPageSize(QPageSize.A6) if pdf_cfg["page_size"] == "A6" else QPageSize(QPageSize.A5))
+    printer.setPageSize(ps)
+    printer.setResolution(96) 
+    
     doc = QTextDocument()
-    doc.setDocumentMargin(0)
+    margin_px = int(pdf_cfg.get("margin_mm", 8) * 3.779527)
+    doc.setDocumentMargin(margin_px)
     doc.setHtml(html)
     
-    printable_rect = printer.pageLayout().paintRectPixels(printer.resolution())
-    doc.setTextWidth(printable_rect.width()) 
-
+    page_size_px = printer.pageLayout().paintRectPixels(printer.resolution()).size()
+    doc.setPageSize(page_size_px)
     doc.print_(printer)
+    
     QDesktopServices.openUrl(QUrl.fromLocalFile(pdf_path))
+
+
+# ==========================================
+# 2. RECEIPT GENERATOR CLASS (Dettes & Versements Globaux)
+# ==========================================
+class ReceiptGenerator:
+    
+    @staticmethod
+    def generate_global_versement_receipt(data, output_path="bon_versement.pdf"):
+        global_cfg, pdf_cfg = PdfHelper.load_pdf_config()
+        
+        shop_name = global_cfg.get("shop_name", "Mon Magasin")
+        address = global_cfg.get("shop_address", "")
+        phone = global_cfg.get("shop_phone", "")
+        rc = global_cfg.get("shop_rc", "")
+        nif = global_cfg.get("shop_nif", "")
+        currency = global_cfg.get("currency", "DA")
+        
+        c_txt = pdf_cfg["colors"].get("text_primary", "#333"); c_th = pdf_cfg["colors"].get("table_header_bg", "#f5f5f5")
+        c_grn = pdf_cfg["colors"].get("paid_green", "#27ae60")
+        f_shop = pdf_cfg["fonts"].get("shop_name", 22); f_title = pdf_cfg["fonts"].get("doc_title", 18)
+        f_norm = pdf_cfg["fonts"].get("normal", 12); f_th = pdf_cfg["fonts"].get("table_header", 12)
+        
+        title = pdf_cfg["texts"].get("title_versement", "BON DE VERSEMENT")
+        
+        customer_name = data.get('customer_name', 'Client')
+        customer_phone = data.get('phone', 'N/A')
+
+        logo_html = PdfHelper.get_logo_html(pdf_cfg["logo"])
+        align_opt = pdf_cfg["logo"].get("align", "À gauche du nom")
+        cell_logo_l = f"<td width='1%' style='padding-right:15px; vertical-align:top;'>{logo_html}</td>" if align_opt == "À gauche du nom" and logo_html else ""
+        cell_logo_r = f"<td width='1%' style='padding-left:15px; vertical-align:top;'>{logo_html}</td>" if align_opt == "À droite du nom" and logo_html else ""
+        block_logo_top = f"<div style='text-align:center; margin-bottom:10px;'>{logo_html}</div>" if align_opt == "Au-dessus du nom (Centré)" and logo_html else ""
+
+        versements_html = ""
+        total_remaining = 0.0
+        
+        if data.get('versements'):
+            for v in data['versements']:
+                date_val = v['payment_date']
+                date_str = date_val.strftime("%Y-%m-%d %H:%M") if hasattr(date_val, 'strftime') else str(date_val)
+                amount = float(v['amount'])
+                remaining = float(v['remaining_amount'])
+                used = float(v['used_amount'])
+                total_remaining += remaining
+                
+                used_str = f"<br><span style='font-size:{int(f_norm*0.85)}px; color:#c0392b;'>(-{used:,.2f} utilisé)</span>" if used > 0 else ""
+                raw_id = v.get('id', '')
+                v_id = abs(int(raw_id)) if str(raw_id).lstrip('-').isdigit() else ''
+                id_str = f"<span style='color:#7f8c8d; font-size:{int(f_norm*0.9)}px;'>[N° {v_id}]</span> " if v_id else ""
+                
+                versements_html += f"<tr><td style='vertical-align:middle;'>{id_str}{date_str}</td><td style='text-align:center; vertical-align:middle; font-weight:bold;'>{amount:,.2f} {currency} {used_str}</td><td style='text-align:right; color:{c_grn}; font-weight:bold; vertical-align:middle;'>{remaining:,.2f} {currency}</td></tr>"
+        else:
+            versements_html = f"<tr><td colspan='3' style='text-align:center; font-style:italic;'>Aucun versement disponible</td></tr>"
+
+        rc_nif_txt = f"{'RC: '+rc+' | NIF: '+nif if pdf_cfg['display'].get('show_rc_nif', True) else ''}"
+
+        html = f"""
+        <html><head><style>
+            body {{ font-family: Arial, sans-serif; color: {c_txt}; font-size: {f_norm}px; }}
+            th {{ background-color: {c_th}; padding: 8px; border-bottom: 2px solid {c_txt}; font-size: {f_th}px; text-transform: uppercase; }}
+            td {{ padding: 8px; border-bottom: 1px solid #eee; }}
+        </style></head><body>
+            {block_logo_top}
+            <table width="100%" style="border: none; margin-bottom: 20px;">
+                <tr>
+                    {cell_logo_l}
+                    <td style="border:none; padding:0; vertical-align:top;">
+                        <div style="margin:0; font-weight:bold; font-size:{f_shop}px;">{shop_name}</div>
+                        <div style="margin-top:5px; font-size:{f_norm}px;">{address}<br>Tél: {phone}<br>{rc_nif_txt}</div>
+                    </td>
+                    {cell_logo_r}
+                    <td width="40%" style="text-align:right; border:none; padding:0; vertical-align:top;">
+                        <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_txt};">{title}</div>
+                        <div style="margin-top:5px; font-size:{f_norm}px;">Date: {datetime.now().strftime('%Y-%m-%d %H:%M')}</div>
+                        <div style="margin-top:5px; font-weight:bold; font-size:{f_norm}px;">Client: {customer_name}</div>
+                        <div style="margin-top:5px; font-size:{f_norm}px;">Tél: {customer_phone}</div>
+                    </td>
+                </tr>
+            </table>
+
+            <table width="100%" style="border-collapse: collapse; margin-bottom:15px;">
+                <tr><th style="text-align:left;">Date du Versement</th><th style="text-align:center;">Montant Initial</th><th style="text-align:right; color:{c_grn};">Reste Disponible</th></tr>
+                {versements_html}
+            </table>
+
+            <table width="100%" style="border: none;">
+                <tr>
+                    <td width="50%" style="vertical-align: top; padding-right: 10px;">
+                        <p style="font-size:{int(f_norm*0.9)}px;"><i>{pdf_cfg["texts"].get("text_arrete", "Arrêté la présente somme de :")}</i><br>.......................................................</p>
+                    </td>
+                    <td width="50%" style="vertical-align: top; padding: 0;">
+                        <table width="100%" style="border-collapse: collapse;">
+                            <tr><td style='padding:10px 6px; text-align:right; font-weight:bold; font-size:{int(f_norm*1.1)}px;'>TOTAL DISPONIBLE :</td><td style='padding:10px 6px; text-align:right; font-weight:bold; border:1px solid #ddd; color:{c_grn}; background-color:#f9f9f9; font-size:{int(f_norm*1.1)}px;'>{total_remaining:,.2f} {currency}</td></tr>
+                        </table>
+                    </td>
+                </tr>
+            </table>
+            <div style='margin-top:25px; text-align:center; border-top:1px dashed #aaa; padding-top:15px;'><b style='font-size:{int(f_norm*0.9)}px;'>{pdf_cfg["texts"].get("policy_debt", "")}</b><br><span dir='rtl' style='font-size:{f_norm}px;'>{pdf_cfg["texts"].get("arabic_debt", "")}</span></div>
+        </body></html>
+        """
+
+        printer = QPrinter()
+        printer.setOutputFormat(QPrinter.PdfFormat); printer.setOutputFileName(output_path)
+        ps = QPageSize(QPageSize.A4) if pdf_cfg["page_size"] == "A4" else (QPageSize(QPageSize.A6) if pdf_cfg["page_size"] == "A6" else QPageSize(QPageSize.A5))
+        printer.setPageSize(ps); printer.setResolution(96)
+        
+        doc = QTextDocument(); margin_px = int(pdf_cfg.get("margin_mm", 8) * 3.779527); doc.setDocumentMargin(margin_px)
+        doc.setHtml(html); doc.setPageSize(printer.pageLayout().paintRectPixels(printer.resolution()).size())
+        doc.print_(printer)
+        return output_path
+
+    @staticmethod
+    def generate_product_versement_receipt(data, output_path="bon_versement_produit.pdf"):
+        global_cfg, pdf_cfg = PdfHelper.load_pdf_config()
+        
+        shop_name = global_cfg.get("shop_name", "Mon Magasin")
+        address = global_cfg.get("shop_address", "")
+        phone = global_cfg.get("shop_phone", "")
+        rc = global_cfg.get("shop_rc", "")
+        nif = global_cfg.get("shop_nif", "")
+        currency = global_cfg.get("currency", "DA")
+        
+        c_txt = pdf_cfg["colors"].get("text_primary", "#333"); c_th = pdf_cfg["colors"].get("table_header_bg", "#f5f5f5")
+        c_grn = pdf_cfg["colors"].get("paid_green", "#27ae60"); c_red = pdf_cfg["colors"].get("debt_red", "#c0392b")
+        f_shop = pdf_cfg["fonts"].get("shop_name", 22); f_title = pdf_cfg["fonts"].get("doc_title", 18)
+        f_norm = pdf_cfg["fonts"].get("normal", 12); f_th = pdf_cfg["fonts"].get("table_header", 12)
+        
+        bc_w = pdf_cfg["display"].get("item_barcode_w", 70)
+        bc_h = pdf_cfg["display"].get("item_barcode_h", 20)
+        
+        title = pdf_cfg["texts"].get("title_versement", "BON DE VERSEMENT")
+        
+        customer_name = data.get('customer_name', 'Client')
+        sale_id = data.get('sale_id', 0)
+        items = data.get('items', [])
+        
+        total_price = float(data.get('total_price', 0))
+        total_weight = float(data.get('total_weight', 0))
+        
+        show_code = pdf_cfg["display"].get("show_item_code_column", True)
+        code_format = pdf_cfg["display"].get("item_code_format", "Code-Barres")
+        
+        # استخراج أسماء وباركودات المنتجات الافتراضية
+        default_names = " / ".join([str(i.get('item_name') or i.get('name') or 'Article').strip() for i in items]) if items else "Article"
+        default_barcodes = " / ".join([str(i.get('barcode') or i.get('inventory_barcode') or '').strip() for i in items if str(i.get('barcode') or i.get('inventory_barcode') or '').strip()]) if items else "N/A"
+
+        # بناء جدول سجل الدفعات (وهو الجدول الوحيد الآن)
+        versements_html = ""
+        total_paid = 0.0; total_paid_weight = 0.0
+        
+        if data.get('versements'):
+            for v in data['versements']:
+                date_val = v['payment_date']
+                date_str = date_val.strftime("%Y-%m-%d %H:%M") if hasattr(date_val, 'strftime') else str(date_val)
+                amount = float(v['amount']); weight = float(v.get('weight', 0))
+                total_paid += amount; total_paid_weight += weight
+                pay_id = v.get('id', '')
+                id_str = f"<span style='color:#7f8c8d; font-weight:bold;'>N°{pay_id}</span> - " if pay_id and pay_id != 'N/A' else ""
+                
+                v_name = str(v.get('product_name') or v.get('item_name') or default_names).strip()
+                v_barcode = str(v.get('barcode') or v.get('product_barcode') or v.get('item_barcode') or default_barcodes).strip()
+                
+                td_code_content_v = v_barcode
+                if show_code and code_format == "Code-Barres" and v_barcode and v_barcode != "N/A":
+                    if " / " not in v_barcode:
+                        b64_prod = PdfHelper.get_base64_barcode(v_barcode, height=4)
+                        if b64_prod: 
+                            td_code_content_v = f"<img src='{b64_prod}' width='{bc_w}' height='{bc_h}'/><br><span style='font-size:{int(f_norm*0.8)}px;'>{v_barcode}</span>"
+                
+                code_td_v = f"<td style='text-align:center; padding:4px 5px; border-bottom:1px solid #eee;'>{td_code_content_v}</td>" if show_code else ""
+                
+                versements_html += f"""
+                <tr>
+                    <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:#333333;">{id_str}{date_str}</td>
+                    <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:#2c3e50; font-weight:bold;">{v_name}</td>
+                    {code_td_v}
+                    <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:{c_grn}; text-align:center; font-weight:bold;">{amount:,.2f} {currency}</td>
+                    <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:#2980b9; text-align:center;">+ {weight:.3f} g</td>
+                </tr>
+                """
+        else:
+            cols = 5 if show_code else 4
+            versements_html = f"<tr><td colspan='{cols}' style='text-align:center; font-style:italic; padding:10px;'>Aucun versement</td></tr>"
+
+        if data.get('exact_paid_weight', 0) > 0: total_paid_weight = float(data['exact_paid_weight'])
+        remainder_weight = max(0.0, total_weight - total_paid_weight)
+
+        logo_html = PdfHelper.get_logo_html(pdf_cfg["logo"])
+        align_opt = pdf_cfg["logo"].get("align", "À gauche du nom")
+        cell_logo_l = f"<td width='1%' style='padding-right:15px; vertical-align:top;'>{logo_html}</td>" if align_opt == "À gauche du nom" and logo_html else ""
+        cell_logo_r = f"<td width='1%' style='padding-left:15px; vertical-align:top;'>{logo_html}</td>" if align_opt == "À droite du nom" and logo_html else ""
+        block_logo_top = f"<div style='text-align:center; margin-bottom:10px;'>{logo_html}</div>" if align_opt == "Au-dessus du nom (Centré)" and logo_html else ""
+        rc_nif_txt = f"{'RC: '+rc+' | NIF: '+nif if pdf_cfg['display'].get('show_rc_nif', True) else ''}"
+
+        inv_mode = pdf_cfg["codes"].get("invoice_barcode_mode", "Code-Barres + Texte")
+        inv_barcode_str = f"{sale_id:05d}"
+        header_extras = ""
+        inv_barcode_b64 = PdfHelper.get_base64_barcode(inv_barcode_str, height=5)
+        
+        if inv_mode == "Code-Barres + Texte" and inv_barcode_b64:
+            header_extras = f"<div style='margin-top:8px;'><img src='{inv_barcode_b64}' width='120' height='30'/><br><span style='font-size:{int(f_norm*0.8)}px; font-weight:bold;'>{inv_barcode_str}</span></div>"
+        elif inv_mode == "Code-Barres uniquement" and inv_barcode_b64:
+            header_extras = f"<div style='margin-top:8px;'><img src='{inv_barcode_b64}' width='120' height='30'/></div>"
+        else:
+            header_extras = f"<div style='margin-top:5px; font-size:{f_norm}px; font-weight:bold;'>N° {inv_barcode_str}</div>"
+
+        th_code = f'<th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Code Produit</th>' if show_code else ""
+
+        # 🟢 تجميع الـ HTML النهائي بدون جدول "Détails des Produits"
+        html = f"""
+        <html><head><style>
+            body {{ font-family: Arial, sans-serif; color: {c_txt}; font-size: {f_norm}px; }}
+            th {{ background-color: {c_th}; padding: 8px; border-bottom: 2px solid {c_txt}; font-size: {f_th}px; text-transform: uppercase; }}
+            td {{ padding: 8px; border-bottom: 1px solid #eee; }}
+        </style></head><body>
+            {block_logo_top}
+            <table width="100%" style="border: none; margin-bottom: 15px;">
+                <tr>
+                    {cell_logo_l}
+                    <td style="border:none; padding:0; vertical-align:top;">
+                        <div style="margin:0; font-weight:bold; font-size:{f_shop}px;">{shop_name}</div>
+                        <div style="margin-top:5px; font-size:{f_norm}px;">{address}<br>Tél: {phone}<br>{rc_nif_txt}</div>
+                    </td>
+                    {cell_logo_r}
+                    <td width="40%" style="text-align:right; border:none; padding:0; vertical-align:top;">
+                        <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_txt};">{title}</div>
+                        {header_extras}
+                        <div style="margin-top:5px; font-size:{f_norm}px;">Date: {datetime.now().strftime('%Y-%m-%d %H:%M')}</div>
+                        <div style="margin-top:5px; font-weight:bold; font-size:{f_norm}px;">Client: {customer_name}</div>
+                    </td>
+                </tr>
+            </table>
+
+            <h4 style="margin: 0 0 6px 0; font-size: {f_th}px; color: #2c3e50; text-transform: uppercase;">Historique des Versements</h4>
+            <table width="100%" style="border-collapse: collapse; margin-bottom: 15px;">
+                <tr>
+                    <th style="text-align:left; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Date</th>
+                    <th style="text-align:left; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Article</th>
+                    {th_code}
+                    <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Montant Versé</th>
+                    <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Poids (غرام)</th>
+                </tr>
+                {versements_html}
+            </table>
+
+            <table width="100%" style="border: none;">
+                <tr>
+                    <td width="50%" style="vertical-align: top; padding-right: 10px;">
+                        <p style="font-size:{int(f_norm*0.9)}px;"><i>{pdf_cfg["texts"].get("text_arrete", "Arrêté la présente somme de :")}</i><br>.......................................................</p>
+                    </td>
+                    <td width="50%" style="vertical-align: top; padding: 0;">
+                        <table width="100%" style="border-collapse: collapse;">
+                            <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>Poids Total d'article :</td><td style='padding:5px; text-align:right; font-weight:bold;'>{total_weight:.2f} g</td></tr>
+                            <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>Total Payé :</td><td style='padding:5px; text-align:right; color:{c_grn}; font-weight:bold;'>{total_paid:,.2f} {currency}</td></tr>
+                            <tr><td style='padding:5px; text-align:right; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px;'>Poids Acquis ({pdf_cfg['texts'].get('arabic_paid', 'الوزن المدفوع')}) :</td><td style='padding:5px; text-align:right; color:#2980b9; font-weight:bold; border-bottom:1px solid #eee;'>{total_paid_weight:.2f} g</td></tr>
+                            <tr><td style='padding:8px 5px; text-align:right; font-weight:bold; color:{c_red};'>Reste en Poids (الغرام المتبقي) :</td><td style='padding:8px 5px; text-align:right; font-weight:bold; background-color:#f9f9f9; border:1px solid #eee; color:{c_red};'>{remainder_weight:.2f} g</td></tr>
+                        </table>
+                    </td>
+                </tr>
+            </table>
+            <div style='margin-top:25px; text-align:center; border-top:1px dashed #aaa; padding-top:15px;'><b style='font-size:{int(f_norm*0.9)}px;'>{pdf_cfg["texts"].get("policy_debt", "")}</b><br><span dir='rtl' style='font-size:{f_norm}px;'>{pdf_cfg["texts"].get("arabic_debt", "")}</span></div>
+        </body></html>
+        """
+
+        printer = QPrinter()
+        printer.setOutputFormat(QPrinter.PdfFormat); printer.setOutputFileName(output_path)
+        ps = QPageSize(QPageSize.A4) if pdf_cfg["page_size"] == "A4" else (QPageSize(QPageSize.A6) if pdf_cfg["page_size"] == "A6" else QPageSize(QPageSize.A5))
+        printer.setPageSize(ps); printer.setResolution(96)
+        
+        doc = QTextDocument(); margin_px = int(pdf_cfg.get("margin_mm", 8) * 3.779527); doc.setDocumentMargin(margin_px)
+        doc.setHtml(html); doc.setPageSize(printer.pageLayout().paintRectPixels(printer.resolution()).size())
+        doc.print_(printer)
+        return output_path

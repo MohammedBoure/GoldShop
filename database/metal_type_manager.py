@@ -1,7 +1,9 @@
 import mysql.connector
 import logging
 from typing import List, Dict, Optional
+from .system_logger import log_methods 
 
+@log_methods("MetalTypeManager")
 class MetalTypeManager:
     """
     Gère les opérations pour la table MetalTypes.
@@ -12,18 +14,18 @@ class MetalTypeManager:
     def __init__(self, db_instance):
         self.db = db_instance
 
-    def add_metal_type(self, name: str, purity_value: float, metal_category: str, description: str = "") -> Optional[int]:
+    def add_metal_type(self, name: str, purity_value: float, metal_category: str, description: str = "", invoice_display_name: str = None) -> Optional[int]:
         """
-        Ajoute un nouveau type de métal (ex: 'Or 18k', 750.0, 'GOLD').
+        Ajoute un nouveau type de métal (ex: 'Or 18k', 750.0, 'GOLD') avec le nom affiché sur la facture.
         """
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
                 query = """
-                    INSERT INTO MetalTypes (name, purity_value, metal_category, description)
-                    VALUES (%s, %s, %s, %s)
+                    INSERT INTO MetalTypes (name, purity_value, metal_category, description, invoice_display_name)
+                    VALUES (%s, %s, %s, %s, %s)
                 """
-                cursor.execute(query, (name, purity_value, metal_category, description))
+                cursor.execute(query, (name, purity_value, metal_category, description, invoice_display_name))
                 conn.commit()
                 
                 new_id = cursor.lastrowid
@@ -34,19 +36,19 @@ class MetalTypeManager:
             logging.error(f"Erreur lors de l'ajout du MetalType '{name}': {e}")
             return None
 
-    def update_metal_type(self, metal_id: int, name: str, purity_value: float, metal_category: str, description: str = "") -> bool:
+    def update_metal_type(self, metal_id: int, name: str, purity_value: float, metal_category: str, description: str = "", invoice_display_name: str = None) -> bool:
         """
-        Met à jour les informations d'un type de métal existant.
+        Met à jour les informations d'un type de métal existant, y compris le nom pour la facture.
         """
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
                 query = """
                     UPDATE MetalTypes
-                    SET name = %s, purity_value = %s, metal_category = %s, description = %s
+                    SET name = %s, purity_value = %s, metal_category = %s, description = %s, invoice_display_name = %s
                     WHERE id = %s
                 """
-                cursor.execute(query, (name, purity_value, metal_category, description, metal_id))
+                cursor.execute(query, (name, purity_value, metal_category, description, invoice_display_name, metal_id))
                 conn.commit()
                 
                 logging.info(f"MetalType {metal_id} mis à jour avec succès.")

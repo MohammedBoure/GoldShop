@@ -2,7 +2,9 @@
 
 import logging
 from datetime import datetime, timedelta
+from .system_logger import log_methods 
 
+@log_methods("ReportsManager")
 class ReportsManager:
     def __init__(self, db_instance):
         self.db = db_instance

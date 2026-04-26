@@ -1,0 +1,141 @@
+{% extends "layout.html" %}
+
+{% block content %}
+<div class="mb-8">
+    <h1 class="text-3xl font-bold text-white mb-6">سجل المبيعات والعمليات</h1>
+
+    <form id="filter-form" class="grid grid-cols-1 md:grid-cols-4 gap-4 bg-[#1a1a1a] p-4 rounded-lg border border-gray-800 shadow-md">
+        <div>
+            <label class="block text-xs text-gray-500 mb-1">بحث (اسم أو رقم)</label>
+            <input type="text" name="search" id="search-input" placeholder="ابحث هنا..." 
+                   class="w-full bg-black border border-gray-700 rounded px-3 py-2 text-sm focus:gold-border outline-none transition">
+        </div>
+        <div>
+            <label class="block text-xs text-gray-500 mb-1">من تاريخ</label>
+            <input type="date" name="start_date" id="start-date" 
+                   class="w-full bg-black border border-gray-700 rounded px-3 py-2 text-sm outline-none">
+        </div>
+        <div>
+            <label class="block text-xs text-gray-500 mb-1">إلى تاريخ</label>
+            <input type="date" name="end_date" id="end-date" 
+                   class="w-full bg-black border border-gray-700 rounded px-3 py-2 text-sm outline-none">
+        </div>
+        <div class="flex items-end">
+            <button type="submit" class="w-full bg-gray-800 hover:gold-bg hover:text-black text-white font-bold py-2 px-4 rounded transition duration-300 text-sm">
+                تحديث النتائج
+            </button>
+        </div>
+    </form>
+</div>
+
+<div class="overflow-x-auto bg-[#1a1a1a] rounded-lg shadow-xl border border-gray-800">
+    <table class="w-full text-right border-collapse">
+        <thead>
+            <tr class="bg-black text-gray-400 text-xs uppercase tracking-wider border-b border-gray-800">
+                <th class="p-4 font-medium text-center">رقم</th>
+                <th class="p-4 font-medium">الزبون</th>
+                <th class="p-4 font-medium text-center">التاريخ</th>
+                <th class="p-4 font-medium">المنتجات</th>
+                <th class="p-4 font-medium text-center">الوزن (غ)</th>
+                <th class="p-4 font-medium text-center">الإجمالي (د.ج)</th>
+                <th class="p-4 font-medium text-center">المدفوع</th>
+                <th class="p-4 font-medium text-center">باقي الغرام</th>
+                <th class="p-4 font-medium">ملاحظات</th>
+            </tr>
+        </thead>
+        <tbody id="sales-tbody" class="text-sm divide-y divide-gray-800">
+            </tbody>
+    </table>
+</div>
+
+<div id="loading-sentinel" class="p-10 text-center">
+    <div id="loader-content" class="flex flex-col items-center gap-2">
+        <div class="animate-spin rounded-full h-8 w-8 border-b-2 gold-border"></div>
+        <span id="loader-text" class="text-gray-500 text-sm">جاري تحميل البيانات...</span>
+    </div>
+</div>
+
+<script>
+let currentPage = 0; // سنبدأ من 0 لأننا سنطلب الصفحة الأولى فوراً
+let isLoading = false;
+let hasMore = true;
+
+const tbody = document.getElementById('sales-tbody');
+const loaderText = document.getElementById('loader-text');
+const filterForm = document.getElementById('filter-form');
+
+// دالة لتنسيق الأرقام والعملات (DZD)
+const formatCurrency = (num) => new Intl.NumberFormat('dz-DZ').format(parseFloat(num || 0));
+
+async function loadMoreSales(reset = false) {
+    if (isLoading || (!hasMore && !reset)) return;
+    
+    isLoading = true;
+    if (reset) {
+        currentPage = 1;
+        hasMore = true;
+        tbody.innerHTML = ''; // مسح الجدول عند تغيير الفلتر
+        loaderText.innerText = "جاري تحميل البيانات...";
+    } else {
+        currentPage++;
+    }
+    
+    // جلب قيم الفلاتر الحالية
+    const search = document.getElementById('search-input').value;
+    const startDate = document.getElementById('start-date').value;
+    const endDate = document.getElementById('end-date').value;
+
+    const url = `/api/sales?page=${currentPage}&search=${search}&start_date=${startDate}&end_date=${endDate}`;
+    
+    try {
+        const response = await fetch(url);
+        const data = await response.json();
+        
+        if (data.length === 0) {
+            hasMore = false;
+            loaderText.innerText = currentPage === 1 ? "لا توجد نتائج مطابقة لبحثك." : "نهاية السجل.";
+            document.querySelector('.animate-spin').style.display = 'none';
+            return;
+        }
+
+        data.forEach(sale => {
+            const row = `
+                <tr class="table-row-dark transition-colors border-b border-gray-800/50">
+                    <td class="p-4 text-gray-500 font-mono text-center">#${sale.NO}</td>
+                    <td class="p-4 font-semibold text-white">${sale.Nom || 'زبون عام'}</td>
+                    <td class="p-4 text-gray-400 text-center text-xs" dir="ltr">${sale.Dates}</td>
+                    <td class="p-4 text-gray-300 truncate max-w-xs" title="${sale.Objets}">${sale.Objets || '-'}</td>
+                    <td class="p-4 gold-accent font-bold text-center">${parseFloat(sale.Poids).toFixed(2)} غ</td>
+                    <td class="p-4 text-green-400 font-bold text-center">${formatCurrency(sale.Prix)}</td>
+                    <td class="p-4 text-blue-400 text-center">${formatCurrency(sale.Vers)}</td>
+                    <td class="p-4 text-red-500 font-bold text-center">${parseFloat(sale.Reste_g).toFixed(2)} غ</td>
+                    <td class="p-4 text-gray-500 italic text-xs">${sale.Observation || '-'}</td>
+                </tr>
+            `;
+            tbody.insertAdjacentHTML('beforeend', row);
+        });
+
+        isLoading = false;
+    } catch (error) {
+        console.error("خطأ أثناء تحميل البيانات:", error);
+        loaderText.innerText = "حدث خطأ أثناء جلب البيانات.";
+        isLoading = false;
+    }
+}
+
+// مراقبة الوصول لنهاية الصفحة
+const observer = new IntersectionObserver((entries) => {
+    if (entries[0].isIntersecting && hasMore) {
+        loadMoreSales();
+    }
+}, { threshold: 0.1 });
+
+observer.observe(document.getElementById('loading-sentinel'));
+
+// معالجة الفلترة عند الضغط على زر التحديث
+filterForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    loadMoreSales(true);
+});
+</script>
+{% endblock %}

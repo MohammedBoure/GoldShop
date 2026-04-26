@@ -8,11 +8,10 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
-# Imports for external dialogs
+
 from ui.widgets.finance.transfer_dialog import TransferDialog
 from ui.widgets.finance.transaction_dialog import TransactionDialog
 
-# --- الواجهة الرئيسية (Main View) ---
 class TreasuryPageView(QWidget):
     def __init__(self, manager):
         super().__init__()
@@ -23,7 +22,6 @@ class TreasuryPageView(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(15, 15, 15, 15)
         
-        # 1. Header & Actions
         header_layout = QHBoxLayout()
         title = QLabel("Gestion Globale de la Trésorerie")
         title.setStyleSheet("font-size: 20px; font-weight: bold; color: #2c3e50;")
@@ -51,7 +49,6 @@ class TreasuryPageView(QWidget):
         
         layout.addLayout(header_layout)
         
-        # 2. Table of Balances (مصفوفة الأرصدة)
         self.table = QTableWidget()
         self.table.setAlternatingRowColors(True)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
@@ -61,7 +58,6 @@ class TreasuryPageView(QWidget):
         
         layout.addWidget(self.table)
         
-        # 3. Refresh Button
         btn_refresh = QPushButton("Actualiser les soldes")
         btn_refresh.clicked.connect(self.load_data)
         layout.addWidget(btn_refresh)
@@ -69,18 +65,14 @@ class TreasuryPageView(QWidget):
         self.load_data()
 
     def load_data(self):
-        # 1. جلب حالة الخزينة (كل المواقع وكل العملات)
         data = self.manager.cash_box.get_treasury_status()
         if not data: return
         
-        # تحديد الأعمدة ديناميكياً بناءً على العملات الموجودة
-        # نجمع كل رموز العملات
         all_currencies = set()
         for loc in data:
             all_currencies.update(loc['balances'].keys())
-        sorted_currencies = sorted(list(all_currencies)) # ['DZD', 'EUR', 'USD'...]
+        sorted_currencies = sorted(list(all_currencies)) 
         
-        # إعداد الجدول
         cols = ["Emplacement", "Type"] + sorted_currencies
         self.table.setColumnCount(len(cols))
         self.table.setHorizontalHeaderLabels(cols)
@@ -91,18 +83,15 @@ class TreasuryPageView(QWidget):
         for row_idx, loc in enumerate(data):
             self.table.insertRow(row_idx)
             
-            # Name
             name_item = QTableWidgetItem(loc['name'])
             name_item.setFont(QFont("Segoe UI", 10, QFont.Bold))
             self.table.setItem(row_idx, 0, name_item)
             
-            # Type
             type_item = QTableWidgetItem("COFFRE" if loc['type'] == 'SAFE' else "CAISSE")
             if loc['type'] == 'SAFE': type_item.setForeground(QColor("#e67e22"))
             else: type_item.setForeground(QColor("#2980b9"))
             self.table.setItem(row_idx, 1, type_item)
             
-            # Balances columns
             for i, curr_code in enumerate(sorted_currencies):
                 bal = loc['balances'].get(curr_code, 0.0)
                 bal_item = QTableWidgetItem(f"{bal:,.2f}")
@@ -134,36 +123,42 @@ class TreasuryPageView(QWidget):
         dlg = TransactionDialog(self.manager, t_type=op_type, parent=self)
         if dlg.exec():
             data = dlg.get_data()
+            client_id = data.get('client_id') # 🟢 جلب العميل
             
             try:
-                # =========================================================
-                # 🟢 1. التعامل مع المخزون الفيزيائي (القطع الفعلية) أولاً
-                # =========================================================
+                # 🟢 1. التعامل مع المخزون الفيزيائي
                 if data.get('is_metal'):
                     if op_type == 'IN':
-                        success, result = self.manager.treasury_metals.add_metal(
+                        metal_id = self.manager.treasury.add_treasury_metal(
                             location_id=data['location_id'],
                             currency_id=data['currency_id'],
-                            gross_weight=data.get('metal_gross_weight', 0.0),
+                            gross_weight=data.get('metal_gross_weight', data.get('amount', 0.0)),
                             loss_weight=data.get('metal_loss_weight', 0.0),
                             purity=data.get('metal_purity', 730.0),
                             is_assayed=data.get('is_assayed', False),
-                            description=data.get('desc', 'Entrée manuelle'),
-                            user_id=1 
+                            description=data.get('desc', 'Entrée manuelle')
                         )
-                        if not success:
-                            QMessageBox.warning(self, "Erreur", f"Erreur lors de l'ajout du métal physique: {result}")
+                        if not metal_id:
+                            QMessageBox.warning(self, "Erreur", "Erreur lors de l'ajout du métal physique.")
                             return 
                             
                     elif op_type == 'OUT':
-                        selected_ids = data.get('selected_metal_ids', [])
-                        for metal_id in selected_ids:
-                            self.manager.treasury_metals.consume_metal(metal_id)
+                        if data.get('is_assayed'):
+                            selected_ids = data.get('selected_metal_ids', [])
+                            for metal_id in selected_ids:
+                                self.manager.treasury.consume_metal(metal_id)
+                        else:
+                            weight_to_withdraw = data['amount']
+                            success, msg = self.manager.treasury.withdraw_unassayed_metal(
+                                location_id=data['location_id'],
+                                currency_id=data['currency_id'],
+                                weight_to_withdraw=weight_to_withdraw
+                            )
+                            if not success:
+                                QMessageBox.warning(self, "Solde Insuffisant", msg)
+                                return 
 
-
-                # =========================================================
-                # 🔵 2. التعامل مع السجل المالي/المحاسبي
-                # =========================================================
+                # 🔵 2. التعامل مع السجل المالي
                 if data.get('is_fonte'):
                     brut = data['brut']
                     perte = data['perte']
@@ -173,7 +168,8 @@ class TreasuryPageView(QWidget):
                     if op_type == 'IN':
                         self.manager.cash_box.add_transaction(
                             location_id=data['location_id'], currency_id=data['currency_id'],
-                            amount=brut, transaction_type='DEPOSIT', description=f"{data['desc']} [Entrée Brut]"
+                            amount=brut, transaction_type='DEPOSIT', description=f"{data['desc']} [Entrée Brut]",
+                            client_id=client_id # 🟢 العميل
                         )
                         if perte > 0:
                             exp_desc = f"Perte de Fonte: Brut {brut:.3f}g -> Net {net:.3f}g"
@@ -184,13 +180,15 @@ class TreasuryPageView(QWidget):
                             self.manager.cash_box.add_transaction(
                                 location_id=data['location_id'], currency_id=data['currency_id'],
                                 amount=-perte, transaction_type='EXPENSE', 
-                                description=exp_desc, related_expense_id=new_exp_id
+                                description=exp_desc, related_expense_id=new_exp_id,
+                                client_id=client_id # 🟢 العميل
                             )
                             
                     elif op_type == 'OUT':
                         self.manager.cash_box.add_transaction(
                             location_id=data['location_id'], currency_id=data['currency_id'],
-                            amount=-net, transaction_type='WITHDRAWAL', description=f"{data['desc']} [Sortie Net]"
+                            amount=-net, transaction_type='WITHDRAWAL', description=f"{data['desc']} [Sortie Net]",
+                            client_id=client_id # 🟢 العميل
                         )
                         if perte > 0:
                             exp_desc = f"Perte de Fonte: Brut {brut:.3f}g -> Net {net:.3f}g"
@@ -201,10 +199,10 @@ class TreasuryPageView(QWidget):
                             self.manager.cash_box.add_transaction(
                                 location_id=data['location_id'], currency_id=data['currency_id'],
                                 amount=-perte, transaction_type='EXPENSE', 
-                                description=exp_desc, related_expense_id=new_exp_id
+                                description=exp_desc, related_expense_id=new_exp_id,
+                                client_id=client_id # 🟢 العميل
                             )
                 else:
-                    # 🟢 عملية عادية
                     raw_amount = data['amount']
                     final_amount = raw_amount if op_type == 'IN' else -raw_amount
                     trans_type = 'DEPOSIT' if op_type == 'IN' else 'WITHDRAWAL'
@@ -214,7 +212,8 @@ class TreasuryPageView(QWidget):
                         currency_id=data['currency_id'],
                         amount=final_amount,
                         transaction_type=trans_type,
-                        description=data['desc']
+                        description=data['desc'],
+                        client_id=client_id # 🟢 العميل
                     )
                     
                 self.load_data()

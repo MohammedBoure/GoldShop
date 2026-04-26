@@ -1,0 +1,531 @@
+# ui/widgets/settings/pdf_printer_tab.py
+
+import os
+import io
+import base64
+from PySide6.QtWidgets import (
+    QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QGroupBox, QFormLayout, 
+    QComboBox, QSpinBox, QCheckBox, QPushButton, QLabel, QColorDialog, 
+    QScrollArea, QLineEdit, QDialog, QMessageBox, QSlider, QFileDialog
+)
+from PySide6.QtCore import Qt, QSize, QByteArray, QBuffer
+from PySide6.QtGui import QPixmap, QPainter, QTextDocument, QColor, QImage
+
+# ==========================================
+# 1. LOGO SETTINGS DIALOG
+# ==========================================
+class PdfLogoSettingsDialog(QDialog):
+    def __init__(self, image_path, current_settings, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Réglages du Logo")
+        self.setMinimumSize(450, 400)
+        self.original_image = QImage(image_path)
+        self.settings = current_settings
+        self.init_ui()
+        self.apply_filters()
+
+    def init_ui(self):
+        layout = QVBoxLayout(self)
+        self.preview_label = QLabel(); self.preview_label.setAlignment(Qt.AlignCenter)
+        self.preview_label.setStyleSheet("background: #ecf0f1; border: 2px dashed #bdc3c7; padding: 10px;")
+        layout.addWidget(self.preview_label)
+
+        layout.addWidget(QLabel("Largeur (Pixels) :"))
+        self.spin_width = QSpinBox(); self.spin_width.setRange(30, 500); self.spin_width.setValue(self.settings.get('width', 100))
+        layout.addWidget(self.spin_width)
+
+        self.chk_bw = QCheckBox("Appliquer le filtre Noir & Blanc")
+        self.chk_bw.setChecked(self.settings.get('use_bw_filter', False))
+        layout.addWidget(self.chk_bw)
+
+        self.sld_threshold = QSlider(Qt.Horizontal); self.sld_threshold.setRange(0, 255); self.sld_threshold.setValue(self.settings.get('threshold', 127))
+        layout.addWidget(QLabel("Seuil Noir/Blanc :")); layout.addWidget(self.sld_threshold)
+
+        layout.addWidget(QLabel("Position du Logo par rapport au nom du magasin :"))
+        self.cmb_align = QComboBox(); self.cmb_align.addItems(["À gauche du nom", "À droite du nom", "Au-dessus du nom (Centré)"])
+        self.cmb_align.setCurrentText(self.settings.get('align', "À gauche du nom"))
+        layout.addWidget(self.cmb_align)
+
+        btns = QHBoxLayout()
+        btn_ok = QPushButton("Appliquer"); btn_ok.clicked.connect(self.accept)
+        btn_ok.setStyleSheet("background-color: #2ecc71; color: white; font-weight: bold;")
+        btns.addWidget(QPushButton("Annuler", clicked=self.reject)); btns.addWidget(btn_ok)
+        layout.addLayout(btns)
+
+        self.spin_width.valueChanged.connect(self.apply_filters)
+        self.chk_bw.stateChanged.connect(self.apply_filters)
+        self.sld_threshold.valueChanged.connect(self.apply_filters)
+        self.chk_bw.stateChanged.connect(lambda: self.sld_threshold.setEnabled(self.chk_bw.isChecked()))
+        self.sld_threshold.setEnabled(self.chk_bw.isChecked())
+
+    def apply_filters(self):
+        w = self.spin_width.value()
+        img = self.original_image.scaledToWidth(w, Qt.SmoothTransformation)
+        if self.chk_bw.isChecked():
+            img = img.convertToFormat(QImage.Format_Grayscale8)
+            thresh = self.sld_threshold.value()
+            for y in range(img.height()):
+                for x in range(img.width()):
+                    val = img.pixelColor(x, y).red()
+                    img.setPixelColor(x, y, QColor(0,0,0) if val <= thresh else QColor(255,255,255))
+        self.preview_label.setPixmap(QPixmap.fromImage(img))
+
+    def get_final_settings(self):
+        return {
+            'width': self.spin_width.value(), 'use_bw_filter': self.chk_bw.isChecked(),
+            'threshold': self.sld_threshold.value(), 'align': self.cmb_align.currentText()
+        }
+
+# ==========================================
+# 2. MAIN PDF SETTINGS TAB
+# ==========================================
+class PdfPrinterTab(QWidget):
+    def __init__(self, config, save_callback):
+        super().__init__()
+        self.config = config
+        self.save_callback = save_callback
+        
+        self.pdf_config = self.config.setdefault("pdf_config", {
+            "page_size": "A5", "margin_mm": 8,
+            "fonts": {"shop_name": 22, "doc_title": 18, "normal": 12, "table_header": 12, "qr_text": 10},
+            "colors": {"text_primary": "#333333", "table_header_bg": "#f5f5f5", "paid_green": "#27ae60", "debt_red": "#c0392b"},
+            "logo": {"path": "", "width": 100, "use_bw_filter": False, "threshold": 127, "align": "À gauche du nom"},
+            "codes": {"qr_link": "", "qr_text": "Notre Page", "qr_size": 60, "show_qr": True, "invoice_barcode_mode": "Code-Barres + Texte"},
+            "display": {"show_rc_nif": True, "show_history": True, "show_weight_balance": True, "show_item_note": True, "show_item_code_column": True, "item_code_format": "Code-Barres", "reste_in_weight": True, "item_barcode_w": 70, "item_barcode_h": 20},
+            "texts": {"title_facture": "FACTURE", "title_versement": "BON DE VERSEMENT", "text_arrete": "Arrêté la présente somme de :", "policy_paid": "Le produit vendu n'est ni repris ni échangé.", "policy_debt": "Les versements ne sont ni remboursés ni échangés.", "arabic_paid": "الوزن المدفوع", "arabic_debt": "هذه الوثيقة تثبت الدفعات المسبقة الخاصة بالزبون، ومن الضروري إحضارها."}
+        })
+        self.init_ui()
+
+    def init_ui(self):
+        main_layout = QVBoxLayout(self)
+        self.splitter = QSplitter(Qt.Horizontal)
+        main_layout.addWidget(self.splitter)
+
+        # === LEFT PANEL ===
+        settings_widget = QWidget(); settings_layout = QVBoxLayout(settings_widget)
+        settings_layout.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea(); scroll.setWidgetResizable(True)
+        content = QWidget(); form_layout = QVBoxLayout(content)
+
+        # 1. Format & Marges
+        grp_format = QGroupBox("1. Format & Marges & Logo")
+        f_format = QFormLayout(grp_format)
+        self.cmb_page_size = QComboBox(); self.cmb_page_size.addItems(["A4", "A5", "A6"]); self.cmb_page_size.setCurrentText(self.pdf_config.get("page_size", "A5"))
+        self.spin_margin = QSpinBox(); self.spin_margin.setRange(0, 50); self.spin_margin.setValue(self.pdf_config.get("margin_mm", 8))
+        self.lbl_logo_path = QLabel(self.pdf_config["logo"].get("path", "Aucun logo")); self.lbl_logo_path.setStyleSheet("color: gray; font-size: 10px;")
+        h_logo = QHBoxLayout()
+        h_logo.addWidget(QPushButton("📁 Parcourir", clicked=self.browse_logo)); h_logo.addWidget(QPushButton("⚙️ Taille/Position", clicked=self.open_logo_dialog)); h_logo.addWidget(QPushButton("🗑️", clicked=self.clear_logo))
+        f_format.addRow("Format Papier:", self.cmb_page_size); f_format.addRow("Marges réelles (mm):", self.spin_margin); f_format.addRow("Logo:", h_logo); f_format.addRow("", self.lbl_logo_path)
+        form_layout.addWidget(grp_format)
+
+        # 2. Tailles & Polices
+        grp_fonts = QGroupBox("2. Tailles & Polices (px)")
+        f_fonts = QFormLayout(grp_fonts)
+        fonts = self.pdf_config.setdefault("fonts", {})
+        self.spin_f_shop = QSpinBox(); self.spin_f_shop.setRange(10, 50); self.spin_f_shop.setValue(fonts.get("shop_name", 22))
+        self.spin_f_title = QSpinBox(); self.spin_f_title.setRange(10, 50); self.spin_f_title.setValue(fonts.get("doc_title", 18))
+        self.spin_f_norm = QSpinBox(); self.spin_f_norm.setRange(8, 30); self.spin_f_norm.setValue(fonts.get("normal", 12))
+        self.spin_f_th = QSpinBox(); self.spin_f_th.setRange(8, 30); self.spin_f_th.setValue(fonts.get("table_header", 12))
+        f_fonts.addRow("Nom du Magasin:", self.spin_f_shop); f_fonts.addRow("Titre du Document:", self.spin_f_title)
+        f_fonts.addRow("Texte Général:", self.spin_f_norm); f_fonts.addRow("Entête du Tableau:", self.spin_f_th)
+        form_layout.addWidget(grp_fonts)
+
+        # 3. QR Code & Codes
+        grp_qr = QGroupBox("3. QR Code (Sous le nom du magasin)")
+        f_qr = QFormLayout(grp_qr)
+        codes = self.pdf_config.setdefault("codes", {})
+        self.chk_show_qr = QCheckBox("Activer le QR Code"); self.chk_show_qr.setChecked(codes.get("show_qr", True))
+        self.inp_qr_link = QLineEdit(codes.get("qr_link", "")); self.inp_qr_link.setPlaceholderText("Lien (ex: facebook.com/...)")
+        self.inp_qr_text = QLineEdit(codes.get("qr_text", "Notre Page"))
+        self.spin_qr_size = QSpinBox(); self.spin_qr_size.setRange(30, 200); self.spin_qr_size.setValue(codes.get("qr_size", 60))
+        self.spin_f_qr = QSpinBox(); self.spin_f_qr.setRange(6, 20); self.spin_f_qr.setValue(fonts.get("qr_text", 10))
+        f_qr.addRow("", self.chk_show_qr); f_qr.addRow("Lien:", self.inp_qr_link); f_qr.addRow("Texte à côté:", self.inp_qr_text)
+        f_qr.addRow("Taille QR:", self.spin_qr_size); f_qr.addRow("Taille Texte QR:", self.spin_f_qr)
+        form_layout.addWidget(grp_qr)
+
+        # 4. Affichage & Tableau
+        grp_disp = QGroupBox("4. Tableau, Poids & Affichage")
+        f_disp = QFormLayout(grp_disp)
+        disp = self.pdf_config["display"]
+        
+        self.cmb_inv_bc_mode = QComboBox()
+        self.cmb_inv_bc_mode.addItems(["Code-Barres + Texte", "Code-Barres uniquement", "Texte uniquement"])
+        self.cmb_inv_bc_mode.setCurrentText(codes.get("invoice_barcode_mode", "Code-Barres + Texte"))
+        
+        self.chk_col_code = QCheckBox("Colonne 'Code Produit'"); self.chk_col_code.setChecked(disp.get("show_item_code_column", True))
+        self.cmb_code_format = QComboBox(); self.cmb_code_format.addItems(["Code-Barres", "Texte Simple"]); self.cmb_code_format.setCurrentText(disp.get("item_code_format", "Code-Barres"))
+        self.chk_item_note = QCheckBox("Afficher les notes/descriptions sous les produits"); self.chk_item_note.setChecked(disp.get("show_item_note", True))
+        
+        self.spin_item_bc_w = QSpinBox(); self.spin_item_bc_w.setRange(20, 300); self.spin_item_bc_w.setValue(disp.get("item_barcode_w", 70))
+        self.spin_item_bc_h = QSpinBox(); self.spin_item_bc_h.setRange(10, 150); self.spin_item_bc_h.setValue(disp.get("item_barcode_h", 20))
+        h_bc_size = QHBoxLayout()
+        h_bc_size.addWidget(QLabel("Largeur (px):")); h_bc_size.addWidget(self.spin_item_bc_w)
+        h_bc_size.addWidget(QLabel("Hauteur (px):")); h_bc_size.addWidget(self.spin_item_bc_h)
+
+        self.chk_rc = QCheckBox("Afficher RC et NIF"); self.chk_rc.setChecked(disp.get("show_rc_nif", True))
+        self.chk_hist = QCheckBox("Afficher l'historique des paiements"); self.chk_hist.setChecked(disp.get("show_history", True))
+        self.chk_weight = QCheckBox("Afficher le Bilan des Poids (غرامات الذهب)"); self.chk_weight.setChecked(disp.get("show_weight_balance", True))
+        self.chk_reste_weight = QCheckBox("Afficher la colonne 'Reste' en Poids (Grammes)"); self.chk_reste_weight.setChecked(disp.get("reste_in_weight", True))
+
+        f_disp.addRow("Affichage N° Facture:", self.cmb_inv_bc_mode)
+        f_disp.addRow("", self.chk_col_code)
+        f_disp.addRow("Format Code Produit:", self.cmb_code_format)
+        f_disp.addRow("Taille Code-Barres Produit:", h_bc_size)
+        f_disp.addRow("", self.chk_item_note)
+        f_disp.addRow("", self.chk_reste_weight); f_disp.addRow("---", QLabel(""))
+        f_disp.addRow("", self.chk_rc); f_disp.addRow("", self.chk_hist); f_disp.addRow("", self.chk_weight)
+        form_layout.addWidget(grp_disp)
+
+        # 5. Couleurs
+        grp_colors = QGroupBox("5. Couleurs")
+        h_colors = QHBoxLayout(grp_colors)
+        colors = self.pdf_config["colors"]
+        self.btn_c_text = self.create_color_button("text_primary", colors.get("text_primary", "#333333"))
+        self.btn_c_th = self.create_color_button("table_header_bg", colors.get("table_header_bg", "#f5f5f5"))
+        self.btn_c_green = self.create_color_button("paid_green", colors.get("paid_green", "#27ae60"))
+        self.btn_c_red = self.create_color_button("debt_red", colors.get("debt_red", "#c0392b"))
+        h_colors.addWidget(QLabel("Texte:")); h_colors.addWidget(self.btn_c_text); h_colors.addWidget(QLabel("Entête:")); h_colors.addWidget(self.btn_c_th)
+        h_colors.addWidget(QLabel("Payé (+):")); h_colors.addWidget(self.btn_c_green); h_colors.addWidget(QLabel("Reste (-):")); h_colors.addWidget(self.btn_c_red)
+        form_layout.addWidget(grp_colors)
+
+        # 6. Textes & Mentions
+        grp_texts = QGroupBox("6. Textes & Mentions")
+        f_texts = QFormLayout(grp_texts)
+        texts = self.pdf_config.setdefault("texts", {})
+        
+        self.inp_t_facture = QLineEdit(texts.get("title_facture", "FACTURE"))
+        self.inp_t_vers = QLineEdit(texts.get("title_versement", "BON DE VERSEMENT"))
+        self.inp_p_paid = QLineEdit(texts.get("policy_paid", "Le produit vendu n'est ni repris ni échangé."))
+        self.inp_p_debt = QLineEdit(texts.get("policy_debt", "Les versements ne sont ni remboursés ni échangés."))
+        
+        self.inp_a_paid = QLineEdit(texts.get("arabic_paid", "الوزن المدفوع")); self.inp_a_paid.setAlignment(Qt.AlignRight)
+        self.inp_a_debt = QLineEdit(texts.get("arabic_debt", "هذه الوثيقة تثبت الدفعات المسبقة الخاصة بالزبون، ومن الضروري إحضارها.")); self.inp_a_debt.setAlignment(Qt.AlignRight)
+        
+        f_texts.addRow("Titre Facture:", self.inp_t_facture); f_texts.addRow("Titre Versement:", self.inp_t_vers)
+        f_texts.addRow("Mention (Payé):", self.inp_p_paid); f_texts.addRow("Mention (Dette):", self.inp_p_debt)
+        f_texts.addRow("Arabe (Bilan Poids):", self.inp_a_paid); f_texts.addRow("Arabe (Note Dette):", self.inp_a_debt)
+        form_layout.addWidget(grp_texts)
+
+        form_layout.addStretch(); scroll.setWidget(content); settings_layout.addWidget(scroll)
+        btn_save = QPushButton("💾 Enregistrer Configuration PDF")
+        btn_save.setStyleSheet("background-color: #2980b9; color: white; padding: 12px; font-weight: bold; border-radius: 4px;")
+        btn_save.clicked.connect(self.save_config_local)
+        settings_layout.addWidget(btn_save)
+        self.splitter.addWidget(settings_widget)
+
+        # === RIGHT PANEL (Preview) ===
+        preview_widget = QGroupBox("Aperçu en Direct")
+        preview_layout = QVBoxLayout(preview_widget)
+        self.cmb_preview_type = QComboBox(); self.cmb_preview_type.addItems(["Facture (Totalement Payée)", "Bon de Versement (Dette/Échange)"])
+        self.cmb_preview_type.currentTextChanged.connect(self.generate_preview)
+        preview_layout.addWidget(self.cmb_preview_type)
+        
+        self.lbl_preview = QLabel(); self.lbl_preview.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
+        self.lbl_preview.setStyleSheet("background-color: #e0e0e0; border: 1px solid #bdc3c7;")
+        p_scroll = QScrollArea(); p_scroll.setWidgetResizable(True); p_scroll.setAlignment(Qt.AlignCenter); p_scroll.setWidget(self.lbl_preview)
+        preview_layout.addWidget(p_scroll)
+        self.splitter.addWidget(preview_widget); self.splitter.setSizes([480, 520])
+
+        for w in [self.cmb_page_size, self.spin_margin, self.spin_qr_size, self.inp_qr_link, self.inp_qr_text, self.cmb_code_format,
+                  self.spin_f_shop, self.spin_f_title, self.spin_f_norm, self.spin_f_th, self.spin_f_qr,
+                  self.inp_t_facture, self.inp_t_vers, self.inp_p_paid, self.inp_p_debt, self.inp_a_paid, self.inp_a_debt,
+                  self.spin_item_bc_w, self.spin_item_bc_h, self.cmb_inv_bc_mode]: 
+            try: w.valueChanged.connect(self.generate_preview)
+            except: w.currentTextChanged.connect(self.generate_preview) if isinstance(w, QComboBox) else w.textChanged.connect(self.generate_preview)
+            
+        for chk in [self.chk_rc, self.chk_hist, self.chk_weight, self.chk_item_note, self.chk_col_code, self.chk_show_qr, self.chk_reste_weight]:
+            chk.stateChanged.connect(self.generate_preview)
+            
+        def toggle_bc_sizes():
+            is_bc = self.chk_col_code.isChecked() and self.cmb_code_format.currentText() == "Code-Barres"
+            self.spin_item_bc_w.setEnabled(is_bc); self.spin_item_bc_h.setEnabled(is_bc)
+            
+        self.chk_col_code.stateChanged.connect(toggle_bc_sizes); self.cmb_code_format.currentTextChanged.connect(toggle_bc_sizes)
+        toggle_bc_sizes()
+        self.chk_show_qr.stateChanged.connect(lambda: [w.setEnabled(self.chk_show_qr.isChecked()) for w in [self.inp_qr_link, self.inp_qr_text, self.spin_qr_size, self.spin_f_qr]])
+        
+        self.generate_preview()
+
+    def create_color_button(self, key, default_color):
+        btn = QPushButton(); btn.setProperty("selected_color", default_color)
+        btn.setStyleSheet(f"background-color: {default_color}; border: 1px solid #777; height: 25px;")
+        btn.clicked.connect(lambda: self.pick_color(btn)); return btn
+
+    def pick_color(self, btn):
+        color = QColorDialog.getColor(QColor(btn.property("selected_color")), self)
+        if color.isValid():
+            btn.setProperty("selected_color", color.name()); btn.setStyleSheet(f"background-color: {color.name()}; border: 1px solid #777; height: 25px;")
+            self.generate_preview()
+
+    def browse_logo(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Choisir le Logo", "", "Images (*.png *.jpg *.jpeg)")
+        if path: self.lbl_logo_path.setText(path); self.pdf_config["logo"]["path"] = path; self.generate_preview()
+
+    def clear_logo(self):
+        self.lbl_logo_path.setText("Aucun logo"); self.pdf_config["logo"]["path"] = ""; self.generate_preview()
+
+    def open_logo_dialog(self):
+        path = self.lbl_logo_path.text()
+        if not path or not os.path.exists(path): return QMessageBox.warning(self, "Erreur", "Veuillez d'abord choisir un logo.")
+        dialog = PdfLogoSettingsDialog(path, self.pdf_config["logo"], self)
+        if dialog.exec() == QDialog.Accepted: self.pdf_config["logo"].update(dialog.get_final_settings()); self.generate_preview()
+
+    def get_base64_qr(self, data):
+        try:
+            import qrcode
+            qr = qrcode.QRCode(version=1, box_size=5, border=0); qr.add_data(data); qr.make(fit=True)
+            img = qr.make_image(fill_color="black", back_color="white")
+            fp = io.BytesIO(); img.save(fp, format="PNG")
+            return f"data:image/png;base64,{base64.b64encode(fp.getvalue()).decode()}"
+        except: return ""
+
+    def get_base64_barcode(self, data, height=10):
+        try:
+            import barcode; from barcode.writer import ImageWriter
+            CODE = barcode.get_barcode_class('code128')
+            writer = ImageWriter()
+            options = {'module_width': 0.2, 'module_height': height, 'font_size': 0, 'quiet_zone': 1.0}
+            fp = io.BytesIO(); CODE(str(data), writer=writer).write(fp, options)
+            return f"data:image/png;base64,{base64.b64encode(fp.getvalue()).decode()}"
+        except: return ""
+
+    def update_config_dict(self):
+        self.pdf_config["page_size"] = self.cmb_page_size.currentText()
+        self.pdf_config["margin_mm"] = self.spin_margin.value()
+        
+        self.pdf_config["fonts"] = {
+            "shop_name": self.spin_f_shop.value(), "doc_title": self.spin_f_title.value(),
+            "normal": self.spin_f_norm.value(), "table_header": self.spin_f_th.value(), "qr_text": self.spin_f_qr.value()
+        }
+        
+        self.pdf_config["colors"] = {"text_primary": self.btn_c_text.property("selected_color"), "table_header_bg": self.btn_c_th.property("selected_color"), "paid_green": self.btn_c_green.property("selected_color"), "debt_red": self.btn_c_red.property("selected_color")}
+        self.pdf_config["codes"] = {"qr_link": self.inp_qr_link.text(), "qr_text": self.inp_qr_text.text(), "qr_size": self.spin_qr_size.value(), "show_qr": self.chk_show_qr.isChecked(), "invoice_barcode_mode": self.cmb_inv_bc_mode.currentText()}
+        
+        self.pdf_config["display"] = {
+            "show_rc_nif": self.chk_rc.isChecked(), "show_history": self.chk_hist.isChecked(), "show_weight_balance": self.chk_weight.isChecked(), 
+            "show_item_note": self.chk_item_note.isChecked(), "show_item_code_column": self.chk_col_code.isChecked(), 
+            "item_code_format": self.cmb_code_format.currentText(), "reste_in_weight": self.chk_reste_weight.isChecked(),
+            "item_barcode_w": self.spin_item_bc_w.value(), "item_barcode_h": self.spin_item_bc_h.value()
+        }
+        
+        self.pdf_config["texts"] = {
+            "title_facture": self.inp_t_facture.text(), "title_versement": self.inp_t_vers.text(), 
+            "policy_paid": self.inp_p_paid.text(), "policy_debt": self.inp_p_debt.text(), 
+            "arabic_paid": self.inp_a_paid.text(), "arabic_debt": self.inp_a_debt.text()
+        }
+
+    def save_config_local(self):
+        self.update_config_dict(); self.save_callback()
+
+    def generate_preview(self):
+        self.update_config_dict(); cfg = self.pdf_config
+        c_txt = cfg["colors"]["text_primary"]; c_th = cfg["colors"]["table_header_bg"]
+        c_grn = cfg["colors"]["paid_green"]; c_red = cfg["colors"]["debt_red"]
+        f_shop = cfg["fonts"]["shop_name"]; f_title = cfg["fonts"]["doc_title"]
+        f_norm = cfg["fonts"]["normal"]; f_th = cfg["fonts"]["table_header"]; f_qr = cfg["fonts"]["qr_text"]
+        
+        bc_w = cfg["display"].get("item_barcode_w", 70)
+        bc_h = cfg["display"].get("item_barcode_h", 20)
+        
+        is_paid = "Facture" in self.cmb_preview_type.currentText()
+        title = cfg["texts"].get("title_facture", "FACTURE") if is_paid else cfg["texts"].get("title_versement", "BON DE VERSEMENT")
+        
+        logo_html = ""
+        if cfg["logo"].get("path") and os.path.exists(cfg["logo"]["path"]):
+            img = QImage(cfg["logo"]["path"]).scaledToWidth(cfg["logo"].get("width", 100), Qt.SmoothTransformation)
+            if cfg["logo"].get("use_bw_filter", False):
+                img = img.convertToFormat(QImage.Format_Grayscale8)
+                thresh = cfg["logo"].get("threshold", 127)
+                for y in range(img.height()):
+                    for x in range(img.width()):
+                        val = img.pixelColor(x, y).red(); img.setPixelColor(x, y, QColor(0,0,0) if val <= thresh else QColor(255,255,255))
+            ba = QByteArray(); buffer = QBuffer(ba); buffer.open(QBuffer.WriteOnly); img.save(buffer, "PNG")
+            logo_html = f"<img src='data:image/png;base64,{ba.toBase64().data().decode()}' />"
+
+        align_opt = cfg["logo"].get("align", "À gauche du nom")
+        cell_logo_l = f"<td width='1%' style='padding-right:15px; vertical-align:top;'>{logo_html}</td>" if align_opt == "À gauche du nom" and logo_html else ""
+        cell_logo_r = f"<td width='1%' style='padding-left:15px; vertical-align:top;'>{logo_html}</td>" if align_opt == "À droite du nom" and logo_html else ""
+        block_logo_top = f"<div style='text-align:center; margin-bottom:10px;'>{logo_html}</div>" if align_opt == "Au-dessus du nom (Centré)" and logo_html else ""
+
+        qr_html = ""
+        if cfg["codes"]["show_qr"] and cfg["codes"]["qr_link"]:
+            qr_b64 = self.get_base64_qr(cfg["codes"]["qr_link"])
+            sz = cfg["codes"]["qr_size"]
+            if qr_b64:
+                qr_html = f"""
+                <div style='margin-top:10px;'>
+                    <table style='border:none; padding:0;'><tr>
+                        <td style='padding:0;'><img src='{qr_b64}' width='{sz}' height='{sz}' /></td>
+                        <td style='vertical-align:middle; padding-left:8px; font-weight:bold; font-size:{f_qr}px;'>{cfg['codes']['qr_text']}</td>
+                    </tr></table>
+                </div>
+                """
+
+        inv_mode = cfg["codes"].get("invoice_barcode_mode", "Code-Barres + Texte")
+        inv_num_str = "00148" if is_paid else "00151"
+        header_extras = ""
+        inv_barcode_b64 = self.get_base64_barcode(inv_num_str, height=5)
+        
+        if inv_mode == "Code-Barres + Texte" and inv_barcode_b64:
+            header_extras = f"<div style='margin-top:8px;'><img src='{inv_barcode_b64}' width='120' height='30'/><br><span style='font-size:{int(f_norm*0.8)}px; font-weight:bold;'>{inv_num_str}</span></div>"
+        elif inv_mode == "Code-Barres uniquement" and inv_barcode_b64:
+            header_extras = f"<div style='margin-top:8px;'><img src='{inv_barcode_b64}' width='120' height='30'/></div>"
+        else:
+            header_extras = f"<div style='margin-top:5px; font-size:{f_norm}px; font-weight:bold;'>N° {inv_num_str}</div>"
+
+        # 🟢 إعدادات المنتجات المشتركة
+        show_code = cfg["display"]["show_item_code_column"]
+        code_format = cfg["display"]["item_code_format"]
+        th_code = f'<th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Code Produit</th>' if show_code else ""
+        
+        td_code_content = "6096164524333"
+        if show_code and code_format == "Code-Barres":
+            b64_prod = self.get_base64_barcode("6096164524333", height=4)
+            if b64_prod: td_code_content = f"<img src='{b64_prod}' width='{bc_w}' height='{bc_h}'/><br><span style='font-size:{int(f_norm*0.8)}px;'>6096164524333</span>"
+        code_td = f"<td style='text-align:center; padding:6px 5px; border-bottom:1px solid #eee;'>{td_code_content}</td>" if show_code else ""
+
+        prod_note = f"<br><span style='font-size:{int(f_norm*0.85)}px; color:#7f8c8d; font-style:italic;'>Importation Chick Or 18K Garantie</span>" if cfg["display"]["show_item_note"] else ""
+        reste_val = "2.50 g" if cfg["display"]["reste_in_weight"] else "25 000 DA"
+
+        # 🟢 جدول المنتجات (Détails des Produits)
+        items_html = f"""
+        <tr>
+            {code_td}
+            <td style="padding:6px 5px; border-bottom:1px solid #eee; vertical-align:middle; color:#2c3e50; font-weight:bold;">Bague Or 18K{prod_note}</td>
+            <td style="padding:6px 5px; border-bottom:1px solid #eee; text-align:center; vertical-align:middle;">4.50 g</td>
+            <td style="padding:6px 5px; border-bottom:1px solid #eee; text-align:right; font-weight:bold; vertical-align:middle;">45 000 DA</td>
+            <td style="padding:6px 5px; border-bottom:1px solid #eee; text-align:right; color:{c_grn}; font-weight:bold; vertical-align:middle;">20 000 DA</td>
+            <td style="padding:6px 5px; border-bottom:1px solid #eee; text-align:center; color:{c_red}; font-weight:bold; vertical-align:middle;">{reste_val}</td>
+        </tr>
+        """
+
+        if is_paid:
+            html = f"""
+            <html><head><style>
+                body {{ font-family: Arial, sans-serif; color: {c_txt}; font-size: {f_norm}px; }}
+                th {{ background-color: {c_th}; padding: 8px; border-bottom: 2px solid {c_txt}; font-size: {f_th}px; text-transform: uppercase; }}
+                td {{ padding: 8px; border-bottom: 1px solid #eee; }}
+            </style></head><body>
+                {block_logo_top}
+                <table width="100%" style="border: none; margin-bottom: 20px;">
+                    <tr>
+                        {cell_logo_l}
+                        <td style="border:none; padding:0; vertical-align:top;">
+                            <div style="margin:0; font-weight:bold; font-size:{f_shop}px;">BIJOUTERIE GOLDSHOP</div>
+                            <div style="margin-top:5px; font-size:{f_norm}px;">Adresse du Magasin<br>{'RC: 1234567 | NIF: 987654321' if cfg['display']['show_rc_nif'] else ''}</div>
+                            {qr_html}
+                        </td>
+                        {cell_logo_r}
+                        <td width="40%" style="text-align:right; border:none; padding:0; vertical-align:top;">
+                            <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_grn};">{title}</div>
+                            {header_extras}
+                        </td>
+                    </tr>
+                </table>
+
+                <table width="100%" style="border-collapse: collapse; margin-bottom:15px;">
+                    <tr>{th_code}<th style="text-align:left; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Désignation</th><th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Qté/Pds</th><th style="text-align:right; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Total</th></tr>
+                    <tr>{code_td}<td style="vertical-align:middle; padding:6px 5px; border-bottom:1px solid #eee; color:#2c3e50; font-weight:bold;">Bague Or 18K{prod_note}</td><td style="text-align:center; vertical-align:middle; padding:6px 5px; border-bottom:1px solid #eee;">4.50 g</td><td style="text-align:right; vertical-align:middle; font-weight:bold; padding:6px 5px; border-bottom:1px solid #eee;">45 000 DA</td></tr>
+                </table>
+            """
+        else: # 🟢 Bon de Versement (فيه جدولين: المنتجات والدفعات)
+            versements_html = f"""
+            <tr>
+                <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:#333333;"><span style='color:#7f8c8d; font-weight:bold;'>N°86</span> - 2026-04-17 08:53</td>
+                <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:#2c3e50; font-weight:bold;">Bague Or 18K</td>
+                {code_td}
+                <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:{c_grn}; text-align:center; font-weight:bold;">10,000.00 DA</td>
+                <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:#2980b9; text-align:center;">+ 0.240 g</td>
+            </tr>
+            """
+
+            html = f"""
+            <html><head><style>
+                body {{ font-family: Arial, sans-serif; color: {c_txt}; font-size: {f_norm}px; }}
+                th {{ background-color: {c_th}; padding: 8px; border-bottom: 2px solid {c_txt}; font-size: {f_th}px; text-transform: uppercase; }}
+                td {{ padding: 8px; border-bottom: 1px solid #eee; }}
+            </style></head><body>
+                {block_logo_top}
+                <table width="100%" style="border: none; margin-bottom: 15px;">
+                    <tr>
+                        {cell_logo_l}
+                        <td style="border:none; padding:0; vertical-align:top;">
+                            <div style="margin:0; font-weight:bold; font-size:{f_shop}px;">BIJOUTERIE GOLDSHOP</div>
+                            <div style="margin-top:5px; font-size:{f_norm}px;">Adresse du Magasin<br>{'RC: 1234567 | NIF: 987654321' if cfg['display']['show_rc_nif'] else ''}</div>
+                        </td>
+                        {cell_logo_r}
+                        <td width="40%" style="text-align:right; border:none; padding:0; vertical-align:top;">
+                            <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_txt};">{title}</div>
+                            {header_extras}
+                            <div style="margin-top:5px; font-size:{f_norm}px;">Date: 2026-04-17 12:46</div>
+                            <div style="margin-top:5px; font-weight:bold; font-size:{f_norm}px;">Client: test</div>
+                        </td>
+                    </tr>
+                </table>
+
+                <h4 style="margin: 0 0 6px 0; font-size: {f_th}px; color: #2c3e50; text-transform: uppercase;">Détails des Produits</h4>
+                <table width="100%" style="border-collapse: collapse; margin-bottom: 15px;">
+                    <tr>
+                        {th_code}
+                        <th style="text-align:left; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Désignation</th>
+                        <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Qté/Pds</th>
+                        <th style="text-align:right; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Total</th>
+                        <th style="text-align:right; color:{c_grn}; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Payé</th>
+                        <th style="text-align:center; color:{c_red}; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Reste</th>
+                    </tr>
+                    {items_html}
+                </table>
+
+                <h4 style="margin: 0 0 6px 0; font-size: {f_th}px; color: #2c3e50; text-transform: uppercase;">Historique des Versements</h4>
+                <table width="100%" style="border-collapse: collapse; margin-bottom: 15px;">
+                    <tr>
+                        <th style="text-align:left; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Date</th>
+                        <th style="text-align:left; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Article</th>
+                        {th_code}
+                        <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Montant Versé</th>
+                        <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Poids (غرام)</th>
+                    </tr>
+                    {versements_html}
+                </table>
+
+                <table width="100%" style="border: none;">
+                    <tr>
+                        <td width="50%" style="vertical-align: top; padding-right: 10px;">
+                            <p style="font-size:{int(f_norm*0.9)}px;"><i>Arrêté la présente somme de :</i><br>.......................................................</p>
+                        </td>
+                        <td width="50%" style="vertical-align: top; padding: 0;">
+                            <table width="100%" style="border-collapse: collapse;">
+                                <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>Poids Total d'article :</td><td style='padding:5px; text-align:right; font-weight:bold;'>4.50 g</td></tr>
+                                <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>Total Payé :</td><td style='padding:5px; text-align:right; color:{c_grn}; font-weight:bold;'>10,000.00 DA</td></tr>
+                                <tr><td style='padding:5px; text-align:right; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px;'>Poids Acquis ({cfg['texts'].get('arabic_paid', '')}) :</td><td style='padding:5px; text-align:right; color:#2980b9; font-weight:bold; border-bottom:1px solid #eee;'>0.24 g</td></tr>
+                                <tr><td style='padding:8px 5px; text-align:right; font-weight:bold; color:{c_red};'>Reste en Poids (الغرام المتبقي) :</td><td style='padding:8px 5px; text-align:right; font-weight:bold; background-color:#f9f9f9; border:1px solid #eee; color:{c_red};'>4.26 g</td></tr>
+                            </table>
+                        </td>
+                    </tr>
+                </table>
+            """
+
+        if cfg["display"]["show_weight_balance"] and is_paid:
+            txt_arabic_paid = cfg['texts'].get('arabic_paid', 'الوزن المدفوع')
+            html += f"""
+            <div style="padding: 10px; border: 1px solid {c_grn}; border-radius: 4px; width: 60%; background-color:#f9fdfa;">
+                <span style="font-weight:bold; font-size:{int(f_norm*0.9)}px; color:#555;">BILAN POIDS ({txt_arabic_paid}):</span><br>
+                <span style="font-size:{int(f_norm*1.2)}px; color:{c_grn}; font-weight:bold;">4.50 g <span style="font-size:{int(f_norm*0.8)}px; color:#555;">sur</span> 4.50 g</span>
+            </div>
+            """
+
+        policy = cfg["texts"].get("policy_paid", "") if is_paid else cfg["texts"].get("policy_debt", "")
+        txt_arabic_debt = cfg['texts'].get('arabic_debt', '')
+        arab_note = "" if is_paid else f"<br><span dir='rtl' style='font-size:{f_norm}px;'>{txt_arabic_debt}</span>"
+        html += f"<div style='margin-top:25px; text-align:center; border-top:1px dashed #aaa; padding-top:15px;'><b style='font-size:{int(f_norm*0.9)}px;'>{policy}</b>{arab_note}</div></body></html>"
+
+        doc = QTextDocument(); doc.setHtml(html)
+        margin_px = int(cfg["margin_mm"] * 3.779527)
+        doc.setDocumentMargin(margin_px)
+        pw = 793 if cfg["page_size"] == "A4" else 559; ph = 1122 if cfg["page_size"] == "A4" else 793 
+        doc.setPageSize(QSize(pw, ph))
+        pixmap = QPixmap(pw, ph); pixmap.fill(Qt.white); painter = QPainter(pixmap)
+        doc.drawContents(painter)
+        painter.end()
+        scaled = pixmap.scaledToWidth(500, Qt.SmoothTransformation)
+        self.lbl_preview.setPixmap(scaled); self.lbl_preview.setFixedSize(scaled.size())

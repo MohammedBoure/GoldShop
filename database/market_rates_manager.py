@@ -3,7 +3,9 @@ import requests
 from bs4 import BeautifulSoup
 from datetime import datetime
 import re
+from .system_logger import log_methods 
 
+@log_methods("MarketRatesManager")
 class MarketRatesManager:
     def __init__(self, db_instance):
         self.db = db_instance

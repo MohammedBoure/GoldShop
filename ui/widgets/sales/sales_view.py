@@ -4,7 +4,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QStackedWidget, QMessageBox
 )
 from PySide6.QtCore import QTimer
-from .pos_interface_widget import POSInterfaceWidget
+from .POS.pos_interface_widget import POSInterfaceWidget
 from .session_startwidget import SessionStartWidget
 
 class SalesView(QWidget):

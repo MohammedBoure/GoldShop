@@ -4,7 +4,9 @@ import logging
 import hashlib
 import json
 from typing import List, Dict, Tuple, Optional
+from .system_logger import log_methods 
 
+@log_methods("UserManager")
 class UserManager:
     """
     مسؤول عن إدارة المستخدمين: تسجيل الدخول، إنشاء الحسابات، وإدارة الصلاحيات الدقيقة.

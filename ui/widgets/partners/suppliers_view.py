@@ -16,58 +16,10 @@ import logging
 # 🟢 استدعاء نافذة اختيار القطع من ملف التحويلات
 from ui.widgets.finance.transfer_dialog import MetalSelectionDialog
 from .supplier_dialogs import (
-    SupplierTransactionDialog, 
-    SupplierHistoryDialog, 
+    SupplierTransactionDialog,
+    SupplierHistoryDialog,
     _get_supplier_purity
 )
-
-# =============================================================================
-# 1. نافذة تعديل المعاملة
-# =============================================================================
-class SupplierEditTransactionDialog(QDialog):
-    def __init__(self, trans_data, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(f"Modifier Opération #{trans_data['id']}")
-        self.setFixedSize(420, 260)
-
-        layout = QVBoxLayout(self)
-        form = QFormLayout()
-
-        self.asset_type = trans_data.get('asset_type', 'CURRENCY')
-
-        self.spin_amount = QDoubleSpinBox()
-        self.spin_amount.setRange(0, 1_000_000_000)
-
-        if self.asset_type == 'METAL':
-            self.spin_amount.setSuffix(" g")
-            self.spin_amount.setDecimals(3)
-        else:
-            self.spin_amount.setSuffix(" DA")
-            self.spin_amount.setDecimals(2)
-
-        self.spin_amount.setValue(float(trans_data.get('amount', 0)))
-
-        self.inp_notes = QTextEdit()
-        self.inp_notes.setPlainText(str(trans_data.get('description', "")))
-
-        label_text = "Poids (Métal) :" if self.asset_type == 'METAL' else "Montant :"
-        form.addRow(label_text, self.spin_amount)
-        form.addRow("Notes :", self.inp_notes)
-
-        layout.addLayout(form)
-
-        btns = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        btns.button(QDialogButtonBox.Save).setText("Enregistrer")
-        btns.accepted.connect(self.accept)
-        btns.rejected.connect(self.reject)
-        layout.addWidget(btns)
-
-    def get_data(self):
-        return {
-            "amount": self.spin_amount.value(),
-            "notes": self.inp_notes.toPlainText()
-        }
-
 # =============================================================================
 # 5. Vue principale des Fournisseurs
 # =============================================================================
@@ -180,6 +132,7 @@ class SuppliersView(QWidget):
 
         actions_layout.addWidget(self.btn_trans)
         actions_layout.addWidget(self.btn_history)
+        form_layout.addLayout(actions_layout)
         form_layout.addSpacing(10)
 
         self.btn_save   = QPushButton("Enregistrer"); self.btn_save.clicked.connect(self.save_supplier)
