@@ -145,7 +145,7 @@ class Database:
                 cursor.execute("SET FOREIGN_KEY_CHECKS = 1;")
                 conn.commit()
 
-            self._schema.initialize()
+            self._schema.initialize(force=True)
             return True, "تم مسح جميع البيانات وإعادة تهيئة قاعدة البيانات بنجاح."
         except Exception as e:
             return False, f"حدث خطأ أثناء مسح البيانات: {e}"

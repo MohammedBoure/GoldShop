@@ -33,6 +33,8 @@ ALL_SCHEMA_QUERIES = (
     + SERVICES_LOG_TABLE_QUERIES
 )
 
+SCHEMA_FINGERPRINT_KEY = "schema_fingerprint"
+
 _ALL_PERMISSIONS = [
     "nav_dashboard", "nav_inventory", "nav_sales", "nav_pos", "nav_versement",
     "nav_partners", "nav_services", "nav_finance", "nav_reports", "nav_history",
@@ -63,23 +65,76 @@ class SchemaInitializer:
     def __init__(self, connection_manager):
         self._cm = connection_manager
 
-    def initialize(self) -> None:
+    def initialize(self, force: bool = False) -> None:
         try:
+            fingerprint = self._schema_fingerprint()
             with self._cm.get_db_connection() as conn:
                 cursor = conn.cursor()
+                if not force and self._is_schema_current(cursor, fingerprint):
+                    self._create_default_admin(cursor)
+                    logger.info("Schema already current; skipped startup checks.")
+                    return
                 cursor.execute("SET FOREIGN_KEY_CHECKS = 0;")
+                try:
 
-                self._run_queries(cursor, ALL_SCHEMA_QUERIES, "Schema")
-                self._run_queries(cursor, VIEW_QUERIES, "Views")
-                self._run_queries(cursor, INDEX_QUERIES, "Indexes", ignore_errors=True)
+                    self._run_queries(cursor, ALL_SCHEMA_QUERIES, "Schema")
+                    self._run_queries(cursor, VIEW_QUERIES, "Views")
+                    self._run_queries(cursor, INDEX_QUERIES, "Indexes", ignore_errors=True)
 
-                self._create_default_admin(cursor)
+                    self._create_default_admin(cursor)
+                    self._store_schema_fingerprint(cursor, fingerprint)
 
-                cursor.execute("SET FOREIGN_KEY_CHECKS = 1;")
+                finally:
+                    cursor.execute("SET FOREIGN_KEY_CHECKS = 1;")
                 logger.info("✅ Schema initialized successfully.")
 
         except mysql.connector.Error as err:
             logger.error(f"❌ Failed to initialize schema: {err}")
+
+    @staticmethod
+    def _schema_fingerprint() -> str:
+        payload = "\n".join(
+            ALL_SCHEMA_QUERIES
+            + VIEW_QUERIES
+            + INDEX_QUERIES
+            + _ALL_PERMISSIONS
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def _is_schema_current(self, cursor, fingerprint: str) -> bool:
+        self._ensure_metadata_table(cursor)
+        cursor.execute(
+            "SELECT meta_value FROM AppMetadata WHERE meta_key = %s",
+            (SCHEMA_FINGERPRINT_KEY,),
+        )
+        row = cursor.fetchone()
+        return bool(row and row[0] == fingerprint)
+
+    @staticmethod
+    def _ensure_metadata_table(cursor) -> None:
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS AppMetadata (
+                meta_key VARCHAR(100) PRIMARY KEY,
+                meta_value TEXT NOT NULL,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    ON UPDATE CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+            """
+        )
+
+    @staticmethod
+    def _store_schema_fingerprint(cursor, fingerprint: str) -> None:
+        cursor.execute(
+            """
+            INSERT INTO AppMetadata (meta_key, meta_value)
+            VALUES (%s, %s)
+            ON DUPLICATE KEY UPDATE
+                meta_value = VALUES(meta_value),
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (SCHEMA_FINGERPRINT_KEY, fingerprint),
+        )
 
     @staticmethod
     def _run_queries(cursor, queries: list, label: str, ignore_errors: bool = False) -> None:

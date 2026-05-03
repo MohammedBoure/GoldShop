@@ -1,116 +1,110 @@
 # database/__init__.py
 
+from importlib import import_module
+
 from .base import Database
-
-# --- Core Managers ---
-from .user_manager import UserManager
-
-# --- Settings & Definitions ---
-from .metal_type_manager import MetalTypeManager
-from .category_manager import CategoryManager
-from .product_name_manager import ProductNameManager  
-from .storage_location_manager import StorageLocationManager
-# [NEW] الجدد
-from .currency_manager import CurrencyManager
-from .treasury_manager import TreasuryManager
-# [NEW] مدير تصنيفات المصاريف
-from .expense_category_manager import ExpenseCategoryManager 
-
-# --- Partners ---
-from .supplier_manager import SupplierManager
-from .client_manager import ClientManager
-from .supplier_transaction_manager import SupplierTransactionManager
-from .client_payment_manager import ClientPaymentManager
-
-# --- Inventory & Gold ---
-from .inventory_manager import InventoryManager
-from .gold_deposit_manager import GoldDepositManager
-
-# --- Sales & Operations ---
-from .sales_manager import SalesManager
-from .sale_item_manager import SaleItemManager
-from .repair_manager import RepairManager
-
-# --- Financials & Cash Flow ---
-from .expense_manager import ExpenseManager
-from .cash_box_manager import CashBoxManager
-from .session_manager import SessionManager
-from .reconciliation_manager import ReconciliationManager
-
-# --- Analytics & History ---
-from .reports_manager import ReportsManager
-from .statistics_manager import StatisticsManager
-from .history_manager import HistoryManager
+from .system_logger import active_user_id, log_methods
 
 
-from .market_rates_manager import MarketRatesManager 
+_MANAGER_EXPORTS = {
+    "UserManager": ("user_manager", "UserManager"),
+    "MetalTypeManager": ("metal_type_manager", "MetalTypeManager"),
+    "CategoryManager": ("category_manager", "CategoryManager"),
+    "ProductNameManager": ("product_name_manager", "ProductNameManager"),
+    "StorageLocationManager": ("storage_location_manager", "StorageLocationManager"),
+    "CurrencyManager": ("currency_manager", "CurrencyManager"),
+    "TreasuryManager": ("treasury_manager", "TreasuryManager"),
+    "ExpenseCategoryManager": ("expense_category_manager", "ExpenseCategoryManager"),
+    "SupplierManager": ("supplier_manager", "SupplierManager"),
+    "ClientManager": ("client_manager", "ClientManager"),
+    "SupplierTransactionManager": ("supplier_transaction_manager", "SupplierTransactionManager"),
+    "ClientPaymentManager": ("client_payment_manager", "ClientPaymentManager"),
+    "InventoryManager": ("inventory_manager", "InventoryManager"),
+    "GoldDepositManager": ("gold_deposit_manager", "GoldDepositManager"),
+    "SalesManager": ("sales_manager", "SalesManager"),
+    "SaleItemManager": ("sale_item_manager", "SaleItemManager"),
+    "RepairManager": ("repair_manager", "RepairManager"),
+    "ExpenseManager": ("expense_manager", "ExpenseManager"),
+    "CashBoxManager": ("cash_box_manager", "CashBoxManager"),
+    "SessionManager": ("session_manager", "SessionManager"),
+    "ReconciliationManager": ("reconciliation_manager", "ReconciliationManager"),
+    "ReportsManager": ("reports_manager", "ReportsManager"),
+    "StatisticsManager": ("statistics_manager", "StatisticsManager"),
+    "HistoryManager": ("history_manager", "HistoryManager"),
+    "MarketRatesManager": ("market_rates_manager", "MarketRatesManager"),
+    "CustomerManager": ("customer_manager", "CustomerManager"),
+    "TreasuryMetalsManager": ("treasury_metals_manager", "TreasuryMetalsManager"),
+    "InvoiceNoteManager": ("invoice_note_manager", "InvoiceNoteManager"),
+    "SystemLogManager": ("system_log_manager", "SystemLogManager"),
+}
 
-from .customer_manager import CustomerManager
+_MANAGER_ATTRS = {
+    "users": "UserManager",
+    "metal_types": "MetalTypeManager",
+    "categories": "CategoryManager",
+    "product_names": "ProductNameManager",
+    "storage_locations": "StorageLocationManager",
+    "currencies": "CurrencyManager",
+    "treasury": "TreasuryManager",
+    "expense_categories": "ExpenseCategoryManager",
+    "suppliers": "SupplierManager",
+    "clients": "ClientManager",
+    "supplier_transactions": "SupplierTransactionManager",
+    "client_payments": "ClientPaymentManager",
+    "inventory": "InventoryManager",
+    "gold_deposits": "GoldDepositManager",
+    "sales": "SalesManager",
+    "sale_items": "SaleItemManager",
+    "repairs": "RepairManager",
+    "expenses": "ExpenseManager",
+    "cash_box": "CashBoxManager",
+    "sessions": "SessionManager",
+    "reconciliation": "ReconciliationManager",
+    "reports": "ReportsManager",
+    "stats": "StatisticsManager",
+    "history": "HistoryManager",
+    "market": "MarketRatesManager",
+    "customers": "CustomerManager",
+    "treasury_metals": "TreasuryMetalsManager",
+    "invoice_notes": "InvoiceNoteManager",
+    "system_log": "SystemLogManager",
+}
 
-from .treasury_metals_manager import TreasuryMetalsManager
 
-from .invoice_note_manager import InvoiceNoteManager
+def _load_export(export_name):
+    module_name, attr_name = _MANAGER_EXPORTS[export_name]
+    value = getattr(import_module(f"{__name__}.{module_name}"), attr_name)
+    globals()[export_name] = value
+    return value
 
-from .system_log_manager import SystemLogManager
-from .system_logger import active_user_id,log_methods
+
+def __getattr__(name):
+    if name in _MANAGER_EXPORTS:
+        return _load_export(name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class LabDataManager:
-    """
-    Central Access Point for all database managers.
-    """
+    """Central access point for database managers, loaded only when first used."""
 
     def __init__(self, db_instance: Database):
         self.db = db_instance
 
-        # 0. User Management
-        self.users = UserManager(db_instance)
-        
-        # 1. Master Data & Definitions
-        self.metal_types = MetalTypeManager(db_instance)
-        self.categories = CategoryManager(db_instance)
-        self.product_names = ProductNameManager(db_instance) 
-        self.storage_locations = StorageLocationManager(db_instance)
-        self.currencies = CurrencyManager(db_instance)
-        self.treasury = TreasuryManager(db_instance)
-        
-        # [ADDED] هنا تمت إضافة مدير تصنيفات المصاريف
-        self.expense_categories = ExpenseCategoryManager(db_instance)
-        
-        # 2. Partners
-        self.suppliers = SupplierManager(db_instance)
-        self.clients = ClientManager(db_instance)
-        self.supplier_transactions = SupplierTransactionManager(db_instance)
-        self.client_payments = ClientPaymentManager(db_instance)
-        
-        # 3. Inventory & Physical Assets
-        self.inventory = InventoryManager(db_instance)
-        self.gold_deposits = GoldDepositManager(db_instance)
-        
-        # 4. Sales & Services
-        self.sales = SalesManager(db_instance)
-        self.sale_items = SaleItemManager(db_instance)
-        self.repairs = RepairManager(db_instance)
-        
-        # 5. Financials & Cash Flow
-        self.expenses = ExpenseManager(db_instance)
-        self.cash_box = CashBoxManager(db_instance)
-        
-        # 6. Shift Management & Audit
-        self.sessions = SessionManager(db_instance)
-        self.reconciliation = ReconciliationManager(db_instance)
+    def __getattr__(self, name):
+        manager_export = _MANAGER_ATTRS.get(name)
+        if manager_export is None:
+            raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
 
-        # 7. Analytics & Logs
-        self.reports = ReportsManager(db_instance)
-        self.stats = StatisticsManager(db_instance)
-        self.history = HistoryManager(db_instance)
+        manager_cls = _load_export(manager_export)
+        manager = manager_cls(self.db)
+        setattr(self, name, manager)
+        return manager
 
-        self.market = MarketRatesManager(db_instance)
 
-        self.customers = CustomerManager(self.db)
-
-        self.treasury_metals = TreasuryMetalsManager(self.db)
-
-        self.invoice_notes = InvoiceNoteManager(db_instance)
-
-        self.system_log = SystemLogManager(db_instance)
+__all__ = [
+    "Database",
+    "LabDataManager",
+    "active_user_id",
+    "log_methods",
+    *_MANAGER_EXPORTS,
+]

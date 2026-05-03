@@ -14,8 +14,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QPixmap
 import qtawesome as qta
 
-from ui.tools.virtual_keyboard import VirtualKeyboardDialog
-
 SESSION_FILE = "session.json"
 
 def get_resource_path(relative_path):
@@ -167,6 +165,7 @@ class LoginDialog(QDialog):
     # 🟢 دالة إظهار الكيبورد الافتراضي
     def show_virtual_keyboard(self):
         if self.vkb is None:
+            from ui.tools.virtual_keyboard import VirtualKeyboardDialog
             self.vkb = VirtualKeyboardDialog(self)
         
         # وضع التركيز تلقائياً على حقل اسم المستخدم إذا لم يكن هناك حقل محدد
