@@ -30,8 +30,10 @@ class FormInputSection(QWidget):
     recalculate_requested = Signal()
 
     _INPUT_STYLE = (
-        "font-size: 16px; font-weight: bold; padding: 5px 10px;"
+        "QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox {"
+        " font-size: 16px; font-weight: bold; padding: 5px 10px;"
         " border: 2px solid #bdc3c7; border-radius: 8px; background-color: #f9f9f9;"
+        "}"
     )
     _FOCUS_STYLE = (
         "QLineEdit:focus, QDoubleSpinBox:focus,"

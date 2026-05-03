@@ -59,7 +59,13 @@ def fit_responsive_dialog(
         dialog.setMinimumSize(min(min_width, max_width), min(min_height, max_height))
 
         if maximized:
-            dialog.setGeometry(available)
+            if not dialog.isMaximized():
+                width = min(max(dialog.width(), dialog.minimumWidth()), max_width)
+                height = min(max(dialog.height(), dialog.minimumHeight()), max_height)
+                dialog.resize(width, height)
+                frame = dialog.frameGeometry()
+                frame.moveCenter(available.center())
+                dialog.move(frame.topLeft())
             dialog.setWindowState(dialog.windowState() | Qt.WindowMaximized)
             return
 

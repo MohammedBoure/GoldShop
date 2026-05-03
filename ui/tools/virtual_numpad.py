@@ -65,12 +65,18 @@ class VirtualNumpad(QDialog):
         QTimer.singleShot(0, self.sync_keyboard_space)
 
     def hideEvent(self, event):
-        self.release_keyboard_space()
-        super().hideEvent(event)
+        try:
+            self.release_keyboard_space()
+            super().hideEvent(event)
+        except RuntimeError:
+            pass
 
     def closeEvent(self, event):
-        self.release_keyboard_space()
-        super().closeEvent(event)
+        try:
+            self.release_keyboard_space()
+            super().closeEvent(event)
+        except RuntimeError:
+            pass
 
     def init_ui(self):
         layout = QVBoxLayout(self)
