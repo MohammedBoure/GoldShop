@@ -1,12 +1,13 @@
 # ui/widgets/sales/multi_currency_payment_dialog.py
 
 from PySide6.QtWidgets import (
-    QVBoxLayout, QWidget, QDialog, QDoubleSpinBox, QApplication, QMessageBox
+    QVBoxLayout, QWidget, QDialog, QDoubleSpinBox, QMessageBox
 )
 from PySide6.QtCore import Qt
 from typing import Dict, List, Tuple
 
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+from ui.tools.responsive_dialog import apply_responsive_dialog
 from ._payment_calculator import PaymentCalculator, PaymentState
 from ._ui_builder import PaymentUiBuilder
 
@@ -81,15 +82,11 @@ class MultiCurrencyPaymentDialog(QDialog):
         """)
 
         self.init_ui()
+        apply_responsive_dialog(self, min_width=900, min_height=680)
 
     # ------------------------------------------------------------------
     # Window events
     # ------------------------------------------------------------------
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        geom = QApplication.primaryScreen().availableGeometry()
-        self.move((geom.width() - self.width()) // 2, 0)
 
     def show_virtual_keyboard(self):
         if not self.vkb:

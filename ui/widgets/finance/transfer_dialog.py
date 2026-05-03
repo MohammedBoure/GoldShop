@@ -11,6 +11,7 @@ from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+from ui.tools.responsive_dialog import apply_responsive_dialog
 
 # =========================================================
 # 🟢 نافذة منبثقة جديدة لاختيار القطع الفيزيائية قبل تحويلها (محسنة لشاشات اللمس)
@@ -34,6 +35,7 @@ class MetalSelectionDialog(QDialog):
         
         self.init_ui()
         self.load_data()
+        apply_responsive_dialog(self, min_width=900, min_height=600)
         
     def init_ui(self):
         layout = QVBoxLayout(self)
@@ -208,12 +210,7 @@ class TransferDialog(QDialog):
         self.setStyleSheet("QDialog { background-color: #f8f9fa; }")
         
         self.init_ui()
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        screen_geom = QApplication.primaryScreen().availableGeometry()
-        x = (screen_geom.width() - self.width()) // 2
-        self.move(x, 0)
+        apply_responsive_dialog(self, min_width=900, min_height=650)
 
     def show_virtual_keyboard(self):
         if not self.vkb:

@@ -3,7 +3,7 @@
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QFormLayout, 
     QMessageBox, QComboBox, QDoubleSpinBox, QLabel, QFrame,
-    QTextEdit, QCheckBox, QApplication, QWidget, QAbstractSpinBox,
+    QTextEdit, QCheckBox, QWidget, QAbstractSpinBox,
     QLineEdit
 )
 from PySide6.QtCore import Qt
@@ -13,6 +13,7 @@ import qtawesome as qta
 # Virtual Keyboards
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 from ui.tools.virtual_numpad import VirtualNumpad
+from ui.tools.responsive_dialog import apply_responsive_dialog
 
 # Physical Metal Selection
 from ui.widgets.finance.transfer_dialog import MetalSelectionDialog
@@ -35,8 +36,7 @@ class ExpenseDialog(QDialog):
         mode_title = "MODIFIER DÉPENSE" if edit_data else "NOUVELLE DÉPENSE"
         self.setWindowTitle(mode_title)
         
-        # 🟢 تقليص الارتفاع الكلي لتوفير مساحة للوحة المفاتيح
-        self.setFixedSize(800, 580) 
+        self.resize(800, 580)
         
         # Global Background
         self.setStyleSheet("QDialog { background-color: #f8f9fa; }")
@@ -46,6 +46,7 @@ class ExpenseDialog(QDialog):
         
         if self.edit_data:
             self.populate_data()
+        apply_responsive_dialog(self, min_width=820, min_height=650)
 
     def _load_defaults(self):
         """Load default purities for accounting equivalency"""
@@ -61,14 +62,6 @@ class ExpenseDialog(QDialog):
                     if config.get("default_silver_purity"):
                         self.default_silver_purity = float(config["default_silver_purity"])
         except: pass
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        screen_geom = QApplication.primaryScreen().availableGeometry()
-        x = (screen_geom.width() - self.width()) // 2
-        # 🟢 التصاق النافذة بأعلى الشاشة لترك مساحة سفلية للوحة المفاتيح
-        y = 10 
-        self.move(x, y)
 
     def show_virtual_keyboard(self):
         if not self.vkb:

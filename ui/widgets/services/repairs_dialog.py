@@ -2,7 +2,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, 
     QPushButton, QLineEdit, QFormLayout, QGroupBox, 
     QComboBox, QDoubleSpinBox, QLabel, QDialog,QSizePolicy,
-    QCheckBox, QFrame, QRadioButton, QButtonGroup, QApplication, QScrollArea
+    QCheckBox, QFrame, QRadioButton, QButtonGroup, QScrollArea
 )
 from PySide6.QtCore import Qt, QDate
 from PySide6.QtGui import QFont, QColor
@@ -11,6 +11,7 @@ import qtawesome as qta
 # 🟢 استدعاء لوحة المفاتيح الافتراضية
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 from ui.tools.virtual_numpad import VirtualNumpad
+from ui.tools.responsive_dialog import apply_responsive_dialog
 
 # ============================================================
 # 🟢 الكلاس الأساسي الموحد (يتحكم في الحجم، التموضع، والكيبورد)
@@ -68,21 +69,14 @@ class TopTouchDialog(QDialog):
             QScrollArea > QWidget > QWidget { background-color: transparent; }
         """)
         
-        # 🟢 ضبط العرض وتقييد الارتفاع لمنتصف الشاشة كحد أقصى
-        screen = QApplication.primaryScreen().availableGeometry()
-        w = min(width, int(screen.width() * 0.95))
-        self.setFixedWidth(w)
-        
-        max_h = int(screen.height() * 0.50)
-        self.setMaximumHeight(max_h)
-
-    # 🟢 إجبار النافذة على الظهور في أعلى الشاشة (y=0)
-    def showEvent(self, event):
-        super().showEvent(event)
-        screen = QApplication.primaryScreen().availableGeometry()
-        x = (screen.width() - self.width()) // 2
-        y = 0  
-        self.move(x, y)
+        apply_responsive_dialog(
+            self,
+            min_width=width,
+            min_height=520,
+            width_fraction=0.95,
+            height_fraction=0.88,
+            maximized=False,
+        )
         
     def show_virtual_keyboard(self):
         if not self.vkb:
@@ -154,7 +148,7 @@ class ReceiveFromArtisanDialog(QDialog):
     def __init__(self, weight_in, locations, currencies, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Retour de l'Artisan")
-        self.setFixedWidth(550) # عرض مناسب
+        self.resize(550, 650)
         self.weight_in = weight_in
         
         # ستايل مخصص لدعم اللمس وجعل النافذة أنيقة
@@ -304,14 +298,7 @@ class ReceiveFromArtisanDialog(QDialog):
         btn_box.addWidget(self.btn_cancel)
         btn_box.addWidget(self.btn_confirm, stretch=1)
         main_layout.addLayout(btn_box)
-
-    # 🟢 التموضع في الربع العلوي من الشاشة لترك مساحة للنومباد
-    def showEvent(self, event):
-        super().showEvent(event)
-        screen = QApplication.primaryScreen().availableGeometry()
-        x = (screen.width() - self.width()) // 2
-        y = 30 # إزاحة بسيطة من الأعلى
-        self.move(x, y)
+        apply_responsive_dialog(self, min_width=720, min_height=650)
 
     # 🟢 دالة مساعدة لدمج حقل الإدخال الرقمي مع زر النامباد
     def create_numpad_input(self, spinbox, title):
