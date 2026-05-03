@@ -9,53 +9,11 @@ from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                                QStackedWidget, QLabel, QPushButton, QFrame, QButtonGroup, 
                                QTabWidget, QMessageBox, QScrollArea, QDialog, QGridLayout, QSizePolicy,
                                QScroller) 
-from PySide6.QtCore import Qt, QDate, QSize, QPropertyAnimation, QEasingCurve
+from PySide6.QtCore import Qt, QDate, QSize, QPropertyAnimation, QEasingCurve, QTimer
 from PySide6.QtGui import QPixmap, QIcon
 import qtawesome as qta
 
 from database import active_user_id
-
-# 0. Dashboard
-from .widgets.dashboard.dashboard_view import DashboardView
-# 1. Inventory
-from .widgets.inventory.inventory_list import InventoryListTab
-from .widgets.sales.sales_view import SalesView
-# 3. Partners
-from .widgets.partners.suppliers_view import SuppliersView
-from .widgets.partners.clients_tab import ClientsTab
-# 4. Services
-from .widgets.services.repairs_view import RepairsView
-# 5. Finance
-from .widgets.finance.cashbox_view import CashBoxView
-from .widgets.finance.expenses_view import ExpensesView
-# 6. Master Data
-from .widgets.master_data.metals_tab import MetalsTab
-from .widgets.master_data.categories_tab import CategoriesTab
-from .widgets.master_data.locations_tab import LocationsTab
-from .widgets.master_data.currencies_tab import CurrenciesTab
-from .widgets.master_data.treasury_locations_tab import TreasuryLocationsTab
-from .widgets.master_data.expense_categories_tab import ExpenseCategoriesTab
-
-# 7. Settings & Users
-from .widgets.settings.settings_tab import SettingsTab
-from .widgets.settings.users_view import UsersManagementView
-
-# 8. Reports
-from .widgets.reports.reports_view import ReportsView
-
-# 9. History Components
-from .widgets.history.achievements_tab import AchievementsTab
-from .widgets.history.sales_history import SalesHistoryTab
-from .widgets.history.session_history import SessionHistoryTab
-from database.auto_backup_worker import AutoBackupWorker
-
-# Tools
-from .tools.gold_calculator import GoldCalculatorDialog
-from .tools.zakat_calculator import ZakatCalculatorDialog
-from .tools.market_view import MarketView
-from .tools.audit_tool import GlobalAuditDialog
-from .tools.virtual_keyboard import VirtualKeyboardDialog
-from .tools.virtual_numpad import VirtualNumpad
 
 def get_resource_path(relative_path):
     try:
@@ -178,8 +136,13 @@ class MainWindow(QMainWindow):
         self._init_placeholders()
         self.refresh_ui_scaling() 
 
-        self._open_first_available_page()
+        QTimer.singleShot(120, self._open_first_available_page)
+        QTimer.singleShot(3000, self._start_auto_backup)
 
+    def _start_auto_backup(self):
+        if getattr(self, 'auto_backup_thread', None):
+            return
+        from database.auto_backup_worker import AutoBackupWorker
         self.auto_backup_thread = AutoBackupWorker(self.data_manager)
         self.auto_backup_thread.start()
 
@@ -192,6 +155,7 @@ class MainWindow(QMainWindow):
     def open_numpad(self):
         # 🟢 دالة فتح لوحة الأرقام
         if not hasattr(self, 'numpad_dialog') or self.numpad_dialog is None:
+            from .tools.virtual_numpad import VirtualNumpad
             self.numpad_dialog = VirtualNumpad("Pavé Numérique", allow_decimal=True, parent=self)
         
         # تصفير الشاشة عند كل فتح
@@ -202,6 +166,7 @@ class MainWindow(QMainWindow):
         
     def open_keyboard(self):
         if not hasattr(self, 'keyboard_dialog') or self.keyboard_dialog is None:
+            from .tools.virtual_keyboard import VirtualKeyboardDialog
             self.keyboard_dialog = VirtualKeyboardDialog(parent=self)
         
         # عند الفتح، نجعل مربع النص فارغاً
@@ -431,6 +396,7 @@ class MainWindow(QMainWindow):
 
     def open_global_audit(self):
         if not hasattr(self, 'audit_dialog') or self.audit_dialog is None:
+            from .tools.audit_tool import GlobalAuditDialog
             self.audit_dialog = GlobalAuditDialog(self.data_manager, self.current_user, self)
         self.audit_dialog.show()
         self.audit_dialog.raise_()
@@ -453,6 +419,7 @@ class MainWindow(QMainWindow):
 
     def open_zakat(self):
         if not hasattr(self, 'zakat_dialog') or self.zakat_dialog is None:
+            from .tools.zakat_calculator import ZakatCalculatorDialog
             self.zakat_dialog = ZakatCalculatorDialog(self.data_manager, self)
         self.zakat_dialog.show()
         self.zakat_dialog.raise_()
@@ -461,6 +428,7 @@ class MainWindow(QMainWindow):
     def open_calculator(self):
         # 🟢 تم إرجاعها تقبل self فقط بناءً على نسختك الأصلية لتفادي الخطأ
         if not hasattr(self, 'calc_dialog') or self.calc_dialog is None:
+            from .tools.gold_calculator import GoldCalculatorDialog
             self.calc_dialog = GoldCalculatorDialog(self)
         self.calc_dialog.show()
         self.calc_dialog.raise_()
@@ -532,6 +500,7 @@ class MainWindow(QMainWindow):
         
         # 0. Dashboard
         if page_id == 0: 
+            from .widgets.dashboard.dashboard_view import DashboardView
             widget = DashboardView(self.data_manager)
 
         # 1. Inventory
@@ -560,10 +529,13 @@ class MainWindow(QMainWindow):
             
         # 2. Sales
         elif page_id == 2: 
+            from .widgets.sales.sales_view import SalesView
             widget = SalesView(self.data_manager, self.current_user)
 
         # 3. Partners
         elif page_id == 3:
+            from .widgets.partners.clients_tab import ClientsTab
+            from .widgets.partners.suppliers_view import SuppliersView
             tabs = QTabWidget()
             if self.has_permission('tab_clients'):
                 tabs.addTab(ClientsTab(self.data_manager), "Clients")
@@ -646,6 +618,8 @@ class MainWindow(QMainWindow):
 
         # 7. Settings & Users
         elif page_id == 7:
+            from .widgets.settings.settings_tab import SettingsTab
+            from .widgets.settings.users_view import UsersManagementView
             tabs = QTabWidget()
             # قمنا بزيادة العرض قليلاً (160px بدلاً من 150px) ليتسع لاسم التبويبة الجديدة
             tabs.setStyleSheet("QTabBar::tab { height: 40px; width: 160px; font-weight: bold; }")
@@ -669,10 +643,14 @@ class MainWindow(QMainWindow):
 
         # 8. Reports
         elif page_id == 8: 
+            from .widgets.reports.reports_view import ReportsView
             widget = ReportsView(self.data_manager)
         
         # 9. History
         elif page_id == 9: 
+            from .widgets.history.achievements_tab import AchievementsTab
+            from .widgets.history.sales_history import SalesHistoryTab
+            from .widgets.history.session_history import SessionHistoryTab
             tabs = QTabWidget()
             if self.has_permission('tab_hist_sessions'):
                 tabs.addTab(SessionHistoryTab(self.data_manager), qta.icon("fa5s.cash-register"), "Sessions & Caisse")
@@ -684,6 +662,7 @@ class MainWindow(QMainWindow):
             
         # 10. Market
         elif page_id == 10: 
+            from .tools.market_view import MarketView
             widget = MarketView(self.data_manager)
 
         elif page_id == 11:
