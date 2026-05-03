@@ -10,6 +10,7 @@ from database import LabDataManager
 
 from ui.login_dialog import LoginDialog 
 from ui.tools.focus_filter import GlobalFocusSelectFilter
+from ui.tools.table_display_filter import GlobalTableDisplayFilter
 
 logging.basicConfig(
     level=logging.INFO,
@@ -38,6 +39,12 @@ def main():
 
     focus_filter = GlobalFocusSelectFilter()
     qt_app.installEventFilter(focus_filter)
+    qt_app.focus_filter = focus_filter
+
+    table_display_filter = GlobalTableDisplayFilter()
+    qt_app.installEventFilter(table_display_filter)
+    qt_app.table_display_filter = table_display_filter
+
     qt_app.setStyle("Fusion")
 
     try:
