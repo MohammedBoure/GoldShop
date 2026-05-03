@@ -2,6 +2,7 @@
 
 import os
 import json
+import logging
 from PySide6.QtWidgets import (
     QMessageBox, QTableWidgetItem, QWidget, QHBoxLayout, QPushButton, QDialog
 )
@@ -13,6 +14,9 @@ from ui.tools.invoice_generator import generate_invoice_pdf, ReceiptGenerator
 from .sale_details_dialog import SaleDetailsDialog
 from .invoice_dialogs import InvoiceItemsDialog
 from .payment_history_dialog import PaymentHistoryDialog
+
+
+logger = logging.getLogger("JEWELLERY_SYS")
 
 
 class DailySalesActions:
@@ -30,7 +34,7 @@ class DailySalesActions:
             end_date = self.date_to.date().toString("yyyy-MM-dd")
             client_filter = self.search_client.text().strip().lower()
 
-            sales = self.manager.sales.get_all_sales(start_date=start_date, end_date=end_date)
+            sales = self._fetch_sales_activity(start_date=start_date, end_date=end_date)
 
             current_row = 0 
             MAX_ROWS = 100  # حاجز الأمان: رسم 100 سطر كحد أقصى لمنع تشنج الأزرار
@@ -58,18 +62,21 @@ class DailySalesActions:
 
     def _fill_row(self, row_idx: int, sale: dict, client_name: str):
         sale_id = sale['id']
+        is_payment_activity = bool(sale.get('is_payment_activity'))
 
-        it_id = QTableWidgetItem(f"#{sale_id:05d}")
+        id_text = f"#{sale_id:05d}\nVersement" if is_payment_activity else f"#{sale_id:05d}"
+        it_id = QTableWidgetItem(id_text)
         it_id.setData(Qt.UserRole, sale_id)
         it_id.setTextAlignment(Qt.AlignCenter)
-        it_id.setForeground(QColor("#7f8c8d"))
+        it_id.setForeground(QColor("#d35400") if is_payment_activity else QColor("#7f8c8d"))
         it_id.setFont(QFont("", 11, QFont.Bold))
 
-        if hasattr(sale['sale_date'], 'strftime'):
-            date_str = sale['sale_date'].strftime('%Y-%m-%d')
-            time_str = sale['sale_date'].strftime('%H:%M')
+        shown_date = sale.get('display_sale_date') or sale['sale_date']
+        if hasattr(shown_date, 'strftime'):
+            date_str = shown_date.strftime('%Y-%m-%d')
+            time_str = shown_date.strftime('%H:%M')
         else:
-            parts = str(sale['sale_date']).split()
+            parts = str(shown_date).split()
             date_str = parts[0]
             time_str = parts[1][:5] if len(parts) > 1 else ""
 
@@ -86,10 +93,10 @@ class DailySalesActions:
 
         total_brut = float(sale.get('total_amount') or 0)
         total_net = float(sale.get('final_amount') or 0)
-        paid = float(sale.get('paid_amount') or 0)
+        paid = float(sale.get('display_paid_amount') if sale.get('display_paid_amount') is not None else sale.get('paid_amount') or 0)
         reste_weight = float(sale.get('remaining_weight') or 0.0)
 
-        if reste_weight <= 0.005 and paid > 0:
+        if not is_payment_activity and reste_weight <= 0.005 and paid > 0:
             if paid < total_net - 0.05:
                 total_net = paid  
 
@@ -120,6 +127,9 @@ class DailySalesActions:
 
         if paid == 0:
             txt_paid, color_paid = "0.00 DA", QColor("#95a5a6")
+        elif is_payment_activity:
+            txt_paid = f"Versement:\n{paid:,.2f} DA"
+            color_paid = QColor("#27ae60") if reste_weight <= 0.005 else QColor("#d35400")
         elif reste_weight <= 0.005:
             if paid > total_net + 0.05:
                 change = paid - total_net
@@ -146,6 +156,82 @@ class DailySalesActions:
             self.table.setItem(row_idx, col, item)
 
         self.table.setCellWidget(row_idx, 9, self._build_action_buttons(sale))
+
+    def _fetch_sales_activity(self, start_date: str, end_date: str) -> list:
+        db = getattr(getattr(self.manager, 'sales', None), 'db', None) or getattr(self.manager, 'db', None)
+        if db is None:
+            return self.manager.sales.get_all_sales(start_date=start_date, end_date=end_date)
+
+        query = """
+            SELECT
+                s.*,
+                c.name AS client_name,
+                CASE WHEN DATE(s.sale_date) BETWEEN %s AND %s THEN 1 ELSE 0 END AS original_sale_in_range,
+                CASE
+                    WHEN DATE(s.sale_date) BETWEEN %s AND %s THEN s.sale_date
+                    ELSE COALESCE(cp.period_last_payment_date, mt.period_last_transaction_date, s.sale_date)
+                END AS activity_date,
+                COALESCE(cp.period_paid_amount, 0) AS period_paid_amount,
+                COALESCE(cp.period_paid_weight, 0) AS period_paid_weight,
+                COALESCE(mt.period_cash_amount, 0) AS period_cash_amount
+            FROM Sales s
+            LEFT JOIN Clients c ON s.client_id = c.id
+            LEFT JOIN (
+                SELECT
+                    sale_id,
+                    MAX(payment_date) AS period_last_payment_date,
+                    SUM(amount) AS period_paid_amount,
+                    SUM(purchased_weight) AS period_paid_weight
+                FROM ClientPayments
+                WHERE sale_id IS NOT NULL
+                  AND DATE(payment_date) BETWEEN %s AND %s
+                GROUP BY sale_id
+            ) cp ON cp.sale_id = s.id
+            LEFT JOIN (
+                SELECT
+                    related_sale_id AS sale_id,
+                    MAX(transaction_date) AS period_last_transaction_date,
+                    SUM(CASE WHEN currency_id = 1 THEN amount ELSE 0 END) AS period_cash_amount
+                FROM MoneyTransactions
+                WHERE related_sale_id IS NOT NULL
+                  AND amount > 0
+                  AND transaction_type IN ('SALE', 'VERSEMENT_CLIENT')
+                  AND DATE(transaction_date) BETWEEN %s AND %s
+                GROUP BY related_sale_id
+            ) mt ON mt.sale_id = s.id
+            WHERE DATE(s.sale_date) BETWEEN %s AND %s
+               OR cp.sale_id IS NOT NULL
+               OR mt.sale_id IS NOT NULL
+            ORDER BY activity_date DESC, s.id DESC
+        """
+        params = (
+            start_date, end_date,
+            start_date, end_date,
+            start_date, end_date,
+            start_date, end_date,
+            start_date, end_date,
+        )
+
+        try:
+            with db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                cursor.execute(query, params)
+                sales = cursor.fetchall()
+        except Exception as exc:
+            logger.exception("Erreur chargement ventes/versements du jour: %s", exc)
+            return self.manager.sales.get_all_sales(start_date=start_date, end_date=end_date)
+
+        for sale in sales:
+            original_in_range = bool(sale.get('original_sale_in_range'))
+            period_paid = float(sale.get('period_paid_amount') or 0)
+            period_cash = float(sale.get('period_cash_amount') or 0)
+            display_amount = period_paid if period_paid > 0.001 else period_cash
+
+            sale['is_payment_activity'] = not original_in_range and display_amount > 0.001
+            sale['display_sale_date'] = sale.get('activity_date') or sale.get('sale_date')
+            sale['display_paid_amount'] = display_amount if sale['is_payment_activity'] else sale.get('paid_amount')
+
+        return sales
 
     def _build_action_buttons(self, sale: dict) -> QWidget:
         sale_id = sale['id']
