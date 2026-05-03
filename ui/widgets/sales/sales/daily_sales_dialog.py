@@ -19,7 +19,7 @@ class DailySalesDialog(QDialog, DailySalesUI, DailySalesActions):
     def __init__(self, manager, parent=None):
         super().__init__(parent)
         self.manager = manager
-        self.setWindowTitle("📜 Historique des Ventes & Facturation")
+        self.setWindowTitle("Historique des Ventes & Versements")
         self.setWindowFlags(self.windowFlags() | Qt.WindowMaximizeButtonHint | Qt.WindowMinimizeButtonHint)
         self.vkb = None
         self.setStyleSheet("QDialog { background-color: #ffffff; }")

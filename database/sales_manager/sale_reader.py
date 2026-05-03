@@ -1,5 +1,5 @@
 """
-database\sales_manager\sale_reader.py
+database/sales_manager/sale_reader.py
 --------------
 جميع عمليات القراءة والاستعلام عن المبيعات:
   - get_all_sales
@@ -188,6 +188,8 @@ class SaleReader:
                             ) AS Vers,
                             
                             s.remaining_weight AS Reste_g,
+                            GREATEST(0, s.remaining_amount) AS Reste_DA,
+                            s.payment_status AS Etat,
                             (SELECT GROUP_CONCAT(cp.notes SEPARATOR ' | ') 
                              FROM ClientPayments cp 
                              WHERE cp.sale_id = s.id AND cp.notes != '') AS Observation
@@ -239,6 +241,11 @@ class SaleReader:
                                 WHEN cp.sale_id IS NOT NULL THEN COALESCE(s.remaining_weight, 0.0)
                                 ELSE 0.0
                             END AS Reste_g,
+                            CASE
+                                WHEN cp.sale_id IS NOT NULL THEN GREATEST(0, COALESCE(s.remaining_amount, 0.0))
+                                ELSE 0.0
+                            END AS Reste_DA,
+                            COALESCE(s.payment_status, cp.payment_state) AS Etat,
                             
                             cp.notes    AS Observation
                         FROM ClientPayments cp
@@ -260,9 +267,9 @@ class SaleReader:
                     params.extend([f"%{search_text}%", f"%{search_text}%"])
                     
                 if debt_status == "WITH_DEBT":
-                    query += " AND (Reste_g > 0 OR (Prix - Vers) > 0.05)"
+                    query += " AND (Reste_g > 0.005 OR Reste_DA > 0.05)"
                 elif debt_status == "PAID":
-                    query += " AND (Reste_g <= 0 AND (Prix - Vers) <= 0.05)"
+                    query += " AND (Reste_g <= 0.005 AND Reste_DA <= 0.05)"
                     
                 if payment_type == "PRODUCT":
                     query += " AND Objets NOT LIKE 'Versement (Libre)%'"

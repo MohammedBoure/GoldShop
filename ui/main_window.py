@@ -349,7 +349,7 @@ class MainWindow(QMainWindow):
             (0, "Tableau de Bord", "fa5s.chart-line", "nav_dashboard"),
             (1, "Stock", "fa5s.ring", "nav_inventory"), 
             (2, "Point de Vente (POS)", "fa5s.cash-register", "nav_sales"),
-            (11, "Versement", "fa5s.hand-holding-usd", "nav_versement"), # 🟢 تمت الإضافة
+            (11, "Versements & Dettes", "fa5s.hand-holding-usd", "nav_versement"), # 🟢 تمت الإضافة
             (3, "Partenaires", "fa5s.users", "nav_partners"),
             (4, "Atelier", "fa5s.tools", "nav_services"),
             (5, "Finance", "fa5s.wallet", "nav_finance"),
