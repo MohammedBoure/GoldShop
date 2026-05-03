@@ -160,14 +160,20 @@ class VirtualKeyboardDialog(QDialog):
         return super().eventFilter(obj, event)
 
     def hideEvent(self, event):
-        self.release_keyboard_space()
-        super().hideEvent(event)
+        try:
+            self.release_keyboard_space()
+            super().hideEvent(event)
+        except RuntimeError:
+            pass
 
     def closeEvent(self, event):
-        self.release_keyboard_space()
-        if VirtualKeyboardDialog._instance is self:
-            VirtualKeyboardDialog._instance = None
-        super().closeEvent(event)
+        try:
+            self.release_keyboard_space()
+            if VirtualKeyboardDialog._instance is self:
+                VirtualKeyboardDialog._instance = None
+            super().closeEvent(event)
+        except RuntimeError:
+            pass
 
     def get_target(self):
         target = KeyboardFocusTracker.last_input_widget
