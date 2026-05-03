@@ -10,6 +10,7 @@ from PySide6.QtGui import QFont, QColor
 import qtawesome as qta
 
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+from ui.tools.responsive_dialog import apply_responsive_dialog
 
 class ClientSelectionDialog(QDialog):
     def __init__(self, manager, parent=None):
@@ -31,7 +32,14 @@ class ClientSelectionDialog(QDialog):
         self.search_timer.timeout.connect(lambda: self.load_clients(reset=True))
         
         self.setWindowTitle("Sélection du Client")
-        self.setFixedSize(800, 550) 
+        apply_responsive_dialog(
+            self,
+            min_width=800,
+            min_height=600,
+            width_fraction=0.88,
+            height_fraction=0.88,
+            maximized=False,
+        )
         self.setStyleSheet("QDialog { background-color: #f8f9fa; }")
         
         self.init_ui()
@@ -39,10 +47,6 @@ class ClientSelectionDialog(QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
-        screen_geom = QApplication.primaryScreen().availableGeometry()
-        x = (screen_geom.width() - self.width()) // 2
-        y = 0 
-        self.move(x, y)
 
     def show_virtual_keyboard(self):
         if not self.vkb:

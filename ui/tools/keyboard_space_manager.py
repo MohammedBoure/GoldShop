@@ -29,11 +29,6 @@ def reserve_keyboard_space(
         return None
 
     available = _available_geometry(keyboard, target)
-    keyboard_height = _effective_keyboard_height(keyboard, available)
-    usable_height = max(min_target_height, available.height() - keyboard_height - gap)
-    usable_height = min(usable_height, available.height())
-    usable = QRect(available.x(), available.y(), available.width(), usable_height)
-
     token = KeyboardSpaceToken(
         target=target,
         geometry=target.geometry(),
@@ -41,19 +36,23 @@ def reserve_keyboard_space(
         minimum_size=target.minimumSize(),
         maximum_size=target.maximumSize(),
     )
+    keyboard_height = _effective_keyboard_height(keyboard, available)
+    usable_height = max(min_target_height, available.height() - keyboard_height - gap)
+    usable_height = min(usable_height, available.height())
+    target_geometry = _target_geometry_for_keyboard(token, available, usable_height, min_target_height)
 
     try:
         target.setProperty("_goldshop_keyboard_space_reserved", True)
         target.setMaximumSize(_QWIDGETSIZE_MAX, _QWIDGETSIZE_MAX)
         target.setMinimumSize(
-            min(token.minimum_size.width(), usable.width()),
-            min(token.minimum_size.height(), usable.height()),
+            min(token.minimum_size.width(), target_geometry.width()),
+            min(token.minimum_size.height(), target_geometry.height()),
         )
 
         if token.window_state & (Qt.WindowMaximized | Qt.WindowFullScreen):
             target.showNormal()
 
-        target.setGeometry(usable)
+        target.setGeometry(target_geometry)
     except RuntimeError:
         token.valid = False
         return None
@@ -129,6 +128,41 @@ def _effective_keyboard_height(keyboard: QWidget, available: QRect) -> int:
     if height <= 0:
         height = int(available.height() * 0.35)
     return min(height, max(180, int(available.height() * 0.62)))
+
+
+def _target_geometry_for_keyboard(
+    token: KeyboardSpaceToken,
+    available: QRect,
+    usable_height: int,
+    min_target_height: int,
+) -> QRect:
+    if _should_fill_keyboard_area(token, available):
+        return QRect(available.x(), available.y(), available.width(), usable_height)
+
+    original = token.geometry
+    width = min(max(original.width(), 320), available.width())
+    height = min(max(original.height(), min_target_height), usable_height)
+    x = available.x() + max(0, (available.width() - width) // 2)
+    y = available.y() + max(0, (usable_height - height) // 2)
+    return QRect(x, y, width, height)
+
+
+def _should_fill_keyboard_area(token: KeyboardSpaceToken, available: QRect) -> bool:
+    if token.window_state & (Qt.WindowMaximized | Qt.WindowFullScreen):
+        return True
+
+    target = token.target
+    try:
+        if target.property("_goldshop_responsive_dialog"):
+            return True
+    except RuntimeError:
+        pass
+
+    original = token.geometry
+    return (
+        original.width() >= available.width() * 0.72
+        or original.height() >= available.height() * 0.68
+    )
 
 
 def _is_usable_target(target: QWidget | None, keyboard: QWidget) -> bool:

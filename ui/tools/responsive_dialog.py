@@ -16,6 +16,7 @@ def apply_responsive_dialog(
     height_fraction: float = 0.96,
     maximized: bool = True,
 ) -> None:
+    dialog.setProperty("_goldshop_responsive_dialog", True)
     dialog.setWindowFlag(Qt.WindowMaximizeButtonHint, True)
     dialog.setWindowFlag(Qt.WindowMinimizeButtonHint, True)
     dialog.setSizeGripEnabled(True)

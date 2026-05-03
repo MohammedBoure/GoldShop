@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt
 import qtawesome as qta
 
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+from ui.tools.responsive_dialog import apply_responsive_dialog
 
 # استيراد نوافذ الاختيار
 try:
@@ -45,7 +46,7 @@ class ProductEditDialog(QDialog):
         self.setWindowTitle(f"📝 Modifier Produit: {item_data.get('name', '')}")
         
         # 🟢 العرض عريض والارتفاع مدروس لترك مساحة للكيبورد
-        self.setFixedSize(1100, 600)
+        apply_responsive_dialog(self, min_width=1100, min_height=650)
         self.setStyleSheet("QDialog { background-color: #f4f7fa; }")
         
         self.init_ui()
@@ -54,10 +55,6 @@ class ProductEditDialog(QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
-        screen_geom = QApplication.primaryScreen().availableGeometry()
-        x = (screen_geom.width() - self.width()) // 2
-        y = 0 # 🟢 دفع النافذة لأعلى الشاشة تماماً
-        self.move(x, y)
 
     def show_virtual_keyboard(self):
         if not self.vkb:
