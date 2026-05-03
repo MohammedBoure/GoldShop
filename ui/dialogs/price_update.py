@@ -11,6 +11,7 @@ from PySide6.QtGui import QFont, QIcon
 import qtawesome as qta
 
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+from ui.tools.responsive_dialog import apply_responsive_dialog
 
 class PriceUpdateDialog(QDialog):
     def __init__(self, manager, parent=None):
@@ -21,12 +22,7 @@ class PriceUpdateDialog(QDialog):
         self.settings = QSettings("MyLabApp", "PriceUpdateDialog")
         self.setWindowTitle("Gestionnaire Avancé des Prix")
         
-        screen = QApplication.primaryScreen().availableGeometry()
-        w = min(900, int(screen.width() * 0.95))
-        h = max(580, int(screen.height() * 0.60)) 
-        
-        self.resize(w, h)
-        self.setMinimumSize(600, 400) 
+        apply_responsive_dialog(self, min_width=900, min_height=650)
         
         self.setStyleSheet("""
             QDialog, QScrollArea { background-color: #f4f6f9; border: none; }
@@ -74,10 +70,6 @@ class PriceUpdateDialog(QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
-        screen_geom = QApplication.primaryScreen().availableGeometry()
-        x = screen_geom.x() + (screen_geom.width() - self.width()) // 2
-        y = screen_geom.top() 
-        self.move(x, y)
 
     def show_virtual_keyboard(self):
         if not self.vkb:

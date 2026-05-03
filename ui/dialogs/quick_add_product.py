@@ -16,6 +16,7 @@ from PySide6.QtCore import Qt
 import qtawesome as qta
 
 from ui.widgets.inventory.tabs_batches.tabs_batches import ProductNameSelectionDialog, CategorySelectionDialog 
+from ui.tools.responsive_dialog import apply_responsive_dialog
 
 class QuickAddProductDialog(QDialog):
     def __init__(self, manager, parent=None):
@@ -29,7 +30,7 @@ class QuickAddProductDialog(QDialog):
         self.selected_category_id = None
 
         self.setWindowTitle("Ajout Rapide & Vente")
-        self.setFixedSize(1000, 600)
+        apply_responsive_dialog(self, min_width=1000, min_height=650)
         self.setStyleSheet("QDialog { background-color: #f4f7fa; }")
         
         self.init_ui()
@@ -41,10 +42,6 @@ class QuickAddProductDialog(QDialog):
     # إجبار النافذة على التموضع في أعلى الشاشة تماماً لترك مساحة للكيبورد
     def showEvent(self, event):
         super().showEvent(event)
-        screen_geom = QApplication.primaryScreen().availableGeometry()
-        x = (screen_geom.width() - self.width()) // 2
-        y = 0  
-        self.move(x, y)
 
     def show_virtual_keyboard(self):
         from ui.tools.virtual_keyboard import VirtualKeyboardDialog

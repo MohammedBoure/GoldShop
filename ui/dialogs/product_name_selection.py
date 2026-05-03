@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt
 import qtawesome as qta
 
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+from ui.tools.responsive_dialog import apply_responsive_dialog
 
 class ProductNameSelectionDialog(QDialog):
     def __init__(self, manager, parent=None):
@@ -17,7 +18,14 @@ class ProductNameSelectionDialog(QDialog):
         self.vkb = None
 
         self.setWindowTitle("Sélectionner une Désignation")
-        self.setFixedSize(450, 550) 
+        apply_responsive_dialog(
+            self,
+            min_width=520,
+            min_height=600,
+            width_fraction=0.70,
+            height_fraction=0.86,
+            maximized=False,
+        )
         self.setStyleSheet("QDialog { background-color: #f4f7fa; }")
         self.init_ui()
         self.load_names()
@@ -25,10 +33,6 @@ class ProductNameSelectionDialog(QDialog):
     # 🟢 إجبار النافذة على التموضع في أعلى الشاشة تماماً
     def showEvent(self, event):
         super().showEvent(event)
-        screen_geom = QApplication.primaryScreen().availableGeometry()
-        x = (screen_geom.width() - self.width()) // 2
-        y = 0  # الحافة العلوية تماماً
-        self.move(x, y)
 
     # 🟢 دوال التحكم في الكيبورد الافتراضي
     def show_virtual_keyboard(self):
@@ -132,4 +136,3 @@ class ProductNameSelectionDialog(QDialog):
         if current_item:
             return current_item.text()
         return None
-    

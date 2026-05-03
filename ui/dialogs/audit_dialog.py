@@ -11,6 +11,7 @@ import qtawesome as qta
 
 # 🟢 استدعاء لوحة المفاتيح الافتراضية
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+from ui.tools.responsive_dialog import apply_responsive_dialog
 
 class AuditDialog(QDialog):
     """
@@ -26,10 +27,14 @@ class AuditDialog(QDialog):
         self.vkb = None # 🟢 متغير لحفظ نسخة الكيبورد
         
         # 🟢 جعل الحجم متجاوباً مع الشاشات الصغيرة (لا يتجاوز 50% من الارتفاع)
-        screen = QApplication.primaryScreen().availableGeometry()
-        w = min(650, int(screen.width() * 0.95))
-        h = min(500, int(screen.height() * 0.50)) 
-        self.resize(w, h)
+        apply_responsive_dialog(
+            self,
+            min_width=700,
+            min_height=560,
+            width_fraction=0.86,
+            height_fraction=0.82,
+            maximized=False,
+        )
         
         self.setStyleSheet("QDialog { background-color: #f8f9fa; }")
         
@@ -55,10 +60,6 @@ class AuditDialog(QDialog):
     # 🟢 إجبار النافذة على التموضع في أعلى الشاشة تماماً
     def showEvent(self, event):
         super().showEvent(event)
-        screen_geom = QApplication.primaryScreen().availableGeometry()
-        x = (screen_geom.width() - self.width()) // 2
-        y = 0  # الحافة العلوية
-        self.move(x, y)
 
     # 🟢 دوال التحكم في الكيبورد
     def show_virtual_keyboard(self):
