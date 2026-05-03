@@ -1,9 +1,14 @@
 # ui/tools/virtual_numpad.py
 
 from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QLineEdit, QGridLayout, QPushButton, QHBoxLayout, QSizePolicy
+    QApplication, QDialog, QVBoxLayout, QLineEdit, QGridLayout, QPushButton, QHBoxLayout, QSizePolicy
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
+from ui.tools.keyboard_space_manager import (
+    position_keyboard_at_bottom,
+    reserve_keyboard_space,
+    restore_keyboard_space,
+)
 
 class VirtualNumpad(QDialog):
     # 🟢 أضفنا parameter جديد: allow_leading_zero=True
@@ -11,7 +16,8 @@ class VirtualNumpad(QDialog):
         super().__init__(parent)
         self.setWindowTitle(title)
         
-        self.setFixedSize(450, 550) 
+        self._space_token = None
+        self.apply_size()
         self.setStyleSheet("QDialog { background-color: #ecf0f1; }")
         
         self.mode = mode
@@ -33,6 +39,38 @@ class VirtualNumpad(QDialog):
         self.is_new_entry = True if self.value else False 
         
         self.init_ui()
+
+    def apply_size(self):
+        screen = QApplication.primaryScreen().availableGeometry()
+        width = min(450, max(320, int(screen.width() * 0.44)))
+        height = min(550, max(360, int(screen.height() * 0.52)))
+        self.setMinimumSize(min(320, width), min(360, height))
+        self.resize(width, height)
+
+    def sync_keyboard_space(self):
+        if not self.isVisible():
+            self.release_keyboard_space()
+            return
+        self.release_keyboard_space()
+        self.apply_size()
+        self._space_token = reserve_keyboard_space(self, min_target_height=220)
+        position_keyboard_at_bottom(self)
+
+    def release_keyboard_space(self):
+        restore_keyboard_space(self._space_token)
+        self._space_token = None
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(0, self.sync_keyboard_space)
+
+    def hideEvent(self, event):
+        self.release_keyboard_space()
+        super().hideEvent(event)
+
+    def closeEvent(self, event):
+        self.release_keyboard_space()
+        super().closeEvent(event)
 
     def init_ui(self):
         layout = QVBoxLayout(self)
