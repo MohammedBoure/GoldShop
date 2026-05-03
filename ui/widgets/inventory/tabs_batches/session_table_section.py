@@ -4,7 +4,7 @@ import json
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem,
     QHeaderView, QPushButton, QGroupBox,
-    QMessageBox,QLabel,
+    QMessageBox, QLabel, QSizePolicy, QScroller,
 )
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont
@@ -47,7 +47,8 @@ class SessionTableSection(QGroupBox):
         info_row = QHBoxLayout()
 
         self.lbl_stats = QLabel("⚖️ Poids Total : 0.00 g  |  📦 Total Articles : 0")
-        self.lbl_stats.setFixedHeight(35)
+        self.lbl_stats.setMinimumHeight(35)
+        self.lbl_stats.setWordWrap(True)
         self.lbl_stats.setStyleSheet(
             "font-size: 16px; font-weight: bold; color: #8e44ad;"
             " background-color: #f4ecf7; padding: 5px 15px;"
@@ -57,7 +58,8 @@ class SessionTableSection(QGroupBox):
         btn_clear = QPushButton(" Nouvelle Série (Vider l'affichage)")
         btn_clear.setIcon(qta.icon("fa5s.broom", color="white"))
         btn_clear.setCursor(Qt.PointingHandCursor)
-        btn_clear.setFixedHeight(35)
+        btn_clear.setMinimumHeight(35)
+        btn_clear.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
         btn_clear.setStyleSheet(
             "background-color: #e74c3c; color: white; font-weight: bold;"
             " font-size: 14px; padding: 5px 15px; border-radius: 6px;"
@@ -92,6 +94,9 @@ class SessionTableSection(QGroupBox):
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(60)
+        self.table.setHorizontalScrollMode(QTableWidget.ScrollPerPixel)
+        self.table.setVerticalScrollMode(QTableWidget.ScrollPerPixel)
+        QScroller.grabGesture(self.table.viewport(), QScroller.TouchGesture)
         self.table.setStyleSheet("""
             QTableWidget { font-size: 15px; background-color: white; border: none; }
             QHeaderView::section { font-weight: bold; background-color: #ecf0f1;
@@ -105,14 +110,16 @@ class SessionTableSection(QGroupBox):
 
         btn_up = QPushButton()
         btn_up.setIcon(qta.icon("fa5s.chevron-up", color="white"))
-        btn_up.setFixedSize(60, 80)
+        btn_up.setMinimumSize(44, 60)
+        btn_up.setMaximumWidth(56)
         btn_up.setCursor(Qt.PointingHandCursor)
         btn_up.setStyleSheet("background-color: #34495e; border-radius: 8px;")
         btn_up.clicked.connect(lambda: self._scroll(-1))
 
         btn_down = QPushButton()
         btn_down.setIcon(qta.icon("fa5s.chevron-down", color="white"))
-        btn_down.setFixedSize(60, 80)
+        btn_down.setMinimumSize(44, 60)
+        btn_down.setMaximumWidth(56)
         btn_down.setCursor(Qt.PointingHandCursor)
         btn_down.setStyleSheet("background-color: #34495e; border-radius: 8px;")
         btn_down.clicked.connect(lambda: self._scroll(1))
@@ -122,8 +129,15 @@ class SessionTableSection(QGroupBox):
         scroll_col.addWidget(btn_down)
 
         table_row.addWidget(self.table)
-        table_row.addLayout(scroll_col)
+        self.scroll_controls = QWidget()
+        self.scroll_controls.setLayout(scroll_col)
+        table_row.addWidget(self.scroll_controls)
         layout.addLayout(table_row)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "scroll_controls"):
+            self.scroll_controls.setVisible(self.width() >= 720)
 
     # ----------------------------------------------------------
     # Slots

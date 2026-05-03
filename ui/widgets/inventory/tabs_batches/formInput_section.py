@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem,
     QHeaderView, QPushButton, QLineEdit, QGroupBox, QDialog,
     QMessageBox, QComboBox, QDoubleSpinBox, QLabel, QSpinBox,
-    QScrollArea, QSplitter, QGridLayout, QSizePolicy, QAbstractSpinBox,
+    QScrollArea, QSplitter, QGridLayout, QSizePolicy, QAbstractSpinBox, QScroller,
     QApplication
 )
 from PySide6.QtCore import Qt, Signal
@@ -51,12 +51,16 @@ class FormInputSection(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
 
-        scroll = QScrollArea()
+        self.scroll = QScrollArea()
+        scroll = self.scroll
         scroll.setWidgetResizable(True)
         scroll.setStyleSheet("QScrollArea { border: none; background-color: transparent; }")
+        QScroller.grabGesture(scroll.viewport(), QScroller.TouchGesture)
 
-        content = QWidget()
-        grid = QGridLayout(content)
+        self.content = QWidget()
+        content = self.content
+        self.grid = QGridLayout(content)
+        grid = self.grid
         grid.setVerticalSpacing(15)
         grid.setHorizontalSpacing(25)
 
@@ -165,33 +169,70 @@ class FormInputSection(QWidget):
             w.valueChanged.connect(self.recalculate_requested)
         self.combo_margin_type.currentIndexChanged.connect(self._on_margin_type_changed)
 
-        # --- Layout grid ---
-        def vbox(label, widget):
-            lay = QVBoxLayout()
-            lay.setSpacing(3)
-            lbl = QLabel(label)
-            lbl.setStyleSheet("font-size: 14px; font-weight: bold; color: #34495e;")
-            lay.addWidget(lbl)
-            lay.addWidget(widget) if isinstance(widget, QWidget) else lay.addLayout(widget)
-            return lay
-
-        grid.addLayout(vbox("Code-barres:",       bc_widget),           0, 0)
-        grid.addLayout(vbox("Désignation:",        name_widget),         0, 1)
-        grid.addLayout(vbox("Type d'Article:",     self.combo_item_type),0, 2)
-        grid.addLayout(vbox("Catégorie:",          cat_widget),          1, 0)
-        grid.addLayout(vbox("Métal:",              self.combo_metal),    1, 1)
-        grid.addLayout(vbox("Emplacement:",        self.combo_location), 1, 2)
-        grid.addLayout(vbox("Fournisseur:",        supp_widget),         2, 0)
-        grid.addLayout(vbox("Poids (g):",          self.spin_weight),    2, 1)
-        grid.addLayout(vbox("Quantité (pcs):",     self.spin_qty),       2, 2)
-        grid.addLayout(vbox("Coût Métal (par g):", self.spin_metal_cost),3, 0)
-        grid.addLayout(vbox("Coût Façon (par g):", self.spin_labor_cost),3, 1)
-        grid.addLayout(vbox("Marge Bénéfice:",     margin_widget),       3, 2)
-        grid.addLayout(vbox("Coût Total / Achat:", self.spin_total_cost),4, 0)
-        grid.addLayout(vbox("Prix Vente Fixe / Auto:", self.spin_selling_price), 4, 1)
+        self._field_widgets = [
+            self._field_widget("Code-barres:", bc_widget),
+            self._field_widget("Désignation:", name_widget),
+            self._field_widget("Type d'Article:", self.combo_item_type),
+            self._field_widget("Catégorie:", cat_widget),
+            self._field_widget("Métal:", self.combo_metal),
+            self._field_widget("Emplacement:", self.combo_location),
+            self._field_widget("Fournisseur:", supp_widget),
+            self._field_widget("Poids (g):", self.spin_weight),
+            self._field_widget("Quantité (pcs):", self.spin_qty),
+            self._field_widget("Coût Métal (par g):", self.spin_metal_cost),
+            self._field_widget("Coût Façon (par g):", self.spin_labor_cost),
+            self._field_widget("Marge Bénéfice:", margin_widget),
+            self._field_widget("Coût Total / Achat:", self.spin_total_cost),
+            self._field_widget("Prix Vente Fixe / Auto:", self.spin_selling_price),
+        ]
 
         scroll.setWidget(content)
         outer.addWidget(scroll)
+        self._arrange_fields()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._arrange_fields()
+
+    def _field_widget(self, label, widget):
+        container = QWidget()
+        container.setMinimumWidth(240)
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(3)
+
+        lbl = QLabel(label)
+        lbl.setStyleSheet("font-size: 14px; font-weight: bold; color: #34495e;")
+        layout.addWidget(lbl)
+        layout.addWidget(widget)
+        return container
+
+    def _arrange_fields(self):
+        if not hasattr(self, "grid") or not hasattr(self, "_field_widgets"):
+            return
+
+        while self.grid.count():
+            item = self.grid.takeAt(0)
+            widget = item.widget()
+            if widget:
+                widget.setParent(None)
+
+        width = self.scroll.viewport().width() if hasattr(self, "scroll") else self.width()
+        if width < 680:
+            columns = 1
+        elif width < 1050:
+            columns = 2
+        else:
+            columns = 3
+
+        self.grid.setHorizontalSpacing(12 if columns == 1 else 20)
+        self.grid.setVerticalSpacing(10 if columns == 1 else 15)
+        for index, field in enumerate(self._field_widgets):
+            row, col = divmod(index, columns)
+            self.grid.addWidget(field, row, col)
+
+        for col in range(3):
+            self.grid.setColumnStretch(col, 1 if col < columns else 0)
 
     # ----------------------------------------------------------
     # Helpers

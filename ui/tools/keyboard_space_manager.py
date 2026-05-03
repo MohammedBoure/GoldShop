@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 
 from PySide6.QtCore import QRect, QSize, Qt
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QWidget
 
 
 _QWIDGETSIZE_MAX = 16777215
@@ -172,7 +172,7 @@ def _is_usable_target(target: QWidget | None, keyboard: QWidget) -> bool:
         return False
     if target.property("is_vkb"):
         return False
-    return target.isWindow()
+    return target.isWindow() and isinstance(target, QDialog)
 
 
 def _is_valid_widget(widget: QWidget | None) -> bool:

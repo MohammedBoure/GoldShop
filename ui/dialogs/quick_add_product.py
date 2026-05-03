@@ -15,7 +15,8 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 import qtawesome as qta
 
-from ui.widgets.inventory.tabs_batches.tabs_batches import ProductNameSelectionDialog, CategorySelectionDialog 
+from ui.dialogs.product_name_selection import ProductNameSelectionDialog
+from ui.dialogs.category_selection import CategorySelectionDialog
 from ui.tools.responsive_dialog import apply_responsive_dialog
 
 class QuickAddProductDialog(QDialog):
