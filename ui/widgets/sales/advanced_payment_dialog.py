@@ -3,12 +3,13 @@
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QFormLayout, QDateTimeEdit, 
     QDoubleSpinBox, QPushButton, QLabel, QFrame, QHBoxLayout, 
-    QTableWidget, QTableWidgetItem, QHeaderView, QComboBox, QMessageBox, QGroupBox, QApplication
+    QTableWidget, QTableWidgetItem, QHeaderView, QComboBox, QMessageBox, QGroupBox
 )
 from PySide6.QtCore import QDateTime, Qt
 
 # Import the virtual keyboard dialog
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+from ui.tools.responsive_dialog import apply_responsive_dialog
 
 class AdvancedPaymentDialog(QDialog):
     """
@@ -38,12 +39,7 @@ class AdvancedPaymentDialog(QDialog):
         except: pass
         
         self.init_ui()
-
-    def showEvent(self, event):
-        """Position the dialog at the top edge of the screen"""
-        super().showEvent(event)
-        geom = QApplication.primaryScreen().availableGeometry()
-        self.move((geom.width() - self.width()) // 2, 0)
+        apply_responsive_dialog(self, min_width=1050, min_height=760)
 
     def show_virtual_keyboard(self):
         """Display the virtual keyboard"""

@@ -11,6 +11,7 @@ import qtawesome as qta
 # Virtual keyboard and numpad imports
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 from ui.tools.virtual_numpad import VirtualNumpad 
+from ui.tools.responsive_dialog import apply_responsive_dialog
 
 from ui.widgets.finance.transfer_dialog import MetalSelectionDialog
 # 🟢 استدعاء نافذة اختيار الزبون الاحترافية
@@ -36,12 +37,13 @@ class TransactionDialog(QDialog):
         
         screen = QApplication.primaryScreen().availableGeometry()
         w = min(600, int(screen.width() * 0.90))
-        self.setFixedWidth(w)
+        self.resize(w, min(680, int(screen.height() * 0.90)))
         self.setStyleSheet("QDialog { background-color: #f8f9fa; }")
         
         self.default_loc_id = default_loc_id
         self.default_curr_id = default_curr_id
         self.init_ui()
+        apply_responsive_dialog(self, min_width=760, min_height=680)
 
     def _load_defaults(self):
         self.default_gold_purity = 730.0
@@ -57,13 +59,6 @@ class TransactionDialog(QDialog):
                         self.default_silver_purity = float(config["default_silver_purity"])
         except Exception as e:
             print(f"Erreur de configuration: {e}")
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        screen_geom = QApplication.primaryScreen().availableGeometry()
-        x = (screen_geom.width() - self.width()) // 2
-        y = 0 
-        self.move(x, y)
 
     def show_virtual_keyboard(self):
         if not self.vkb:

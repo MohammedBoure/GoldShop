@@ -3,10 +3,12 @@ from PySide6.QtWidgets import (
     QHeaderView, QPushButton, 
     QMessageBox, QLabel, QDialog,
     QDoubleSpinBox, QAbstractSpinBox,
-    QSizePolicy, QApplication
+    QSizePolicy
 )
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QColor
+
+from ui.tools.responsive_dialog import apply_responsive_dialog
 
 
 class PaymentDistributionDialog(QDialog):
@@ -37,15 +39,7 @@ class PaymentDistributionDialog(QDialog):
         """)
         self.init_ui()
         self.auto_distribute()
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        QTimer.singleShot(10, self.move_to_top)
-
-    def move_to_top(self):
-        screen_geom = QApplication.primaryScreen().availableGeometry()
-        x = (screen_geom.width() - self.width()) // 2
-        self.move(x, 10) 
+        apply_responsive_dialog(self, min_width=980, min_height=650)
 
     def show_virtual_keyboard(self):
         from ui.tools.virtual_keyboard import VirtualKeyboardDialog

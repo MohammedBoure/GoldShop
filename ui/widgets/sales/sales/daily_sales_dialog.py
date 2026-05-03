@@ -1,9 +1,10 @@
 # ui/widgets/sales/daily_sales_dialog.py
 
-from PySide6.QtWidgets import QDialog, QApplication
+from PySide6.QtWidgets import QDialog
 from PySide6.QtCore import Qt, QDate, QSize
 
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+from ui.tools.responsive_dialog import apply_responsive_dialog
 
 # استدعاء ملفات الـ Mixins الجديدة
 from .daily_sales_ui import DailySalesUI
@@ -28,12 +29,7 @@ class DailySalesDialog(QDialog, DailySalesUI, DailySalesActions):
         self.init_ui()
         # تحميل البيانات (من ملف Actions)
         self.load_sales()
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        screen_geom = QApplication.primaryScreen().availableGeometry()
-        self.resize(screen_geom.width(), 650)
-        self.move(0, 30)
+        apply_responsive_dialog(self, min_width=1100, min_height=700)
 
     def accept(self):
         self._close_keyboard()
