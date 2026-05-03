@@ -23,7 +23,7 @@ SYSTEM_PERMISSIONS = {
             "nav_dashboard": "Tableau de bord (Dashboard)",
             "nav_inventory": "Stock et produits",
             "nav_sales": "Point de vente (POS)",
-            "nav_versement": "Versement", 
+            "nav_versement": "Versements & Dettes",
             "nav_partners": "Partenaires et clients",
             "nav_services": "Atelier et services",
             "nav_finance": "Finance et caisse",

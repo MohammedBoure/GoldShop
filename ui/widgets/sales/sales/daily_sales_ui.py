@@ -34,7 +34,7 @@ class DailySalesUI:
         self.table.cellDoubleClicked.connect(self._on_row_double_clicked)
 
     def _build_filters_box(self) -> QGroupBox:
-        filters_box = QGroupBox("🔍 Filtres de Recherche")
+        filters_box = QGroupBox("Filtres Ventes & Versements")
         filters_box.setStyleSheet("""
             QGroupBox { 
                 font-size: 14px; font-weight: bold; color: #2c3e50;
@@ -113,8 +113,8 @@ class DailySalesUI:
     def _build_table(self) -> QTableWidget:
         self.table = QTableWidget(0, 10)
         self.table.setHorizontalHeaderLabels([
-            "N° Vente", "Date", "Heure", "Client", 
-            "Total Brut", "Remise", "Net à Payer", 
+            "N° / Type", "Date", "Heure", "Client",
+            "Total Brut", "Remise", "Net à Payer",
             "Versement", "Reste (Poids)", "Actions"
         ])
 

@@ -89,7 +89,7 @@ class POSClientManager:
         if client_id is None or client_id == 1:
             QMessageBox.warning(
                 self, "Client Non Valide",
-                "Veuillez sélectionner un client spécifique (pas le client passager) pour un versement historique."
+                "Veuillez sélectionner un client spécifique (pas le client passager) pour un versement sur produit."
             )
             return
 

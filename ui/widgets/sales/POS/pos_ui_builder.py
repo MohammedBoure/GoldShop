@@ -37,7 +37,7 @@ class POSUIBuilder:
             (" 🔄 Actualiser",        "#3498db", self.refresh_data),
             (" + Nouvel Article",     "#27ae60", self.open_quick_add_product),
             (" Audit (Caisse)",       "#e67e22", self.perform_audit),
-            (" Ventes du Jour",       "#8e44ad", self.open_daily_sales),
+            (" Ventes & Versements",  "#8e44ad", self.open_daily_sales),
             (" Fermer Session",       "#c0392b", self.request_close),
         ]:
             btn = QPushButton(text)
@@ -100,7 +100,7 @@ class POSUIBuilder:
         self.btn_select_client.clicked.connect(self.open_client_selection_dialog)
         client_btns_layout.addWidget(self.btn_select_client)
 
-        self.btn_add_versement = QPushButton(" + Versement")
+        self.btn_add_versement = QPushButton(" + Versement Libre")
         self.btn_add_versement.setIcon(qta.icon("fa5s.wallet", color="white"))
         self.btn_add_versement.setFixedHeight(50)
         self.btn_add_versement.setStyleSheet("""
@@ -111,12 +111,13 @@ class POSUIBuilder:
             QPushButton:hover { background-color: #2ecc71; }
         """)
         self.btn_add_versement.setCursor(Qt.PointingHandCursor)
+        self.btn_add_versement.setToolTip("Enregistrer une avance libre pour le client selectionne")
         self.btn_add_versement.clicked.connect(self.add_client_versement)
         client_btns_layout.addWidget(self.btn_add_versement)
         client_btns_layout.addStretch()
 
         # تعديل مقترح في pos_ui_builder.py
-        self.btn_advanced_payment = QPushButton(" + Versement Spécifique")
+        self.btn_advanced_payment = QPushButton(" + Versement Produit")
         self.btn_advanced_payment.setIcon(qta.icon("fa5s.hand-holding-usd", color="white"))
         self.btn_advanced_payment.setFixedHeight(50)
         self.btn_advanced_payment.setStyleSheet("""
@@ -126,6 +127,7 @@ class POSUIBuilder:
             }
             QPushButton:hover { background-color: #9b59b6; }
         """)
+        self.btn_advanced_payment.setToolTip("Enregistrer un versement lie a un produit du panier")
         self.btn_advanced_payment.clicked.connect(self.open_advanced_payment_dialog)
         client_btns_layout.addWidget(self.btn_advanced_payment)
 

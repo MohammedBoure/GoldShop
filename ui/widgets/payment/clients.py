@@ -76,6 +76,18 @@ class ClientExcelTab(QWidget):
         self.btn_details.clicked.connect(self._open_selected_client_details)
         top_bar.addWidget(self.btn_details)
 
+        self.btn_sale_payments = QPushButton(" Versements Facture")
+        self.btn_sale_payments.setFixedHeight(45)
+        self.btn_sale_payments.setStyleSheet("""
+            QPushButton { background-color: #0f8f83; color: white; font-weight: bold; border-radius: 6px; padding: 0 15px; font-size: 14px;}
+            QPushButton:hover { background-color: #0a7c72; }
+            QPushButton:disabled { background-color: #95a5a6; }
+        """)
+        self.btn_sale_payments.setCursor(Qt.PointingHandCursor)
+        self.btn_sale_payments.setEnabled(False)
+        self.btn_sale_payments.clicked.connect(self._open_selected_sale_payments)
+        top_bar.addWidget(self.btn_sale_payments)
+
         btn_refresh = QPushButton()
         btn_refresh.setIcon(qta.icon("fa5s.sync-alt", color="#2c3e50"))
         btn_refresh.setFixedSize(45, 45)
@@ -112,19 +124,24 @@ class ClientExcelTab(QWidget):
         root.addLayout(date_bar)
 
         # ── Excel Table ──
-        self.tbl = QTableWidget(0, 9)
-        self.tbl.setHorizontalHeaderLabels(["N°", "Nom", "Dates", "Objets", "Poids (g)", "Prix (DA)", "Vers (DA)", "Reste (g)", "Observation"])
+        self.tbl = QTableWidget(0, 11)
+        self.tbl.setHorizontalHeaderLabels([
+            "N°", "Type", "Nom", "Dates", "Objets", "Poids (g)",
+            "Prix (DA)", "Vers (DA)", "Reste (DA)", "Reste (g)", "Observation"
+        ])
         
         header = self.tbl.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(3, QHeaderView.Stretch)
-        header.setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(4, QHeaderView.Stretch)
         header.setSectionResizeMode(5, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(6, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(7, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(8, QHeaderView.Stretch)
+        header.setSectionResizeMode(8, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(9, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(10, QHeaderView.Stretch)
 
         self.tbl.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tbl.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -134,7 +151,7 @@ class ClientExcelTab(QWidget):
         self.tbl.setStyleSheet("""
             QTableWidget { font-size: 14px; background-color: white; border: 1px solid #dcdde1; }
             QHeaderView::section { font-size: 13px; font-weight: bold; background-color: #ecf0f1; padding: 8px; border: 1px solid #dcdde1; }
-            QTableWidget::item:selected { background-color: #f1c40f; color: black; }
+            QTableWidget::item:selected { background-color: #aee5da; color: #17202a; }
         """)
 
         self.tbl.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
@@ -170,7 +187,10 @@ class ClientExcelTab(QWidget):
             QMenu::item:selected { background-color: #3498db; color: white; }
         """)
         
-        action_details = menu.addAction(qta.icon("fa5s.folder-open", color="#2980b9"), "Ouvrir les Détails")
+        action_details = menu.addAction(qta.icon("fa5s.folder-open", color="#2980b9"), "Ouvrir les Détails Client")
+        action_sale_payments = None
+        if sale_id:
+            action_sale_payments = menu.addAction(qta.icon("fa5s.list-ul", color="#0f8f83"), "Voir Versements Facture")
         action_correct = None
         if self.can_correct_sales and sale_id:
             menu.addSeparator()
@@ -180,6 +200,8 @@ class ClientExcelTab(QWidget):
         
         if action == action_details:
             self._open_selected_client_details()
+        elif action_sale_payments and action == action_sale_payments:
+            self._open_sale_payments(sale_id)
         elif action_correct and action == action_correct:
             self._open_correction_dialog(sale_id)
 
@@ -266,44 +288,81 @@ class ClientExcelTab(QWidget):
             it_no.setData(self.ROLE_PAYMENT_ID, t.get('payment_id'))
             it_no.setData(self.ROLE_RECORD_TYPE, record_type)
             self.tbl.setItem(row, 0, it_no)
+
+            type_text = "Vente" if record_type == 'SALE' else "Versement"
+            it_type = QTableWidgetItem(type_text)
+            it_type.setTextAlignment(Qt.AlignCenter)
+            it_type.setFont(QFont("", -1, QFont.Bold))
+            it_type.setForeground(QColor("#2980b9") if record_type == 'SALE' else QColor("#0f8f83"))
+            self.tbl.setItem(row, 1, it_type)
             
-            self.tbl.setItem(row, 1, QTableWidgetItem(t.get('Nom') or 'Inconnu'))
+            self.tbl.setItem(row, 2, QTableWidgetItem(t.get('Nom') or 'Inconnu'))
             
             date_val = t.get('Dates')
             date_str = date_val.strftime("%Y-%m-%d") if hasattr(date_val, 'strftime') else str(date_val or '')
-            self.tbl.setItem(row, 2, QTableWidgetItem(date_str))
+            self.tbl.setItem(row, 3, QTableWidgetItem(date_str))
             
-            self.tbl.setItem(row, 3, QTableWidgetItem(t.get('Objets') or ''))
+            self.tbl.setItem(row, 4, QTableWidgetItem(t.get('Objets') or ''))
             
             poids_val = t.get('Poids') or t.get('poids') or t.get('poids_g') or t.get('poids_verse') or 0
             poids = float(poids_val)
             
             it_poids = QTableWidgetItem(f"{poids:.2f}")
             it_poids.setTextAlignment(Qt.AlignCenter)
-            self.tbl.setItem(row, 4, it_poids)
+            self.tbl.setItem(row, 5, it_poids)
             
             prix = float(t.get('Prix') or 0)
             it_prix = QTableWidgetItem(f"{prix:,.2f}")
             it_prix.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            self.tbl.setItem(row, 5, it_prix)
+            self.tbl.setItem(row, 6, it_prix)
             
             vers = float(t.get('Vers') or 0)
             it_vers = QTableWidgetItem(f"{vers:,.2f}")
             it_vers.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             it_vers.setForeground(QColor("#27ae60"))
-            self.tbl.setItem(row, 6, it_vers)
+            self.tbl.setItem(row, 7, it_vers)
+
+            reste_da = float(t.get('Reste_DA') or t.get('reste_da') or 0.0)
+            it_reste_da = QTableWidgetItem(f"{reste_da:,.2f}")
+            it_reste_da.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            it_reste_da.setForeground(QColor("#c0392b") if reste_da > 0.05 else QColor("#7f8c8d"))
+            it_reste_da.setFont(QFont("", -1, QFont.Bold))
+            self.tbl.setItem(row, 8, it_reste_da)
             
             reste_g = float(t.get('Reste_g') or t.get('reste_g') or 0.0)
             it_reste = QTableWidgetItem(f"{reste_g:.2f}")
             it_reste.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            it_reste.setForeground(QColor("#c0392b") if reste_g > 0 else QColor("black"))
+            it_reste.setForeground(QColor("#c0392b") if reste_g > 0.005 else QColor("#7f8c8d"))
             it_reste.setFont(QFont("", -1, QFont.Bold))
-            self.tbl.setItem(row, 7, it_reste)
+            self.tbl.setItem(row, 9, it_reste)
             
-            self.tbl.setItem(row, 8, QTableWidgetItem(t.get('Observation') or ''))
+            etat = str(t.get('Etat') or '')
+            observation = str(t.get('Observation') or '')
+            status_prefix = f"[{etat}] " if etat else ""
+            self.tbl.setItem(row, 10, QTableWidgetItem(status_prefix + observation))
 
     def _on_selection_changed(self):
-        self.btn_details.setEnabled(len(self.tbl.selectedItems()) > 0)
+        has_selection = len(self.tbl.selectedItems()) > 0
+        self.btn_details.setEnabled(has_selection)
+        self.btn_sale_payments.setEnabled(bool(self._selected_sale_id()))
+
+    def _selected_sale_id(self):
+        current_row = self.tbl.currentRow()
+        if current_row < 0:
+            return None
+        no_item = self.tbl.item(current_row, 0)
+        return no_item.data(self.ROLE_SALE_ID) if no_item else None
+
+    def _open_selected_sale_payments(self):
+        sale_id = self._selected_sale_id()
+        if not sale_id:
+            QMessageBox.information(self, "Info", "Cette ligne n'est pas liÃ©e Ã  une facture.")
+            return
+        self._open_sale_payments(sale_id)
+
+    def _open_sale_payments(self, sale_id):
+        from ui.widgets.sales.sales.payment_history_dialog import PaymentHistoryDialog
+        PaymentHistoryDialog(int(sale_id), self.manager, parent=self).exec()
 
     def _open_selected_client_details(self):
         current_row = self.tbl.currentRow()
