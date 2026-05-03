@@ -204,13 +204,13 @@ class InventoryFormTab(QWidget):
             return
 
         keyboard_height = max(self._vkb.height(), self._vkb.sizeHint().height(), 260)
-        compact = self.width() < 920 or self.height() < 820
-        self.session_table.setVisible(not compact)
+        self.form.set_compact_mode(True)
+        self.session_table.hide()
 
         bottom_margin = min(keyboard_height + 16, max(140, int(self.height() * 0.48)))
         self.layout().setContentsMargins(10, 10, 10, bottom_margin)
-        if compact:
-            self._splitter.setSizes([max(260, self.height() - bottom_margin), 0])
+        self._splitter.setSizes([max(260, self.height() - bottom_margin), 0])
+        QTimer.singleShot(0, self.form.ensure_current_field_visible)
 
     # ----------------------------------------------------------
     # Slots
@@ -274,6 +274,7 @@ class InventoryFormTab(QWidget):
 
     def _restore_layout(self):
         self._keyboard_active = False
+        self.form.set_compact_mode(False)
         self.layout().setContentsMargins(10, 10, 10, 10)
         self.session_table.show()
         self._apply_splitter_profile()

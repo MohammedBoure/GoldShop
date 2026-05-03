@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSplitter, QGridLayout, QSizePolicy, QAbstractSpinBox, QScroller,
     QApplication
 )
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal, QTimer
 import qtawesome as qta
 
 from ui.dialogs.supplier_selection import SupplierSelectionDialog
@@ -42,6 +42,10 @@ class FormInputSection(QWidget):
     def __init__(self, manager, parent=None):
         super().__init__(parent)
         self.manager = manager
+        self._compact_mode = False
+        self._field_labels = []
+        self._field_layouts = []
+        self._focus_field_map = {}
         self._build_ui()
 
     # ----------------------------------------------------------
@@ -194,17 +198,26 @@ class FormInputSection(QWidget):
         super().resizeEvent(event)
         self._arrange_fields()
 
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.FocusIn:
+            self.ensure_widget_visible(obj)
+        return super().eventFilter(obj, event)
+
     def _field_widget(self, label, widget):
         container = QWidget()
-        container.setMinimumWidth(240)
+        container.setMinimumWidth(220)
         layout = QVBoxLayout(container)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(3)
 
         lbl = QLabel(label)
         lbl.setStyleSheet("font-size: 14px; font-weight: bold; color: #34495e;")
+        lbl.setWordWrap(True)
         layout.addWidget(lbl)
         layout.addWidget(widget)
+        self._field_labels.append(lbl)
+        self._field_layouts.append(layout)
+        self._register_focus_targets(widget, container)
         return container
 
     def _arrange_fields(self):
@@ -218,21 +231,80 @@ class FormInputSection(QWidget):
                 widget.setParent(None)
 
         width = self.scroll.viewport().width() if hasattr(self, "scroll") else self.width()
-        if width < 680:
+        if self._compact_mode:
+            columns = 3 if width >= 720 else 2 if width >= 500 else 1
+        elif width < 620:
             columns = 1
-        elif width < 1050:
+        elif width < 900:
             columns = 2
         else:
             columns = 3
 
-        self.grid.setHorizontalSpacing(12 if columns == 1 else 20)
-        self.grid.setVerticalSpacing(10 if columns == 1 else 15)
+        min_width = 180 if self._compact_mode else 220
+        for field in self._field_widgets:
+            field.setMinimumWidth(min_width)
+
+        self.grid.setHorizontalSpacing(8 if self._compact_mode else 12 if columns == 1 else 20)
+        self.grid.setVerticalSpacing(6 if self._compact_mode else 10 if columns == 1 else 15)
         for index, field in enumerate(self._field_widgets):
             row, col = divmod(index, columns)
             self.grid.addWidget(field, row, col)
 
         for col in range(3):
             self.grid.setColumnStretch(col, 1 if col < columns else 0)
+
+    def set_compact_mode(self, enabled: bool):
+        if self._compact_mode == enabled:
+            return
+        self._compact_mode = enabled
+        label_size = 12 if enabled else 14
+        field_spacing = 1 if enabled else 3
+        for label in self._field_labels:
+            label.setStyleSheet(f"font-size: {label_size}px; font-weight: bold; color: #34495e;")
+        for layout in self._field_layouts:
+            layout.setSpacing(field_spacing)
+        self._apply_control_density()
+        self._arrange_fields()
+        self.ensure_current_field_visible()
+
+    def ensure_current_field_visible(self):
+        self.ensure_widget_visible(QApplication.focusWidget())
+
+    def ensure_widget_visible(self, widget):
+        container = self._field_container_for(widget)
+        if not container:
+            return
+        QTimer.singleShot(0, lambda: self.scroll.ensureWidgetVisible(container, 16, 16))
+
+    def _register_focus_targets(self, widget, container):
+        candidates = []
+        input_types = (QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox)
+        if any(isinstance(widget, input_type) for input_type in input_types):
+            candidates.append(widget)
+        for input_type in input_types:
+            candidates.extend(widget.findChildren(input_type))
+
+        for target in candidates:
+            self._focus_field_map[id(target)] = container
+            target.installEventFilter(self)
+
+    def _field_container_for(self, widget):
+        cursor = widget
+        while cursor is not None:
+            container = self._focus_field_map.get(id(cursor))
+            if container:
+                return container
+            cursor = cursor.parentWidget() if hasattr(cursor, "parentWidget") else None
+        return None
+
+    def _apply_control_density(self):
+        height = 40 if self._compact_mode else 45
+        button_width = 44 if self._compact_mode else 50
+        for input_type in (QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox):
+            for widget in self.content.findChildren(input_type):
+                widget.setFixedHeight(height)
+        for button in self.content.findChildren(QPushButton):
+            button.setFixedSize(button_width, height)
 
     # ----------------------------------------------------------
     # Helpers
