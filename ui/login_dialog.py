@@ -77,12 +77,12 @@ class LoginDialog(QDialog):
             QLineEdit { 
                 padding: 12px; border: 2px solid #ccc; border-radius: 8px; font-size: 16px; 
             }
-            QLineEdit:focus { border: 2px solid #d4af37; background-color: #fcfbf5; }
+            QLineEdit:focus { border: 2px solid #0f8f83; background-color: #f8fffd; }
             QPushButton#btn_login {
-                background-color: #d4af37; color: white; font-weight: bold; 
+                background-color: #0f8f83; color: white; font-weight: bold;
                 padding: 15px; border-radius: 8px; font-size: 18px;
             }
-            QPushButton#btn_login:hover { background-color: #b3922d; }
+            QPushButton#btn_login:hover { background-color: #0a7c72; }
             QPushButton#btn_cancel {
                 background-color: #ecf0f1; color: #7f8c8d; font-weight: bold; border: none; font-size: 16px; padding: 15px; border-radius: 8px;
             }
@@ -97,7 +97,7 @@ class LoginDialog(QDialog):
 
         # --- 1. الشعار ---
         lbl_icon = QLabel()
-        lbl_icon.setPixmap(qta.icon('fa5s.gem', color='#d4af37').pixmap(80, 80))
+        lbl_icon.setPixmap(qta.icon('fa5s.gem', color='#0f8f83').pixmap(80, 80))
         lbl_icon.setAlignment(Qt.AlignCenter)
         layout.addWidget(lbl_icon)
 

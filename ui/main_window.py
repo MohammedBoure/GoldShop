@@ -316,7 +316,7 @@ class MainWindow(QMainWindow):
         
         header_layout = QHBoxLayout(self.header_container)
         lbl_icon = QLabel()
-        lbl_icon.setPixmap(qta.icon('fa5s.gem', color='#d4af37').pixmap(32, 32))
+        lbl_icon.setPixmap(qta.icon('fa5s.gem', color='#0f8f83').pixmap(32, 32))
         self.lbl_title = QLabel("GoldShop")
         self.lbl_title.setStyleSheet("font-size: 20px; font-weight: 800; color: #2c3e50; font-family: 'Segoe UI';")
         
@@ -388,7 +388,7 @@ class MainWindow(QMainWindow):
         tool_perms = ['tool_calculator', 'tool_audit', 'tool_zakat', 'tool_market_prices']
         if any(self.has_permission(p) for p in tool_perms):
             self.btn_tools_toggle = QPushButton("Outils")
-            self.btn_tools_toggle.setIcon(qta.icon("fa5s.toolbox", color="#d4af37"))
+            self.btn_tools_toggle.setIcon(qta.icon("fa5s.toolbox", color="#0f8f83"))
             self.btn_tools_toggle.setIconSize(QSize(20, 20))
             self.btn_tools_toggle.setProperty("class", "nav_button")
             self.btn_tools_toggle.setCursor(Qt.PointingHandCursor)
