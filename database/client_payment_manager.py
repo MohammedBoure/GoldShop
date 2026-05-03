@@ -21,6 +21,11 @@ class ClientPaymentManager:
                     user_id: Optional[int] = None, notes: str = "",
                     metal_rate_at_payment: float = 0.0, purchased_weight: float = 0.0) -> Optional[int]:
         try:
+            amount = float(amount or 0)
+            if amount <= 0:
+                logging.warning(f"Rejected non-positive payment for client {client_id}: {amount}")
+                return None
+
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
                 query = """
@@ -46,6 +51,9 @@ class ClientPaymentManager:
         """
         Consumes part or all of an available deposit Safely using Row Locking (FOR UPDATE).
         """
+        if amount_to_use <= 0:
+            return False
+
         if payment_id < 0:
             return True 
 
@@ -275,9 +283,14 @@ class ClientPaymentManager:
             cursor.execute("SELECT * FROM ClientPayments WHERE id = %s", (payment_id,))
             payment = cursor.fetchone()
             if not payment:
+                conn.rollback()
                 return False
 
             sale_id = payment.get('sale_id')
+            if not sale_id and float(payment.get('used_amount') or 0) > 0.001:
+                conn.rollback()
+                logging.warning(f"Rejected deletion of consumed free payment {payment_id}.")
+                return False
             
             # 2. إذا كانت الدفعة مرتبطة بفاتورة مبيعات
             if sale_id:

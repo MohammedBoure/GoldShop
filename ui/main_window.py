@@ -688,7 +688,15 @@ class MainWindow(QMainWindow):
 
         elif page_id == 11:
             from .widgets.payment.clients import ClientExcelTab
-            widget = ClientExcelTab(self.data_manager)
+            can_correct_sales = (
+                self.current_user.get('role') == 'Admin'
+                or self.has_permission('act_sale_correction')
+            )
+            widget = ClientExcelTab(
+                self.data_manager,
+                current_user=self.current_user,
+                can_correct_sales=can_correct_sales
+            )
 
         # استبدال Placeholder بالواجهة الحقيقية
         if widget:

@@ -12,9 +12,16 @@ from ui.dialogs.customer_detail_dialog import CustomerDetailDialog
 from .correction_dialog import SaleCorrectionDialog
 
 class ClientExcelTab(QWidget):
-    def __init__(self, manager):
+    ROLE_CLIENT_ID = Qt.UserRole
+    ROLE_SALE_ID = Qt.UserRole + 1
+    ROLE_PAYMENT_ID = Qt.UserRole + 2
+    ROLE_RECORD_TYPE = Qt.UserRole + 3
+
+    def __init__(self, manager, current_user=None, can_correct_sales=False):
         super().__init__()
         self.manager = manager
+        self.current_user = current_user or {}
+        self.can_correct_sales = bool(can_correct_sales)
         
         self.current_offset = 0
         self.page_limit = 50
@@ -151,9 +158,10 @@ class ClientExcelTab(QWidget):
         
         row = item.row()
         self.tbl.selectRow(row)
-        sale_id_str = self.tbl.item(row, 0).text()
-        if not sale_id_str.isdigit(): return
-        sale_id = int(sale_id_str)
+        no_item = self.tbl.item(row, 0)
+        if not no_item:
+            return
+        sale_id = no_item.data(self.ROLE_SALE_ID)
         
         menu = QMenu(self)
         menu.setStyleSheet("""
@@ -163,17 +171,25 @@ class ClientExcelTab(QWidget):
         """)
         
         action_details = menu.addAction(qta.icon("fa5s.folder-open", color="#2980b9"), "Ouvrir les Détails")
-        menu.addSeparator()
-        action_correct = menu.addAction(qta.icon("fa5s.wrench", color="#e74c3c"), "Correction Avancée (Admin)")
+        action_correct = None
+        if self.can_correct_sales and sale_id:
+            menu.addSeparator()
+            action_correct = menu.addAction(qta.icon("fa5s.wrench", color="#e74c3c"), "Correction Avancée (Admin)")
         
         action = menu.exec(self.tbl.viewport().mapToGlobal(pos))
         
         if action == action_details:
             self._open_selected_client_details()
-        elif action == action_correct:
+        elif action_correct and action == action_correct:
             self._open_correction_dialog(sale_id)
 
     def _open_correction_dialog(self, sale_id):
+        if not self.can_correct_sales:
+            QMessageBox.warning(self, "Accès refusé", "Cette correction est réservée à l'administration.")
+            return
+        if not sale_id:
+            QMessageBox.warning(self, "Erreur", "Aucune facture liée à cette ligne.")
+            return
         dlg = SaleCorrectionDialog(sale_id, self.manager, self)
         if dlg.exec():
             self.load_excel_data(reset=True)
@@ -239,8 +255,16 @@ class ClientExcelTab(QWidget):
             row = start_row + i
             self.tbl.insertRow(row)
             
+            record_type = t.get('record_type') or 'SALE'
+            sale_id = t.get('sale_id')
+            if record_type == 'SALE' and not sale_id:
+                sale_id = t.get('NO')
+
             it_no = QTableWidgetItem(str(t.get('NO', '')))
-            it_no.setData(Qt.UserRole, t.get('client_id'))
+            it_no.setData(self.ROLE_CLIENT_ID, t.get('client_id'))
+            it_no.setData(self.ROLE_SALE_ID, sale_id)
+            it_no.setData(self.ROLE_PAYMENT_ID, t.get('payment_id'))
+            it_no.setData(self.ROLE_RECORD_TYPE, record_type)
             self.tbl.setItem(row, 0, it_no)
             
             self.tbl.setItem(row, 1, QTableWidgetItem(t.get('Nom') or 'Inconnu'))
@@ -285,7 +309,7 @@ class ClientExcelTab(QWidget):
         current_row = self.tbl.currentRow()
         if current_row < 0: return
         
-        client_id = self.tbl.item(current_row, 0).data(Qt.UserRole)
+        client_id = self.tbl.item(current_row, 0).data(self.ROLE_CLIENT_ID)
         
         if not client_id:
             QMessageBox.warning(self, "Erreur", "Données du client introuvables.")
