@@ -53,6 +53,7 @@ _ALL_PERMISSIONS = [
     "act_client_delete", "act_sup_add", "act_sup_edit", "act_sup_delete", "act_repair_add",
     "act_repair_update", "act_artisan_pay", "act_cash_transfer", "act_expense_add",
     "act_expense_delete", "act_master_edit",
+    "act_sale_correction",
 ]
 
 

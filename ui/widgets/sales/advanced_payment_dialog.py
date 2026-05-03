@@ -345,12 +345,17 @@ class AdvancedPaymentDialog(QDialog):
 
         try:
             num_items = len(self.cart_items)
+            if num_items <= 0:
+                QMessageBox.warning(self, "Erreur", "Aucun article a enregistrer.")
+                return
+
             share_amount = paid_total / num_items
 
             for item in self.cart_items:
                 status = item.get('status')
                 sale_id = None
                 payment_id = None
+                success = False
                 
                 # A. Available item: Create new invoice
                 if status == 'Available':
@@ -367,11 +372,23 @@ class AdvancedPaymentDialog(QDialog):
                     )
                     
                     if success:
-                        with self.manager.db.get_db_connection() as conn:
-                            cursor = conn.cursor()
-                            cursor.execute("SELECT id FROM ClientPayments WHERE sale_id=%s ORDER BY id DESC LIMIT 1", (sale_id,))
-                            p_row = cursor.fetchone()
-                            if p_row: payment_id = p_row[0]
+                        line_net = float(item['calculated_hist_unit_net']) * float(item['cart_sold_weight'])
+                        payment_type = 'PAIEMENT_FACTURE' if share_amount >= (line_net - 0.05) else 'ACOMPTE_PRODUIT'
+                        payment_id = self.manager.client_payments.add_payment(
+                            client_id=self.client_id,
+                            amount=share_amount,
+                            payment_type=payment_type,
+                            sale_id=sale_id,
+                            inventory_id=item['id'],
+                            user_id=self.session_info['user_id'],
+                            notes=f"Acompte historique: {item['name']}",
+                            metal_rate_at_payment=item.get('calculated_hist_unit_net', 0),
+                            purchased_weight=item.get('calculated_purchased_weight', 0)
+                        )
+                        if payment_id:
+                            success = self.manager.client_payments.consume_payment(payment_id, share_amount)
+                        if not payment_id or not success:
+                            success = False
 
                 # B. Reserved item: Update old debts
                 elif status == 'Partially_Sold':
@@ -387,8 +404,26 @@ class AdvancedPaymentDialog(QDialog):
                         user_id=self.session_info['user_id'],
                         item_name=item['name']
                     )
+                    if success:
+                        with self.manager.db.get_db_connection() as conn:
+                            cursor = conn.cursor()
+                            cursor.execute("""
+                                SELECT id
+                                FROM ClientPayments
+                                WHERE client_id = %s
+                                  AND sale_id = %s
+                                  AND inventory_id = %s
+                                ORDER BY id DESC
+                                LIMIT 1
+                            """, (self.client_id, sale_id, item['id']))
+                            p_row = cursor.fetchone()
+                            if p_row:
+                                payment_id = p_row[0]
 
                 # C. Register cashbox and modify dates
+                if not success:
+                    raise RuntimeError(f"Echec d'enregistrement du versement pour {item.get('name', 'article')}.")
+
                 if success:
                     trans_id = self.manager.cash_box.add_transaction(
                         location_id=self.session_info.get('location_id', 2),
@@ -406,7 +441,12 @@ class AdvancedPaymentDialog(QDialog):
                         cursor = conn.cursor()
                         if payment_id: cursor.execute("UPDATE ClientPayments SET payment_date=%s WHERE id=%s", (hist_datetime, payment_id))
                         if trans_id: cursor.execute("UPDATE MoneyTransactions SET transaction_date=%s WHERE id=%s", (hist_datetime, trans_id))
-                        if sale_id: cursor.execute("UPDATE Sales SET sale_date=%s WHERE id=%s", (hist_datetime, sale_id))
+                        if sale_id:
+                            cursor.execute("UPDATE Sales SET sale_date=%s WHERE id=%s", (hist_datetime, sale_id))
+                            cursor.execute(
+                                "UPDATE ClientWalletTransactions SET transaction_date=%s WHERE description LIKE %s",
+                                (hist_datetime, f"ACOMPTE_VENTE|%Vente #{sale_id}%")
+                            )
                         conn.commit()
 
             QMessageBox.information(self, "Succès", "Vente et Versement Historique enregistrés avec succès.")

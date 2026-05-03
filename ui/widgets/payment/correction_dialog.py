@@ -13,6 +13,8 @@ class SaleCorrectionDialog(QDialog):
         super().__init__(parent)
         self.sale_id = sale_id
         self.manager = manager
+        self.current_inventory_id = None
+        self.sale_client_id = None
         self.setWindowTitle(f"⚠️ Correction Avancée - Opération N° {sale_id}")
         self.setFixedSize(500, 550)
         self.setStyleSheet("""
@@ -92,19 +94,25 @@ class SaleCorrectionDialog(QDialog):
                 cursor.execute("SELECT * FROM Sales WHERE id = %s", (self.sale_id,))
                 sale = cursor.fetchone()
                 if sale:
+                    self.sale_client_id = sale.get('client_id')
                     self.inp_final_amount.setText(str(sale['final_amount'] or 0))
                     self.inp_paid_amount.setText(str(sale['paid_amount'] or 0))
                     self.inp_total_weight.setText(str(sale['total_weight'] or 0))
                     self.inp_paid_weight.setText(str(sale['paid_weight'] or 0))
+                else:
+                    QMessageBox.warning(self, "Erreur", "Facture introuvable.")
+                    self.reject()
+                    return
                 
                 # جلب المنتوج الحالي
                 cursor.execute("""
-                    SELECT i.name, i.barcode 
+                    SELECT i.id, i.name, i.barcode
                     FROM SaleItems si JOIN Inventory i ON si.inventory_id = i.id 
                     WHERE si.sale_id = %s LIMIT 1
                 """, (self.sale_id,))
                 item = cursor.fetchone()
                 if item:
+                    self.current_inventory_id = item['id']
                     self.lbl_current_product.setText(f"[{item['barcode']}] {item['name']}")
                 else:
                     self.lbl_current_product.setText("Aucun article lié.")
@@ -132,13 +140,31 @@ class SaleCorrectionDialog(QDialog):
         try:
             tot_money = float(self.inp_final_amount.text() or 0)
             paid_money = float(self.inp_paid_amount.text() or 0)
-            rest_money = max(0, tot_money - paid_money)
             
             tot_weight = float(self.inp_total_weight.text() or 0)
             paid_weight = float(self.inp_paid_weight.text() or 0)
-            rest_weight = max(0, tot_weight - paid_weight)
+
+            if min(tot_money, paid_money, tot_weight, paid_weight) < 0:
+                QMessageBox.warning(self, "Erreur", "Les montants et les poids ne peuvent pas Ãªtre nÃ©gatifs.")
+                return
+
+            if paid_money > tot_money + 0.05:
+                QMessageBox.warning(self, "Erreur", "Le total versÃ© ne peut pas dÃ©passer le prix total.")
+                return
+
+            if paid_weight > tot_weight + 0.005:
+                QMessageBox.warning(self, "Erreur", "Le poids payÃ© ne peut pas dÃ©passer le poids total.")
+                return
+
+            rest_money = max(0, round(tot_money - paid_money, 2))
+            rest_weight = max(0, round(tot_weight - paid_weight, 3))
             
-            status = 'Paid' if rest_money <= 0 else 'Partial'
+            if rest_money <= 0.05 and rest_weight <= 0.005:
+                status = 'Paid'
+            elif paid_money > 0.01 or paid_weight > 0.005:
+                status = 'Partial'
+            else:
+                status = 'Unpaid'
 
             data = {
                 'final_amount': tot_money, 'paid_amount': paid_money, 'remaining_amount': rest_money,
@@ -152,9 +178,27 @@ class SaleCorrectionDialog(QDialog):
             if barcode:
                 with self.manager.db.get_db_connection() as conn:
                     cursor = conn.cursor(dictionary=True)
-                    cursor.execute("SELECT id FROM Inventory WHERE barcode = %s", (barcode,))
+                    cursor.execute("SELECT id, status, reserved_for_client_id FROM Inventory WHERE barcode = %s", (barcode,))
                     inv = cursor.fetchone()
                     if inv:
+                        if inv['id'] != self.current_inventory_id and inv.get('status') not in ('Available', 'Reserved'):
+                            QMessageBox.warning(
+                                self,
+                                "Erreur",
+                                "Le nouvel article doit Ãªtre disponible ou rÃ©servÃ©, pas vendu/partiellement vendu."
+                            )
+                            return
+                        if (
+                            inv['id'] != self.current_inventory_id
+                            and inv.get('status') == 'Reserved'
+                            and inv.get('reserved_for_client_id') not in (None, self.sale_client_id)
+                        ):
+                            QMessageBox.warning(
+                                self,
+                                "Erreur",
+                                "Cet article est rÃ©servÃ© pour un autre client."
+                            )
+                            return
                         data['new_inventory_id'] = inv['id']
                     else:
                         QMessageBox.warning(self, "Erreur", "Le nouveau code-barre n'existe pas dans l'inventaire.")

@@ -108,6 +108,13 @@ SYSTEM_PERMISSIONS = {
             "tab_users": "Gestion des permissions et des utilisateurs",
             "tab_system_logs":"Logs"
         }
+    },
+    "8. SENSITIVE_ACTIONS": {
+        "label": "Actions sensibles",
+        "icon": "fa5s.user-shield",
+        "perms": {
+            "act_sale_correction": "Correction avancÃ©e des ventes depuis Versement"
+        }
     }
 }
 

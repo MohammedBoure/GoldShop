@@ -25,6 +25,10 @@ class SalePaymentProcessor:
                     current_gold_rate: float = None, notes: str = "") -> bool:
         conn = None
         try:
+            amount = float(amount or 0)
+            if amount <= 0:
+                return False
+
             conn = self.db.get_raw_connection()
             conn.start_transaction()
             cursor = conn.cursor(dictionary=True)
@@ -40,8 +44,9 @@ class SalePaymentProcessor:
 
             final_price     = round(float(sale.get('final_amount') or 0), 2)
             current_paid    = round(float(sale.get('paid_amount') or 0), 2)
+            current_paid_w  = round(float(sale.get('paid_weight') or 0), 3)
             new_paid_amount = round(current_paid + amount, 2)
-            total_weight    = round(float(sale.get('paid_weight') or 0) + float(sale.get('remaining_weight') or 0), 3)
+            total_weight    = round(current_paid_w + float(sale.get('remaining_weight') or 0), 3)
 
             if new_paid_amount >= (final_price - 0.05):
                 new_status        = 'Paid'
@@ -61,10 +66,16 @@ class SalePaymentProcessor:
             """, (new_paid_amount, new_status, new_paid_weight, new_remaining_w, sale_id))
 
             rate_note = f" | Taux: {current_gold_rate} DA/g" if current_gold_rate else ""
+            purchased_weight = max(0.0, round(new_paid_weight - current_paid_w, 3))
+            payment_type = 'PAIEMENT_FACTURE' if new_status == 'Paid' else 'ACOMPTE_PRODUIT'
             cursor.execute("""
-                INSERT INTO ClientPayments (client_id, payment_date, amount, notes)
-                VALUES (%s, NOW(), %s, %s)
-            """, (sale['client_id'], amount, f"Règlement Vente #{sale_id}{rate_note}. {notes}"))
+                INSERT INTO ClientPayments
+                (client_id, sale_id, payment_date, amount, used_amount, payment_type,
+                 notes, metal_rate_at_payment, purchased_weight)
+                VALUES (%s, %s, NOW(), %s, %s, %s, %s, %s, %s)
+            """, (sale['client_id'], sale_id, amount, amount, payment_type,
+                  f"Reglement Vente #{sale_id}{rate_note}. {notes}",
+                  current_gold_rate or 0, purchased_weight))
 
             conn.commit()
             return True
@@ -88,6 +99,7 @@ class SalePaymentProcessor:
                 total_paid_dec          = Decimal(str(total_paid))
                 current_gold_rate_dec   = Decimal(str(current_gold_rate)) if current_gold_rate > 0 else Decimal('0')
                 total_allocated_to_sales = Decimal('0')
+                sale_ids_to_recalculate = []
 
                 for alloc in allocations:
                     sale_id          = alloc['sale_id']
@@ -173,19 +185,32 @@ class SalePaymentProcessor:
                             WHERE id = %s
                         """, (float(weight_for_this), new_status, u_item['inventory_id']))
 
-                    self.recalculate_sale_status(sale_id)
+                    # Recalculate after the ClientPayments rows are inserted and committed.
 
-                    cursor.execute("SELECT payment_status FROM Sales WHERE id = %s", (sale_id,))
-                    is_paid = (cursor.fetchone()['payment_status'] == 'Paid')
+                    cursor.execute("""
+                        SELECT final_amount, paid_amount, remaining_weight
+                        FROM Sales
+                        WHERE id = %s
+                    """, (sale_id,))
+                    sale_state = cursor.fetchone() or {}
+                    is_paid = (
+                        float(sale_state.get('paid_amount') or 0) >= float(sale_state.get('final_amount') or 0) - 0.05
+                        and float(sale_state.get('remaining_weight') or 0) <= 0.005
+                    )
+                    cursor.execute(
+                        "UPDATE Sales SET payment_status = %s WHERE id = %s",
+                        ('Paid' if is_paid else 'Partial', sale_id)
+                    )
                     p_type  = 'PAIEMENT_FACTURE' if is_paid else 'ACOMPTE_PRODUIT'
                     note_txt = "Règlement final de la facture" if is_paid else "Versement sur produit (Acompte)"
 
                     cursor.execute("""
                         INSERT INTO ClientPayments
-                        (client_id, sale_id, inventory_id, amount, payment_type, user_id, notes, metal_rate_at_payment, purchased_weight)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    """, (client_id, sale_id, first_inv_id, float(amount_allocated),
+                        (client_id, sale_id, inventory_id, amount, used_amount, payment_type, user_id, notes, metal_rate_at_payment, purchased_weight)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """, (client_id, sale_id, first_inv_id, float(amount_allocated), float(amount_allocated),
                           p_type, user_id, note_txt, float(current_gold_rate_dec), float(purchased_w)))
+                    sale_ids_to_recalculate.append(sale_id)
 
                 remaining_unallocated = total_paid_dec - total_allocated_to_sales
                 if remaining_unallocated > Decimal('0.01'):
@@ -202,6 +227,8 @@ class SalePaymentProcessor:
                 """, (session_id, float(total_paid_dec), f"Versement client ID: {client_id}", session_id, user_id))
 
                 conn.commit()
+                for recalculation_sale_id in set(sale_ids_to_recalculate):
+                    self.recalculate_sale_status(recalculation_sale_id)
                 return True
 
         except Exception as e:

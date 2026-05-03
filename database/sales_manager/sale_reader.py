@@ -150,6 +150,9 @@ class SaleReader:
     def get_excel_style_transactions_paginated(self, search_text="", debt_status="ALL", payment_type="ALL", start_date=None, end_date=None, limit: int = 50, offset: int = 0) -> list:
         """Fetch transactions paginated with weight and debt details, including date filters."""
         try:
+            limit = max(1, min(int(limit), 500))
+            offset = max(0, int(offset))
+
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
                 
@@ -158,6 +161,9 @@ class SaleReader:
                         -- 1. Original invoices
                         SELECT 
                             s.id        AS NO,
+                            'SALE'      AS record_type,
+                            s.id        AS sale_id,
+                            NULL        AS payment_id,
                             c.id        AS client_id,
                             c.name      AS Nom,
                             s.sale_date AS Dates,
@@ -195,6 +201,9 @@ class SaleReader:
                         -- 2. Subsequent payments (Versements)
                         SELECT 
                             cp.id       AS NO,
+                            'PAYMENT'   AS record_type,
+                            cp.sale_id  AS sale_id,
+                            cp.id       AS payment_id,
                             c.id        AS client_id,
                             c.name      AS Nom,
                             cp.payment_date AS Dates,
@@ -267,7 +276,7 @@ class SaleReader:
                     query += " AND DATE(Dates) BETWEEN %s AND %s"
                     params.extend([start_date, end_date])
                     
-                query += f" ORDER BY Dates DESC LIMIT {int(limit)} OFFSET {int(offset)}"
+                query += f" ORDER BY Dates DESC LIMIT {limit} OFFSET {offset}"
                 
                 cursor.execute(query, tuple(params))
                 return cursor.fetchall()
