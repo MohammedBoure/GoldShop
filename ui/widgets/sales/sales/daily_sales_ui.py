@@ -44,13 +44,20 @@ class DailySalesUI:
             QGroupBox::title { subcontrol-origin: margin; left: 15px; padding: 0 5px; color: #7f8c8d; }
         """)
 
-        input_style = """
-            QDateEdit, QLineEdit { 
+        date_input_style = """
+            QDateEdit {
                 font-size: 14px; padding: 8px; border-radius: 8px;
                 border: 1px solid #e0e0e0; background-color: #ffffff; color: #2c3e50;
             }
-            QDateEdit:focus, QLineEdit:focus { border: 2px solid #3498db; }
+            QDateEdit:focus { border: 2px solid #3498db; }
             QDateEdit::drop-down { border: none; width: 20px; }
+        """
+        text_input_style = """
+            QLineEdit {
+                font-size: 14px; padding: 8px; border-radius: 8px;
+                border: 1px solid #e0e0e0; background-color: #ffffff; color: #2c3e50;
+            }
+            QLineEdit:focus { border: 2px solid #3498db; }
         """
 
         fl = QHBoxLayout(filters_box)
@@ -66,21 +73,21 @@ class DailySalesUI:
         fl.addWidget(lbl("Du :"))
         self.date_from = QDateEdit(QDate.currentDate().addDays(-7))
         self.date_from.setCalendarPopup(True)
-        self.date_from.setStyleSheet(input_style)
+        self.date_from.setStyleSheet(date_input_style)
         fl.addWidget(self.date_from)
 
         # 2. فلتر التاريخ (إلى) - تاريخ اليوم
         fl.addWidget(lbl("Au :"))
         self.date_to = QDateEdit(QDate.currentDate())
         self.date_to.setCalendarPopup(True)
-        self.date_to.setStyleSheet(input_style)
+        self.date_to.setStyleSheet(date_input_style)
         fl.addWidget(self.date_to)
 
         # 3. حقل البحث (الزبون) - تم ربطه بزر Enter فقط
         fl.addWidget(lbl("Client :"))
         self.search_client = QLineEdit()
         self.search_client.setPlaceholderText("Nom du client...")
-        self.search_client.setStyleSheet(input_style)
+        self.search_client.setStyleSheet(text_input_style)
         self.search_client.returnPressed.connect(self.load_sales) # تفعيل البحث عند الضغط على Enter
         fl.addWidget(self.search_client)
 
