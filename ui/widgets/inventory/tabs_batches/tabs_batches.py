@@ -215,6 +215,8 @@ class InventoryFormTab(QWidget):
 
     def _keyboard_reserves_window_space(self):
         try:
+            if self.window().property("_goldshop_keyboard_space_reserved"):
+                return True
             token = getattr(self._vkb, "_space_token", None)
             return bool(token and token.valid and token.target == self.window())
         except RuntimeError:
