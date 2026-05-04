@@ -3,7 +3,7 @@
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLineEdit, 
     QDialog, QMessageBox, QComboBox, QDoubleSpinBox, QLabel, QSpinBox,
-    QScrollArea, QGridLayout, QAbstractSpinBox, QGroupBox,
+    QScrollArea, QGridLayout, QAbstractSpinBox,
     QFrame, QSizePolicy, QScroller
 )
 from PySide6.QtCore import Qt
@@ -49,9 +49,9 @@ class ProductEditDialog(QDialog):
         apply_responsive_dialog(
             self,
             min_width=980,
-            min_height=680,
-            width_fraction=0.88,
-            height_fraction=0.90,
+            min_height=620,
+            width_fraction=0.92,
+            height_fraction=0.88,
             maximized=False,
         )
         self.setStyleSheet("QDialog { background-color: #f4f7fa; }")
@@ -82,7 +82,7 @@ class ProductEditDialog(QDialog):
         super().reject()
 
     def init_ui(self):
-        self._control_height = 48
+        self._control_height = 44
         self._display_style = (
             "font-size: 15px; font-weight: 700; padding: 4px 12px;"
             " border: 1px solid #c7d0d8; border-radius: 8px;"
@@ -111,26 +111,11 @@ class ProductEditDialog(QDialog):
 
         self.setStyleSheet("""
             QDialog { background-color: #eef3f6; }
-            QGroupBox {
-                background-color: #ffffff;
-                border: 1px solid #d7e0e8;
-                border-radius: 8px;
-                margin-top: 18px;
-                font-size: 14px;
-                font-weight: 800;
-                color: #203244;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 16px;
-                padding: 0 8px;
-                background-color: #ffffff;
-            }
             QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox {
-                min-height: 48px;
+                min-height: 44px;
                 font-size: 15px;
                 font-weight: 700;
-                padding: 4px 12px;
+                padding: 2px 10px;
                 border: 1px solid #c7d0d8;
                 border-radius: 8px;
                 background-color: #ffffff;
@@ -147,8 +132,8 @@ class ProductEditDialog(QDialog):
         """)
 
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(18, 14, 18, 14)
-        main_layout.setSpacing(12)
+        main_layout.setContentsMargins(16, 12, 16, 12)
+        main_layout.setSpacing(6)
 
         header = QFrame()
         header.setObjectName("editHeader")
@@ -160,15 +145,15 @@ class ProductEditDialog(QDialog):
             }
         """)
         header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(18, 12, 18, 12)
+        header_layout.setContentsMargins(14, 6, 14, 6)
         header_layout.setSpacing(12)
 
         icon_lbl = QLabel()
-        icon_lbl.setPixmap(qta.icon("fa5s.pen", color="#0f8f83").pixmap(28, 28))
+        icon_lbl.setPixmap(qta.icon("fa5s.pen", color="#0f8f83").pixmap(24, 24))
         title_box = QVBoxLayout()
         title_box.setSpacing(2)
         title = QLabel("Modifier le produit")
-        title.setStyleSheet("font-size: 20px; font-weight: 900; color: #203244;")
+        title.setStyleSheet("font-size: 18px; font-weight: 900; color: #203244;")
         subtitle = QLabel(f"Code: {self.item_data.get('barcode', '-') or '-'}")
         subtitle.setStyleSheet("font-size: 13px; font-weight: 700; color: #6c7a86;")
         title_box.addWidget(title)
@@ -193,9 +178,10 @@ class ProductEditDialog(QDialog):
         panel = QWidget()
         panel.setMaximumWidth(1260)
         panel.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        panel_layout = QVBoxLayout(panel)
-        panel_layout.setContentsMargins(0, 0, 0, 0)
-        panel_layout.setSpacing(12)
+        form_grid = QGridLayout(panel)
+        form_grid.setContentsMargins(0, 0, 0, 0)
+        form_grid.setHorizontalSpacing(12)
+        form_grid.setVerticalSpacing(3)
 
         shell_layout.addStretch(1)
         shell_layout.addWidget(panel, 100)
@@ -333,33 +319,32 @@ class ProductEditDialog(QDialog):
         self.spin_profit_margin.valueChanged.connect(self.calculate_totals)
         self.combo_margin_type.currentIndexChanged.connect(self.update_margin_suffix)
 
-        panel_layout.addWidget(self._section("Identification", [
+        fields = [
             ("Code-barres", self.inp_barcode),
             ("Designation", name_widget),
             ("Type article", self.combo_item_type),
-        ]))
-        panel_layout.addWidget(self._section("Classement et disponibilite", [
             ("Categorie", cat_widget),
             ("Metal", self.combo_metal),
             ("Emplacement", self.combo_location),
             ("Fournisseur", supp_widget),
             ("Statut", self.combo_status),
             ("Reserve pour", client_widget),
-        ]))
-        panel_layout.addWidget(self._section("Stock", [
             ("Poids total", self.spin_weight),
             ("Poids restant", self.spin_remaining_weight),
+            ("Cout metal", self.spin_metal_cost),
             ("Qte totale", self.spin_qty),
             ("Qte restante", self.spin_remaining_qty),
-        ], columns=2))
-        panel_layout.addWidget(self._section("Prix", [
-            ("Cout metal", self.spin_metal_cost),
             ("Cout facon", self.spin_labor_cost),
             ("Marge benefice", margin_widget),
             ("Cout global", self.spin_total_cost),
             ("Prix de vente", self.spin_selling_price),
-        ]))
-        panel_layout.addStretch()
+        ]
+        for index, (label, widget) in enumerate(fields):
+            row, col = divmod(index, 3)
+            form_grid.addWidget(self._field(label, widget), row, col)
+
+        for col in range(3):
+            form_grid.setColumnStretch(col, 1)
 
         scroll_area.setWidget(shell)
         main_layout.addWidget(scroll_area)
@@ -368,7 +353,7 @@ class ProductEditDialog(QDialog):
         footer.setObjectName("editFooter")
         footer.setStyleSheet("QFrame#editFooter { background-color: #ffffff; border: 1px solid #d7e0e8; border-radius: 8px; }")
         btn_box = QHBoxLayout(footer)
-        btn_box.setContentsMargins(12, 10, 12, 10)
+        btn_box.setContentsMargins(10, 6, 10, 6)
         btn_box.setSpacing(10)
 
         self.btn_delete = self._footer_button("Supprimer", "fa5s.trash", "#c0392b")
@@ -389,30 +374,16 @@ class ProductEditDialog(QDialog):
         btn_box.addWidget(btn_save, stretch=1)
         main_layout.addWidget(footer)
 
-    def _section(self, title, fields, columns=3):
-        box = QGroupBox(title)
-        grid = QGridLayout(box)
-        grid.setContentsMargins(16, 22, 16, 16)
-        grid.setHorizontalSpacing(14)
-        grid.setVerticalSpacing(12)
-
-        for index, (label, widget) in enumerate(fields):
-            row, col = divmod(index, columns)
-            grid.addWidget(self._field(label, widget), row, col)
-
-        for col in range(columns):
-            grid.setColumnStretch(col, 1)
-        return box
-
     def _field(self, label_text, widget):
         field = QWidget()
-        field.setMinimumWidth(240)
+        field.setMinimumWidth(220)
         layout = QVBoxLayout(field)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(5)
+        layout.setSpacing(3)
 
         label = QLabel(label_text)
-        label.setStyleSheet("font-size: 13px; font-weight: 800; color: #405261;")
+        label.setFixedHeight(15)
+        label.setStyleSheet("font-size: 12px; font-weight: 800; color: #405261;")
         label.setWordWrap(True)
         layout.addWidget(label)
         layout.addWidget(widget)
@@ -446,7 +417,7 @@ class ProductEditDialog(QDialog):
     def _footer_button(self, text, icon_name, bg):
         button = QPushButton(f" {text}")
         button.setIcon(qta.icon(icon_name, color="white"))
-        button.setMinimumHeight(52)
+        button.setMinimumHeight(46)
         button.setMinimumWidth(130)
         button.setCursor(Qt.PointingHandCursor)
         button.setStyleSheet(
