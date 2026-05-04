@@ -5,18 +5,22 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QAbstractScrollArea,
     QHeaderView,
+    QScroller,
+    QScrollerProperties,
     QTableView,
 )
 
 
 _CONFIGURED_PROP = "_goldshop_full_table_display_configured"
+_SCROLLER_CONFIGURED_PROP = "_goldshop_table_scroller_configured"
 _MODEL_ID_PROP = "_goldshop_full_table_display_model_id"
 _RESIZE_PENDING_PROP = "_goldshop_full_table_display_resize_pending"
 _OPT_OUT_PROP = "goldshop_table_auto_width_disabled"
+_SCROLL_OPT_OUT_PROP = "goldshop_table_touch_scroll_disabled"
 
 
 class GlobalTableDisplayFilter(QObject):
-    """Applies one global table policy: full-width columns with horizontal scrolling."""
+    """Applies the global table policy for touch-friendly data tables."""
 
     def eventFilter(self, obj, event):
         if event.type() in (QEvent.Polish, QEvent.Show) and isinstance(obj, QTableView):
@@ -25,14 +29,14 @@ class GlobalTableDisplayFilter(QObject):
 
 
 def configure_table_display(table: QTableView) -> None:
+    configure_table_scrolling(table)
+
     if table.property(_OPT_OUT_PROP):
         return
 
     table.setWordWrap(False)
     table.setTextElideMode(Qt.ElideNone)
     table.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-    table.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
-    table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
     table.setSizeAdjustPolicy(QAbstractScrollArea.AdjustIgnored)
 
     header = table.horizontalHeader()
@@ -48,6 +52,38 @@ def configure_table_display(table: QTableView) -> None:
 
     _connect_model_signals(table)
     schedule_table_resize(table)
+
+
+def configure_table_scrolling(table: QTableView) -> None:
+    """Enable smooth kinetic scrolling for any table-like view."""
+
+    if table.property(_SCROLL_OPT_OUT_PROP):
+        return
+
+    table.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
+    table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+
+    viewport = table.viewport()
+    if viewport is None or viewport.property(_SCROLLER_CONFIGURED_PROP):
+        return
+
+    QScroller.grabGesture(viewport, QScroller.TouchGesture)
+    QScroller.grabGesture(viewport, QScroller.LeftMouseButtonGesture)
+
+    scroller = QScroller.scroller(viewport)
+    props = scroller.scrollerProperties()
+    props.setScrollMetric(
+        QScrollerProperties.ScrollMetric.VerticalOvershootPolicy,
+        QScrollerProperties.OvershootPolicy.OvershootAlwaysOff,
+    )
+    props.setScrollMetric(
+        QScrollerProperties.ScrollMetric.HorizontalOvershootPolicy,
+        QScrollerProperties.OvershootPolicy.OvershootAlwaysOff,
+    )
+    props.setScrollMetric(QScrollerProperties.ScrollMetric.DragStartDistance, 0.001)
+    scroller.setScrollerProperties(props)
+
+    viewport.setProperty(_SCROLLER_CONFIGURED_PROP, True)
 
 
 def _connect_model_signals(table: QTableView) -> None:
