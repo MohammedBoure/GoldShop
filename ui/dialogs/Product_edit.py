@@ -82,29 +82,29 @@ class ProductEditDialog(QDialog):
         super().reject()
 
     def init_ui(self):
-        self._control_height = 44
+        self._control_height = 48
         self._display_style = (
-            "font-size: 15px; font-weight: 700; padding: 4px 12px;"
+            "font-size: 15px; font-weight: 700; padding: 0px 12px;"
             " border: 1px solid #c7d0d8; border-radius: 8px;"
             " background-color: #f3f6f8; color: #22313f;"
         )
         self._selected_display_style = (
-            "font-size: 15px; font-weight: 800; padding: 4px 12px;"
+            "font-size: 15px; font-weight: 800; padding: 0px 12px;"
             " border: 2px solid #27ae60; border-radius: 8px;"
             " background-color: #eafaf1; color: #1e6f43;"
         )
         self._reserved_display_style = (
-            "font-size: 15px; font-weight: 800; padding: 4px 12px;"
+            "font-size: 15px; font-weight: 800; padding: 0px 12px;"
             " border: 2px solid #8e44ad; border-radius: 8px;"
             " background-color: #f4ecf7; color: #7d3c98;"
         )
         self._total_style = (
-            "font-size: 15px; font-weight: 800; padding: 4px 12px;"
+            "font-size: 15px; font-weight: 800; padding: 0px 12px;"
             " border: 1px solid #c7d0d8; border-radius: 8px;"
             " background-color: #edf1f4; color: #6c7a86;"
         )
         self._price_style = (
-            "font-size: 15px; font-weight: 900; padding: 4px 12px;"
+            "font-size: 15px; font-weight: 900; padding: 0px 12px;"
             " border: 2px solid #27ae60; border-radius: 8px;"
             " background-color: #eafaf1; color: #1e8449;"
         )
@@ -112,10 +112,10 @@ class ProductEditDialog(QDialog):
         self.setStyleSheet("""
             QDialog { background-color: #eef3f6; }
             QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox {
-                min-height: 44px;
+                min-height: 0px;
                 font-size: 15px;
                 font-weight: 700;
-                padding: 2px 10px;
+                padding: 0px 12px;
                 border: 1px solid #c7d0d8;
                 border-radius: 8px;
                 background-color: #ffffff;
@@ -128,6 +128,25 @@ class ProductEditDialog(QDialog):
             QLineEdit:disabled, QComboBox:disabled, QDoubleSpinBox:disabled, QSpinBox:disabled {
                 background-color: #edf1f4;
                 color: #7a8790;
+            }
+            QComboBox {
+                padding-right: 34px;
+            }
+            QComboBox::drop-down {
+                border: none;
+                border-left: 1px solid #dde5ec;
+                subcontrol-origin: padding;
+                subcontrol-position: top right;
+                width: 30px;
+            }
+            QComboBox::down-arrow {
+                image: none;
+                width: 0px;
+                height: 0px;
+                border-left: 5px solid transparent;
+                border-right: 5px solid transparent;
+                border-top: 6px solid #536472;
+                margin-right: 10px;
             }
         """)
 
@@ -382,7 +401,7 @@ class ProductEditDialog(QDialog):
         layout.setSpacing(3)
 
         label = QLabel(label_text)
-        label.setFixedHeight(15)
+        label.setFixedHeight(16)
         label.setStyleSheet("font-size: 12px; font-weight: 800; color: #405261;")
         label.setWordWrap(True)
         layout.addWidget(label)
