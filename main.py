@@ -9,6 +9,7 @@ from database.base import Database
 from database import LabDataManager 
 
 from ui.login_dialog import LoginDialog 
+from ui.tools.control_geometry_filter import GlobalControlGeometryFilter
 from ui.tools.focus_filter import GlobalFocusSelectFilter
 from ui.tools.table_display_filter import GlobalTableDisplayFilter
 
@@ -44,6 +45,10 @@ def main():
     table_display_filter = GlobalTableDisplayFilter()
     qt_app.installEventFilter(table_display_filter)
     qt_app.table_display_filter = table_display_filter
+
+    control_geometry_filter = GlobalControlGeometryFilter()
+    qt_app.installEventFilter(control_geometry_filter)
+    qt_app.control_geometry_filter = control_geometry_filter
 
     qt_app.setStyle("Fusion")
 
