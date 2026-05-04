@@ -1,10 +1,10 @@
 # ui/widgets/inventory/Product_edit.py
 
-import os
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLineEdit, 
     QDialog, QMessageBox, QComboBox, QDoubleSpinBox, QLabel, QSpinBox,
-    QScrollArea, QApplication, QGridLayout, QAbstractSpinBox
+    QScrollArea, QGridLayout, QAbstractSpinBox, QGroupBox,
+    QFrame, QSizePolicy, QScroller
 )
 from PySide6.QtCore import Qt
 import qtawesome as qta
@@ -46,7 +46,14 @@ class ProductEditDialog(QDialog):
         self.setWindowTitle(f"📝 Modifier Produit: {item_data.get('name', '')}")
         
         # 🟢 العرض عريض والارتفاع مدروس لترك مساحة للكيبورد
-        apply_responsive_dialog(self, min_width=1100, min_height=650)
+        apply_responsive_dialog(
+            self,
+            min_width=980,
+            min_height=680,
+            width_fraction=0.88,
+            height_fraction=0.90,
+            maximized=False,
+        )
         self.setStyleSheet("QDialog { background-color: #f4f7fa; }")
         
         self.init_ui()
@@ -75,211 +82,379 @@ class ProductEditDialog(QDialog):
         super().reject()
 
     def init_ui(self):
-        main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(15, 10, 15, 10)
-        main_layout.setSpacing(10)
-        
-        header_lbl = QLabel(f"✏️ Modification: {self.item_data.get('barcode', '')}")
-        header_lbl.setStyleSheet("font-size: 18px; font-weight: bold; color: #2c3e50;")
-        header_lbl.setAlignment(Qt.AlignCenter)
-        main_layout.addWidget(header_lbl)
+        self._control_height = 48
+        self._display_style = (
+            "font-size: 15px; font-weight: 700; padding: 4px 12px;"
+            " border: 1px solid #c7d0d8; border-radius: 8px;"
+            " background-color: #f3f6f8; color: #22313f;"
+        )
+        self._selected_display_style = (
+            "font-size: 15px; font-weight: 800; padding: 4px 12px;"
+            " border: 2px solid #27ae60; border-radius: 8px;"
+            " background-color: #eafaf1; color: #1e6f43;"
+        )
+        self._reserved_display_style = (
+            "font-size: 15px; font-weight: 800; padding: 4px 12px;"
+            " border: 2px solid #8e44ad; border-radius: 8px;"
+            " background-color: #f4ecf7; color: #7d3c98;"
+        )
+        self._total_style = (
+            "font-size: 15px; font-weight: 800; padding: 4px 12px;"
+            " border: 1px solid #c7d0d8; border-radius: 8px;"
+            " background-color: #edf1f4; color: #6c7a86;"
+        )
+        self._price_style = (
+            "font-size: 15px; font-weight: 900; padding: 4px 12px;"
+            " border: 2px solid #27ae60; border-radius: 8px;"
+            " background-color: #eafaf1; color: #1e8449;"
+        )
 
-        scroll_area = QScrollArea()
-        scroll_area.setWidgetResizable(True)
-        scroll_area.setStyleSheet("QScrollArea { border: none; background-color: transparent; }")
-        
-        scroll_content = QWidget()
-        grid = QGridLayout(scroll_content)
-        grid.setVerticalSpacing(8) # 🟢 تقليل الفراغ العمودي بين الأسطر
-        grid.setHorizontalSpacing(15) 
-
-        # 🟢 ستايل مدمج للحقول مع ارتفاع مناسب لللمس (38px)
-        scroll_content.setStyleSheet("""
-            QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox {
-                font-size: 15px; font-weight: bold; padding: 2px 8px; 
-                border: 2px solid #bdc3c7; border-radius: 6px; background-color: #f9f9f9;
+        self.setStyleSheet("""
+            QDialog { background-color: #eef3f6; }
+            QGroupBox {
+                background-color: #ffffff;
+                border: 1px solid #d7e0e8;
+                border-radius: 8px;
+                margin-top: 18px;
+                font-size: 14px;
+                font-weight: 800;
+                color: #203244;
             }
-            QLineEdit:focus, QComboBox:focus, QDoubleSpinBox:focus, QSpinBox:focus { 
-                border: 2px solid #3498db; background-color: white; 
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 16px;
+                padding: 0 8px;
+                background-color: #ffffff;
+            }
+            QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox {
+                min-height: 48px;
+                font-size: 15px;
+                font-weight: 700;
+                padding: 4px 12px;
+                border: 1px solid #c7d0d8;
+                border-radius: 8px;
+                background-color: #ffffff;
+                color: #0f2435;
+            }
+            QLineEdit:focus, QComboBox:focus, QDoubleSpinBox:focus, QSpinBox:focus {
+                border: 2px solid #0f8f83;
+                background-color: #ffffff;
+            }
+            QLineEdit:disabled, QComboBox:disabled, QDoubleSpinBox:disabled, QSpinBox:disabled {
+                background-color: #edf1f4;
+                color: #7a8790;
             }
         """)
 
-        display_style = "font-size: 14px; font-weight: bold; padding: 2px 8px; border: 2px solid #bdc3c7; border-radius: 6px; background-color: #ecf0f1; color: #2c3e50;"
-        button_select_style = "QPushButton { background-color: #34495e; color: white; border-radius: 6px; font-weight: bold; font-size: 13px; } QPushButton:pressed { background-color: #2c3e50; }"
-        widget_height = 38 # 🟢 ارتفاع مدروس لتقليل المساحة الكلية مع بقائه سهل اللمس
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(18, 14, 18, 14)
+        main_layout.setSpacing(12)
 
-        # 🟢 دالة لإنشاء تخطيط أفقي (Label بجانب Input) بدلاً من عمودي
-        def create_hbox(label_text, widget):
-            hlay = QHBoxLayout()
-            hlay.setContentsMargins(0, 0, 0, 0)
-            hlay.setSpacing(5)
-            
-            lbl = QLabel(label_text)
-            lbl.setFixedWidth(110) # 🟢 عرض ثابت للعناوين لتكون جميع الحقول متساوية
-            lbl.setStyleSheet("font-size: 13px; font-weight: bold; color: #34495e;")
-            lbl.setWordWrap(True)
-            
-            hlay.addWidget(lbl)
-            hlay.addWidget(widget, 1)
-            
-            container = QWidget()
-            container.setLayout(hlay)
-            return container
+        header = QFrame()
+        header.setObjectName("editHeader")
+        header.setStyleSheet("""
+            QFrame#editHeader {
+                background-color: #ffffff;
+                border: 1px solid #d7e0e8;
+                border-radius: 8px;
+            }
+        """)
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(18, 12, 18, 12)
+        header_layout.setSpacing(12)
 
-        # --- 1. Code-barres ---
+        icon_lbl = QLabel()
+        icon_lbl.setPixmap(qta.icon("fa5s.pen", color="#0f8f83").pixmap(28, 28))
+        title_box = QVBoxLayout()
+        title_box.setSpacing(2)
+        title = QLabel("Modifier le produit")
+        title.setStyleSheet("font-size: 20px; font-weight: 900; color: #203244;")
+        subtitle = QLabel(f"Code: {self.item_data.get('barcode', '-') or '-'}")
+        subtitle.setStyleSheet("font-size: 13px; font-weight: 700; color: #6c7a86;")
+        title_box.addWidget(title)
+        title_box.addWidget(subtitle)
+        header_layout.addWidget(icon_lbl)
+        header_layout.addLayout(title_box)
+        header_layout.addStretch()
+        main_layout.addWidget(header)
+
+        scroll_area = QScrollArea()
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setFrameShape(QFrame.NoFrame)
+        scroll_area.setStyleSheet("QScrollArea { border: none; background-color: transparent; }")
+        QScroller.grabGesture(scroll_area.viewport(), QScroller.TouchGesture)
+        QScroller.grabGesture(scroll_area.viewport(), QScroller.LeftMouseButtonGesture)
+
+        shell = QWidget()
+        shell_layout = QHBoxLayout(shell)
+        shell_layout.setContentsMargins(0, 0, 0, 0)
+        shell_layout.setSpacing(0)
+
+        panel = QWidget()
+        panel.setMaximumWidth(1260)
+        panel.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        panel_layout = QVBoxLayout(panel)
+        panel_layout.setContentsMargins(0, 0, 0, 0)
+        panel_layout.setSpacing(12)
+
+        shell_layout.addStretch(1)
+        shell_layout.addWidget(panel, 100)
+        shell_layout.addStretch(1)
+
         self.inp_barcode = QLineEdit()
-        self.inp_barcode.setFixedHeight(widget_height)
+        self.inp_barcode.setFixedHeight(self._control_height)
 
-        # --- 2. Désignation ---
-        self.inp_name_display = QLineEdit(); self.inp_name_display.setReadOnly(True)
-        self.inp_name_display.setFixedHeight(widget_height); self.inp_name_display.setStyleSheet(display_style)
-        self.btn_select_name = QPushButton(" Choisir"); self.btn_select_name.setIcon(qta.icon("fa5s.search", color="white"))
-        self.btn_select_name.setFixedSize(90, widget_height); self.btn_select_name.setStyleSheet(button_select_style)
+        self.inp_name_display = QLineEdit()
+        self.inp_name_display.setReadOnly(True)
+        self.inp_name_display.setFixedHeight(self._control_height)
+        self.inp_name_display.setStyleSheet(self._display_style)
+        self.btn_select_name = self._icon_button("fa5s.search", "Choisir une designation")
         self.btn_select_name.clicked.connect(self.open_name_selector)
-        name_lay = QHBoxLayout(); name_lay.setContentsMargins(0,0,0,0); name_lay.addWidget(self.inp_name_display); name_lay.addWidget(self.btn_select_name)
-        name_widget = QWidget(); name_widget.setLayout(name_lay)
+        name_widget = self._inline_widgets(self.inp_name_display, self.btn_select_name)
 
-        # --- 3. Type ---
         self.combo_item_type = QComboBox()
-        self.combo_item_type.setFixedHeight(widget_height)
+        self.combo_item_type.setFixedHeight(self._control_height)
         self.combo_item_type.addItem("Au Poids (Or/Argent)", "WEIGHT")
-        self.combo_item_type.addItem("À la Pièce", "PIECE")
+        self.combo_item_type.addItem("A la Piece", "PIECE")
         self.combo_item_type.currentIndexChanged.connect(self.toggle_type_fields)
 
-        # --- 4. Catégorie ---
-        self.inp_category_display = QLineEdit(); self.inp_category_display.setReadOnly(True)
-        self.inp_category_display.setFixedHeight(widget_height); self.inp_category_display.setStyleSheet(display_style)
-        self.btn_select_category = QPushButton(" Choisir"); self.btn_select_category.setIcon(qta.icon("fa5s.list", color="white"))
-        self.btn_select_category.setFixedSize(90, widget_height); self.btn_select_category.setStyleSheet(button_select_style)
+        self.inp_category_display = QLineEdit()
+        self.inp_category_display.setReadOnly(True)
+        self.inp_category_display.setFixedHeight(self._control_height)
+        self.inp_category_display.setStyleSheet(self._display_style)
+        self.btn_select_category = self._icon_button("fa5s.list", "Choisir une categorie")
         self.btn_select_category.clicked.connect(self.open_category_selector)
-        cat_lay = QHBoxLayout(); cat_lay.setContentsMargins(0,0,0,0); cat_lay.addWidget(self.inp_category_display); cat_lay.addWidget(self.btn_select_category)
-        cat_widget = QWidget(); cat_widget.setLayout(cat_lay)
+        cat_widget = self._inline_widgets(self.inp_category_display, self.btn_select_category)
 
-        # --- 5. Fournisseur ---
-        self.inp_supplier_display = QLineEdit(); self.inp_supplier_display.setReadOnly(True)
-        self.inp_supplier_display.setFixedHeight(widget_height); self.inp_supplier_display.setStyleSheet(display_style)
-        self.btn_select_supplier = QPushButton(" Choisir"); self.btn_select_supplier.setIcon(qta.icon("fa5s.truck", color="white"))
-        self.btn_select_supplier.setFixedSize(90, widget_height); self.btn_select_supplier.setStyleSheet(button_select_style)
+        self.inp_supplier_display = QLineEdit()
+        self.inp_supplier_display.setReadOnly(True)
+        self.inp_supplier_display.setFixedHeight(self._control_height)
+        self.inp_supplier_display.setStyleSheet(self._display_style)
+        self.btn_select_supplier = self._icon_button("fa5s.truck", "Choisir un fournisseur")
         self.btn_select_supplier.clicked.connect(self.open_supplier_selector)
-        supp_lay = QHBoxLayout(); supp_lay.setContentsMargins(0,0,0,0); supp_lay.addWidget(self.inp_supplier_display); supp_lay.addWidget(self.btn_select_supplier)
-        supp_widget = QWidget(); supp_widget.setLayout(supp_lay)
+        supp_widget = self._inline_widgets(self.inp_supplier_display, self.btn_select_supplier)
 
-        # --- 6. Client (Réservé pour) ---
-        self.inp_client_display = QLineEdit(); self.inp_client_display.setReadOnly(True)
-        self.inp_client_display.setFixedHeight(widget_height); self.inp_client_display.setPlaceholderText("Libre")
-        self.inp_client_display.setStyleSheet(display_style)
-        self.btn_select_client = QPushButton(" Choisir"); self.btn_select_client.setFixedHeight(widget_height); self.btn_select_client.setStyleSheet(button_select_style)
+        self.inp_client_display = QLineEdit()
+        self.inp_client_display.setReadOnly(True)
+        self.inp_client_display.setFixedHeight(self._control_height)
+        self.inp_client_display.setPlaceholderText("Libre")
+        self.inp_client_display.setStyleSheet(self._display_style)
+        self.btn_select_client = self._icon_button("fa5s.user-plus", "Choisir un client")
         self.btn_select_client.clicked.connect(self.open_client_selector)
-        self.btn_clear_client = QPushButton(); self.btn_clear_client.setIcon(qta.icon("fa5s.times", color="white"))
-        self.btn_clear_client.setFixedSize(widget_height, widget_height); self.btn_clear_client.setStyleSheet("background-color: #e74c3c; border-radius: 6px;")
+        self.btn_clear_client = self._icon_button("fa5s.times", "Liberer le client", bg="#e74c3c")
         self.btn_clear_client.clicked.connect(self.clear_client_selection)
-        client_lay = QHBoxLayout(); client_lay.setContentsMargins(0,0,0,0); client_lay.setSpacing(2); client_lay.addWidget(self.inp_client_display); client_lay.addWidget(self.btn_select_client); client_lay.addWidget(self.btn_clear_client)
-        client_widget = QWidget(); client_widget.setLayout(client_lay)
+        client_widget = self._inline_widgets(self.inp_client_display, self.btn_select_client, self.btn_clear_client)
 
-        # --- 7. Combos (Métal, Emplacement, Statut) ---
-        self.combo_metal = QComboBox(); self.combo_metal.setFixedHeight(widget_height)
-        self.combo_location = QComboBox(); self.combo_location.setFixedHeight(widget_height)
-        self.combo_status = QComboBox(); self.combo_status.setFixedHeight(widget_height)
-        for label, val in [("Disponible", "Available"), ("Vendu (Totalement)", "Sold"), ("Partiellement Vendu", "Partially_Sold"), ("Réservé", "Reserved"), ("Casse / Débris", "Scrap"), ("En Réparation", "Repair"), ("Perdu", "Lost")]:
+        self.combo_metal = QComboBox()
+        self.combo_metal.setFixedHeight(self._control_height)
+        self.combo_location = QComboBox()
+        self.combo_location.setFixedHeight(self._control_height)
+        self.combo_status = QComboBox()
+        self.combo_status.setFixedHeight(self._control_height)
+        for label, val in [
+            ("Disponible", "Available"),
+            ("Vendu (Totalement)", "Sold"),
+            ("Partiellement Vendu", "Partially_Sold"),
+            ("Reserve", "Reserved"),
+            ("Casse / Debris", "Scrap"),
+            ("En Reparation", "Repair"),
+            ("Perdu", "Lost"),
+        ]:
             self.combo_status.addItem(label, val)
 
-        # --- 8. الأوزان والكميات ---
-        self.spin_weight = QDoubleSpinBox(); self.spin_weight.setFixedHeight(widget_height)
-        self.spin_weight.setRange(0, 10000); self.spin_weight.setDecimals(3); self.spin_weight.setSuffix(" g"); self.spin_weight.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.spin_weight = QDoubleSpinBox()
+        self.spin_weight.setFixedHeight(self._control_height)
+        self.spin_weight.setRange(0, 10000)
+        self.spin_weight.setDecimals(3)
+        self.spin_weight.setSuffix(" g")
+        self.spin_weight.setButtonSymbols(QAbstractSpinBox.NoButtons)
 
-        self.spin_remaining_weight = QDoubleSpinBox(); self.spin_remaining_weight.setFixedHeight(widget_height)
-        self.spin_remaining_weight.setRange(0, 10000); self.spin_remaining_weight.setDecimals(3); self.spin_remaining_weight.setSuffix(" g"); self.spin_remaining_weight.setButtonSymbols(QAbstractSpinBox.NoButtons)
-        self.spin_remaining_weight.setStyleSheet("font-size: 15px; font-weight: bold; border: 2px solid #e67e22; color: #d35400; background-color: #fef9e7;")
+        self.spin_remaining_weight = QDoubleSpinBox()
+        self.spin_remaining_weight.setFixedHeight(self._control_height)
+        self.spin_remaining_weight.setRange(0, 10000)
+        self.spin_remaining_weight.setDecimals(3)
+        self.spin_remaining_weight.setSuffix(" g")
+        self.spin_remaining_weight.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.spin_remaining_weight.setStyleSheet(
+            "font-size: 15px; font-weight: 800; border: 2px solid #e67e22;"
+            " border-radius: 8px; color: #d35400; background-color: #fef9e7;"
+        )
 
-        self.spin_qty = QSpinBox(); self.spin_qty.setFixedHeight(widget_height)
-        self.spin_qty.setRange(0, 10000); self.spin_qty.setSuffix(" pcs"); self.spin_qty.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.spin_qty = QSpinBox()
+        self.spin_qty.setFixedHeight(self._control_height)
+        self.spin_qty.setRange(0, 10000)
+        self.spin_qty.setSuffix(" pcs")
+        self.spin_qty.setButtonSymbols(QAbstractSpinBox.NoButtons)
 
-        self.spin_remaining_qty = QSpinBox(); self.spin_remaining_qty.setFixedHeight(widget_height)
-        self.spin_remaining_qty.setRange(0, 10000); self.spin_remaining_qty.setSuffix(" pcs"); self.spin_remaining_qty.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.spin_remaining_qty = QSpinBox()
+        self.spin_remaining_qty.setFixedHeight(self._control_height)
+        self.spin_remaining_qty.setRange(0, 10000)
+        self.spin_remaining_qty.setSuffix(" pcs")
+        self.spin_remaining_qty.setButtonSymbols(QAbstractSpinBox.NoButtons)
 
-        # --- 9. التكاليف والأسعار ---
-        self.spin_metal_cost = QDoubleSpinBox(); self.spin_metal_cost.setFixedHeight(widget_height); self.spin_metal_cost.setRange(0, 1000000); self.spin_metal_cost.setSuffix(" DA/g"); self.spin_metal_cost.setButtonSymbols(QAbstractSpinBox.NoButtons)
-        self.spin_labor_cost = QDoubleSpinBox(); self.spin_labor_cost.setFixedHeight(widget_height); self.spin_labor_cost.setRange(0, 1000000); self.spin_labor_cost.setSuffix(" DA/g"); self.spin_labor_cost.setButtonSymbols(QAbstractSpinBox.NoButtons)
-        
-        self.combo_margin_type = QComboBox(); self.combo_margin_type.setFixedHeight(widget_height)
-        self.combo_margin_type.addItem("Fixe", "FIXED"); self.combo_margin_type.addItem("En %", "PERCENTAGE")
-        self.spin_profit_margin = QDoubleSpinBox(); self.spin_profit_margin.setFixedHeight(widget_height); self.spin_profit_margin.setRange(0, 100000000); self.spin_profit_margin.setButtonSymbols(QAbstractSpinBox.NoButtons)
-        margin_lay = QHBoxLayout(); margin_lay.setContentsMargins(0,0,0,0); margin_lay.addWidget(self.combo_margin_type, 1); margin_lay.addWidget(self.spin_profit_margin, 2)
-        margin_widget = QWidget(); margin_widget.setLayout(margin_lay)
+        self.spin_metal_cost = QDoubleSpinBox()
+        self.spin_metal_cost.setFixedHeight(self._control_height)
+        self.spin_metal_cost.setRange(0, 1000000)
+        self.spin_metal_cost.setSuffix(" DA/g")
+        self.spin_metal_cost.setButtonSymbols(QAbstractSpinBox.NoButtons)
 
-        self.spin_total_cost = QDoubleSpinBox(); self.spin_total_cost.setFixedHeight(widget_height); self.spin_total_cost.setRange(0, 100000000); self.spin_total_cost.setSuffix(" DA"); self.spin_total_cost.setButtonSymbols(QAbstractSpinBox.NoButtons)
-        self.spin_selling_price = QDoubleSpinBox(); self.spin_selling_price.setFixedHeight(widget_height); self.spin_selling_price.setRange(0, 100000000); self.spin_selling_price.setSuffix(" DA"); self.spin_selling_price.setButtonSymbols(QAbstractSpinBox.NoButtons)
-        self.spin_selling_price.setStyleSheet("font-size: 15px; font-weight: bold; border: 2px solid #27ae60; color: #27ae60; background-color: #eafaf1;")
+        self.spin_labor_cost = QDoubleSpinBox()
+        self.spin_labor_cost.setFixedHeight(self._control_height)
+        self.spin_labor_cost.setRange(0, 1000000)
+        self.spin_labor_cost.setSuffix(" DA/g")
+        self.spin_labor_cost.setButtonSymbols(QAbstractSpinBox.NoButtons)
 
-        # --- Signals ---
+        self.combo_margin_type = QComboBox()
+        self.combo_margin_type.setFixedHeight(self._control_height)
+        self.combo_margin_type.addItem("Fixe", "FIXED")
+        self.combo_margin_type.addItem("En %", "PERCENTAGE")
+        self.spin_profit_margin = QDoubleSpinBox()
+        self.spin_profit_margin.setFixedHeight(self._control_height)
+        self.spin_profit_margin.setRange(0, 100000000)
+        self.spin_profit_margin.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        margin_widget = self._inline_widgets(self.combo_margin_type, self.spin_profit_margin, stretch_first=False)
+
+        self.spin_total_cost = QDoubleSpinBox()
+        self.spin_total_cost.setFixedHeight(self._control_height)
+        self.spin_total_cost.setRange(0, 100000000)
+        self.spin_total_cost.setSuffix(" DA")
+        self.spin_total_cost.setButtonSymbols(QAbstractSpinBox.NoButtons)
+
+        self.spin_selling_price = QDoubleSpinBox()
+        self.spin_selling_price.setFixedHeight(self._control_height)
+        self.spin_selling_price.setRange(0, 100000000)
+        self.spin_selling_price.setSuffix(" DA")
+        self.spin_selling_price.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        self.spin_selling_price.setStyleSheet(self._price_style)
+
         self.spin_weight.valueChanged.connect(self.calculate_totals)
         self.spin_metal_cost.valueChanged.connect(self.calculate_totals)
         self.spin_labor_cost.valueChanged.connect(self.calculate_totals)
         self.spin_profit_margin.valueChanged.connect(self.calculate_totals)
         self.combo_margin_type.currentIndexChanged.connect(self.update_margin_suffix)
 
-        # 🟢 بناء الشبكة (Grid) بشكل أفقي لتقليل الارتفاع العمودي
-        grid.addWidget(create_hbox("Code-barres:", self.inp_barcode), 0, 0)
-        grid.addWidget(create_hbox("Désignation:", name_widget), 0, 1) 
-        grid.addWidget(create_hbox("Type Article:", self.combo_item_type), 0, 2)
-        
-        grid.addWidget(create_hbox("Catégorie:", cat_widget), 1, 0) 
-        grid.addWidget(create_hbox("Métal:", self.combo_metal), 1, 1)
-        grid.addWidget(create_hbox("Emplacement:", self.combo_location), 1, 2)
-        
-        grid.addWidget(create_hbox("Fournisseur:", supp_widget), 2, 0)
-        grid.addWidget(create_hbox("Statut:", self.combo_status), 2, 1)
-        grid.addWidget(create_hbox("Réservé Pour:", client_widget), 2, 2)
+        panel_layout.addWidget(self._section("Identification", [
+            ("Code-barres", self.inp_barcode),
+            ("Designation", name_widget),
+            ("Type article", self.combo_item_type),
+        ]))
+        panel_layout.addWidget(self._section("Classement et disponibilite", [
+            ("Categorie", cat_widget),
+            ("Metal", self.combo_metal),
+            ("Emplacement", self.combo_location),
+            ("Fournisseur", supp_widget),
+            ("Statut", self.combo_status),
+            ("Reserve pour", client_widget),
+        ]))
+        panel_layout.addWidget(self._section("Stock", [
+            ("Poids total", self.spin_weight),
+            ("Poids restant", self.spin_remaining_weight),
+            ("Qte totale", self.spin_qty),
+            ("Qte restante", self.spin_remaining_qty),
+        ], columns=2))
+        panel_layout.addWidget(self._section("Prix", [
+            ("Cout metal", self.spin_metal_cost),
+            ("Cout facon", self.spin_labor_cost),
+            ("Marge benefice", margin_widget),
+            ("Cout global", self.spin_total_cost),
+            ("Prix de vente", self.spin_selling_price),
+        ]))
+        panel_layout.addStretch()
 
-        grid.addWidget(create_hbox("Poids Total:", self.spin_weight), 3, 0)
-        grid.addWidget(create_hbox("Poids Restant:", self.spin_remaining_weight), 3, 1)
-        grid.addWidget(create_hbox("Coût Métal (g):", self.spin_metal_cost), 3, 2)
-
-        grid.addWidget(create_hbox("Qté Totale:", self.spin_qty), 4, 0)
-        grid.addWidget(create_hbox("Qté Restante:", self.spin_remaining_qty), 4, 1)
-        grid.addWidget(create_hbox("Coût Façon (g):", self.spin_labor_cost), 4, 2)
-
-        grid.addWidget(create_hbox("Marge Bénéfice:", margin_widget), 5, 0)
-        grid.addWidget(create_hbox("Coût Global:", self.spin_total_cost), 5, 1)
-        grid.addWidget(create_hbox("Prix de Vente:", self.spin_selling_price), 5, 2)
-
-        scroll_area.setWidget(scroll_content)
+        scroll_area.setWidget(shell)
         main_layout.addWidget(scroll_area)
 
-        # --- Bottom Buttons ---
-        btn_box = QHBoxLayout()
+        footer = QFrame()
+        footer.setObjectName("editFooter")
+        footer.setStyleSheet("QFrame#editFooter { background-color: #ffffff; border: 1px solid #d7e0e8; border-radius: 8px; }")
+        btn_box = QHBoxLayout(footer)
+        btn_box.setContentsMargins(12, 10, 12, 10)
         btn_box.setSpacing(10)
-        
-        btn_height = 45 # 🟢 تصغير ارتفاع الأزرار السفلية قليلاً للحفاظ على مساحة الكيبورد
-        
-        self.btn_delete = QPushButton(" Supprimer")
-        self.btn_delete.setIcon(qta.icon("fa5s.trash", color="white"))
-        self.btn_delete.setFixedHeight(btn_height)
-        self.btn_delete.setStyleSheet("background-color: #c0392b; color: white; font-weight: bold; font-size: 14px; border-radius: 6px;")
+
+        self.btn_delete = self._footer_button("Supprimer", "fa5s.trash", "#c0392b")
         self.btn_delete.clicked.connect(self.delete_item)
 
-        btn_cancel = QPushButton(" Annuler")
-        btn_cancel.setFixedHeight(btn_height)
-        btn_cancel.setStyleSheet("background-color: #95a5a6; color: white; font-weight: bold; font-size: 14px; border-radius: 6px;")
+        btn_cancel = self._footer_button("Annuler", "fa5s.times", "#95a5a6")
         btn_cancel.clicked.connect(self.reject)
 
-        btn_kb = QPushButton(" ⌨️ Clavier")
-        btn_kb.setFixedHeight(btn_height)
-        btn_kb.setStyleSheet("background-color: #34495e; color: white; font-weight: bold; font-size: 14px; border-radius: 6px;")
+        btn_kb = self._footer_button("Clavier", "fa5s.keyboard", "#34495e")
         btn_kb.clicked.connect(self.show_virtual_keyboard)
 
-        btn_save = QPushButton(" Enregistrer les Modifications")
-        btn_save.setIcon(qta.icon("fa5s.save", color="white"))
-        btn_save.setFixedHeight(btn_height)
-        btn_save.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; font-size: 14px; border-radius: 6px;")
+        btn_save = self._footer_button("Enregistrer les modifications", "fa5s.save", "#27ae60")
         btn_save.clicked.connect(self.save_changes)
 
         btn_box.addWidget(self.btn_delete)
         btn_box.addWidget(btn_cancel)
         btn_box.addWidget(btn_kb)
         btn_box.addWidget(btn_save, stretch=1)
+        main_layout.addWidget(footer)
 
-        main_layout.addLayout(btn_box)
+    def _section(self, title, fields, columns=3):
+        box = QGroupBox(title)
+        grid = QGridLayout(box)
+        grid.setContentsMargins(16, 22, 16, 16)
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(12)
+
+        for index, (label, widget) in enumerate(fields):
+            row, col = divmod(index, columns)
+            grid.addWidget(self._field(label, widget), row, col)
+
+        for col in range(columns):
+            grid.setColumnStretch(col, 1)
+        return box
+
+    def _field(self, label_text, widget):
+        field = QWidget()
+        field.setMinimumWidth(240)
+        layout = QVBoxLayout(field)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(5)
+
+        label = QLabel(label_text)
+        label.setStyleSheet("font-size: 13px; font-weight: 800; color: #405261;")
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        layout.addWidget(widget)
+        return field
+
+    def _inline_widgets(self, *widgets, stretch_first=True):
+        container = QWidget()
+        layout = QHBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        for index, widget in enumerate(widgets):
+            if widget in (getattr(self, "combo_margin_type", None), getattr(self, "spin_profit_margin", None)):
+                stretch = 1 if index == 0 else 2
+            else:
+                stretch = 1 if (index == 0 and stretch_first) else 0
+            layout.addWidget(widget, stretch)
+        return container
+
+    def _icon_button(self, icon_name, tooltip, bg="#34495e"):
+        button = QPushButton()
+        button.setIcon(qta.icon(icon_name, color="white"))
+        button.setToolTip(tooltip)
+        button.setFixedSize(52, self._control_height)
+        button.setCursor(Qt.PointingHandCursor)
+        button.setStyleSheet(
+            f"QPushButton {{ background-color: {bg}; border: none; border-radius: 8px; }}"
+            "QPushButton:pressed { background-color: #22313f; }"
+        )
+        return button
+
+    def _footer_button(self, text, icon_name, bg):
+        button = QPushButton(f" {text}")
+        button.setIcon(qta.icon(icon_name, color="white"))
+        button.setMinimumHeight(52)
+        button.setMinimumWidth(130)
+        button.setCursor(Qt.PointingHandCursor)
+        button.setStyleSheet(
+            f"QPushButton {{ background-color: {bg}; color: white; font-weight: 800;"
+            " font-size: 14px; border: none; border-radius: 8px; padding: 0 16px; }}"
+            "QPushButton:pressed { background-color: #22313f; }"
+        )
+        return button
 
     # ---------------------------------------------------------
     # Dialog Selectors Methods
@@ -292,7 +467,7 @@ class ProductEditDialog(QDialog):
                 if selected_name:
                     self.selected_item_name = selected_name
                     self.inp_name_display.setText(self.selected_item_name)
-                    self.inp_name_display.setStyleSheet("font-size: 14px; font-weight: bold; padding: 2px 8px; border: 2px solid #27ae60; border-radius: 6px; background-color: #eafaf1; color: #2c3e50;")
+                    self.inp_name_display.setStyleSheet(self._selected_display_style)
         except NameError: pass
 
     def open_category_selector(self):
@@ -303,7 +478,7 @@ class ProductEditDialog(QDialog):
                 if selected_item:
                     self.selected_category_id = selected_item.data(Qt.UserRole)
                     self.inp_category_display.setText(selected_item.text())
-                    self.inp_category_display.setStyleSheet("font-size: 14px; font-weight: bold; padding: 2px 8px; border: 2px solid #27ae60; border-radius: 6px; background-color: #eafaf1; color: #2c3e50;")
+                    self.inp_category_display.setStyleSheet(self._selected_display_style)
         except NameError: pass
 
     def open_supplier_selector(self):
@@ -314,7 +489,7 @@ class ProductEditDialog(QDialog):
                 if selected_item:
                     self.selected_supplier_id = selected_item.data(Qt.UserRole)
                     self.inp_supplier_display.setText(selected_item.text())
-                    self.inp_supplier_display.setStyleSheet("font-size: 14px; font-weight: bold; padding: 2px 8px; border: 2px solid #27ae60; border-radius: 6px; background-color: #eafaf1; color: #2c3e50;")
+                    self.inp_supplier_display.setStyleSheet(self._selected_display_style)
         except NameError: pass
 
     def open_client_selector(self):
@@ -326,13 +501,13 @@ class ProductEditDialog(QDialog):
                     client_info = self.manager.customers.get_customer_by_id(self.selected_client_id)
                     if client_info:
                         self.inp_client_display.setText(client_info['name'])
-                        self.inp_client_display.setStyleSheet("font-size: 14px; font-weight: bold; padding: 2px 8px; border: 2px solid #8e44ad; border-radius: 6px; background-color: #f4ecf7; color: #8e44ad;")
+                        self.inp_client_display.setStyleSheet(self._reserved_display_style)
         except NameError: pass
 
     def clear_client_selection(self):
         self.selected_client_id = None
         self.inp_client_display.clear()
-        self.inp_client_display.setStyleSheet("font-size: 14px; font-weight: bold; padding: 2px 8px; border: 2px solid #bdc3c7; border-radius: 6px; background-color: #ecf0f1; color: #2c3e50;")
+        self.inp_client_display.setStyleSheet(self._display_style)
 
     # ---------------------------------------------------------
     # Core Logic
@@ -351,22 +526,25 @@ class ProductEditDialog(QDialog):
         self.selected_item_name = str(self.item_data.get('name') or '')
         if self.selected_item_name:
             self.inp_name_display.setText(self.selected_item_name)
+            self.inp_name_display.setStyleSheet(self._selected_display_style)
             
         cat_id = self.item_data.get('category_id')
         if cat_id:
             self.selected_category_id = cat_id
+            self.inp_category_display.setStyleSheet(self._selected_display_style)
             self.inp_category_display.setText(str(self.item_data.get('category_name') or 'Sélectionné'))
             
         sup_id = self.item_data.get('supplier_id')
         if sup_id:
             self.selected_supplier_id = sup_id
+            self.inp_supplier_display.setStyleSheet(self._selected_display_style)
             self.inp_supplier_display.setText(str(self.item_data.get('supplier_name') or 'Sélectionné'))
 
         cl_id = self.item_data.get('reserved_for_client_id')
         if cl_id:
             self.selected_client_id = cl_id
             self.inp_client_display.setText(str(self.item_data.get('reserved_client_name') or 'Client Réservé'))
-            self.inp_client_display.setStyleSheet("font-size: 14px; font-weight: bold; padding: 2px 8px; border: 2px solid #8e44ad; border-radius: 6px; background-color: #f4ecf7; color: #8e44ad;")
+            self.inp_client_display.setStyleSheet(self._reserved_display_style)
 
         i_type = self.item_data.get('item_type', 'WEIGHT')
         idx = self.combo_item_type.findData(i_type)
@@ -419,18 +597,17 @@ class ProductEditDialog(QDialog):
         self.spin_profit_margin.setEnabled(is_weight)
         self.combo_margin_type.setEnabled(is_weight)
         
-        base_style = "font-size: 14px; font-weight: bold; padding: 2px 8px; border-radius: 6px; border: 1px solid #bdc3c7;"
         if is_weight:
             self.spin_total_cost.setReadOnly(True)
             self.spin_selling_price.setReadOnly(True)
-            self.spin_total_cost.setStyleSheet(base_style + "background-color: #ecf0f1; color: #7f8c8d;")
-            self.spin_selling_price.setStyleSheet(base_style + "background-color: #d4efdf; color: #1e8449;")
+            self.spin_total_cost.setStyleSheet(self._total_style)
+            self.spin_selling_price.setStyleSheet(self._price_style)
             self.calculate_totals()
         else:
             self.spin_total_cost.setReadOnly(False)
             self.spin_selling_price.setReadOnly(False)
-            self.spin_total_cost.setStyleSheet(base_style + "background-color: #ffffff; color: #2c3e50;")
-            self.spin_selling_price.setStyleSheet(base_style + "border: 2px solid #27ae60; color: #27ae60; background-color: #eafaf1;")
+            self.spin_total_cost.setStyleSheet("")
+            self.spin_selling_price.setStyleSheet(self._price_style)
 
     def calculate_totals(self):
         if not hasattr(self, 'combo_item_type') or self.combo_item_type.currentData() == "PIECE":
