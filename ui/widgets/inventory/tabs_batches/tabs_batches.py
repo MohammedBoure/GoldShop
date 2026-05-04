@@ -1,26 +1,12 @@
-import os
-import json
-import random
-import datetime
-
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem,
-    QHeaderView, QPushButton, QLineEdit, QGroupBox, QDialog,
-    QMessageBox, QComboBox, QDoubleSpinBox, QLabel, QSpinBox,
-    QScrollArea, QSplitter, QGridLayout, QSizePolicy, QAbstractSpinBox,
-    QApplication
+    QWidget, QVBoxLayout, QPushButton, QGroupBox, QMessageBox,
+    QSplitter, QGridLayout, QSizePolicy
 )
 from PySide6.QtCore import Qt, Signal, QTimer
-from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
-from ui.dialogs.supplier_selection import SupplierSelectionDialog
-from ui.dialogs.product_name_selection import ProductNameSelectionDialog
 from ui.dialogs.price_update import PriceUpdateDialog
-from ui.dialogs.printer_label import LabelPrintPreviewDialog
-from ui.dialogs.Product_edit import ProductEditDialog
-from ui.dialogs.category_selection import CategorySelectionDialog
 
 from .state_manager import StateManager
 from .session_table_section import SessionTableSection
