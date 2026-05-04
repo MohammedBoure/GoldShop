@@ -21,8 +21,20 @@ class KeyboardFocusTracker:
     last_input_widget = None
 
     @classmethod
+    def _is_internal_input(cls, widget):
+        cursor = widget
+        while cursor is not None:
+            try:
+                if cursor.property("is_vkb") or cursor.property("is_numpad"):
+                    return True
+                cursor = cursor.parentWidget() if hasattr(cursor, "parentWidget") else None
+            except RuntimeError:
+                return True
+        return False
+
+    @classmethod
     def track_focus(cls, old, new):
-        if new is None or new.property("is_vkb"):
+        if new is None or cls._is_internal_input(new):
             return
             
         is_valid_target = False
@@ -69,6 +81,7 @@ class VirtualKeyboardDialog(QDialog):
         VirtualKeyboardDialog._instance = self
         KeyboardFocusTracker.install()
         self._space_token = None
+        self.setProperty("is_vkb", True)
         
         self.setWindowTitle("Clavier Virtuel")
         
