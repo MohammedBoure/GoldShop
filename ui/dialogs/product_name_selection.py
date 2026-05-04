@@ -9,7 +9,6 @@ from PySide6.QtCore import Qt
 import qtawesome as qta
 
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
-from ui.tools.responsive_dialog import apply_responsive_dialog
 
 class ProductNameSelectionDialog(QDialog):
     def __init__(self, manager, parent=None):
@@ -18,14 +17,7 @@ class ProductNameSelectionDialog(QDialog):
         self.vkb = None
 
         self.setWindowTitle("Sélectionner une Désignation")
-        apply_responsive_dialog(
-            self,
-            min_width=520,
-            min_height=600,
-            width_fraction=0.70,
-            height_fraction=0.86,
-            maximized=False,
-        )
+        self.setFixedSize(450, 550)
         self.setStyleSheet("QDialog { background-color: #f4f7fa; }")
         self.init_ui()
         self.load_names()
@@ -33,6 +25,10 @@ class ProductNameSelectionDialog(QDialog):
     # 🟢 إجبار النافذة على التموضع في أعلى الشاشة تماماً
     def showEvent(self, event):
         super().showEvent(event)
+        screen_geom = QApplication.primaryScreen().availableGeometry()
+        x = (screen_geom.width() - self.width()) // 2
+        y = 0  # الحافة العلوية تماماً
+        self.move(x, y)
 
     # 🟢 دوال التحكم في الكيبورد الافتراضي
     def show_virtual_keyboard(self):
@@ -56,26 +52,26 @@ class ProductNameSelectionDialog(QDialog):
     def init_ui(self):
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
-        
+
         # --- شريط البحث ---
         self.search_bar = QLineEdit()
         self.search_bar.setPlaceholderText("🔍 Rechercher une désignation...")
         self.search_bar.setFixedHeight(50) # 🟢 تكبير الحقل ليناسب اللمس
         self.search_bar.setStyleSheet("""
-            font-size: 16px; font-weight: bold; padding: 5px 15px; 
+            font-size: 16px; font-weight: bold; padding: 5px 15px;
             border: 2px solid #bdc3c7; border-radius: 8px; background-color: white;
         """)
         self.search_bar.textChanged.connect(self.filter_names)
         layout.addWidget(self.search_bar)
-        
+
         # --- قائمة الأسماء ---
         self.list_widget = QListWidget()
         self.list_widget.setStyleSheet("""
-            QListWidget { 
-                font-size: 18px; font-weight: bold; border: 2px solid #bdc3c7; 
-                border-radius: 8px; background-color: white; 
+            QListWidget {
+                font-size: 18px; font-weight: bold; border: 2px solid #bdc3c7;
+                border-radius: 8px; background-color: white;
             }
-            QListWidget::item { 
+            QListWidget::item {
                 padding: 15px; border-bottom: 1px solid #ecf0f1; /* 🟢 مساحة نصوص أكبر للمس */
             }
             QListWidget::item:selected { background-color: #3498db; color: white; }
@@ -83,36 +79,36 @@ class ProductNameSelectionDialog(QDialog):
         """)
         self.list_widget.itemDoubleClicked.connect(self.accept)
         layout.addWidget(self.list_widget)
-        
+
         # --- أزرار التحكم ---
         btn_layout = QHBoxLayout()
         btn_layout.setSpacing(10)
-        
+
         btn_cancel = QPushButton(" Annuler")
         btn_cancel.setIcon(qta.icon("fa5s.times", color="#c0392b"))
         btn_cancel.setFixedHeight(50)
         btn_cancel.setCursor(Qt.PointingHandCursor)
         btn_cancel.setStyleSheet("background-color: #ecf0f1; color: #2c3e50; font-weight: bold; font-size: 14px; border-radius: 6px;")
         btn_cancel.clicked.connect(self.reject)
-        
+
         # 🟢 زر فتح الكيبورد
         btn_kb = QPushButton(" ⌨️ Clavier")
         btn_kb.setFixedHeight(50)
         btn_kb.setCursor(Qt.PointingHandCursor)
         btn_kb.setStyleSheet("background-color: #34495e; color: white; font-weight: bold; font-size: 14px; border-radius: 6px;")
         btn_kb.clicked.connect(self.show_virtual_keyboard)
-        
+
         btn_select = QPushButton(" Sélectionner")
         btn_select.setIcon(qta.icon("fa5s.check", color="white"))
         btn_select.setFixedHeight(50)
         btn_select.setCursor(Qt.PointingHandCursor)
         btn_select.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; font-size: 14px; border-radius: 6px;")
         btn_select.clicked.connect(self.accept)
-        
+
         btn_layout.addWidget(btn_cancel)
         btn_layout.addWidget(btn_kb) # 🟢 وضع الزر في المنتصف
         btn_layout.addWidget(btn_select)
-        
+
         layout.addLayout(btn_layout)
 
     def load_names(self):

@@ -1,6 +1,7 @@
 # ui/tools/virtual_keyboard.py
 
 import logging
+import pyautogui
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, 
     QPushButton, QLineEdit, QSizePolicy, QApplication,
@@ -9,11 +10,6 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QTimer, QEvent
 from PySide6.QtGui import QKeyEvent
 import qtawesome as qta
-from ui.tools.keyboard_space_manager import (
-    position_keyboard_at_bottom,
-    reserve_keyboard_space,
-    restore_keyboard_space,
-)
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - [V-KEYBOARD] - %(message)s')
 
@@ -21,20 +17,8 @@ class KeyboardFocusTracker:
     last_input_widget = None
 
     @classmethod
-    def _is_internal_input(cls, widget):
-        cursor = widget
-        while cursor is not None:
-            try:
-                if cursor.property("is_vkb") or cursor.property("is_numpad"):
-                    return True
-                cursor = cursor.parentWidget() if hasattr(cursor, "parentWidget") else None
-            except RuntimeError:
-                return True
-        return False
-
-    @classmethod
     def track_focus(cls, old, new):
-        if new is None or cls._is_internal_input(new):
+        if new is None or new.property("is_vkb"):
             return
             
         is_valid_target = False
@@ -58,8 +42,7 @@ class KeyboardFocusTracker:
         if is_valid_target:
             try:
                 kb = VirtualKeyboardDialog._instance
-                if kb and kb.isVisible():
-                    kb.set_active_parent(cls.last_input_widget.window())
+                if kb: kb.set_active_parent(cls.last_input_widget.window())
             except RuntimeError: pass
 
     @classmethod
@@ -80,8 +63,6 @@ class VirtualKeyboardDialog(QDialog):
         super().__init__(parent)
         VirtualKeyboardDialog._instance = self
         KeyboardFocusTracker.install()
-        self._space_token = None
-        self.setProperty("is_vkb", True)
         
         self.setWindowTitle("Clavier Virtuel")
         
@@ -107,31 +88,12 @@ class VirtualKeyboardDialog(QDialog):
         self.resize(width, height)
 
     def move_to_bottom(self):
-        position_keyboard_at_bottom(self)
-
-    def sync_keyboard_space(self):
-        if not self.isVisible():
-            self.release_keyboard_space()
-            return
-        self.release_keyboard_space()
-        self.apply_size()
-        self._space_token = reserve_keyboard_space(self)
-        self.move_to_bottom()
-
-    def release_keyboard_space(self):
-        restore_keyboard_space(self._space_token)
-        self._space_token = None
+        screen_geom = QApplication.primaryScreen().availableGeometry()
+        x = (screen_geom.width() - self.width()) // 2
+        y = screen_geom.height() - self.height()
+        self.move(x, y)
 
     def show(self):
-        current = VirtualKeyboardDialog._instance
-        if current is not self:
-            try:
-                if current:
-                    current.close()
-            except RuntimeError:
-                pass
-            VirtualKeyboardDialog._instance = self
-
         active_window = QApplication.activeModalWidget() or QApplication.activeWindow()
         if active_window and active_window != self: 
             self.set_active_parent(active_window)
@@ -140,13 +102,12 @@ class VirtualKeyboardDialog(QDialog):
         super().show()
         
         # 🟢 السحر هنا: نأمر النظام بنقل النافذة بعد 10 مللي ثانية (بعد أن يكتمل رسمها وحساب أبعادها)
-        QTimer.singleShot(10, self.sync_keyboard_space)
+        QTimer.singleShot(10, self.move_to_bottom)
 
     def set_active_parent(self, new_parent):
         try:
             if new_parent is None or self.parent() == new_parent: return
             was_visible = self.isVisible()
-            self.release_keyboard_space()
             
             if self.parent(): self.parent().removeEventFilter(self)
             self.setParent(new_parent)
@@ -161,14 +122,13 @@ class VirtualKeyboardDialog(QDialog):
             
             if was_visible:
                 super().show()
-                QTimer.singleShot(10, self.sync_keyboard_space)
+                QTimer.singleShot(10, self.move_to_bottom)
         except RuntimeError: pass
 
     def eventFilter(self, obj, event):
         try:
             if obj == self.parent() and event.type() in (QEvent.Hide, QEvent.Close):
                 was_visible = self.isVisible()
-                self.release_keyboard_space()
                 obj.removeEventFilter(self)
                 self.setParent(None)
                 self.setWindowFlags(Qt.Tool | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.FramelessWindowHint)
@@ -177,25 +137,9 @@ class VirtualKeyboardDialog(QDialog):
                 
                 if was_visible:
                     super().show()
-                    QTimer.singleShot(10, self.sync_keyboard_space)
+                    QTimer.singleShot(10, self.move_to_bottom)
         except RuntimeError: pass
         return super().eventFilter(obj, event)
-
-    def hideEvent(self, event):
-        try:
-            self.release_keyboard_space()
-            super().hideEvent(event)
-        except RuntimeError:
-            pass
-
-    def closeEvent(self, event):
-        try:
-            self.release_keyboard_space()
-            if VirtualKeyboardDialog._instance is self:
-                VirtualKeyboardDialog._instance = None
-            super().closeEvent(event)
-        except RuntimeError:
-            pass
 
     def get_target(self):
         target = KeyboardFocusTracker.last_input_widget
@@ -414,8 +358,6 @@ class VirtualKeyboardDialog(QDialog):
         super().accept()
         if not text_to_type: return
         def simulate_typing():
-            import pyautogui
-
             pyautogui.write(text_to_type, interval=0.005)
             pyautogui.press('enter')
         QTimer.singleShot(150, simulate_typing)

@@ -1,14 +1,12 @@
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem, 
-    QHeaderView, QPushButton, 
+    QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem,
+    QHeaderView, QPushButton,
     QMessageBox, QLabel, QDialog,
     QDoubleSpinBox, QAbstractSpinBox,
-    QSizePolicy
+    QSizePolicy, QApplication
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont, QColor
-
-from ui.tools.responsive_dialog import apply_responsive_dialog
 
 
 class PaymentDistributionDialog(QDialog):
@@ -21,15 +19,15 @@ class PaymentDistributionDialog(QDialog):
         self.total_cart_price = sum(float(item.get('cart_line_total', 0)) for item in self.cart_items)
         self.total_weight = sum(float(item.get('cart_sold_weight', 0)) for item in self.cart_items)
         self.global_rate = (self.total_cart_price / self.total_weight) if self.total_weight > 0 else 1.0
-        
+
         self.unpaid_amount = self.total_cart_price - self.total_paid
         self.unpaid_weight = (self.unpaid_amount / self.global_rate) if self.global_rate > 0 else 0.0
 
         self.setWindowTitle("Distribution du Paiement (Acompte)")
         self.resize(950, 550)
-        
+
         self.setWindowFlags(Qt.Dialog | Qt.WindowTitleHint | Qt.CustomizeWindowHint)
-        
+
         self.setStyleSheet("""
             QDialog { background-color: white; border: 2px solid #2c3e50; }
             QTableWidget { font-size: 15px; border: 1px solid #dcdde1; }
@@ -39,7 +37,15 @@ class PaymentDistributionDialog(QDialog):
         """)
         self.init_ui()
         self.auto_distribute()
-        apply_responsive_dialog(self, min_width=980, min_height=650)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(10, self.move_to_top)
+
+    def move_to_top(self):
+        screen_geom = QApplication.primaryScreen().availableGeometry()
+        x = (screen_geom.width() - self.width()) // 2
+        self.move(x, 10)
 
     def show_virtual_keyboard(self):
         from ui.tools.virtual_keyboard import VirtualKeyboardDialog
@@ -64,29 +70,29 @@ class PaymentDistributionDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setSpacing(15)
         layout.setContentsMargins(15, 15, 15, 15)
-        
+
         # --- معلومات علوية ---
         info_layout = QHBoxLayout()
         self.lbl_info = QLabel(f"Montant Payé: {self.total_paid:,.2f} DA")
         self.lbl_info.setStyleSheet("font-size: 18px; font-weight: bold; color: #2980b9; padding: 5px;")
-        
+
         self.lbl_debt = QLabel()
         if self.total_weight > 0:
             self.lbl_debt.setText(f"Reste Facture (Or): {self.unpaid_weight:,.2f} g")
         else:
             self.lbl_debt.setText(f"Reste Facture: {self.unpaid_amount:,.2f} DA")
         self.lbl_debt.setStyleSheet("font-size: 18px; font-weight: bold; color: #8e44ad; background-color: #f4ecf8; border-radius: 6px; padding: 8px;")
-        
+
         self.lbl_remaining = QLabel("Reste à allouer: 0.00 DA")
         self.lbl_remaining.setStyleSheet("font-size: 18px; font-weight: bold; color: #c0392b; padding: 5px;")
-        
+
         info_layout.addWidget(self.lbl_info)
         info_layout.addStretch()
         info_layout.addWidget(self.lbl_debt)
         info_layout.addStretch()
         info_layout.addWidget(self.lbl_remaining)
         layout.addLayout(info_layout)
-        
+
         # --- الجدول ---
         self.table = QTableWidget(len(self.cart_items), 5)
         self.table.setHorizontalHeaderLabels(["Article (Poids)", "Prix Total", "Montant Alloué (Saisie Rapide)", "Reste (Poids)", "Statut"])
@@ -95,31 +101,31 @@ class PaymentDistributionDialog(QDialog):
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeToContents)
-        
+
         self.table.verticalHeader().setDefaultSectionSize(65)
         self.table.verticalHeader().setVisible(False)
         self.table.setFocusPolicy(Qt.NoFocus)
         layout.addWidget(self.table)
-        
+
         self.spinboxes = []
         for i, item in enumerate(self.cart_items):
             name = item.get('name', 'Article')
             price = float(item.get('cart_line_total', 0))
             is_weight = (item.get('item_type', 'WEIGHT') == 'WEIGHT')
             weight = float(item.get('cart_sold_weight', 0)) if is_weight else 0
-            
+
             # عمود 0: الاسم
             name_display = f"{name} ({weight:.2f}g)" if is_weight else f"{name}"
             it_name = QTableWidgetItem(name_display)
             it_name.setFont(QFont("", 11, QFont.Bold))
             self.table.setItem(i, 0, it_name)
-            
+
             # عمود 1: السعر الكلي للمنتج
             it_price = QTableWidgetItem(f"{price:,.2f}")
             it_price.setTextAlignment(Qt.AlignCenter)
             it_price.setFont(QFont("", 12, QFont.Bold))
             self.table.setItem(i, 1, it_price)
-            
+
             # عمود 2: الإدخال مع الأزرار السريعة
             spin = QDoubleSpinBox()
             spin.setRange(0, price)
@@ -130,7 +136,7 @@ class PaymentDistributionDialog(QDialog):
             spin.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             spin.valueChanged.connect(self.calculate_remaining)
             self.spinboxes.append(spin)
-            
+
             # زر إدراج الباقي
             btn_fill_rest = QPushButton("⏬ Reste")
             btn_fill_rest.setCursor(Qt.PointingHandCursor)
@@ -138,7 +144,7 @@ class PaymentDistributionDialog(QDialog):
             btn_fill_rest.setFixedHeight(40)
             btn_fill_rest.setStyleSheet("background-color: #3498db; color: white; font-weight: bold; border-radius: 4px; padding: 0 10px;")
             btn_fill_rest.clicked.connect(lambda checked=False, idx=i: self.fill_remaining_for_item(idx))
-            
+
             # زر التصفير
             btn_clear_row = QPushButton("❌")
             btn_clear_row.setCursor(Qt.PointingHandCursor)
@@ -146,7 +152,7 @@ class PaymentDistributionDialog(QDialog):
             btn_clear_row.setFixedSize(40, 40)
             btn_clear_row.setStyleSheet("background-color: #e74c3c; color: white; font-weight: bold; border-radius: 4px;")
             btn_clear_row.clicked.connect(lambda checked=False, idx=i: self.clear_item_allocation(idx))
-            
+
             spin_cont = QWidget()
             spin_lay = QHBoxLayout(spin_cont)
             spin_lay.setContentsMargins(5, 2, 5, 2)
@@ -155,28 +161,28 @@ class PaymentDistributionDialog(QDialog):
             spin_lay.addWidget(btn_fill_rest)
             spin_lay.addWidget(btn_clear_row)
             self.table.setCellWidget(i, 2, spin_cont)
-            
+
             # عمود 3: المتبقي ديناً (وزن أو مبلغ)
             lbl_reste = QLabel("0.00 g")
             lbl_reste.setAlignment(Qt.AlignCenter)
             lbl_reste.setStyleSheet("font-size: 14px; font-weight: bold; color: #e74c3c;")
             self.table.setCellWidget(i, 3, lbl_reste)
-            
+
             # عمود 4: الحالة
             it_status = QTableWidgetItem("RÉSERVÉ")
             it_status.setTextAlignment(Qt.AlignCenter)
             it_status.setFont(QFont("", 11, QFont.Bold))
             self.table.setItem(i, 4, it_status)
-            
+
         # --- أزرار التحكم السفلية ---
         btn_layout = QHBoxLayout()
         btn_layout.setSpacing(10)
-        
+
         btn_kb = QPushButton("⌨️ Clavier")
         btn_kb.setFixedHeight(50)
         btn_kb.setStyleSheet("background-color: #7f8c8d; color: white; font-weight: bold; border-radius: 8px; font-size: 15px; padding: 0 15px;")
         btn_kb.clicked.connect(self.show_virtual_keyboard)
-        
+
         btn_clear_all = QPushButton("🧹 Tout Vider")
         btn_clear_all.setFixedHeight(50)
         btn_clear_all.setStyleSheet("background-color: #f39c12; color: white; font-weight: bold; border-radius: 8px; font-size: 15px; padding: 0 15px;")
@@ -186,7 +192,7 @@ class PaymentDistributionDialog(QDialog):
         btn_auto.setFixedHeight(50)
         btn_auto.setStyleSheet("background-color: #34495e; color: white; font-weight: bold; border-radius: 8px; font-size: 15px; padding: 0 15px;")
         btn_auto.clicked.connect(self.auto_distribute)
-        
+
         btn_cancel = QPushButton("❌ Annuler")
         btn_cancel.setFixedHeight(50)
         btn_cancel.setStyleSheet("background-color: white; color: #c0392b; border: 2px solid #c0392b; font-weight: bold; border-radius: 8px; font-size: 15px; padding: 0 20px;")
@@ -196,7 +202,7 @@ class PaymentDistributionDialog(QDialog):
         btn_ok.setFixedHeight(50)
         btn_ok.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; border-radius: 8px; font-size: 16px; padding: 0 20px;")
         btn_ok.clicked.connect(self.validate)
-        
+
         btn_layout.addWidget(btn_kb)
         btn_layout.addWidget(btn_clear_all)
         btn_layout.addWidget(btn_auto)
@@ -251,25 +257,25 @@ class PaymentDistributionDialog(QDialog):
                 remaining = 0
             spin.blockSignals(False)
         self.calculate_remaining()
-        
+
     def calculate_remaining(self):
         allocated = sum(spin.value() for spin in self.spinboxes)
         rem = self.total_paid - allocated
         self.lbl_remaining.setText(f"Reste à allouer: {rem:,.2f} DA")
-        
+
         if abs(rem) > 0.01:
             self.lbl_remaining.setStyleSheet("font-size: 18px; font-weight: bold; color: #c0392b; padding: 5px;")
         else:
             self.lbl_remaining.setStyleSheet("font-size: 18px; font-weight: bold; color: #27ae60; padding: 5px;")
-            
+
         for i, item in enumerate(self.cart_items):
             price = float(item.get('cart_line_total', 0))
             allocated_val = self.spinboxes[i].value()
-            
+
             is_weight = (item.get('item_type', 'WEIGHT') == 'WEIGHT')
             unpaid_amt = price - allocated_val
             lbl_reste = self.table.cellWidget(i, 3)
-            
+
             if is_weight:
                 weight = float(item.get('cart_sold_weight', 0))
                 item_rate = (price / weight) if weight > 0 else 1.0
@@ -279,15 +285,15 @@ class PaymentDistributionDialog(QDialog):
                 lbl_reste.setText(f"{unpaid_amt:,.0f} DA")
 
             status_item = self.table.item(i, 4)
-            
+
             if unpaid_amt <= 0.01:
                 status_item.setText("LIVRÉ")
-                status_item.setForeground(QColor("#27ae60")) 
-                lbl_reste.setStyleSheet("font-size: 14px; font-weight: bold; color: #bdc3c7;") 
+                status_item.setForeground(QColor("#27ae60"))
+                lbl_reste.setStyleSheet("font-size: 14px; font-weight: bold; color: #bdc3c7;")
             else:
                 status_item.setText("RÉSERVÉ")
-                status_item.setForeground(QColor("#c0392b")) 
-                lbl_reste.setStyleSheet("font-size: 15px; font-weight: bold; color: #e74c3c;") 
+                status_item.setForeground(QColor("#c0392b"))
+                lbl_reste.setStyleSheet("font-size: 15px; font-weight: bold; color: #e74c3c;")
 
     def validate(self):
         allocated = sum(spin.value() for spin in self.spinboxes)
@@ -295,14 +301,14 @@ class PaymentDistributionDialog(QDialog):
         if abs(self.total_paid - allocated) > 0.05:
             QMessageBox.warning(self, "Erreur", f"Veuillez allouer la totalité du montant payé ({self.total_paid:,.2f} DA) avant de valider.\nIl reste {self.total_paid - allocated:,.2f} DA à allouer.")
             return
-            
+
         for i, item in enumerate(self.cart_items):
             payment_amount = self.spinboxes[i].value()
             item['allocated_payment'] = payment_amount
             price = float(item.get('cart_line_total', 0))
-            
+
             is_weight = (item.get('item_type', 'WEIGHT') == 'WEIGHT')
-            
+
             # 🟢 حساب الوزن المدفوع (Paid Weight) لتخزينه لاحقاً في قاعدة البيانات
             if is_weight:
                 weight = float(item.get('cart_sold_weight', 0))
@@ -316,5 +322,5 @@ class PaymentDistributionDialog(QDialog):
 
             # تحديد حالة القطعة (مُسلمة أو محجوزة كدين)
             item['item_status'] = "LIVRÉ" if (price - payment_amount) <= 0.01 else "RÉSERVÉ"
-            
+
         self.accept()

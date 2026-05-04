@@ -2,15 +2,18 @@ import random
 import datetime
 
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QLineEdit,
-    QComboBox, QDoubleSpinBox, QLabel, QSpinBox, QScrollArea,
-    QGridLayout, QSizePolicy, QAbstractSpinBox, QScroller, QApplication,
-    QAbstractItemView
+    QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem,
+    QHeaderView, QPushButton, QLineEdit, QGroupBox, QDialog,
+    QMessageBox, QComboBox, QDoubleSpinBox, QLabel, QSpinBox,
+    QScrollArea, QSplitter, QGridLayout, QSizePolicy, QAbstractSpinBox,
+    QApplication
 )
-from PySide6.QtCore import QEvent, Qt, Signal, QTimer
+from PySide6.QtCore import Qt, Signal
 import qtawesome as qta
 
-from ui.tools.touch_choice_popup import TouchChoicePopup
+from ui.dialogs.supplier_selection import SupplierSelectionDialog
+from ui.dialogs.product_name_selection import ProductNameSelectionDialog
+from ui.dialogs.category_selection import CategorySelectionDialog
 
 
 
@@ -27,10 +30,8 @@ class FormInputSection(QWidget):
     recalculate_requested = Signal()
 
     _INPUT_STYLE = (
-        "QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox {"
-        " font-size: 16px; font-weight: bold; padding: 5px 10px;"
+        "font-size: 16px; font-weight: bold; padding: 5px 10px;"
         " border: 2px solid #bdc3c7; border-radius: 8px; background-color: #f9f9f9;"
-        "}"
     )
     _FOCUS_STYLE = (
         "QLineEdit:focus, QDoubleSpinBox:focus,"
@@ -41,15 +42,6 @@ class FormInputSection(QWidget):
     def __init__(self, manager, parent=None):
         super().__init__(parent)
         self.manager = manager
-        self._compact_mode = False
-        self._field_labels = []
-        self._field_layouts = []
-        self._focus_field_map = {}
-        self._choice_popup = None
-        self._active_choice_kind = None
-        self._product_name_choices = []
-        self._category_choices = []
-        self._supplier_choices = []
         self._build_ui()
 
     # ----------------------------------------------------------
@@ -59,30 +51,14 @@ class FormInputSection(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
 
-        self.scroll = QScrollArea()
-        scroll = self.scroll
+        scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setStyleSheet("QScrollArea { border: none; background-color: transparent; }")
-        QScroller.grabGesture(scroll.viewport(), QScroller.TouchGesture)
 
-        self.content_shell = QWidget()
-        shell_layout = QHBoxLayout(self.content_shell)
-        shell_layout.setContentsMargins(8, 4, 8, 4)
-        shell_layout.setSpacing(0)
-
-        self.content = QWidget()
-        content = self.content
-        content.setMaximumWidth(1480)
-        content.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.grid = QGridLayout(content)
-        grid = self.grid
-        grid.setContentsMargins(0, 0, 0, 0)
+        content = QWidget()
+        grid = QGridLayout(content)
         grid.setVerticalSpacing(15)
         grid.setHorizontalSpacing(25)
-
-        shell_layout.addStretch(1)
-        shell_layout.addWidget(content, 100)
-        shell_layout.addStretch(1)
 
         s = self._INPUT_STYLE + self._FOCUS_STYLE
 
@@ -112,7 +88,7 @@ class FormInputSection(QWidget):
         btn_name.setToolTip("Choisir depuis la liste pré-définie")
         btn_name.setStyleSheet("background-color: #ecf0f1; border: 2px solid #bdc3c7; border-radius: 8px;")
         btn_name.clicked.connect(self._open_name_dialog)
-        self.name_choice_anchor = self._hbox(self.inp_name, btn_name)
+        name_widget = self._hbox(self.inp_name, btn_name)
 
         # --- Item type ---
         self.combo_item_type = QComboBox()
@@ -133,7 +109,7 @@ class FormInputSection(QWidget):
         btn_cat.setToolTip("Choisir une catégorie")
         btn_cat.setStyleSheet("background-color: #ecf0f1; border: 2px solid #bdc3c7; border-radius: 8px;")
         btn_cat.clicked.connect(self._open_category_dialog)
-        self.category_choice_anchor = self._hbox(self.combo_category, btn_cat)
+        cat_widget = self._hbox(self.combo_category, btn_cat)
 
         # --- Metal / Location ---
         self.combo_metal = QComboBox()
@@ -156,7 +132,7 @@ class FormInputSection(QWidget):
         btn_supp.setToolTip("Choisir un fournisseur")
         btn_supp.setStyleSheet("background-color: #ecf0f1; border: 2px solid #bdc3c7; border-radius: 8px;")
         btn_supp.clicked.connect(self._open_supplier_dialog)
-        self.supplier_choice_anchor = self._hbox(self.combo_supplier, btn_supp)
+        supp_widget = self._hbox(self.combo_supplier, btn_supp)
 
         # --- Spinboxes ---
         self.spin_weight      = self._dspin(suffix=" g",     max_val=10000,     decimals=3)
@@ -188,164 +164,34 @@ class FormInputSection(QWidget):
                   self.spin_labor_cost, self.spin_profit_margin):
             w.valueChanged.connect(self.recalculate_requested)
         self.combo_margin_type.currentIndexChanged.connect(self._on_margin_type_changed)
-        self.inp_name.textEdited.connect(self._show_name_suggestions)
 
-        for combo in (
-            self.combo_item_type, self.combo_category, self.combo_metal,
-            self.combo_location, self.combo_supplier, self.combo_margin_type,
-        ):
-            self._configure_touch_combo(combo)
+        # --- Layout grid ---
+        def vbox(label, widget):
+            lay = QVBoxLayout()
+            lay.setSpacing(3)
+            lbl = QLabel(label)
+            lbl.setStyleSheet("font-size: 14px; font-weight: bold; color: #34495e;")
+            lay.addWidget(lbl)
+            lay.addWidget(widget) if isinstance(widget, QWidget) else lay.addLayout(widget)
+            return lay
 
-        self._field_widgets = [
-            self._field_widget("Code-barres:", bc_widget),
-            self._field_widget("Désignation:", self.name_choice_anchor),
-            self._field_widget("Type d'Article:", self.combo_item_type),
-            self._field_widget("Catégorie:", self.category_choice_anchor),
-            self._field_widget("Métal:", self.combo_metal),
-            self._field_widget("Emplacement:", self.combo_location),
-            self._field_widget("Fournisseur:", self.supplier_choice_anchor),
-            self._field_widget("Poids (g):", self.spin_weight),
-            self._field_widget("Quantité (pcs):", self.spin_qty),
-            self._field_widget("Coût Métal (par g):", self.spin_metal_cost),
-            self._field_widget("Coût Façon (par g):", self.spin_labor_cost),
-            self._field_widget("Marge Bénéfice:", margin_widget),
-            self._field_widget("Coût Total / Achat:", self.spin_total_cost),
-            self._field_widget("Prix Vente Fixe / Auto:", self.spin_selling_price),
-        ]
+        grid.addLayout(vbox("Code-barres:",       bc_widget),           0, 0)
+        grid.addLayout(vbox("Désignation:",        name_widget),         0, 1)
+        grid.addLayout(vbox("Type d'Article:",     self.combo_item_type),0, 2)
+        grid.addLayout(vbox("Catégorie:",          cat_widget),          1, 0)
+        grid.addLayout(vbox("Métal:",              self.combo_metal),    1, 1)
+        grid.addLayout(vbox("Emplacement:",        self.combo_location), 1, 2)
+        grid.addLayout(vbox("Fournisseur:",        supp_widget),         2, 0)
+        grid.addLayout(vbox("Poids (g):",          self.spin_weight),    2, 1)
+        grid.addLayout(vbox("Quantité (pcs):",     self.spin_qty),       2, 2)
+        grid.addLayout(vbox("Coût Métal (par g):", self.spin_metal_cost),3, 0)
+        grid.addLayout(vbox("Coût Façon (par g):", self.spin_labor_cost),3, 1)
+        grid.addLayout(vbox("Marge Bénéfice:",     margin_widget),       3, 2)
+        grid.addLayout(vbox("Coût Total / Achat:", self.spin_total_cost),4, 0)
+        grid.addLayout(vbox("Prix Vente Fixe / Auto:", self.spin_selling_price), 4, 1)
 
-        scroll.setWidget(self.content_shell)
+        scroll.setWidget(content)
         outer.addWidget(scroll)
-        self._arrange_fields()
-        QTimer.singleShot(0, self._arrange_fields)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._arrange_fields()
-        QTimer.singleShot(0, self._arrange_fields)
-        if self._choice_popup:
-            self._choice_popup.reposition()
-
-    def eventFilter(self, obj, event):
-        if event.type() == QEvent.FocusIn:
-            self.ensure_widget_visible(obj)
-        return super().eventFilter(obj, event)
-
-    def _field_widget(self, label, widget):
-        container = QWidget()
-        container.setMinimumWidth(220)
-        layout = QVBoxLayout(container)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(3)
-
-        lbl = QLabel(label)
-        lbl.setStyleSheet("font-size: 14px; font-weight: bold; color: #34495e;")
-        lbl.setWordWrap(True)
-        layout.addWidget(lbl)
-        layout.addWidget(widget)
-        self._field_labels.append(lbl)
-        self._field_layouts.append(layout)
-        self._register_focus_targets(widget, container)
-        return container
-
-    def _arrange_fields(self):
-        if not hasattr(self, "grid") or not hasattr(self, "_field_widgets"):
-            return
-
-        while self.grid.count():
-            item = self.grid.takeAt(0)
-            widget = item.widget()
-            if widget:
-                widget.setParent(None)
-
-        width = self.scroll.viewport().width() if hasattr(self, "scroll") else self.width()
-        if self._compact_mode:
-            columns = 4 if width >= 1180 else 3 if width >= 720 else 2 if width >= 500 else 1
-        elif width < 620:
-            columns = 1
-        elif width < 900:
-            columns = 2
-        elif width >= 1500:
-            columns = 4
-        else:
-            columns = 3
-
-        min_width = 180 if self._compact_mode or columns == 4 else 220
-        for field in self._field_widgets:
-            field.setMinimumWidth(min_width)
-
-        content_width = 1480 if columns == 4 else 1260
-        self.content.setMaximumWidth(content_width)
-
-        self.grid.setHorizontalSpacing(8 if self._compact_mode else 12 if columns == 1 else 18 if columns == 4 else 20)
-        self.grid.setVerticalSpacing(6 if self._compact_mode else 10 if columns == 1 else 15)
-        for index, field in enumerate(self._field_widgets):
-            row, col = divmod(index, columns)
-            self.grid.addWidget(field, row, col)
-
-        for col in range(4):
-            self.grid.setColumnStretch(col, 1 if col < columns else 0)
-
-    def set_compact_mode(self, enabled: bool):
-        if self._compact_mode == enabled:
-            return
-        self._compact_mode = enabled
-        label_size = 12 if enabled else 14
-        field_spacing = 1 if enabled else 3
-        for label in self._field_labels:
-            label.setStyleSheet(f"font-size: {label_size}px; font-weight: bold; color: #34495e;")
-        for layout in self._field_layouts:
-            layout.setSpacing(field_spacing)
-        self._apply_control_density()
-        self._arrange_fields()
-        self.ensure_current_field_visible()
-
-    def ensure_current_field_visible(self):
-        self.ensure_widget_visible(QApplication.focusWidget())
-
-    def ensure_widget_visible(self, widget):
-        container = self._field_container_for(widget)
-        if not container:
-            return
-        QTimer.singleShot(0, lambda: self.scroll.ensureWidgetVisible(container, 16, 16))
-
-    def _register_focus_targets(self, widget, container):
-        candidates = []
-        input_types = (QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox)
-        if any(isinstance(widget, input_type) for input_type in input_types):
-            candidates.append(widget)
-        for input_type in input_types:
-            candidates.extend(widget.findChildren(input_type))
-
-        for target in candidates:
-            self._focus_field_map[id(target)] = container
-            target.installEventFilter(self)
-
-    def _field_container_for(self, widget):
-        cursor = widget
-        while cursor is not None:
-            container = self._focus_field_map.get(id(cursor))
-            if container:
-                return container
-            cursor = cursor.parentWidget() if hasattr(cursor, "parentWidget") else None
-        return None
-
-    def _apply_control_density(self):
-        height = 40 if self._compact_mode else 45
-        button_width = 44 if self._compact_mode else 50
-        for input_type in (QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox):
-            for widget in self.content.findChildren(input_type):
-                widget.setFixedHeight(height)
-        for button in self.content.findChildren(QPushButton):
-            button.setFixedSize(button_width, height)
-
-    def _configure_touch_combo(self, combo):
-        combo.setMaxVisibleItems(10)
-        view = combo.view()
-        view.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-        view.setStyleSheet(
-            "QListView::item { min-height: 44px; padding: 8px 12px; font-size: 16px; }"
-        )
-        QScroller.grabGesture(view.viewport(), QScroller.TouchGesture)
 
     # ----------------------------------------------------------
     # Helpers
@@ -388,91 +234,33 @@ class FormInputSection(QWidget):
     # ----------------------------------------------------------
     # Slots — نوافذ الاختيار
     # ----------------------------------------------------------
-    def _ensure_choice_popup(self):
-        if self._choice_popup is None:
-            self._choice_popup = TouchChoicePopup(self)
-            self._choice_popup.picked.connect(self._apply_choice)
-        return self._choice_popup
-
-    def _show_choice_popup(self, kind, anchor, title, choices, current_value=None, filter_text=""):
-        self._active_choice_kind = kind
-        self._ensure_choice_popup().show_for(
-            anchor,
-            title,
-            choices,
-            current_value=current_value,
-            filter_text=filter_text,
-        )
-
-    def _apply_choice(self, value):
-        kind = self._active_choice_kind
-        self._active_choice_kind = None
-
-        if kind == "product_name":
-            self.inp_name.setText(str(value))
-            self.combo_item_type.setFocus()
-            return
-
-        if kind == "category":
-            idx = self.combo_category.findData(value)
-            if idx >= 0:
-                self.combo_category.setCurrentIndex(idx)
-                self.combo_metal.setFocus()
-            return
-
-        if kind == "supplier":
-            idx = self.combo_supplier.findData(value)
-            if idx >= 0:
-                self.combo_supplier.setCurrentIndex(idx)
-                self.spin_weight.setFocus()
-
-    def _show_name_suggestions(self, text):
-        text = text.strip()
-        if len(text) < 2:
-            if self._choice_popup and self._active_choice_kind == "product_name":
-                self._choice_popup.hide()
-            return
-
-        needle = text.lower()
-        if any(needle in label.lower() for label, _ in self._product_name_choices):
-            self._show_choice_popup(
-                "product_name",
-                self.name_choice_anchor,
-                "Designations",
-                self._product_name_choices,
-                current_value=self.inp_name.text().strip(),
-                filter_text=text,
-            )
-        elif self._choice_popup and self._active_choice_kind == "product_name":
-            self._choice_popup.hide()
-
     def _open_name_dialog(self):
-        self._show_choice_popup(
-            "product_name",
-            self.name_choice_anchor,
-            "Designations",
-            self._product_name_choices,
-            current_value=self.inp_name.text().strip(),
-            filter_text=self.inp_name.text().strip(),
-        )
+        dialog = ProductNameSelectionDialog(self.manager, self)
+        if dialog.exec() == QDialog.Accepted:
+            name = dialog.get_selected_name()
+            if name:
+                self.inp_name.setText(name)
+                self.combo_item_type.setFocus()
 
     def _open_category_dialog(self):
-        self._show_choice_popup(
-            "category",
-            self.category_choice_anchor,
-            "Categories",
-            self._category_choices,
-            current_value=self.combo_category.currentData(),
-        )
+        dialog = CategorySelectionDialog(self.manager, self)
+        if dialog.exec() == QDialog.Accepted:
+            cid = dialog.get_selected_category_id()
+            if cid is not None:
+                idx = self.combo_category.findData(cid)
+                if idx >= 0:
+                    self.combo_category.setCurrentIndex(idx)
+                    self.combo_metal.setFocus()
 
     def _open_supplier_dialog(self):
-        self._show_choice_popup(
-            "supplier",
-            self.supplier_choice_anchor,
-            "Fournisseurs",
-            self._supplier_choices,
-            current_value=self.combo_supplier.currentData(),
-        )
+        dialog = SupplierSelectionDialog(self.manager, self)
+        if dialog.exec() == QDialog.Accepted:
+            sid = dialog.get_selected_supplier_id()
+            if sid is not None:
+                idx = self.combo_supplier.findData(sid)
+                if idx >= 0:
+                    self.combo_supplier.setCurrentIndex(idx)
+                    self.spin_weight.setFocus()
 
     def _generate_barcode(self):
         now = datetime.datetime.now()
@@ -495,23 +283,9 @@ class FormInputSection(QWidget):
     # ----------------------------------------------------------
     def load_combos(self):
         try:
-            self._product_name_choices = []
-            for item in self.manager.product_names.get_all_product_names():
-                name = str(item.get("name", "")).strip()
-                if name:
-                    self._product_name_choices.append((name, name))
-        except Exception:
-            self._product_name_choices = []
-
-        try:
             self.combo_category.clear()
-            self._category_choices = []
             for c in self.manager.categories.get_all_categories():
-                name = str(c.get("name", "")).strip()
-                cid = c.get("id")
-                if name:
-                    self.combo_category.addItem(name, cid)
-                    self._category_choices.append((name, cid))
+                self.combo_category.addItem(c["name"], c["id"])
 
             self.combo_metal.clear()
             for m in self.manager.metal_types.get_all_metal_types():
@@ -522,18 +296,10 @@ class FormInputSection(QWidget):
                 self.combo_location.addItem(loc["name"], loc["id"])
 
             self.combo_supplier.clear()
-            self._supplier_choices = []
             for s in self.manager.suppliers.get_all_suppliers():
-                name = str(s.get("name", "")).strip()
-                sid = s.get("id")
-                if name:
-                    self.combo_supplier.addItem(name, sid)
-                    self._supplier_choices.append((name, sid))
+                self.combo_supplier.addItem(s["name"], s["id"])
         except Exception:
             pass
-
-        if self._choice_popup:
-            self._choice_popup.hide()
 
     def toggle_weight_fields(self, is_weight: bool):
         """تفعيل/تعطيل الحقول المرتبطة بالوزن حسب نوع المنتج."""
