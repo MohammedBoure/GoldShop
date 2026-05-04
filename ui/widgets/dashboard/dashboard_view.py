@@ -1,8 +1,8 @@
 # ui/widgets/dashboard/dashboard_view.py
 
 import logging
-from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
-                               QScrollArea, QPushButton)
+from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
+                               QScrollArea, QPushButton, QSizePolicy)
 from PySide6.QtCore import Qt, QTimer
 import qtawesome as qta
 from .overview_tab import OverviewTab 
@@ -21,34 +21,38 @@ class DashboardView(QWidget):
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
 
-        scroll = QScrollArea()
+        self.scroll = QScrollArea()
+        scroll = self.scroll
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setStyleSheet("background-color: #f4f7fa; border: none;")
         
-        content_widget = QWidget()
+        self.content_widget = QWidget()
+        content_widget = self.content_widget
+        content_widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.content_layout = QVBoxLayout(content_widget)
         self.content_layout.setContentsMargins(20, 20, 20, 20)
         self.content_layout.setSpacing(20)
 
         header_layout = QHBoxLayout()
-        lbl_title = QLabel("Tableau de Bord")
-        lbl_title.setStyleSheet("font-size: 24px; font-weight: 800; color: #2c3e50;")
+        self.lbl_title = QLabel("Tableau de Bord")
+        self.lbl_title.setStyleSheet("font-size: 24px; font-weight: 800; color: #2c3e50;")
         
-        btn_refresh = QPushButton("Actualiser")
-        btn_refresh.setCursor(Qt.PointingHandCursor)
-        btn_refresh.setIcon(qta.icon("fa5s.sync-alt", color="white"))
-        btn_refresh.setStyleSheet("""
+        self.btn_refresh = QPushButton("Actualiser")
+        self.btn_refresh.setCursor(Qt.PointingHandCursor)
+        self.btn_refresh.setIcon(qta.icon("fa5s.sync-alt", color="white"))
+        self.btn_refresh.setStyleSheet("""
             QPushButton { 
                 background-color: #007572; color: white; border-radius: 6px; 
                 padding: 8px 16px; font-weight: bold; border: none;
             }
             QPushButton:hover { background-color: #005f5c; }
         """)
-        btn_refresh.clicked.connect(self.refresh_dashboard)
+        self.btn_refresh.clicked.connect(self.refresh_dashboard)
         
-        header_layout.addWidget(lbl_title)
+        header_layout.addWidget(self.lbl_title)
         header_layout.addStretch()
-        header_layout.addWidget(btn_refresh)
+        header_layout.addWidget(self.btn_refresh)
         self.content_layout.addLayout(header_layout)
 
         self.overview_tab = OverviewTab()
@@ -58,6 +62,41 @@ class DashboardView(QWidget):
         main_layout.addWidget(scroll)
 
         QTimer.singleShot(100, self.refresh_dashboard)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._apply_responsive_density()
+
+    def _apply_responsive_density(self):
+        width = max(1, self.width())
+        if width < 520:
+            margin = 10
+            spacing = 12
+            title_size = 20
+            button_padding = "6px 10px"
+        elif width < 820:
+            margin = 14
+            spacing = 14
+            title_size = 22
+            button_padding = "7px 12px"
+        else:
+            margin = 20
+            spacing = 20
+            title_size = 24
+            button_padding = "8px 16px"
+
+        self.content_layout.setContentsMargins(margin, margin, margin, margin)
+        self.content_layout.setSpacing(spacing)
+        self.lbl_title.setStyleSheet(
+            f"font-size: {title_size}px; font-weight: 800; color: #2c3e50;"
+        )
+        self.btn_refresh.setStyleSheet(f"""
+            QPushButton {{
+                background-color: #007572; color: white; border-radius: 6px;
+                padding: {button_padding}; font-weight: bold; border: none;
+            }}
+            QPushButton:hover {{ background-color: #005f5c; }}
+        """)
 
     def refresh_dashboard(self):
         try:

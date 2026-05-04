@@ -2,7 +2,7 @@
 
 import logging
 from datetime import date, datetime, timedelta
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QFrame, QGraphicsDropShadowEffect
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QFrame, QGraphicsDropShadowEffect, QSizePolicy
 from PySide6.QtCharts import (QChart, QChartView, QSplineSeries, QDateTimeAxis, 
                               QValueAxis, QAreaSeries)
 from PySide6.QtCore import Qt, QDateTime, QTime, QPointF, QMargins
@@ -11,11 +11,14 @@ from PySide6.QtGui import QPainter, QColor, QPen, QFont, QLinearGradient, QGradi
 class ChartsSection(QWidget):
     def __init__(self):
         super().__init__()
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
         # حاوية للشارت مع ظل خفيف وأنيق
         container = QFrame()
+        container.setMinimumHeight(260)
+        container.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         container.setStyleSheet("background-color: white; border-radius: 15px; border: 1px solid #f0f0f0;")
         shadow = QGraphicsDropShadowEffect()
         shadow.setBlurRadius(20)
@@ -36,6 +39,8 @@ class ChartsSection(QWidget):
         self.chart.setBackgroundRoundness(0)
 
         self.chart_view = QChartView(self.chart)
+        self.chart_view.setMinimumHeight(240)
+        self.chart_view.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.chart_view.setRenderHint(QPainter.Antialiasing)
         self.chart_view.setStyleSheet("background: transparent;")
         cont_layout.addWidget(self.chart_view)
