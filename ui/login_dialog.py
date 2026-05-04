@@ -32,7 +32,7 @@ class LoginDialog(QDialog):
         self.vkb = None 
 
         self.setWindowTitle("Connexion - GoldShop")
-        self.apply_initial_size()
+        self.setFixedSize(450, 520)
 
         try:
             icon_path = get_resource_path(os.path.join("ui", "logo.png"))
@@ -49,13 +49,6 @@ class LoginDialog(QDialog):
         
         self.init_ui()
         self.load_session()
-
-    def apply_initial_size(self):
-        screen = QApplication.primaryScreen().availableGeometry()
-        width = min(450, max(360, int(screen.width() * 0.88)))
-        height = min(520, max(440, int(screen.height() * 0.78)))
-        self.setMinimumSize(min(360, width), min(420, height))
-        self.resize(width, height)
 
     def showEvent(self, event):
         super().showEvent(event)
