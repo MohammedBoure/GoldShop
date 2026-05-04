@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScroller,
     QVBoxLayout,
+    QWidget,
 )
 import qtawesome as qta
 
@@ -23,6 +24,7 @@ class TouchChoicePopup(QFrame):
         self._anchor = None
         self._choices = []
         self._event_filter_installed = False
+        self._vkb = None
 
         self.setObjectName("touchChoicePopup")
         self.setAttribute(Qt.WA_StyledBackground, True)
@@ -97,11 +99,23 @@ class TouchChoicePopup(QFrame):
         title_row.addWidget(self.close_button)
         root.addLayout(title_row)
 
+        search_row = QHBoxLayout()
+        search_row.setContentsMargins(0, 0, 0, 0)
+        search_row.setSpacing(6)
+
         self.search_bar = QLineEdit()
         self.search_bar.setFixedHeight(44)
         self.search_bar.setPlaceholderText("Rechercher...")
         self.search_bar.textChanged.connect(self._populate)
-        root.addWidget(self.search_bar)
+        search_row.addWidget(self.search_bar, 1)
+
+        self.keyboard_button = QPushButton()
+        self.keyboard_button.setIcon(qta.icon("fa5s.keyboard", color="#2c3e50"))
+        self.keyboard_button.setFixedSize(44, 44)
+        self.keyboard_button.setFocusPolicy(Qt.NoFocus)
+        self.keyboard_button.clicked.connect(self._show_keyboard)
+        search_row.addWidget(self.keyboard_button)
+        root.addLayout(search_row)
 
         self.list_widget = QListWidget()
         self.list_widget.setFocusPolicy(Qt.NoFocus)
@@ -124,6 +138,7 @@ class TouchChoicePopup(QFrame):
         self._position_for_anchor()
         self.show()
         self.raise_()
+        self.search_bar.setFocus(Qt.PopupFocusReason)
         self._install_event_filter()
 
     def reposition(self):
@@ -171,6 +186,38 @@ class TouchChoicePopup(QFrame):
         self.hide()
         self.picked.emit(value)
 
+    def _show_keyboard(self):
+        try:
+            from ui.tools.virtual_keyboard import KeyboardFocusTracker, VirtualKeyboardDialog
+
+            self.search_bar.setFocus(Qt.OtherFocusReason)
+            KeyboardFocusTracker.last_input_widget = self.search_bar
+            if self._vkb is None:
+                self._vkb = VirtualKeyboardDialog(self.window() or self.parentWidget())
+            self._vkb.show()
+            self._vkb.raise_()
+        except RuntimeError:
+            self._vkb = None
+
+    def _close_keyboard(self):
+        try:
+            if self._vkb and self._vkb.isVisible():
+                self._vkb.close()
+        except RuntimeError:
+            pass
+        self._vkb = None
+
+    def _is_keyboard_widget(self, obj):
+        widget = obj if isinstance(obj, QWidget) else None
+        while widget is not None:
+            try:
+                if widget.property("is_vkb"):
+                    return True
+                widget = widget.parentWidget()
+            except RuntimeError:
+                return True
+        return False
+
     def _position_for_anchor(self):
         parent = self.parentWidget()
         anchor = self._anchor
@@ -209,10 +256,14 @@ class TouchChoicePopup(QFrame):
 
     def hideEvent(self, event):
         self._remove_event_filter()
+        self._close_keyboard()
         super().hideEvent(event)
 
     def eventFilter(self, obj, event):
         if event.type() == QEvent.MouseButtonPress and self.isVisible():
+            if self._is_keyboard_widget(obj):
+                return False
+
             global_pos = None
             if hasattr(event, "globalPosition"):
                 global_pos = event.globalPosition().toPoint()

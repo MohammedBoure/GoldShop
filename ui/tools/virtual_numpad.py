@@ -4,19 +4,16 @@ from PySide6.QtWidgets import (
     QApplication, QDialog, QVBoxLayout, QLineEdit, QGridLayout, QPushButton, QHBoxLayout, QSizePolicy
 )
 from PySide6.QtCore import Qt, QTimer
-from ui.tools.keyboard_space_manager import (
-    position_keyboard_at_bottom,
-    reserve_keyboard_space,
-    restore_keyboard_space,
-)
 
 class VirtualNumpad(QDialog):
     # 🟢 أضفنا parameter جديد: allow_leading_zero=True
     def __init__(self, title="Saisie Numérique", mode="dialog", target_widget=None, allow_decimal=True, allow_leading_zero=True, initial_value="", parent=None):
         super().__init__(parent)
         self.setWindowTitle(title)
+        self.setProperty("is_numpad", True)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self._close_text_keyboard()
         
-        self._space_token = None
         self.apply_size()
         self.setStyleSheet("QDialog { background-color: #ecf0f1; }")
         
@@ -40,6 +37,16 @@ class VirtualNumpad(QDialog):
         
         self.init_ui()
 
+    def _close_text_keyboard(self):
+        try:
+            from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+
+            keyboard = VirtualKeyboardDialog._instance
+            if keyboard and keyboard.isVisible():
+                keyboard.close()
+        except RuntimeError:
+            pass
+
     def apply_size(self):
         screen = QApplication.primaryScreen().availableGeometry()
         width = min(450, max(320, int(screen.width() * 0.44)))
@@ -48,21 +55,15 @@ class VirtualNumpad(QDialog):
         self.resize(width, height)
 
     def sync_keyboard_space(self):
-        if not self.isVisible():
-            self.release_keyboard_space()
-            return
-        self.release_keyboard_space()
         self.apply_size()
-        self._space_token = reserve_keyboard_space(self, min_target_height=220)
-        position_keyboard_at_bottom(self)
 
     def release_keyboard_space(self):
-        restore_keyboard_space(self._space_token)
-        self._space_token = None
+        pass
 
     def showEvent(self, event):
         super().showEvent(event)
-        QTimer.singleShot(0, self.sync_keyboard_space)
+        QTimer.singleShot(0, self.apply_size)
+        QTimer.singleShot(0, lambda: self.setFocus(Qt.OtherFocusReason))
 
     def hideEvent(self, event):
         try:
@@ -85,6 +86,8 @@ class VirtualNumpad(QDialog):
         
         self.display = QLineEdit()
         self.display.setReadOnly(True)
+        self.display.setProperty("is_numpad", True)
+        self.display.setFocusPolicy(Qt.NoFocus)
         self.display.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.display.setStyleSheet("""
             QLineEdit {
@@ -122,6 +125,7 @@ class VirtualNumpad(QDialog):
                 continue 
                 
             btn = QPushButton(text)
+            btn.setFocusPolicy(Qt.NoFocus)
             btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
             btn.setStyleSheet(btn_style)
             
@@ -139,6 +143,7 @@ class VirtualNumpad(QDialog):
         bottom_layout.setSpacing(15)
         
         btn_backspace = QPushButton("⌫ Effacer")
+        btn_backspace.setFocusPolicy(Qt.NoFocus)
         btn_backspace.setFixedHeight(70)
         btn_backspace.setStyleSheet("""
             QPushButton { background-color: #f39c12; color: white; font-weight: bold; font-size: 20px; border-radius: 8px; }
@@ -148,6 +153,7 @@ class VirtualNumpad(QDialog):
         
         btn_enter_text = "Fermer" if self.mode == "direct" else "✔ Valider"
         btn_enter = QPushButton(btn_enter_text)
+        btn_enter.setFocusPolicy(Qt.NoFocus)
         btn_enter.setFixedHeight(70)
         btn_enter.setStyleSheet("""
             QPushButton { background-color: #27ae60; color: white; font-weight: bold; font-size: 20px; border-radius: 8px; }
