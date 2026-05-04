@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt
 import qtawesome as qta
 
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+from ui.tools.invoice_generator import PdfHelper
 
 
 class AddNoteDialog(QDialog):
@@ -185,7 +186,8 @@ class InvoiceItemsDialog(QDialog):
         self.chk_show_history = QCheckBox(
             " 📋 Afficher l'historique des versements (Détails des acomptes)"
         )
-        self.chk_show_history.setChecked(False)
+        _, pdf_cfg = PdfHelper.load_pdf_config()
+        self.chk_show_history.setChecked(pdf_cfg["display"].get("show_history", True))
         self.chk_show_history.setCursor(Qt.PointingHandCursor)
         self.chk_show_history.setStyleSheet(
             "font-size: 14px; font-weight: bold; color: #34495e; padding: 5px;"

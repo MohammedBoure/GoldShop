@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QSize, QByteArray, QBuffer
 from PySide6.QtGui import QPixmap, QPainter, QTextDocument, QColor, QImage
 
+from ui.tools.invoice_generator import PdfHelper
+
 # ==========================================
 # 1. LOGO SETTINGS DIALOG
 # ==========================================
@@ -94,6 +96,8 @@ class PdfPrinterTab(QWidget):
             "display": {"show_rc_nif": True, "show_history": True, "show_weight_balance": True, "show_item_note": True, "show_item_code_column": True, "item_code_format": "Code-Barres", "reste_in_weight": True, "item_barcode_w": 70, "item_barcode_h": 20},
             "texts": {"title_facture": "FACTURE", "title_versement": "BON DE VERSEMENT", "text_arrete": "Arrêté la présente somme de :", "policy_paid": "Le produit vendu n'est ni repris ni échangé.", "policy_debt": "Les versements ne sont ni remboursés ni échangés.", "arabic_paid": "الوزن المدفوع", "arabic_debt": "هذه الوثيقة تثبت الدفعات المسبقة الخاصة بالزبون، ومن الضروري إحضارها."}
         })
+        self.pdf_config = PdfHelper.normalize_pdf_config(self.pdf_config)
+        self.config["pdf_config"] = self.pdf_config
         self.init_ui()
 
     def init_ui(self):
@@ -195,6 +199,7 @@ class PdfPrinterTab(QWidget):
         
         self.inp_t_facture = QLineEdit(texts.get("title_facture", "FACTURE"))
         self.inp_t_vers = QLineEdit(texts.get("title_versement", "BON DE VERSEMENT"))
+        self.inp_t_arrete = QLineEdit(texts.get("text_arrete", "Arrêté la présente somme de :"))
         self.inp_p_paid = QLineEdit(texts.get("policy_paid", "Le produit vendu n'est ni repris ni échangé."))
         self.inp_p_debt = QLineEdit(texts.get("policy_debt", "Les versements ne sont ni remboursés ni échangés."))
         
@@ -202,6 +207,7 @@ class PdfPrinterTab(QWidget):
         self.inp_a_debt = QLineEdit(texts.get("arabic_debt", "هذه الوثيقة تثبت الدفعات المسبقة الخاصة بالزبون، ومن الضروري إحضارها.")); self.inp_a_debt.setAlignment(Qt.AlignRight)
         
         f_texts.addRow("Titre Facture:", self.inp_t_facture); f_texts.addRow("Titre Versement:", self.inp_t_vers)
+        f_texts.addRow("Formule Arrêté:", self.inp_t_arrete)
         f_texts.addRow("Mention (Payé):", self.inp_p_paid); f_texts.addRow("Mention (Dette):", self.inp_p_debt)
         f_texts.addRow("Arabe (Bilan Poids):", self.inp_a_paid); f_texts.addRow("Arabe (Note Dette):", self.inp_a_debt)
         form_layout.addWidget(grp_texts)
@@ -228,7 +234,7 @@ class PdfPrinterTab(QWidget):
 
         for w in [self.cmb_page_size, self.spin_margin, self.spin_qr_size, self.inp_qr_link, self.inp_qr_text, self.cmb_code_format,
                   self.spin_f_shop, self.spin_f_title, self.spin_f_norm, self.spin_f_th, self.spin_f_qr,
-                  self.inp_t_facture, self.inp_t_vers, self.inp_p_paid, self.inp_p_debt, self.inp_a_paid, self.inp_a_debt,
+                  self.inp_t_facture, self.inp_t_vers, self.inp_t_arrete, self.inp_p_paid, self.inp_p_debt, self.inp_a_paid, self.inp_a_debt,
                   self.spin_item_bc_w, self.spin_item_bc_h, self.cmb_inv_bc_mode]: 
             try: w.valueChanged.connect(self.generate_preview)
             except: w.currentTextChanged.connect(self.generate_preview) if isinstance(w, QComboBox) else w.textChanged.connect(self.generate_preview)
@@ -310,6 +316,7 @@ class PdfPrinterTab(QWidget):
         
         self.pdf_config["texts"] = {
             "title_facture": self.inp_t_facture.text(), "title_versement": self.inp_t_vers.text(), 
+            "text_arrete": self.inp_t_arrete.text(),
             "policy_paid": self.inp_p_paid.text(), "policy_debt": self.inp_p_debt.text(), 
             "arabic_paid": self.inp_a_paid.text(), "arabic_debt": self.inp_a_debt.text()
         }
@@ -329,6 +336,7 @@ class PdfPrinterTab(QWidget):
         
         is_paid = "Facture" in self.cmb_preview_type.currentText()
         title = cfg["texts"].get("title_facture", "FACTURE") if is_paid else cfg["texts"].get("title_versement", "BON DE VERSEMENT")
+        text_arrete = cfg["texts"].get("text_arrete", "Arrêté la présente somme de :")
         
         logo_html = ""
         if cfg["logo"].get("path") and os.path.exists(cfg["logo"]["path"]):
@@ -452,6 +460,7 @@ class PdfPrinterTab(QWidget):
                         <td style="border:none; padding:0; vertical-align:top;">
                             <div style="margin:0; font-weight:bold; font-size:{f_shop}px;">BIJOUTERIE GOLDSHOP</div>
                             <div style="margin-top:5px; font-size:{f_norm}px;">Adresse du Magasin<br>{'RC: 1234567 | NIF: 987654321' if cfg['display']['show_rc_nif'] else ''}</div>
+                            {qr_html}
                         </td>
                         {cell_logo_r}
                         <td width="40%" style="text-align:right; border:none; padding:0; vertical-align:top;">
@@ -491,7 +500,7 @@ class PdfPrinterTab(QWidget):
                 <table width="100%" style="border: none;">
                     <tr>
                         <td width="50%" style="vertical-align: top; padding-right: 10px;">
-                            <p style="font-size:{int(f_norm*0.9)}px;"><i>Arrêté la présente somme de :</i><br>.......................................................</p>
+                            <p style="font-size:{int(f_norm*0.9)}px;"><i>{text_arrete}</i><br>.......................................................</p>
                         </td>
                         <td width="50%" style="vertical-align: top; padding: 0;">
                             <table width="100%" style="border-collapse: collapse;">

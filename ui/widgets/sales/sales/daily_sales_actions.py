@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QFont, QColor, QDesktopServices
 import qtawesome as qta
 
-from ui.tools.invoice_generator import generate_invoice_pdf, ReceiptGenerator
+from ui.tools.invoice_generator import generate_invoice_pdf, ReceiptGenerator, PdfHelper
 from .sale_details_dialog import SaleDetailsDialog
 from .invoice_dialogs import InvoiceItemsDialog
 from .payment_history_dialog import PaymentHistoryDialog
@@ -383,9 +383,12 @@ class DailySalesActions:
             'versements': details.get('payments_history', []), 'exact_paid_weight': total_paid_weight
         }
 
+        global_cfg, _ = PdfHelper.load_pdf_config()
+        invoice_dir = global_cfg.get("invoice_path", "./factures")
         safe_client = client_name.replace('/', '_').replace('\\', '_')
-        os.makedirs(f"./factures/{safe_client}", exist_ok=True)
-        out_path = os.path.abspath(f"./factures/{safe_client}/Acompte_Produit_N{sale_id:05d}.pdf")
+        client_dir = os.path.join(invoice_dir, safe_client)
+        os.makedirs(client_dir, exist_ok=True)
+        out_path = os.path.abspath(os.path.join(client_dir, f"Acompte_Produit_N{sale_id:05d}.pdf"))
 
         try:
             pdf_path = ReceiptGenerator.generate_product_versement_receipt(data, out_path)

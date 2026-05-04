@@ -5,6 +5,7 @@ import json
 import re  
 import io
 import base64
+import copy
 from datetime import datetime
 from PySide6.QtGui import QTextDocument, QPageSize, QPageLayout, QDesktopServices, QImage, QColor
 from PySide6.QtCore import Qt, QMarginsF, QUrl, QByteArray, QBuffer
@@ -14,6 +15,56 @@ from PySide6.QtPrintSupport import QPrinter
 # HELPER CLASS FOR PDF GENERATION (Images & Config)
 # ==========================================
 class PdfHelper:
+    @staticmethod
+    def default_pdf_config():
+        return {
+            "page_size": "A5", "margin_mm": 8,
+            "fonts": {"shop_name": 22, "doc_title": 18, "normal": 12, "table_header": 12, "qr_text": 10},
+            "colors": {"text_primary": "#333333", "table_header_bg": "#f5f5f5", "paid_green": "#27ae60", "debt_red": "#c0392b"},
+            "logo": {"path": "", "width": 100, "use_bw_filter": False, "threshold": 127, "align": "À gauche du nom"},
+            "codes": {"qr_link": "", "qr_text": "Notre Page", "qr_size": 60, "show_qr": True, "invoice_barcode_mode": "Code-Barres + Texte"},
+            "display": {
+                "show_rc_nif": True, "show_history": True, "show_weight_balance": True,
+                "show_item_note": True, "show_item_code_column": True,
+                "item_code_format": "Code-Barres", "reste_in_weight": True,
+                "item_barcode_w": 70, "item_barcode_h": 20,
+            },
+            "texts": {
+                "title_facture": "FACTURE",
+                "title_versement": "BON DE VERSEMENT",
+                "text_arrete": "Arrêté la présente somme de :",
+                "policy_paid": "Le produit vendu n'est ni repris ni échangé.",
+                "policy_debt": "Les versements ne sont ni remboursés ni échangés.",
+                "arabic_paid": "الوزن المدفوع",
+                "arabic_debt": "هذه الوثيقة تثبت الدفعات المسبقة الخاصة بالزبون، ومن الضروري إحضارها.",
+            },
+        }
+
+    @staticmethod
+    def _merge_config(defaults, values):
+        merged = copy.deepcopy(defaults)
+        if not isinstance(values, dict):
+            return merged
+        for key, value in values.items():
+            if isinstance(value, dict) and isinstance(merged.get(key), dict):
+                merged[key] = PdfHelper._merge_config(merged[key], value)
+            else:
+                merged[key] = value
+        return merged
+
+    @staticmethod
+    def normalize_pdf_config(pdf_config):
+        cfg = PdfHelper._merge_config(PdfHelper.default_pdf_config(), pdf_config or {})
+        legacy_align = {
+            "Ã€ gauche du nom": "À gauche du nom",
+            "Ã€ droite du nom": "À droite du nom",
+            "Au-dessus du nom (CentrÃ©)": "Au-dessus du nom (Centré)",
+        }
+        align = cfg.get("logo", {}).get("align", "")
+        if align in legacy_align:
+            cfg["logo"]["align"] = legacy_align[align]
+        return cfg
+
     @staticmethod
     def get_base64_qr(data, size=60):
         try:
@@ -59,17 +110,48 @@ class PdfHelper:
             try:
                 with open("config.json", 'r', encoding='utf-8') as f: config = json.load(f)
             except: pass
-        
-        default_pdf_config = {
-            "page_size": "A5", "margin_mm": 8,
-            "fonts": {"shop_name": 22, "doc_title": 18, "normal": 12, "table_header": 12, "qr_text": 10},
-            "colors": {"text_primary": "#333333", "table_header_bg": "#f5f5f5", "paid_green": "#27ae60", "debt_red": "#c0392b"},
-            "logo": {"path": "", "width": 100, "use_bw_filter": False, "threshold": 127, "align": "À gauche du nom"},
-            "codes": {"qr_link": "", "qr_text": "", "qr_size": 60, "show_qr": False, "invoice_barcode_mode": "Code-Barres + Texte"},
-            "display": {"show_rc_nif": True, "show_history": True, "show_weight_balance": True, "show_item_note": True, "show_item_code_column": True, "item_code_format": "Code-Barres", "reste_in_weight": True, "item_barcode_w": 70, "item_barcode_h": 20},
-            "texts": {"title_facture": "FACTURE", "title_versement": "BON DE VERSEMENT", "text_arrete": "Arrêté la présente somme de :", "policy_paid": "Le produit vendu n'est ni repris ni échangé.", "policy_debt": "Les versements ne sont ni remboursés ni échangés.", "arabic_paid": "الوزن المدفوع", "arabic_debt": "هذه الوثيقة تثبت الدفعات المسبقة الخاصة بالزبون."}
-        }
-        return config, config.get("pdf_config", default_pdf_config)
+        return config, PdfHelper.normalize_pdf_config(config.get("pdf_config", {}))
+
+    @staticmethod
+    def build_qr_html(pdf_cfg):
+        codes = pdf_cfg.get("codes", {})
+        if not codes.get("show_qr", False) or not codes.get("qr_link", ""):
+            return ""
+
+        qr_b64 = PdfHelper.get_base64_qr(codes["qr_link"])
+        if not qr_b64:
+            return ""
+
+        sz = codes.get("qr_size", 60)
+        f_qr = pdf_cfg.get("fonts", {}).get("qr_text", 10)
+        text = codes.get("qr_text", "")
+        return (
+            f"<div style='margin-top:10px;'><table style='border:none; padding:0;'><tr>"
+            f"<td style='padding:0;'><img src='{qr_b64}' width='{sz}' height='{sz}' /></td>"
+            f"<td style='vertical-align:middle; padding-left:8px; font-weight:bold; font-size:{f_qr}px;'>{text}</td>"
+            f"</tr></table></div>"
+        )
+
+    @staticmethod
+    def build_document_code_html(pdf_cfg, number, f_norm):
+        doc_number = str(number or "").strip()
+        if not doc_number:
+            return ""
+
+        if doc_number.isdigit():
+            doc_number = f"{int(doc_number):05d}"
+
+        mode = pdf_cfg.get("codes", {}).get("invoice_barcode_mode", "Code-Barres + Texte")
+        barcode_b64 = PdfHelper.get_base64_barcode(doc_number, height=5)
+
+        if mode == "Code-Barres + Texte" and barcode_b64:
+            return (
+                f"<div style='margin-top:8px;'><img src='{barcode_b64}' width='120' height='30'/>"
+                f"<br><span style='font-size:{int(f_norm*0.8)}px; font-weight:bold;'>{doc_number}</span></div>"
+            )
+        if mode == "Code-Barres uniquement" and barcode_b64:
+            return f"<div style='margin-top:8px;'><img src='{barcode_b64}' width='120' height='30'/></div>"
+        return f"<div style='margin-top:5px; font-size:{f_norm}px; font-weight:bold;'>N° {doc_number}</div>"
 
 
 # ==========================================
@@ -91,7 +173,7 @@ def generate_invoice_pdf(sale_id, client_name, items, total_brut, discount, net,
     c_txt = pdf_cfg["colors"].get("text_primary", "#333"); c_th = pdf_cfg["colors"].get("table_header_bg", "#f5f5f5")
     c_grn = pdf_cfg["colors"].get("paid_green", "#27ae60"); c_red = pdf_cfg["colors"].get("debt_red", "#c0392b")
     f_shop = pdf_cfg["fonts"].get("shop_name", 22); f_title = pdf_cfg["fonts"].get("doc_title", 18)
-    f_norm = pdf_cfg["fonts"].get("normal", 12); f_th = pdf_cfg["fonts"].get("table_header", 12); f_qr = pdf_cfg["fonts"].get("qr_text", 10)
+    f_norm = pdf_cfg["fonts"].get("normal", 12); f_th = pdf_cfg["fonts"].get("table_header", 12)
     
     bc_w = pdf_cfg["display"].get("item_barcode_w", 70)
     bc_h = pdf_cfg["display"].get("item_barcode_h", 20)
@@ -106,24 +188,8 @@ def generate_invoice_pdf(sale_id, client_name, items, total_brut, discount, net,
     cell_logo_r = f"<td width='1%' style='padding-left:15px; vertical-align:top;'>{logo_html}</td>" if align_opt == "À droite du nom" and logo_html else ""
     block_logo_top = f"<div style='text-align:center; margin-bottom:10px;'>{logo_html}</div>" if align_opt == "Au-dessus du nom (Centré)" and logo_html else ""
 
-    qr_html = ""
-    if pdf_cfg["codes"].get("show_qr", False) and pdf_cfg["codes"].get("qr_link", ""):
-        qr_b64 = PdfHelper.get_base64_qr(pdf_cfg["codes"]["qr_link"])
-        sz = pdf_cfg["codes"].get("qr_size", 60)
-        if qr_b64:
-            qr_html = f"<div style='margin-top:10px;'><table style='border:none; padding:0;'><tr><td style='padding:0;'><img src='{qr_b64}' width='{sz}' height='{sz}' /></td><td style='vertical-align:middle; padding-left:8px; font-weight:bold; font-size:{f_qr}px;'>{pdf_cfg['codes'].get('qr_text', '')}</td></tr></table></div>"
-
-    inv_mode = pdf_cfg["codes"].get("invoice_barcode_mode", "Code-Barres + Texte")
-    inv_barcode_str = f"{sale_id:05d}"
-    header_extras = ""
-    inv_barcode_b64 = PdfHelper.get_base64_barcode(inv_barcode_str, height=5)
-    
-    if inv_mode == "Code-Barres + Texte" and inv_barcode_b64:
-        header_extras = f"<div style='margin-top:8px;'><img src='{inv_barcode_b64}' width='120' height='30'/><br><span style='font-size:{int(f_norm*0.8)}px; font-weight:bold;'>{inv_barcode_str}</span></div>"
-    elif inv_mode == "Code-Barres uniquement" and inv_barcode_b64:
-        header_extras = f"<div style='margin-top:8px;'><img src='{inv_barcode_b64}' width='120' height='30'/></div>"
-    else:
-        header_extras = f"<div style='margin-top:5px; font-weight:bold; font-size:{f_norm}px;'>N° {inv_barcode_str}</div>"
+    qr_html = PdfHelper.build_qr_html(pdf_cfg)
+    header_extras = PdfHelper.build_document_code_html(pdf_cfg, sale_id, f_norm)
 
     show_code = pdf_cfg["display"].get("show_item_code_column", True)
     code_format = pdf_cfg["display"].get("item_code_format", "Code-Barres")
@@ -322,6 +388,13 @@ class ReceiptGenerator:
         cell_logo_r = f"<td width='1%' style='padding-left:15px; vertical-align:top;'>{logo_html}</td>" if align_opt == "À droite du nom" and logo_html else ""
         block_logo_top = f"<div style='text-align:center; margin-bottom:10px;'>{logo_html}</div>" if align_opt == "Au-dessus du nom (Centré)" and logo_html else ""
 
+        qr_html = PdfHelper.build_qr_html(pdf_cfg)
+
+        receipt_number = data.get('receipt_id') or data.get('sale_id')
+        if not receipt_number and data.get('versements'):
+            receipt_number = data['versements'][0].get('id', '')
+        header_extras = PdfHelper.build_document_code_html(pdf_cfg, receipt_number, f_norm)
+
         versements_html = ""
         total_remaining = 0.0
         
@@ -344,6 +417,8 @@ class ReceiptGenerator:
             versements_html = f"<tr><td colspan='3' style='text-align:center; font-style:italic;'>Aucun versement disponible</td></tr>"
 
         rc_nif_txt = f"{'RC: '+rc+' | NIF: '+nif if pdf_cfg['display'].get('show_rc_nif', True) else ''}"
+        if qr_html:
+            rc_nif_txt = f"{rc_nif_txt}{qr_html}"
 
         html = f"""
         <html><head><style>
@@ -362,6 +437,7 @@ class ReceiptGenerator:
                     {cell_logo_r}
                     <td width="40%" style="text-align:right; border:none; padding:0; vertical-align:top;">
                         <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_txt};">{title}</div>
+                        {header_extras}
                         <div style="margin-top:5px; font-size:{f_norm}px;">Date: {datetime.now().strftime('%Y-%m-%d %H:%M')}</div>
                         <div style="margin-top:5px; font-weight:bold; font-size:{f_norm}px;">Client: {customer_name}</div>
                         <div style="margin-top:5px; font-size:{f_norm}px;">Tél: {customer_phone}</div>
@@ -482,18 +558,11 @@ class ReceiptGenerator:
         cell_logo_r = f"<td width='1%' style='padding-left:15px; vertical-align:top;'>{logo_html}</td>" if align_opt == "À droite du nom" and logo_html else ""
         block_logo_top = f"<div style='text-align:center; margin-bottom:10px;'>{logo_html}</div>" if align_opt == "Au-dessus du nom (Centré)" and logo_html else ""
         rc_nif_txt = f"{'RC: '+rc+' | NIF: '+nif if pdf_cfg['display'].get('show_rc_nif', True) else ''}"
+        qr_html = PdfHelper.build_qr_html(pdf_cfg)
+        if qr_html:
+            rc_nif_txt = f"{rc_nif_txt}{qr_html}"
 
-        inv_mode = pdf_cfg["codes"].get("invoice_barcode_mode", "Code-Barres + Texte")
-        inv_barcode_str = f"{sale_id:05d}"
-        header_extras = ""
-        inv_barcode_b64 = PdfHelper.get_base64_barcode(inv_barcode_str, height=5)
-        
-        if inv_mode == "Code-Barres + Texte" and inv_barcode_b64:
-            header_extras = f"<div style='margin-top:8px;'><img src='{inv_barcode_b64}' width='120' height='30'/><br><span style='font-size:{int(f_norm*0.8)}px; font-weight:bold;'>{inv_barcode_str}</span></div>"
-        elif inv_mode == "Code-Barres uniquement" and inv_barcode_b64:
-            header_extras = f"<div style='margin-top:8px;'><img src='{inv_barcode_b64}' width='120' height='30'/></div>"
-        else:
-            header_extras = f"<div style='margin-top:5px; font-size:{f_norm}px; font-weight:bold;'>N° {inv_barcode_str}</div>"
+        header_extras = PdfHelper.build_document_code_html(pdf_cfg, sale_id, f_norm)
 
         th_code = f'<th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Code Produit</th>' if show_code else ""
 
