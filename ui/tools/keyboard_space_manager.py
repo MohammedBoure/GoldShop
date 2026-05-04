@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 
 from PySide6.QtCore import QRect, QSize, Qt
-from PySide6.QtWidgets import QApplication, QDialog, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QScrollArea, QWidget
 
 
 _QWIDGETSIZE_MAX = 16777215
@@ -53,6 +53,7 @@ def reserve_keyboard_space(
             target.showNormal()
 
         target.setGeometry(target_geometry)
+        _ensure_focused_widget_visible(target)
     except RuntimeError:
         token.valid = False
         return None
@@ -136,33 +137,37 @@ def _target_geometry_for_keyboard(
     usable_height: int,
     min_target_height: int,
 ) -> QRect:
-    if _should_fill_keyboard_area(token, available):
-        return QRect(available.x(), available.y(), available.width(), usable_height)
-
     original = token.geometry
-    width = min(max(original.width(), 320), available.width())
-    height = min(max(original.height(), min_target_height), usable_height)
-    x = available.x() + max(0, (available.width() - width) // 2)
-    y = available.y() + max(0, (usable_height - height) // 2)
+    fill_width = _should_fill_keyboard_width(token, available)
+    fill_height = _should_fill_keyboard_height(token, available)
+
+    width = available.width() if fill_width else min(max(original.width(), 320), available.width())
+    height = usable_height if fill_height else min(max(original.height(), min_target_height), usable_height)
+
+    x = available.x() if fill_width else available.x() + max(0, (available.width() - width) // 2)
+    y = available.y() if fill_height else available.y() + max(0, (usable_height - height) // 2)
     return QRect(x, y, width, height)
 
 
-def _should_fill_keyboard_area(token: KeyboardSpaceToken, available: QRect) -> bool:
+def _should_fill_keyboard_width(token: KeyboardSpaceToken, available: QRect) -> bool:
     if token.window_state & (Qt.WindowMaximized | Qt.WindowFullScreen):
         return True
 
-    target = token.target
+    original = token.geometry
+    return original.width() >= available.width() * 0.82
+
+
+def _should_fill_keyboard_height(token: KeyboardSpaceToken, available: QRect) -> bool:
+    if token.window_state & (Qt.WindowMaximized | Qt.WindowFullScreen):
+        return True
+
     try:
-        if target.property("_goldshop_responsive_dialog"):
+        if token.target.property("_goldshop_responsive_dialog"):
             return True
     except RuntimeError:
         pass
 
-    original = token.geometry
-    return (
-        original.width() >= available.width() * 0.72
-        or original.height() >= available.height() * 0.68
-    )
+    return token.geometry.height() >= available.height() * 0.55
 
 
 def _is_usable_target(target: QWidget | None, keyboard: QWidget) -> bool:
@@ -172,7 +177,20 @@ def _is_usable_target(target: QWidget | None, keyboard: QWidget) -> bool:
         return False
     if target.property("is_vkb"):
         return False
-    return target.isWindow() and isinstance(target, QDialog)
+    return target.isWindow() and isinstance(target, (QDialog, QMainWindow))
+
+
+def _ensure_focused_widget_visible(target: QWidget) -> None:
+    focused = QApplication.focusWidget()
+    if focused is None or focused.window() != target:
+        return
+
+    cursor = focused.parentWidget()
+    while cursor is not None and cursor != target:
+        if isinstance(cursor, QScrollArea):
+            cursor.ensureWidgetVisible(focused, 16, 16)
+            return
+        cursor = cursor.parentWidget()
 
 
 def _is_valid_widget(widget: QWidget | None) -> bool:

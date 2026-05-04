@@ -204,13 +204,21 @@ class InventoryFormTab(QWidget):
             return
 
         keyboard_height = max(self._vkb.height(), self._vkb.sizeHint().height(), 260)
+        window_space_reserved = self._keyboard_reserves_window_space()
         self.form.set_compact_mode(True)
         self.session_table.hide()
 
-        bottom_margin = min(keyboard_height + 16, max(140, int(self.height() * 0.48)))
+        bottom_margin = 10 if window_space_reserved else min(keyboard_height + 16, max(140, int(self.height() * 0.48)))
         self.layout().setContentsMargins(10, 10, 10, bottom_margin)
-        self._splitter.setSizes([max(260, self.height() - bottom_margin), 0])
+        self._splitter.setSizes([max(260, self.height() - bottom_margin - 20), 0])
         QTimer.singleShot(0, self.form.ensure_current_field_visible)
+
+    def _keyboard_reserves_window_space(self):
+        try:
+            token = getattr(self._vkb, "_space_token", None)
+            return bool(token and token.valid and token.target == self.window())
+        except RuntimeError:
+            return False
 
     # ----------------------------------------------------------
     # Slots
@@ -271,6 +279,7 @@ class InventoryFormTab(QWidget):
         self._vkb.show()
         self._vkb.raise_()
         QTimer.singleShot(30, self._apply_keyboard_layout)
+        QTimer.singleShot(120, self._apply_keyboard_layout)
 
     def _restore_layout(self):
         self._keyboard_active = False

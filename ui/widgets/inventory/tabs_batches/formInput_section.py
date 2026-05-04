@@ -70,7 +70,7 @@ class FormInputSection(QWidget):
 
         self.content = QWidget()
         content = self.content
-        content.setMaximumWidth(1260)
+        content.setMaximumWidth(1480)
         content.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.grid = QGridLayout(content)
         grid = self.grid
@@ -248,25 +248,30 @@ class FormInputSection(QWidget):
 
         width = self.scroll.viewport().width() if hasattr(self, "scroll") else self.width()
         if self._compact_mode:
-            columns = 3 if width >= 720 else 2 if width >= 500 else 1
+            columns = 4 if width >= 1180 else 3 if width >= 720 else 2 if width >= 500 else 1
         elif width < 620:
             columns = 1
         elif width < 900:
             columns = 2
+        elif width >= 1500:
+            columns = 4
         else:
             columns = 3
 
-        min_width = 180 if self._compact_mode else 220
+        min_width = 180 if self._compact_mode or columns == 4 else 220
         for field in self._field_widgets:
             field.setMinimumWidth(min_width)
 
-        self.grid.setHorizontalSpacing(8 if self._compact_mode else 12 if columns == 1 else 20)
+        content_width = 1480 if columns == 4 else 1260
+        self.content.setMaximumWidth(content_width)
+
+        self.grid.setHorizontalSpacing(8 if self._compact_mode else 12 if columns == 1 else 18 if columns == 4 else 20)
         self.grid.setVerticalSpacing(6 if self._compact_mode else 10 if columns == 1 else 15)
         for index, field in enumerate(self._field_widgets):
             row, col = divmod(index, columns)
             self.grid.addWidget(field, row, col)
 
-        for col in range(3):
+        for col in range(4):
             self.grid.setColumnStretch(col, 1 if col < columns else 0)
 
     def set_compact_mode(self, enabled: bool):

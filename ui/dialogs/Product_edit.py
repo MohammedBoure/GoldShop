@@ -62,6 +62,11 @@ class ProductEditDialog(QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
+        self._arrange_fields()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._arrange_fields()
 
     def show_virtual_keyboard(self):
         if not self.vkb:
@@ -183,6 +188,7 @@ class ProductEditDialog(QDialog):
         main_layout.addWidget(header)
 
         scroll_area = QScrollArea()
+        self._form_scroll = scroll_area
         scroll_area.setWidgetResizable(True)
         scroll_area.setFrameShape(QFrame.NoFrame)
         scroll_area.setStyleSheet("QScrollArea { border: none; background-color: transparent; }")
@@ -195,9 +201,11 @@ class ProductEditDialog(QDialog):
         shell_layout.setSpacing(0)
 
         panel = QWidget()
-        panel.setMaximumWidth(1260)
+        self._form_panel = panel
+        panel.setMaximumWidth(1480)
         panel.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         form_grid = QGridLayout(panel)
+        self._form_grid = form_grid
         form_grid.setContentsMargins(0, 0, 0, 0)
         form_grid.setHorizontalSpacing(12)
         form_grid.setVerticalSpacing(3)
@@ -358,12 +366,8 @@ class ProductEditDialog(QDialog):
             ("Cout global", self.spin_total_cost),
             ("Prix de vente", self.spin_selling_price),
         ]
-        for index, (label, widget) in enumerate(fields):
-            row, col = divmod(index, 3)
-            form_grid.addWidget(self._field(label, widget), row, col)
-
-        for col in range(3):
-            form_grid.setColumnStretch(col, 1)
+        self._form_fields = [self._field(label, widget) for label, widget in fields]
+        self._arrange_fields()
 
         scroll_area.setWidget(shell)
         main_layout.addWidget(scroll_area)
@@ -407,6 +411,40 @@ class ProductEditDialog(QDialog):
         layout.addWidget(label)
         layout.addWidget(widget)
         return field
+
+    def _arrange_fields(self):
+        if not all(hasattr(self, attr) for attr in ("_form_grid", "_form_fields", "_form_scroll")):
+            return
+
+        while self._form_grid.count():
+            item = self._form_grid.takeAt(0)
+            widget = item.widget()
+            if widget:
+                widget.setParent(None)
+
+        width = self._form_scroll.viewport().width()
+        if width >= 1360:
+            columns = 4
+        elif width >= 820:
+            columns = 3
+        elif width >= 560:
+            columns = 2
+        else:
+            columns = 1
+
+        self._form_panel.setMaximumWidth(1480 if columns == 4 else 1260)
+        field_min_width = 200 if columns == 4 else 220
+        for field in self._form_fields:
+            field.setMinimumWidth(field_min_width)
+
+        self._form_grid.setHorizontalSpacing(10 if columns == 4 else 12)
+        self._form_grid.setVerticalSpacing(3)
+        for index, field in enumerate(self._form_fields):
+            row, col = divmod(index, columns)
+            self._form_grid.addWidget(field, row, col)
+
+        for col in range(4):
+            self._form_grid.setColumnStretch(col, 1 if col < columns else 0)
 
     def _inline_widgets(self, *widgets, stretch_first=True):
         container = QWidget()
