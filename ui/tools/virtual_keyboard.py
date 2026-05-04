@@ -1,7 +1,6 @@
 # ui/tools/virtual_keyboard.py
 
 import logging
-import pyautogui
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, 
     QPushButton, QLineEdit, QSizePolicy, QApplication,
@@ -392,6 +391,8 @@ class VirtualKeyboardDialog(QDialog):
         super().accept()
         if not text_to_type: return
         def simulate_typing():
+            import pyautogui
+
             pyautogui.write(text_to_type, interval=0.005)
             pyautogui.press('enter')
         QTimer.singleShot(150, simulate_typing)
