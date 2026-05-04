@@ -63,12 +63,24 @@ class FormInputSection(QWidget):
         scroll.setStyleSheet("QScrollArea { border: none; background-color: transparent; }")
         QScroller.grabGesture(scroll.viewport(), QScroller.TouchGesture)
 
+        self.content_shell = QWidget()
+        shell_layout = QHBoxLayout(self.content_shell)
+        shell_layout.setContentsMargins(8, 4, 8, 4)
+        shell_layout.setSpacing(0)
+
         self.content = QWidget()
         content = self.content
+        content.setMaximumWidth(1260)
+        content.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.grid = QGridLayout(content)
         grid = self.grid
+        grid.setContentsMargins(0, 0, 0, 0)
         grid.setVerticalSpacing(15)
         grid.setHorizontalSpacing(25)
+
+        shell_layout.addStretch(1)
+        shell_layout.addWidget(content, 100)
+        shell_layout.addStretch(1)
 
         s = self._INPUT_STYLE + self._FOCUS_STYLE
 
@@ -192,13 +204,15 @@ class FormInputSection(QWidget):
             self._field_widget("Prix Vente Fixe / Auto:", self.spin_selling_price),
         ]
 
-        scroll.setWidget(content)
+        scroll.setWidget(self.content_shell)
         outer.addWidget(scroll)
         self._arrange_fields()
+        QTimer.singleShot(0, self._arrange_fields)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._arrange_fields()
+        QTimer.singleShot(0, self._arrange_fields)
 
     def eventFilter(self, obj, event):
         if event.type() == QEvent.FocusIn:
