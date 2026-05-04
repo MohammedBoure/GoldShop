@@ -20,6 +20,8 @@ class GlobalControlGeometryFilter(QObject):
                 QEvent.FontChange,
                 QEvent.StyleChange,
                 QEvent.EnabledChange,
+                QEvent.FocusIn,
+                QEvent.FocusOut,
                 QEvent.Resize,
             ):
                 schedule_control_geometry_fit(obj)
@@ -52,13 +54,13 @@ def fit_control_geometry(widget: QWidget) -> None:
 
 
 def _single_line_height(widget: QWidget) -> int:
-    return max(34, widget.fontMetrics().height() + 16)
+    return max(34, widget.fontMetrics().height() + 16, _hint_height(widget))
 
 
 def _button_height(button: QPushButton) -> int:
     icon_height = 0 if button.icon().isNull() else button.iconSize().height()
     text_height = button.fontMetrics().height() if button.text().strip() else 0
-    return max(32, icon_height + 10, text_height + 16)
+    return max(32, icon_height + 10, text_height + 16, _hint_height(button))
 
 
 def _fit_button(button: QPushButton) -> None:
@@ -69,7 +71,11 @@ def _fit_button(button: QPushButton) -> None:
         return
 
     icon_width = 0 if button.icon().isNull() else button.iconSize().width() + 8
-    needed_width = button.fontMetrics().horizontalAdvance(text) + icon_width + 32
+    needed_width = max(
+        button.fontMetrics().horizontalAdvance(text) + icon_width + 32,
+        button.sizeHint().width(),
+        button.minimumSizeHint().width(),
+    )
 
     if _has_fixed_width(button) and button.maximumWidth() < needed_width:
         button.setFixedWidth(min(needed_width, 420))
@@ -97,3 +103,11 @@ def _has_fixed_height(widget: QWidget) -> bool:
 
 def _has_fixed_width(widget: QWidget) -> bool:
     return widget.minimumWidth() == widget.maximumWidth()
+
+
+def _hint_height(widget: QWidget) -> int:
+    try:
+        widget.ensurePolished()
+        return max(widget.sizeHint().height(), widget.minimumSizeHint().height())
+    except RuntimeError:
+        return 0
