@@ -59,6 +59,7 @@ class KPICardsSection(QWidget):
     def __init__(self):
         super().__init__()
         self.cards = []
+        self._current_columns = None
         self.layout = QGridLayout(self)
         self.layout.setContentsMargins(0, 0, 0, 0)
         self.layout.setSpacing(15)
@@ -77,9 +78,14 @@ class KPICardsSection(QWidget):
             return 3
         return 4
 
-    def _arrange_cards(self):
+    def _arrange_cards(self, force=False):
         if not self.cards:
             return
+
+        columns = self._column_count()
+        if not force and self._current_columns == columns:
+            return
+        self._current_columns = columns
 
         while self.layout.count():
             item = self.layout.takeAt(0)
@@ -87,7 +93,6 @@ class KPICardsSection(QWidget):
             if widget:
                 widget.setParent(None)
 
-        columns = self._column_count()
         for index, card in enumerate(self.cards):
             row, col = divmod(index, columns)
             self.layout.addWidget(card, row, col)
@@ -138,4 +143,5 @@ class KPICardsSection(QWidget):
         if s_debts_silver > 0:
             self._add_card("DETTES FOURN. (ARG)", f"{s_debts_silver:,.2f} g", "⚪", "#7f8c8d")
 
-        self._arrange_cards()
+        self._current_columns = None
+        self._arrange_cards(force=True)
