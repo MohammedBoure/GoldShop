@@ -48,6 +48,7 @@ class FormInputSection(QWidget):
         self._field_labels = []
         self._field_layouts = []
         self._focus_field_map = {}
+        self._selection_dialogs = {}
         self._build_ui()
 
     # ----------------------------------------------------------
@@ -368,8 +369,48 @@ class FormInputSection(QWidget):
     # ----------------------------------------------------------
     # Slots — نوافذ الاختيار
     # ----------------------------------------------------------
+    def _close_active_keyboard_before_child_dialog(self):
+        try:
+            from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+
+            keyboard = VirtualKeyboardDialog._instance
+            if keyboard and keyboard.isVisible():
+                keyboard.close()
+        except RuntimeError:
+            pass
+
+    def _get_selection_dialog(self, cache_key, factory):
+        dialog = self._selection_dialogs.get(cache_key)
+        if dialog is None:
+            dialog = factory()
+            self._selection_dialogs[cache_key] = dialog
+
+        if hasattr(dialog, "search_bar"):
+            dialog.search_bar.clear()
+        if hasattr(dialog, "list_widget"):
+            dialog.list_widget.clearSelection()
+            dialog.list_widget.setCurrentRow(-1)
+            for row in range(dialog.list_widget.count()):
+                dialog.list_widget.item(row).setHidden(False)
+            dialog.list_widget.scrollToTop()
+
+        return dialog
+
+    def _clear_selection_dialog_cache(self):
+        for dialog in self._selection_dialogs.values():
+            try:
+                dialog.close()
+                dialog.deleteLater()
+            except RuntimeError:
+                pass
+        self._selection_dialogs.clear()
+
     def _open_name_dialog(self):
-        dialog = ProductNameSelectionDialog(self.manager, self)
+        self._close_active_keyboard_before_child_dialog()
+        dialog = self._get_selection_dialog(
+            "product_name",
+            lambda: ProductNameSelectionDialog(self.manager, self.window()),
+        )
         if dialog.exec() == QDialog.Accepted:
             name = dialog.get_selected_name()
             if name:
@@ -377,7 +418,11 @@ class FormInputSection(QWidget):
                 self.combo_item_type.setFocus()
 
     def _open_category_dialog(self):
-        dialog = CategorySelectionDialog(self.manager, self)
+        self._close_active_keyboard_before_child_dialog()
+        dialog = self._get_selection_dialog(
+            "category",
+            lambda: CategorySelectionDialog(self.manager, self.window()),
+        )
         if dialog.exec() == QDialog.Accepted:
             cid = dialog.get_selected_category_id()
             if cid is not None:
@@ -387,7 +432,11 @@ class FormInputSection(QWidget):
                     self.combo_metal.setFocus()
 
     def _open_supplier_dialog(self):
-        dialog = SupplierSelectionDialog(self.manager, self)
+        self._close_active_keyboard_before_child_dialog()
+        dialog = self._get_selection_dialog(
+            "supplier",
+            lambda: SupplierSelectionDialog(self.manager, self.window()),
+        )
         if dialog.exec() == QDialog.Accepted:
             sid = dialog.get_selected_supplier_id()
             if sid is not None:
@@ -432,6 +481,8 @@ class FormInputSection(QWidget):
             self.combo_supplier.clear()
             for s in self.manager.suppliers.get_all_suppliers():
                 self.combo_supplier.addItem(s["name"], s["id"])
+
+            self._clear_selection_dialog_cache()
         except Exception:
             pass
 

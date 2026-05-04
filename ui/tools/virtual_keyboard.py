@@ -46,7 +46,8 @@ class KeyboardFocusTracker:
         if is_valid_target:
             try:
                 kb = VirtualKeyboardDialog._instance
-                if kb: kb.set_active_parent(cls.last_input_widget.window())
+                if kb and kb.isVisible():
+                    kb.set_active_parent(cls.last_input_widget.window())
             except RuntimeError: pass
 
     @classmethod
@@ -109,6 +110,15 @@ class VirtualKeyboardDialog(QDialog):
         self._space_token = None
 
     def show(self):
+        current = VirtualKeyboardDialog._instance
+        if current is not self:
+            try:
+                if current:
+                    current.close()
+            except RuntimeError:
+                pass
+            VirtualKeyboardDialog._instance = self
+
         active_window = QApplication.activeModalWidget() or QApplication.activeWindow()
         if active_window and active_window != self: 
             self.set_active_parent(active_window)
