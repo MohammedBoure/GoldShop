@@ -14,6 +14,7 @@ class MetalBreakdownSection(QGroupBox):
         self.is_vitrine = is_vitrine
         self.item_widgets = []
         self.empty_label = None
+        self._current_columns = None
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.setStyleSheet(
             "QGroupBox { font-weight: bold; font-size: 14px; color: #2c3e50;"
@@ -45,7 +46,12 @@ class MetalBreakdownSection(QGroupBox):
             if child.widget():
                 child.widget().setParent(None)
 
-    def _arrange_items(self):
+    def _arrange_items(self, force=False):
+        columns = self._column_count()
+        if not force and self._current_columns == columns:
+            return
+        self._current_columns = columns
+
         self._clear_layout()
 
         if self.empty_label is not None:
@@ -53,7 +59,6 @@ class MetalBreakdownSection(QGroupBox):
             self.layout.setColumnStretch(0, 1)
             return
 
-        columns = self._column_count()
         for index, frame in enumerate(self.item_widgets):
             row, col = divmod(index, columns)
             self.layout.addWidget(frame, row, col)
@@ -74,7 +79,8 @@ class MetalBreakdownSection(QGroupBox):
             self.empty_label = QLabel("Aucune donnee" if self.is_vitrine else "Coffre vide")
             self.empty_label.setStyleSheet("color: #95a5a6; font-style: italic;")
             self.empty_label.setAlignment(Qt.AlignCenter)
-            self._arrange_items()
+            self._current_columns = None
+            self._arrange_items(force=True)
             return
 
         for item in items:
@@ -102,7 +108,8 @@ class MetalBreakdownSection(QGroupBox):
             flay.addWidget(lval)
             self.item_widgets.append(frame)
 
-        self._arrange_items()
+        self._current_columns = None
+        self._arrange_items(force=True)
 
 
 class OverviewTab(QWidget):

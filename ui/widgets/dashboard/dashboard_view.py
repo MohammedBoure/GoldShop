@@ -11,6 +11,7 @@ class DashboardView(QWidget):
     def __init__(self, manager):
         super().__init__()
         self.manager = manager
+        self._density_key = None
         if not hasattr(self.manager, 'stats'):
             from database.statistics_manager import StatisticsManager
             self.manager.stats = StatisticsManager(self.manager.db)
@@ -70,20 +71,27 @@ class DashboardView(QWidget):
     def _apply_responsive_density(self):
         width = max(1, self.width())
         if width < 520:
+            density_key = "compact"
             margin = 10
             spacing = 12
             title_size = 20
             button_padding = "6px 10px"
         elif width < 820:
+            density_key = "medium"
             margin = 14
             spacing = 14
             title_size = 22
             button_padding = "7px 12px"
         else:
+            density_key = "regular"
             margin = 20
             spacing = 20
             title_size = 24
             button_padding = "8px 16px"
+
+        if self._density_key == density_key:
+            return
+        self._density_key = density_key
 
         self.content_layout.setContentsMargins(margin, margin, margin, margin)
         self.content_layout.setSpacing(spacing)
