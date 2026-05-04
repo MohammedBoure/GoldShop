@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 
-from PySide6.QtCore import QRect, QSize, Qt
-from PySide6.QtWidgets import QApplication, QDialog, QMainWindow, QScrollArea, QWidget
+from PySide6.QtCore import QMargins, QRect, QSize, Qt
+from PySide6.QtWidgets import QApplication, QDialog, QLayout, QMainWindow, QScrollArea, QWidget
 
 
 _QWIDGETSIZE_MAX = 16777215
@@ -14,6 +14,9 @@ class KeyboardSpaceToken:
     window_state: Qt.WindowStates
     minimum_size: QSize
     maximum_size: QSize
+    layout: QLayout | None = None
+    layout_margins: QMargins | None = None
+    mode: str = "geometry"
     valid: bool = True
 
 
@@ -37,6 +40,9 @@ def reserve_keyboard_space(
         maximum_size=target.maximumSize(),
     )
     keyboard_height = _effective_keyboard_height(keyboard, available)
+    if isinstance(target, QMainWindow) and _reserve_main_window_space(token, keyboard_height, gap):
+        return token
+
     usable_height = max(min_target_height, available.height() - keyboard_height - gap)
     usable_height = min(usable_height, available.height())
     target_geometry = _target_geometry_for_keyboard(token, available, usable_height, min_target_height)
@@ -72,6 +78,13 @@ def restore_keyboard_space(token: KeyboardSpaceToken | None) -> None:
 
     try:
         target.setProperty("_goldshop_keyboard_space_reserved", False)
+        target.setProperty("_goldshop_keyboard_space_mode", "")
+
+        if token.mode == "layout":
+            if token.layout is not None and token.layout_margins is not None:
+                token.layout.setContentsMargins(token.layout_margins)
+            return
+
         target.setMinimumSize(token.minimum_size)
         target.setMaximumSize(token.maximum_size)
         target.setGeometry(token.geometry)
@@ -147,6 +160,34 @@ def _target_geometry_for_keyboard(
     x = available.x() if fill_width else available.x() + max(0, (available.width() - width) // 2)
     y = available.y() if fill_height else available.y() + max(0, (usable_height - height) // 2)
     return QRect(x, y, width, height)
+
+
+def _reserve_main_window_space(token: KeyboardSpaceToken, keyboard_height: int, gap: int) -> bool:
+    target = token.target
+    if not isinstance(target, QMainWindow):
+        return False
+
+    central = target.centralWidget()
+    layout = central.layout() if central is not None else None
+    if layout is None:
+        return False
+
+    margins = layout.contentsMargins()
+    reserved_margins = QMargins(margins)
+    reserved_margins.setBottom(max(margins.bottom(), keyboard_height + gap))
+
+    try:
+        token.layout = layout
+        token.layout_margins = margins
+        token.mode = "layout"
+        target.setProperty("_goldshop_keyboard_space_reserved", True)
+        target.setProperty("_goldshop_keyboard_space_mode", "layout")
+        layout.setContentsMargins(reserved_margins)
+        _ensure_focused_widget_visible(target)
+        return True
+    except RuntimeError:
+        token.valid = False
+        return False
 
 
 def _should_fill_keyboard_width(token: KeyboardSpaceToken, available: QRect) -> bool:
