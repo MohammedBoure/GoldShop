@@ -257,6 +257,8 @@ class SalePaymentProcessor:
             """, (client_id, old_sale_id, inventory_id, amount_paid, amount_paid,
                   user_id, f"Complément acompte sur: {item_name}", metal_rate, paid_weight))
 
+            payment_id = cursor.lastrowid
+
             if applied_discount > 0.01:
                 cursor.execute("""
                     UPDATE Sales
@@ -299,6 +301,14 @@ class SalePaymentProcessor:
                         SET remaining_weight = GREATEST(0, remaining_weight - %s), status = 'Partially_Sold'
                         WHERE id = %s
                     """, (paid_weight, inventory_id))
+
+            if payment_id:
+                effective_rate = round((amount_paid / paid_weight), 2) if paid_weight > 0 else metal_rate
+                cursor.execute("""
+                    UPDATE ClientPayments
+                    SET metal_rate_at_payment = %s, purchased_weight = %s
+                    WHERE id = %s
+                """, (effective_rate, paid_weight, payment_id))
 
             conn.commit()
             self.recalculate_sale_status(old_sale_id)

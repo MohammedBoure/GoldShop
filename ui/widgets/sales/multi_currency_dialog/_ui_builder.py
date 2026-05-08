@@ -181,8 +181,13 @@ class PaymentUiBuilder:
         lbl_icon = QLabel("💰")
         lbl_icon.setStyleSheet("font-size: 24px; border: none; background: transparent;")
 
+        weight_text = (
+            f"<br><span style='font-size:13px;color:#2980b9;'>"
+            f"Poids disponible: <b>{d.wallet_weight_balance:.3f} g</b></span>"
+            if getattr(d, 'wallet_weight_balance', 0.0) > 0.0005 else ""
+        )
         lbl_text = QLabel(
-            f"Solde Client Disponible: <b>{d.wallet_balance:,.2f} DA</b>"
+            f"Solde Client Disponible: <b>{d.wallet_balance:,.2f} DA</b>{weight_text}"
         )
         lbl_text.setStyleSheet(
             "color: #27ae60; font-size: 16px; border: none; background: transparent;"

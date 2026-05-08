@@ -45,6 +45,7 @@ class MultiCurrencyPaymentDialog(QDialog):
         self.cart_items        = cart_items or []
         self.available_deposits = available_deposits or []
         self.wallet_balance    = sum(float(d['remaining_amount']) for d in self.available_deposits)
+        self.wallet_weight_balance = self._wallet_weight_balance(self.available_deposits)
         self.wallet_used       = 0.0
         self.payments          = {}
         self.total_paid_dzd    = 0.0
@@ -81,6 +82,20 @@ class MultiCurrencyPaymentDialog(QDialog):
         """)
 
         self.init_ui()
+
+    @staticmethod
+    def _wallet_weight_balance(deposits) -> float:
+        total_weight = 0.0
+        for dep in deposits or []:
+            amount = float(dep.get('amount') or 0)
+            remaining = float(dep.get('remaining_amount') or 0)
+            rate = float(dep.get('metal_rate_at_payment') or 0)
+            purchased_weight = float(dep.get('purchased_weight') or 0)
+            if rate > 0:
+                total_weight += remaining / rate
+            elif purchased_weight > 0 and amount > 0:
+                total_weight += purchased_weight * (remaining / amount)
+        return round(total_weight, 3)
 
     # ------------------------------------------------------------------
     # Window events

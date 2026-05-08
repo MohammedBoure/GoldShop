@@ -32,6 +32,7 @@ class DataLoader:
         d = self.dlg
         d.tbl_active.setRowCount(0)
         total_available = 0.0
+        total_available_weight = 0.0
 
         try:
             d.current_available_versements = (
@@ -61,6 +62,7 @@ class DataLoader:
                 elif total_weight > 0 and amt > 0:
                     rem_weight = total_weight * (rem / amt)
                 total_available += rem
+                total_available_weight += rem_weight
 
                 d.tbl_active.setItem(idx, 0, QTableWidgetItem(date_str))
 
@@ -109,11 +111,16 @@ class DataLoader:
 
         # تحديث شارة الرصيد في الـ header
         if total_available > 0:
+            weight_html = (
+                f"<br><span style='color:#2980b9;font-size:13px;font-weight:700;'>"
+                f"{total_available_weight:.3f} g disponibles</span>"
+                if total_available_weight > 0.0005 else ""
+            )
             d.lbl_balance.setText(
                 f"<div style='text-align:right;'>"
                 f"<span style='font-size:11px;color:#7f8c8d;'>💰 TOTAL DISPONIBLE</span><br>"
                 f"<span style='color:#27ae60;font-size:21px;font-weight:900;'>"
-                f"{total_available:,.2f} DA</span></div>"
+                f"{total_available:,.2f} DA</span>{weight_html}</div>"
             )
             d.btn_print_a4.setEnabled(True)
             d.btn_print_ticket.setEnabled(True)
