@@ -22,10 +22,6 @@ def get_resource_path(relative_path):
         base_path = os.path.abspath(".")
     return os.path.join(base_path, relative_path)
 
-
-# =============================================================================
-# نافذة الأدوات المنبثقة (Tools Dialog) - تعرض الأدوات الأربعة الأصلية فقط
-# =============================================================================
 class ToolsDialog(QDialog):
     def __init__(self, main_window, parent=None):
         super().__init__(parent)
@@ -677,7 +673,6 @@ class MainWindow(QMainWindow):
                 can_correct_sales=can_correct_sales
             )
 
-        # استبدال Placeholder بالواجهة الحقيقية
         if widget:
             old_widget = self.content_area.widget(page_id)
             self.content_area.removeWidget(old_widget)

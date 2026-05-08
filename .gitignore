@@ -6,3 +6,5 @@ venv/
 app.log
 .env
 table_layouts.ini
+screenshots&data/
+factures/
