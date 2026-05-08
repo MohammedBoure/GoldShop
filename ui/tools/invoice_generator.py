@@ -397,6 +397,7 @@ class ReceiptGenerator:
 
         versements_html = ""
         total_remaining = 0.0
+        total_remaining_weight = 0.0
         
         if data.get('versements'):
             for v in data['versements']:
@@ -406,8 +407,22 @@ class ReceiptGenerator:
                 remaining = float(v['remaining_amount'])
                 used = float(v['used_amount'])
                 total_remaining += remaining
+                rate = float(v.get('metal_rate_at_payment') or 0)
+                paid_weight = float(v.get('purchased_weight') or v.get('weight') or 0)
+                remaining_weight = 0.0
+                if rate > 0:
+                    remaining_weight = remaining / rate
+                elif paid_weight > 0 and amount > 0:
+                    remaining_weight = paid_weight * (remaining / amount)
+                total_remaining_weight += remaining_weight
+                weight_str = (
+                    f"<br><span style='font-size:{int(f_norm*0.85)}px; color:#2980b9;'>"
+                    f"Poids: {remaining_weight:.3f} g</span>"
+                    if remaining_weight > 0 else ""
+                )
                 
                 used_str = f"<br><span style='font-size:{int(f_norm*0.85)}px; color:#c0392b;'>(-{used:,.2f} utilisé)</span>" if used > 0 else ""
+                used_str += weight_str
                 raw_id = v.get('id', '')
                 v_id = abs(int(raw_id)) if str(raw_id).lstrip('-').isdigit() else ''
                 id_str = f"<span style='color:#7f8c8d; font-size:{int(f_norm*0.9)}px;'>[N° {v_id}]</span> " if v_id else ""
@@ -519,7 +534,7 @@ class ReceiptGenerator:
             for v in data['versements']:
                 date_val = v['payment_date']
                 date_str = date_val.strftime("%Y-%m-%d %H:%M") if hasattr(date_val, 'strftime') else str(date_val)
-                amount = float(v['amount']); weight = float(v.get('weight', 0))
+                amount = float(v['amount']); weight = float(v.get('weight', v.get('purchased_weight', 0)))
                 total_paid += amount; total_paid_weight += weight
                 pay_id = v.get('id', '')
                 id_str = f"<span style='color:#7f8c8d; font-weight:bold;'>N°{pay_id}</span> - " if pay_id and pay_id != 'N/A' else ""

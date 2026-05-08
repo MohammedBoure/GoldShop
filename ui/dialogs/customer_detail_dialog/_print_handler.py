@@ -58,7 +58,7 @@ class PrintHandler:
             final = ReceiptGenerator.generate_global_versement_receipt(
                 {'customer_name': cust_name,
                  'phone': d.customer.get('phone', ''),
-                 'versements': d.current_available_versements},
+                 'versements': self._versements_with_print_weight(d.current_available_versements)},
                 pdf_path
             )
             QDesktopServices.openUrl(QUrl.fromLocalFile(final))
@@ -81,7 +81,7 @@ class PrintHandler:
                  'shopAddress': cfg.get("shop_address", ""),
                  'client_name': d.customer['name'],
                  'phone': d.customer.get('phone', ''),
-                 'versements': d.current_available_versements,
+                 'versements': self._versements_with_print_weight(d.current_available_versements),
                  'currency': 'DA'},
                 print_thermal_bon_versement,
                 f"Bon_Versement_{d.customer['name']}",
@@ -90,6 +90,24 @@ class PrintHandler:
             )
         except Exception as e:
             QMessageBox.warning(d, "Erreur", str(e))
+
+    @staticmethod
+    def _versements_with_print_weight(versements):
+        rows = []
+        for v in versements:
+            row = dict(v)
+            amount = float(row.get('amount') or 0)
+            remaining = float(row.get('remaining_amount') or amount)
+            rate = float(row.get('metal_rate_at_payment') or 0)
+            paid_weight = float(row.get('purchased_weight') or row.get('weight') or 0)
+            if rate > 0:
+                row['weight'] = remaining / rate
+            elif paid_weight > 0 and amount > 0:
+                row['weight'] = paid_weight * (remaining / amount)
+            else:
+                row['weight'] = 0.0
+            rows.append(row)
+        return rows
 
     def print_all_ongoing_acomptes(self, is_thermal=False):
         d   = self.dlg

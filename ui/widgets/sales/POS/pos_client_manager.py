@@ -110,8 +110,6 @@ class POSClientManager:
             # self.refresh_cart()
 
     def add_client_versement(self):
-        from ui.tools.virtual_numpad import VirtualNumpad
-
         client_id = self.get_valid_client_id()
         if client_id is None or client_id == 1:
             QMessageBox.warning(
@@ -119,6 +117,88 @@ class POSClientManager:
                 "Veuillez sélectionner un client spécifique (pas le client passager)."
             )
             return
+
+        from ui.dialogs.customer_detail_dialog.dialogs import TransactionDialog
+
+        try:
+            locs = self.manager.treasury.get_all_locations(only_active=True)
+        except Exception:
+            locs = []
+        if not locs:
+            locs = [{'id': self.session_info.get('location_id', 2), 'name': 'Caisse', 'type': 'REGISTER'}]
+
+        try:
+            currs = self.manager.currencies.get_all_currencies()
+        except Exception:
+            currs = [{'id': 1, 'code': 'DZD', 'symbol': 'DA', 'exchange_rate': 1.0}]
+
+        dlg = TransactionDialog('DEPOSIT', locs, currs, parent=self)
+        if not dlg.exec():
+            return
+
+        data = dlg.get_data()
+        amount = float(data.get('amount') or 0)
+        if amount <= 0:
+            QMessageBox.warning(self, "Erreur", "Montant invalide.")
+            return
+
+        if data.get('currency_code') != 'DZD':
+            success = self.manager.customers.add_transaction(
+                client_id, 'DEPOSIT', amount, data['currency_id'], data['notes'],
+                self.session_info.get('user_id', 1)
+            )
+            if success and data['apply_caisse'] and data['location_id']:
+                self.manager.cash_box.add_transaction(
+                    location_id=data['location_id'],
+                    currency_id=data['currency_id'],
+                    amount=amount,
+                    transaction_type='DEPOSIT',
+                    description=f"Amanat Client | {data['notes']}",
+                    session_id=self.session_info.get('id'),
+                    client_id=client_id
+                )
+            if success:
+                self.set_current_client(client_id)
+            return
+
+        metal_rate = float(data.get('metal_rate_at_payment') or 0)
+        purchased_weight = float(data.get('purchased_weight') or 0)
+        if data.get('track_weight') and (metal_rate <= 0 or purchased_weight <= 0):
+            QMessageBox.warning(self, "Erreur", "Prix/g invalide pour le versement par poids.")
+            return
+
+        notes = data['notes'] or "Depot d'acompte / Versement"
+        if purchased_weight > 0:
+            weight_note = f"Poids acquis: {purchased_weight:.3f} g @ {metal_rate:,.2f} DA/g"
+            notes = f"{notes} | {weight_note}"
+
+        payment_id = self.manager.client_payments.add_payment(
+            client_id=client_id,
+            amount=amount,
+            payment_type='VERSEMENT_LIBRE',
+            user_id=self.session_info['user_id'],
+            notes=notes,
+            metal_rate_at_payment=metal_rate,
+            purchased_weight=purchased_weight
+        )
+        if payment_id:
+            if data['apply_caisse'] and data['location_id']:
+                self.manager.cash_box.add_transaction(
+                    location_id=data['location_id'],
+                    currency_id=1,
+                    amount=amount,
+                    transaction_type='PAYMENT',
+                    description=f"Versement Libre Client | {notes}",
+                    session_id=self.session_info['id'],
+                    related_payment_id=payment_id,
+                    client_id=client_id
+                )
+            msg = f"Versement de {amount:,.2f} DA enregistre avec succes."
+            if purchased_weight > 0:
+                msg += f"\nPoids acquis: {purchased_weight:.3f} g"
+            QMessageBox.information(self, "Succes", msg)
+            self.set_current_client(client_id)
+        return
 
         pad = VirtualNumpad("Montant du Versement (DA)", allow_decimal=True, parent=self)
         if pad.exec() == QDialog.Accepted:

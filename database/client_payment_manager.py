@@ -145,6 +145,8 @@ class ClientPaymentManager:
                         'amount': net_wallet,
                         'used_amount': 0.0,
                         'remaining_amount': net_wallet,
+                        'metal_rate_at_payment': 0.0,
+                        'purchased_weight': 0.0,
                         'payment_type': 'VERSEMENT_LIBRE',
                         'payment_date': datetime.now(),
                         'product_name': 'Solde Portefeuille (Amanat)',
@@ -217,7 +219,9 @@ class ClientPaymentManager:
                 query = """
                     SELECT 
                         cp.id, cp.sale_id, cp.inventory_id, cp.amount, cp.payment_type, cp.notes, 
-                        cp.payment_date, cp.purchased_weight, i.name as product_name, i.barcode 
+                        cp.payment_date, cp.used_amount, cp.remaining_amount,
+                        cp.metal_rate_at_payment, cp.purchased_weight,
+                        i.name as product_name, i.barcode
                     FROM ClientPayments cp
                     LEFT JOIN Inventory i ON cp.inventory_id = i.id
                     WHERE cp.client_id = %s 
@@ -236,6 +240,9 @@ class ClientPaymentManager:
                         END as payment_type, 
                         cwt.description as notes, 
                         cwt.transaction_date as payment_date, 
+                        0.0 as used_amount,
+                        cwt.amount as remaining_amount,
+                        0.0 as metal_rate_at_payment,
                         0.0 as purchased_weight, 
                         'Opération Portefeuille' as product_name,
                         NULL as barcode

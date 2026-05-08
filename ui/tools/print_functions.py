@@ -281,7 +281,7 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
         for v in data.get('versements', []):
             d_str = str(v.get('payment_date', ''))[:10]
             op = "Versement"
-            w = float(v.get('weight', 0))
+            w = float(v.get('weight', v.get('purchased_weight', 0)))
             w_str = f"+{w:.2f} Gr" if w > 0 else "-"
             amt = f"{float(v.get('amount', 0)):,.2f} {currency}"
             note = str(v.get('note', ''))

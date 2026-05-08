@@ -204,9 +204,12 @@ class UIBuilder:
         lay.addLayout(row)
 
         # 🟢 تعديل عدد الأعمدة ليصبح 5 (لإضافة زر الحذف)
-        d.tbl_active = QTableWidget(0, 5)
+        d.tbl_active = QTableWidget(0, 6)
         d.tbl_active.setHorizontalHeaderLabels(
             ["Date / Produit", "Initial", "Consommé", "Disponible ✅", "Action"]
+        )
+        d.tbl_active.setHorizontalHeaderLabels(
+            ["Date / Produit", "Initial", "Consomme", "Disponible", "Poids", "Action"]
         )
         hdr = d.tbl_active.horizontalHeader()
         hdr.setSectionResizeMode(0, QHeaderView.Stretch)
@@ -214,6 +217,7 @@ class UIBuilder:
         hdr.setSectionResizeMode(2, QHeaderView.ResizeToContents)
         hdr.setSectionResizeMode(3, QHeaderView.ResizeToContents)
         hdr.setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        hdr.setSectionResizeMode(5, QHeaderView.ResizeToContents)
         d.tbl_active.setAlternatingRowColors(True)
         d.tbl_active.setEditTriggers(QAbstractItemView.NoEditTriggers)
         d.tbl_active.setSelectionMode(QAbstractItemView.NoSelection)
