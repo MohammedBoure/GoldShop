@@ -91,6 +91,7 @@ class SaleWriter:
             sale_id = cursor.lastrowid
 
             # 4. Insert Sale Items and Update Inventory
+            actual_paid_weight = 0.0
             for item in items:
                 inventory_id      = item.get('id') or item.get('inventory_id')
                 price             = float(item.get('selling_price') or item.get('sold_price') or item.get('cart_line_total') or 0)
@@ -101,10 +102,18 @@ class SaleWriter:
                 net_price         = price * ratio_discount
                 allocated_payment = float(item.get('allocated_payment', net_price))
                 item_paid_ratio   = min(1.0, max(0.0, (allocated_payment / net_price) if net_price > 0 else 1.0))
-                item_paid_weight  = round(weight * item_paid_ratio, 3)
+                if item_type == 'WEIGHT' and item.get('allocated_paid_weight') is not None:
+                    item_paid_weight = round(
+                        min(weight, max(0.0, float(item.get('allocated_paid_weight') or 0.0))),
+                        3
+                    )
+                    item_paid_ratio = (item_paid_weight / weight) if weight > 0 else item_paid_ratio
+                else:
+                    item_paid_weight = round(weight * item_paid_ratio, 3)
                 item_cost         = float(item.get('real_calculated_cost') or 0)
                 metal_rate        = float(item.get('metal_cost_per_gram') or item.get('metal_rate_at_sale') or 0)
                 is_delivered      = item_paid_ratio >= 0.99
+                actual_paid_weight += item_paid_weight
 
                 cursor.execute("""
                     INSERT INTO SaleItems
@@ -138,6 +147,25 @@ class SaleWriter:
                             reserved_for_client_id = COALESCE(reserved_for_client_id, %s)
                         WHERE id = %s
                     """, (new_rem_w, new_rem_q, new_status, new_status, new_status, price, reserved_client, inventory_id))
+
+            actual_paid_weight = round(min(total_weight, actual_paid_weight), 3)
+            remaining_weight = max(0.0, round(total_weight - actual_paid_weight, 3))
+            amount_is_paid = paid_amount >= (final_amount - 0.05)
+            if amount_is_paid:
+                paid_amount = final_amount
+            if amount_is_paid and remaining_weight <= 0.005:
+                payment_status = 'Paid'
+            elif paid_amount > 0.01 or actual_paid_weight > 0.005:
+                payment_status = 'Partial'
+            else:
+                payment_status = 'Unpaid'
+
+            cursor.execute("""
+                UPDATE Sales
+                SET paid_amount = %s, paid_weight = %s, remaining_weight = %s,
+                    payment_status = %s
+                WHERE id = %s
+            """, (paid_amount, actual_paid_weight, remaining_weight, payment_status, sale_id))
 
             # 5. 🟢 Handle Initial Payment
             if paid_amount > 0.001:

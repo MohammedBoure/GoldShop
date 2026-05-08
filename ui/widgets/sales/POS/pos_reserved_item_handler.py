@@ -36,9 +36,16 @@ class POSReservedItemHandler:
             gross_amount   = (amount_paid / discount_ratio) if discount_ratio > 0 else item_total
             applied_discount = gross_amount - amount_paid
 
-            paid_weight = round(
-                (gross_amount / metal_rate), 3
-            ) if (metal_rate > 0 and is_w) else 0.0
+            if is_w and item.get('allocated_paid_weight') is not None:
+                paid_weight = round(
+                    min(item_weight, max(0.0, float(item.get('allocated_paid_weight') or 0.0))),
+                    3
+                )
+            else:
+                paid_weight = round(
+                    (gross_amount / metal_rate), 3
+                ) if (metal_rate > 0 and is_w) else 0.0
+            effective_rate = round((amount_paid / paid_weight), 2) if paid_weight > 0 else metal_rate
 
             print(f"[DEBUG-POS] Metal rate: {metal_rate} | Poids calculé: {paid_weight}")
 
@@ -50,7 +57,7 @@ class POSReservedItemHandler:
                 amount_paid=amount_paid,
                 applied_discount=applied_discount,
                 paid_weight=paid_weight,
-                metal_rate=metal_rate,
+                metal_rate=effective_rate,
                 user_id=self.session_info['user_id'],
                 item_name=item.get('name', 'Article')
             )

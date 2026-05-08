@@ -1,8 +1,4 @@
 from PySide6.QtWidgets import QMessageBox, QDialog
-from PySide6.QtCore import QSize
-import qtawesome as qta
-
-
 class POSClientManager:
     """
     Mixin — إدارة العملاء، تحديد العميل الحالي، الدفعات الحرة.
@@ -34,11 +30,27 @@ class POSClientManager:
             # 1. حساب الرصيد المتاح
             available_deposits = self.manager.client_payments.get_available_deposits(client_id)
             total_available = sum(float(d['remaining_amount']) for d in available_deposits)
+            total_available_weight = 0.0
+            for dep in available_deposits:
+                remaining = float(dep.get('remaining_amount') or 0)
+                rate = float(dep.get('metal_rate_at_payment') or 0)
+                amount = float(dep.get('amount') or 0)
+                purchased_weight = float(dep.get('purchased_weight') or 0)
+                if rate > 0:
+                    total_available_weight += remaining / rate
+                elif purchased_weight > 0 and amount > 0:
+                    total_available_weight += purchased_weight * (remaining / amount)
 
             # 2. إظهار/إخفاء الرصيد في الـ Label الخارجي (خارج الزر)
             if hasattr(self, 'lbl_client_balance'):
                 if total_available > 0:
-                    self.lbl_client_balance.setText(f"💰 Solde: {total_available:,.2f} DA")
+                    weight_suffix = (
+                        f" | {total_available_weight:.3f} g"
+                        if total_available_weight > 0.0005 else ""
+                    )
+                    self.lbl_client_balance.setText(
+                        f"💰 Solde: {total_available:,.2f} DA{weight_suffix}"
+                    )
                     self.lbl_client_balance.show()
                 else:
                     self.lbl_client_balance.hide()
@@ -199,35 +211,3 @@ class POSClientManager:
             QMessageBox.information(self, "Succes", msg)
             self.set_current_client(client_id)
         return
-
-        pad = VirtualNumpad("Montant du Versement (DA)", allow_decimal=True, parent=self)
-        if pad.exec() == QDialog.Accepted:
-            val_str = pad.get_value()
-            if not val_str:
-                return
-            amount = float(val_str)
-
-            if amount > 0:
-                payment_id = self.manager.client_payments.add_payment(
-                    client_id=client_id,
-                    amount=amount,
-                    payment_type='VERSEMENT_LIBRE',
-                    user_id=self.session_info['user_id'],
-                    notes="Dépôt d'acompte / Versement"
-                )
-                if payment_id:
-                    self.manager.cash_box.add_transaction(
-                        location_id=self.session_info['location_id'],
-                        currency_id=1,
-                        amount=amount,
-                        transaction_type='PAYMENT',
-                        description="Versement Libre Client",
-                        session_id=self.session_info['id'],
-                        related_payment_id=payment_id
-                    )
-                    QMessageBox.information(
-                        self, "Succès",
-                        f"Versement de {amount:,.2f} DA enregistré avec succès.\n"
-                        "Vous pouvez imprimer le Bon de Versement."
-                    )
-                    self.set_current_client(client_id)

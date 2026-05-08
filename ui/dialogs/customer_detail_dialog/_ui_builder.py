@@ -203,11 +203,7 @@ class UIBuilder:
         row.addWidget(d.btn_print_ticket)
         lay.addLayout(row)
 
-        # 🟢 تعديل عدد الأعمدة ليصبح 5 (لإضافة زر الحذف)
         d.tbl_active = QTableWidget(0, 6)
-        d.tbl_active.setHorizontalHeaderLabels(
-            ["Date / Produit", "Initial", "Consommé", "Disponible ✅", "Action"]
-        )
         d.tbl_active.setHorizontalHeaderLabels(
             ["Date / Produit", "Initial", "Consomme", "Disponible", "Poids", "Action"]
         )
