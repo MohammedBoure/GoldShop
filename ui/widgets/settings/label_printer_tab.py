@@ -1,10 +1,11 @@
 # ui/widgets/settings/label_printer_tab.py
 
+import copy
 import io
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QGroupBox, QCheckBox, 
     QLabel, QDoubleSpinBox, QSpinBox, QScrollArea, QComboBox, QPushButton,
-    QMessageBox, QLineEdit
+    QMessageBox, QLineEdit, QInputDialog
 )
 from PySide6.QtPrintSupport import QPrinterInfo 
 from PySide6.QtGui import QImage, QPixmap
@@ -37,10 +38,38 @@ class LabelPrinterSettingsTab(QWidget):
 
     def _ensure_config_defaults(self):
         """Ensures all new keys exist in the configuration to prevent KeyErrors."""
-        if "elements" not in self.cfg:
-            self.cfg["elements"] = {}
-            
-        elements_defaults = {
+        self.cfg.setdefault("server", {"port": 38476})
+        self.cfg.setdefault("printer_name", "")
+        self.cfg.setdefault("label", {"width_mm": 80, "height_mm": 10, "gap_mm": 3})
+        self.cfg.setdefault("print_area", {"x_pos_mm": 0, "y_pos_mm": 0})
+        self.cfg.setdefault("elements", {})
+        self._ensure_theme_defaults(self.cfg)
+
+        active_theme = str(self.cfg.get("active_theme") or "Default").strip() or "Default"
+        themes = self.cfg.get("themes")
+        if not isinstance(themes, dict):
+            themes = {}
+            self.cfg["themes"] = themes
+
+        if not themes:
+            themes[active_theme] = self._theme_from_config(self.cfg)
+        else:
+            for name in list(themes.keys()):
+                if not isinstance(themes[name], dict):
+                    del themes[name]
+                    continue
+                self._ensure_theme_defaults(themes[name])
+
+        if active_theme not in themes:
+            themes[active_theme] = self._theme_from_config(self.cfg)
+
+        self.current_theme_name = active_theme
+        self.cfg["active_theme"] = active_theme
+        self._apply_theme_to_config(themes[active_theme])
+        self._loading_theme = False
+
+    def _element_defaults(self):
+        return {
             "product_name": {"show": True, "center_x_mm": 20, "y_pos_mm": 3, "font_size": 12, "font_family": "arial.ttf"},
             "category": {"show": True, "center_x_mm": 10, "y_pos_mm": 9, "font_size": 10, "font_family": "arial.ttf"},
             "price": {"show": True, "center_x_mm": 20, "y_pos_mm": 8, "font_size": 14, "font_family": "arial.ttf"},
@@ -52,13 +81,36 @@ class LabelPrinterSettingsTab(QWidget):
             "weight": {"show": True, "center_x_mm": 20, "y_pos_mm": 15, "font_size": 10, "font_family": "arial.ttf", "prefix": "Poids: ", "suffix": " g", "decimals": 2}
         }
 
-        for key, defaults in elements_defaults.items():
-            if key not in self.cfg["elements"]:
-                self.cfg["elements"][key] = defaults
-            else:
-                for sub_key, sub_val in defaults.items():
-                    if sub_key not in self.cfg["elements"][key]:
-                        self.cfg["elements"][key][sub_key] = sub_val
+    def _ensure_theme_defaults(self, theme):
+        theme.setdefault("printer_name", "")
+        theme.setdefault("label", {})
+        theme["label"].setdefault("width_mm", 80)
+        theme["label"].setdefault("height_mm", 10)
+        theme["label"].setdefault("gap_mm", 3)
+        theme.setdefault("print_area", {})
+        theme["print_area"].setdefault("x_pos_mm", 0)
+        theme["print_area"].setdefault("y_pos_mm", 0)
+        theme.setdefault("elements", {})
+
+        for key, defaults in self._element_defaults().items():
+            element = theme["elements"].setdefault(key, {})
+            for sub_key, sub_val in defaults.items():
+                element.setdefault(sub_key, sub_val)
+
+    def _theme_from_config(self, source):
+        theme = {
+            "printer_name": source.get("printer_name", ""),
+            "label": copy.deepcopy(source.get("label", {})),
+            "print_area": copy.deepcopy(source.get("print_area", {})),
+            "elements": copy.deepcopy(source.get("elements", {})),
+        }
+        self._ensure_theme_defaults(theme)
+        return theme
+
+    def _apply_theme_to_config(self, theme):
+        self._ensure_theme_defaults(theme)
+        for key in ("printer_name", "label", "print_area", "elements"):
+            self.cfg[key] = copy.deepcopy(theme[key])
 
     def _create_double_spinbox(self, value, min_v=-100, max_v=200, step=0.5, dec=2):
         sb = QDoubleSpinBox()
@@ -88,6 +140,25 @@ class LabelPrinterSettingsTab(QWidget):
     def get_system_printers(self):
         return QPrinterInfo.availablePrinterNames()
 
+    def _set_combo_text(self, combo, text):
+        text = str(text or "")
+        if text and combo.findText(text) < 0:
+            combo.addItem(text)
+        combo.setCurrentText(text)
+
+    def _theme_names(self):
+        return list(self.cfg.get("themes", {}).keys())
+
+    def _refresh_theme_combo(self):
+        if not hasattr(self, "cmb_theme"):
+            return
+
+        self.cmb_theme.blockSignals(True)
+        self.cmb_theme.clear()
+        self.cmb_theme.addItems(self._theme_names())
+        self.cmb_theme.setCurrentText(self.current_theme_name)
+        self.cmb_theme.blockSignals(False)
+
     def init_ui(self):
         # التخطيط الرئيسي: عمودي
         main_layout = QVBoxLayout(self)
@@ -112,13 +183,41 @@ class LabelPrinterSettingsTab(QWidget):
 
         # --- العمود الأيسر: الإعدادات العامة ---
         left_column = QVBoxLayout()
+
+        grp_theme = QGroupBox("Themes d'etiquette")
+        f_theme = QFormLayout(grp_theme)
+        self.cmb_theme = QComboBox()
+        self._refresh_theme_combo()
+        self.cmb_theme.currentTextChanged.connect(self.on_theme_changed)
+
+        theme_buttons = QHBoxLayout()
+        self.btn_theme_new = QPushButton("Nouveau")
+        self.btn_theme_duplicate = QPushButton("Dupliquer")
+        self.btn_theme_rename = QPushButton("Renommer")
+        self.btn_theme_delete = QPushButton("Supprimer")
+        self.btn_theme_new.clicked.connect(self.create_theme)
+        self.btn_theme_duplicate.clicked.connect(self.duplicate_theme)
+        self.btn_theme_rename.clicked.connect(self.rename_theme)
+        self.btn_theme_delete.clicked.connect(self.delete_theme)
+        for btn in (
+            self.btn_theme_new,
+            self.btn_theme_duplicate,
+            self.btn_theme_rename,
+            self.btn_theme_delete,
+        ):
+            theme_buttons.addWidget(btn)
+
+        f_theme.addRow("Theme actif:", self.cmb_theme)
+        f_theme.addRow(theme_buttons)
+        left_column.addWidget(grp_theme)
         
         # الطابعة والقياسات والإزاحة
         grp_gen = QGroupBox("🖨️ Configuration Générale")
         f_gen = QFormLayout(grp_gen)
         self.cmb_label_printer = QComboBox()
+        self.cmb_label_printer.addItem("")
         self.cmb_label_printer.addItems(self.get_system_printers())
-        self.cmb_label_printer.setCurrentText(self.cfg.get("printer_name", ""))
+        self._set_combo_text(self.cmb_label_printer, self.cfg.get("printer_name", ""))
         
         self.lbl_w = self._create_double_spinbox(self.cfg["label"]["width_mm"])
         self.lbl_h = self._create_double_spinbox(self.cfg["label"]["height_mm"])
@@ -245,7 +344,259 @@ class LabelPrinterSettingsTab(QWidget):
         self.weight_prefix.textChanged.connect(self.trigger_preview)
         self.weight_suffix.textChanged.connect(self.trigger_preview)
 
+    def _text_element_from_widgets(self, chk, cx, yp, fs, ff):
+        return {
+            "show": chk.isChecked(),
+            "center_x_mm": cx.value(),
+            "y_pos_mm": yp.value(),
+            "font_size": fs.value(),
+            "font_family": ff.currentText(),
+        }
+
+    def _collect_theme_from_widgets(self):
+        theme = {
+            "printer_name": self.cmb_label_printer.currentText(),
+            "label": {
+                "width_mm": self.lbl_w.value(),
+                "height_mm": self.lbl_h.value(),
+                "gap_mm": self.lbl_gap.value(),
+            },
+            "print_area": {
+                "x_pos_mm": self.off_x.value(),
+                "y_pos_mm": self.off_y.value(),
+            },
+            "elements": {
+                "static_text": self._text_element_from_widgets(
+                    self.chk_static_show,
+                    self.static_cx,
+                    self.static_y,
+                    self.static_font,
+                    self.static_font_family,
+                ),
+                "product_name": self._text_element_from_widgets(
+                    self.chk_name_show,
+                    self.name_cx,
+                    self.name_y,
+                    self.name_font,
+                    self.name_font_family,
+                ),
+                "category": self._text_element_from_widgets(
+                    self.chk_category_show,
+                    self.category_cx,
+                    self.category_y,
+                    self.category_font,
+                    self.category_font_family,
+                ),
+                "model_name": self._text_element_from_widgets(
+                    self.chk_model_show,
+                    self.model_cx,
+                    self.model_y,
+                    self.model_font,
+                    self.model_font_family,
+                ),
+                "metal_type": self._text_element_from_widgets(
+                    self.chk_metal_show,
+                    self.metal_cx,
+                    self.metal_y,
+                    self.metal_font,
+                    self.metal_font_family,
+                ),
+                "price": self._text_element_from_widgets(
+                    self.chk_price_show,
+                    self.price_cx,
+                    self.price_y,
+                    self.price_font,
+                    self.price_font_family,
+                ),
+                "barcode": {
+                    "show": self.chk_bc_show.isChecked(),
+                    "center_x_mm": self.bc_cx.value(),
+                    "y_pos_mm": self.bc_y.value(),
+                    "module_width_mm": self.bc_w.value(),
+                    "height_mm": self.bc_h.value(),
+                },
+                "barcode_text": {
+                    "show": self.chk_bc_text_show.isChecked(),
+                    "center_x_mm": self.bc_text_cx.value(),
+                    "y_pos_mm": self.bc_text_y.value(),
+                    "font_size": self.bc_text_font.value(),
+                    "font_family": self.bc_text_font_family.currentText(),
+                },
+                "weight": self._text_element_from_widgets(
+                    self.chk_weight_show,
+                    self.weight_cx,
+                    self.weight_y,
+                    self.weight_font,
+                    self.weight_font_family,
+                ),
+            },
+        }
+        theme["elements"]["static_text"]["text"] = self.static_text_input.text()
+        theme["elements"]["weight"]["prefix"] = self.weight_prefix.text()
+        theme["elements"]["weight"]["suffix"] = self.weight_suffix.text()
+        theme["elements"]["weight"]["decimals"] = self.weight_decimals.value()
+        self._ensure_theme_defaults(theme)
+        return theme
+
+    def _set_text_element_widgets(self, element, chk, cx, yp, fs, ff):
+        chk.setChecked(bool(element.get("show", True)))
+        cx.setValue(float(element.get("center_x_mm", 20)))
+        yp.setValue(float(element.get("y_pos_mm", 5)))
+        fs.setValue(int(element.get("font_size", 10)))
+        self._set_combo_text(ff, element.get("font_family", "arial.ttf"))
+
+    def _apply_theme_to_widgets(self, theme):
+        self._ensure_theme_defaults(theme)
+        self._loading_theme = True
+        try:
+            self._set_combo_text(self.cmb_label_printer, theme.get("printer_name", ""))
+            self.lbl_w.setValue(float(theme["label"].get("width_mm", 80)))
+            self.lbl_h.setValue(float(theme["label"].get("height_mm", 10)))
+            self.lbl_gap.setValue(float(theme["label"].get("gap_mm", 3)))
+            self.off_x.setValue(float(theme["print_area"].get("x_pos_mm", 0)))
+            self.off_y.setValue(float(theme["print_area"].get("y_pos_mm", 0)))
+
+            elements = theme["elements"]
+            self._set_text_element_widgets(elements["static_text"], self.chk_static_show, self.static_cx, self.static_y, self.static_font, self.static_font_family)
+            self.static_text_input.setText(elements["static_text"].get("text", "Moussi"))
+            self._set_text_element_widgets(elements["product_name"], self.chk_name_show, self.name_cx, self.name_y, self.name_font, self.name_font_family)
+            self._set_text_element_widgets(elements["category"], self.chk_category_show, self.category_cx, self.category_y, self.category_font, self.category_font_family)
+            self._set_text_element_widgets(elements["model_name"], self.chk_model_show, self.model_cx, self.model_y, self.model_font, self.model_font_family)
+            self._set_text_element_widgets(elements["metal_type"], self.chk_metal_show, self.metal_cx, self.metal_y, self.metal_font, self.metal_font_family)
+            self._set_text_element_widgets(elements["price"], self.chk_price_show, self.price_cx, self.price_y, self.price_font, self.price_font_family)
+            self._set_text_element_widgets(elements["weight"], self.chk_weight_show, self.weight_cx, self.weight_y, self.weight_font, self.weight_font_family)
+            self.weight_prefix.setText(elements["weight"].get("prefix", "Poids: "))
+            self.weight_suffix.setText(elements["weight"].get("suffix", " g"))
+            self.weight_decimals.setValue(int(elements["weight"].get("decimals", 2)))
+
+            barcode_cfg = elements["barcode"]
+            self.chk_bc_show.setChecked(bool(barcode_cfg.get("show", True)))
+            self.bc_cx.setValue(float(barcode_cfg.get("center_x_mm", 20)))
+            self.bc_y.setValue(float(barcode_cfg.get("y_pos_mm", 16)))
+            self.bc_w.setValue(float(barcode_cfg.get("module_width_mm", 0.2)))
+            self.bc_h.setValue(float(barcode_cfg.get("height_mm", 6)))
+
+            barcode_text_cfg = elements["barcode_text"]
+            self.chk_bc_text_show.setChecked(bool(barcode_text_cfg.get("show", True)))
+            self.bc_text_cx.setValue(float(barcode_text_cfg.get("center_x_mm", 20)))
+            self.bc_text_y.setValue(float(barcode_text_cfg.get("y_pos_mm", 22)))
+            self.bc_text_font.setValue(int(barcode_text_cfg.get("font_size", 10)))
+            self._set_combo_text(self.bc_text_font_family, barcode_text_cfg.get("font_family", "arial.ttf"))
+        finally:
+            self._loading_theme = False
+
+        self.trigger_preview()
+
+    def _store_current_theme_from_widgets(self):
+        if not hasattr(self, "lbl_w"):
+            return
+
+        themes = self.cfg.setdefault("themes", {})
+        themes[self.current_theme_name] = self._collect_theme_from_widgets()
+
+    def _theme_name_from_user(self, title, label, default=""):
+        name, ok = QInputDialog.getText(self, title, label, QLineEdit.Normal, default)
+        if not ok:
+            return None
+
+        name = name.strip()
+        if not name:
+            QMessageBox.warning(self, "Erreur", "Le nom du theme est obligatoire.")
+            return None
+
+        return name
+
+    def on_theme_changed(self, name):
+        if self._loading_theme or not name or name == self.current_theme_name:
+            return
+
+        themes = self.cfg.setdefault("themes", {})
+        if name not in themes:
+            return
+
+        self._store_current_theme_from_widgets()
+        self.current_theme_name = name
+        self.cfg["active_theme"] = name
+        self._apply_theme_to_config(themes[name])
+        self._apply_theme_to_widgets(themes[name])
+
+    def create_theme(self):
+        name = self._theme_name_from_user("Nouveau theme", "Nom du nouveau theme:")
+        if not name:
+            return
+        if name in self.cfg.get("themes", {}):
+            QMessageBox.warning(self, "Erreur", "Ce theme existe deja.")
+            return
+
+        self._store_current_theme_from_widgets()
+        self.cfg["themes"][name] = self._collect_theme_from_widgets()
+        self.current_theme_name = name
+        self.cfg["active_theme"] = name
+        self._apply_theme_to_config(self.cfg["themes"][name])
+        self._refresh_theme_combo()
+
+    def duplicate_theme(self):
+        name = self._theme_name_from_user(
+            "Dupliquer theme",
+            "Nom de la copie:",
+            f"{self.current_theme_name} copie",
+        )
+        if not name:
+            return
+        if name in self.cfg.get("themes", {}):
+            QMessageBox.warning(self, "Erreur", "Ce theme existe deja.")
+            return
+
+        self._store_current_theme_from_widgets()
+        self.cfg["themes"][name] = copy.deepcopy(self.cfg["themes"][self.current_theme_name])
+        self.current_theme_name = name
+        self.cfg["active_theme"] = name
+        self._apply_theme_to_config(self.cfg["themes"][name])
+        self._refresh_theme_combo()
+
+    def rename_theme(self):
+        old_name = self.current_theme_name
+        name = self._theme_name_from_user("Renommer theme", "Nouveau nom:", old_name)
+        if not name or name == old_name:
+            return
+        if name in self.cfg.get("themes", {}):
+            QMessageBox.warning(self, "Erreur", "Ce theme existe deja.")
+            return
+
+        self._store_current_theme_from_widgets()
+        themes = self.cfg.setdefault("themes", {})
+        themes[name] = themes.pop(old_name)
+        self.current_theme_name = name
+        self.cfg["active_theme"] = name
+        self._apply_theme_to_config(themes[name])
+        self._refresh_theme_combo()
+
+    def delete_theme(self):
+        themes = self.cfg.setdefault("themes", {})
+        if len(themes) <= 1:
+            QMessageBox.warning(self, "Erreur", "Impossible de supprimer le dernier theme.")
+            return
+
+        reply = QMessageBox.question(
+            self,
+            "Confirmation",
+            f"Supprimer le theme '{self.current_theme_name}' ?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+
+        del themes[self.current_theme_name]
+        self.current_theme_name = next(iter(themes))
+        self.cfg["active_theme"] = self.current_theme_name
+        self._apply_theme_to_config(themes[self.current_theme_name])
+        self._refresh_theme_combo()
+        self._apply_theme_to_widgets(themes[self.current_theme_name])
+
     def trigger_preview(self, *args):
+        if getattr(self, "_loading_theme", False):
+            return
         self.preview_timer.start()
 
     # ==========================================
@@ -542,3 +893,6 @@ class LabelPrinterSettingsTab(QWidget):
         self.cfg["elements"]["weight"]["prefix"] = self.weight_prefix.text()
         self.cfg["elements"]["weight"]["suffix"] = self.weight_suffix.text()
         self.cfg["elements"]["weight"]["decimals"] = self.weight_decimals.value()
+
+        self.cfg["active_theme"] = self.current_theme_name
+        self.cfg.setdefault("themes", {})[self.current_theme_name] = self._theme_from_config(self.cfg)

@@ -3,10 +3,11 @@
 import os
 import io
 import base64
+import copy
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QGroupBox, QFormLayout, 
     QComboBox, QSpinBox, QCheckBox, QPushButton, QLabel, QColorDialog, 
-    QScrollArea, QLineEdit, QDialog, QMessageBox, QSlider, QFileDialog
+    QScrollArea, QLineEdit, QDialog, QMessageBox, QSlider, QFileDialog, QInputDialog
 )
 from PySide6.QtCore import Qt, QSize, QByteArray, QBuffer
 from PySide6.QtGui import QPixmap, QPainter, QTextDocument, QColor, QImage
@@ -88,6 +89,7 @@ class PdfPrinterTab(QWidget):
         self.save_callback = save_callback
         
         self.pdf_config = self.config.setdefault("pdf_config", {
+            "active_theme": "Default",
             "page_size": "A5", "margin_mm": 8,
             "fonts": {"shop_name": 22, "doc_title": 18, "normal": 12, "table_header": 12, "qr_text": 10},
             "colors": {"text_primary": "#333333", "table_header_bg": "#f5f5f5", "paid_green": "#27ae60", "debt_red": "#c0392b"},
@@ -98,7 +100,61 @@ class PdfPrinterTab(QWidget):
         })
         self.pdf_config = PdfHelper.normalize_pdf_config(self.pdf_config)
         self.config["pdf_config"] = self.pdf_config
+        self._ensure_theme_config()
         self.init_ui()
+
+    def _ensure_theme_config(self):
+        active_theme = str(self.pdf_config.get("active_theme") or "Default").strip() or "Default"
+        themes = self.pdf_config.get("themes")
+        if not isinstance(themes, dict):
+            themes = {}
+            self.pdf_config["themes"] = themes
+
+        if not themes:
+            themes[active_theme] = self._theme_from_config(self.pdf_config)
+        else:
+            for name in list(themes.keys()):
+                if not isinstance(themes[name], dict):
+                    del themes[name]
+
+        if active_theme not in themes:
+            themes[active_theme] = self._theme_from_config(self.pdf_config)
+
+        self.current_theme_name = active_theme
+        self.pdf_config["active_theme"] = active_theme
+        self._apply_theme_to_config(themes[active_theme])
+        self._loading_theme = False
+
+    def _theme_from_config(self, source):
+        return {
+            key: copy.deepcopy(value)
+            for key, value in (source or {}).items()
+            if key not in ("active_theme", "themes")
+        }
+
+    def _apply_theme_to_config(self, theme):
+        for key, value in PdfHelper.normalize_pdf_config(theme or {}).items():
+            if key not in ("active_theme", "themes"):
+                self.pdf_config[key] = copy.deepcopy(value)
+
+    def _set_combo_text(self, combo, text):
+        text = str(text or "")
+        if text and combo.findText(text) < 0:
+            combo.addItem(text)
+        combo.setCurrentText(text)
+
+    def _theme_names(self):
+        return list(self.pdf_config.setdefault("themes", {}).keys())
+
+    def _refresh_theme_combo(self):
+        if not hasattr(self, "cmb_theme"):
+            return
+
+        self.cmb_theme.blockSignals(True)
+        self.cmb_theme.clear()
+        self.cmb_theme.addItems(self._theme_names())
+        self.cmb_theme.setCurrentText(self.current_theme_name)
+        self.cmb_theme.blockSignals(False)
 
     def init_ui(self):
         main_layout = QVBoxLayout(self)
@@ -110,6 +166,33 @@ class PdfPrinterTab(QWidget):
         settings_layout.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea(); scroll.setWidgetResizable(True)
         content = QWidget(); form_layout = QVBoxLayout(content)
+
+        grp_theme = QGroupBox("Themes PDF")
+        f_theme = QFormLayout(grp_theme)
+        self.cmb_theme = QComboBox()
+        self._refresh_theme_combo()
+        self.cmb_theme.currentTextChanged.connect(self.on_theme_changed)
+
+        theme_buttons = QHBoxLayout()
+        self.btn_theme_new = QPushButton("Nouveau")
+        self.btn_theme_duplicate = QPushButton("Dupliquer")
+        self.btn_theme_rename = QPushButton("Renommer")
+        self.btn_theme_delete = QPushButton("Supprimer")
+        self.btn_theme_new.clicked.connect(self.create_theme)
+        self.btn_theme_duplicate.clicked.connect(self.duplicate_theme)
+        self.btn_theme_rename.clicked.connect(self.rename_theme)
+        self.btn_theme_delete.clicked.connect(self.delete_theme)
+        for btn in (
+            self.btn_theme_new,
+            self.btn_theme_duplicate,
+            self.btn_theme_rename,
+            self.btn_theme_delete,
+        ):
+            theme_buttons.addWidget(btn)
+
+        f_theme.addRow("Theme actif:", self.cmb_theme)
+        f_theme.addRow(theme_buttons)
+        form_layout.addWidget(grp_theme)
 
         # 1. Format & Marges
         grp_format = QGroupBox("1. Format & Marges & Logo")
@@ -252,6 +335,214 @@ class PdfPrinterTab(QWidget):
         
         self.generate_preview()
 
+    def _set_color_button(self, btn, color):
+        btn.setProperty("selected_color", color)
+        btn.setStyleSheet(f"background-color: {color}; border: 1px solid #777; height: 25px;")
+
+    def _write_widgets_to_config(self):
+        self.pdf_config["page_size"] = self.cmb_page_size.currentText()
+        self.pdf_config["margin_mm"] = self.spin_margin.value()
+
+        logo_path = self.lbl_logo_path.text()
+        self.pdf_config.setdefault("logo", {})
+        self.pdf_config["logo"]["path"] = "" if logo_path == "Aucun logo" else logo_path
+
+        self.pdf_config["fonts"] = {
+            "shop_name": self.spin_f_shop.value(),
+            "doc_title": self.spin_f_title.value(),
+            "normal": self.spin_f_norm.value(),
+            "table_header": self.spin_f_th.value(),
+            "qr_text": self.spin_f_qr.value(),
+        }
+
+        self.pdf_config["colors"] = {
+            "text_primary": self.btn_c_text.property("selected_color"),
+            "table_header_bg": self.btn_c_th.property("selected_color"),
+            "paid_green": self.btn_c_green.property("selected_color"),
+            "debt_red": self.btn_c_red.property("selected_color"),
+        }
+        self.pdf_config["codes"] = {
+            "qr_link": self.inp_qr_link.text(),
+            "qr_text": self.inp_qr_text.text(),
+            "qr_size": self.spin_qr_size.value(),
+            "show_qr": self.chk_show_qr.isChecked(),
+            "invoice_barcode_mode": self.cmb_inv_bc_mode.currentText(),
+        }
+
+        self.pdf_config["display"] = {
+            "show_rc_nif": self.chk_rc.isChecked(),
+            "show_history": self.chk_hist.isChecked(),
+            "show_weight_balance": self.chk_weight.isChecked(),
+            "show_item_note": self.chk_item_note.isChecked(),
+            "show_item_code_column": self.chk_col_code.isChecked(),
+            "item_code_format": self.cmb_code_format.currentText(),
+            "reste_in_weight": self.chk_reste_weight.isChecked(),
+            "item_barcode_w": self.spin_item_bc_w.value(),
+            "item_barcode_h": self.spin_item_bc_h.value(),
+        }
+
+        self.pdf_config["texts"] = {
+            "title_facture": self.inp_t_facture.text(),
+            "title_versement": self.inp_t_vers.text(),
+            "text_arrete": self.inp_t_arrete.text(),
+            "policy_paid": self.inp_p_paid.text(),
+            "policy_debt": self.inp_p_debt.text(),
+            "arabic_paid": self.inp_a_paid.text(),
+            "arabic_debt": self.inp_a_debt.text(),
+        }
+
+    def _collect_theme_from_widgets(self):
+        self._write_widgets_to_config()
+        return self._theme_from_config(self.pdf_config)
+
+    def _apply_theme_to_widgets(self, theme):
+        theme = PdfHelper.normalize_pdf_config(theme or {})
+        self._loading_theme = True
+        try:
+            self._set_combo_text(self.cmb_page_size, theme.get("page_size", "A5"))
+            self.spin_margin.setValue(int(theme.get("margin_mm", 8)))
+
+            logo = theme.get("logo", {})
+            self.lbl_logo_path.setText(logo.get("path") or "Aucun logo")
+
+            fonts = theme.get("fonts", {})
+            self.spin_f_shop.setValue(int(fonts.get("shop_name", 22)))
+            self.spin_f_title.setValue(int(fonts.get("doc_title", 18)))
+            self.spin_f_norm.setValue(int(fonts.get("normal", 12)))
+            self.spin_f_th.setValue(int(fonts.get("table_header", 12)))
+            self.spin_f_qr.setValue(int(fonts.get("qr_text", 10)))
+
+            codes = theme.get("codes", {})
+            self.chk_show_qr.setChecked(bool(codes.get("show_qr", True)))
+            self.inp_qr_link.setText(codes.get("qr_link", ""))
+            self.inp_qr_text.setText(codes.get("qr_text", "Notre Page"))
+            self.spin_qr_size.setValue(int(codes.get("qr_size", 60)))
+            self._set_combo_text(self.cmb_inv_bc_mode, codes.get("invoice_barcode_mode", "Code-Barres + Texte"))
+
+            disp = theme.get("display", {})
+            self.chk_col_code.setChecked(bool(disp.get("show_item_code_column", True)))
+            self._set_combo_text(self.cmb_code_format, disp.get("item_code_format", "Code-Barres"))
+            self.chk_item_note.setChecked(bool(disp.get("show_item_note", True)))
+            self.spin_item_bc_w.setValue(int(disp.get("item_barcode_w", 70)))
+            self.spin_item_bc_h.setValue(int(disp.get("item_barcode_h", 20)))
+            self.chk_rc.setChecked(bool(disp.get("show_rc_nif", True)))
+            self.chk_hist.setChecked(bool(disp.get("show_history", True)))
+            self.chk_weight.setChecked(bool(disp.get("show_weight_balance", True)))
+            self.chk_reste_weight.setChecked(bool(disp.get("reste_in_weight", True)))
+
+            colors = theme.get("colors", {})
+            self._set_color_button(self.btn_c_text, colors.get("text_primary", "#333333"))
+            self._set_color_button(self.btn_c_th, colors.get("table_header_bg", "#f5f5f5"))
+            self._set_color_button(self.btn_c_green, colors.get("paid_green", "#27ae60"))
+            self._set_color_button(self.btn_c_red, colors.get("debt_red", "#c0392b"))
+
+            texts = theme.get("texts", {})
+            self.inp_t_facture.setText(texts.get("title_facture", "FACTURE"))
+            self.inp_t_vers.setText(texts.get("title_versement", "BON DE VERSEMENT"))
+            self.inp_t_arrete.setText(texts.get("text_arrete", "Arrete la presente somme de :"))
+            self.inp_p_paid.setText(texts.get("policy_paid", "Le produit vendu n'est ni repris ni echange."))
+            self.inp_p_debt.setText(texts.get("policy_debt", "Les versements ne sont ni rembourses ni echanges."))
+            self.inp_a_paid.setText(texts.get("arabic_paid", ""))
+            self.inp_a_debt.setText(texts.get("arabic_debt", ""))
+        finally:
+            self._loading_theme = False
+
+        self.generate_preview()
+
+    def _store_current_theme_from_widgets(self):
+        if not hasattr(self, "cmb_page_size"):
+            return
+        self.pdf_config.setdefault("themes", {})[self.current_theme_name] = self._collect_theme_from_widgets()
+
+    def _theme_name_from_user(self, title, label, default=""):
+        name, ok = QInputDialog.getText(self, title, label, QLineEdit.Normal, default)
+        if not ok:
+            return None
+        name = name.strip()
+        if not name:
+            QMessageBox.warning(self, "Erreur", "Le nom du theme est obligatoire.")
+            return None
+        return name
+
+    def on_theme_changed(self, name):
+        if self._loading_theme or not name or name == self.current_theme_name:
+            return
+        themes = self.pdf_config.setdefault("themes", {})
+        if name not in themes:
+            return
+        self._store_current_theme_from_widgets()
+        self.current_theme_name = name
+        self.pdf_config["active_theme"] = name
+        self._apply_theme_to_config(themes[name])
+        self._apply_theme_to_widgets(themes[name])
+
+    def create_theme(self):
+        name = self._theme_name_from_user("Nouveau theme", "Nom du nouveau theme:")
+        if not name:
+            return
+        themes = self.pdf_config.setdefault("themes", {})
+        if name in themes:
+            QMessageBox.warning(self, "Erreur", "Ce theme existe deja.")
+            return
+        self._store_current_theme_from_widgets()
+        themes[name] = self._collect_theme_from_widgets()
+        self.current_theme_name = name
+        self.pdf_config["active_theme"] = name
+        self._apply_theme_to_config(themes[name])
+        self._refresh_theme_combo()
+
+    def duplicate_theme(self):
+        name = self._theme_name_from_user("Dupliquer theme", "Nom de la copie:", f"{self.current_theme_name} copie")
+        if not name:
+            return
+        themes = self.pdf_config.setdefault("themes", {})
+        if name in themes:
+            QMessageBox.warning(self, "Erreur", "Ce theme existe deja.")
+            return
+        self._store_current_theme_from_widgets()
+        themes[name] = copy.deepcopy(themes[self.current_theme_name])
+        self.current_theme_name = name
+        self.pdf_config["active_theme"] = name
+        self._apply_theme_to_config(themes[name])
+        self._refresh_theme_combo()
+
+    def rename_theme(self):
+        old_name = self.current_theme_name
+        name = self._theme_name_from_user("Renommer theme", "Nouveau nom:", old_name)
+        if not name or name == old_name:
+            return
+        themes = self.pdf_config.setdefault("themes", {})
+        if name in themes:
+            QMessageBox.warning(self, "Erreur", "Ce theme existe deja.")
+            return
+        self._store_current_theme_from_widgets()
+        themes[name] = themes.pop(old_name)
+        self.current_theme_name = name
+        self.pdf_config["active_theme"] = name
+        self._apply_theme_to_config(themes[name])
+        self._refresh_theme_combo()
+
+    def delete_theme(self):
+        themes = self.pdf_config.setdefault("themes", {})
+        if len(themes) <= 1:
+            QMessageBox.warning(self, "Erreur", "Impossible de supprimer le dernier theme.")
+            return
+        reply = QMessageBox.question(
+            self,
+            "Confirmation",
+            f"Supprimer le theme '{self.current_theme_name}' ?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        del themes[self.current_theme_name]
+        self.current_theme_name = next(iter(themes))
+        self.pdf_config["active_theme"] = self.current_theme_name
+        self._apply_theme_to_config(themes[self.current_theme_name])
+        self._refresh_theme_combo()
+        self._apply_theme_to_widgets(themes[self.current_theme_name])
+
     def create_color_button(self, key, default_color):
         btn = QPushButton(); btn.setProperty("selected_color", default_color)
         btn.setStyleSheet(f"background-color: {default_color}; border: 1px solid #777; height: 25px;")
@@ -296,35 +587,16 @@ class PdfPrinterTab(QWidget):
         except: return ""
 
     def update_config_dict(self):
-        self.pdf_config["page_size"] = self.cmb_page_size.currentText()
-        self.pdf_config["margin_mm"] = self.spin_margin.value()
-        
-        self.pdf_config["fonts"] = {
-            "shop_name": self.spin_f_shop.value(), "doc_title": self.spin_f_title.value(),
-            "normal": self.spin_f_norm.value(), "table_header": self.spin_f_th.value(), "qr_text": self.spin_f_qr.value()
-        }
-        
-        self.pdf_config["colors"] = {"text_primary": self.btn_c_text.property("selected_color"), "table_header_bg": self.btn_c_th.property("selected_color"), "paid_green": self.btn_c_green.property("selected_color"), "debt_red": self.btn_c_red.property("selected_color")}
-        self.pdf_config["codes"] = {"qr_link": self.inp_qr_link.text(), "qr_text": self.inp_qr_text.text(), "qr_size": self.spin_qr_size.value(), "show_qr": self.chk_show_qr.isChecked(), "invoice_barcode_mode": self.cmb_inv_bc_mode.currentText()}
-        
-        self.pdf_config["display"] = {
-            "show_rc_nif": self.chk_rc.isChecked(), "show_history": self.chk_hist.isChecked(), "show_weight_balance": self.chk_weight.isChecked(), 
-            "show_item_note": self.chk_item_note.isChecked(), "show_item_code_column": self.chk_col_code.isChecked(), 
-            "item_code_format": self.cmb_code_format.currentText(), "reste_in_weight": self.chk_reste_weight.isChecked(),
-            "item_barcode_w": self.spin_item_bc_w.value(), "item_barcode_h": self.spin_item_bc_h.value()
-        }
-        
-        self.pdf_config["texts"] = {
-            "title_facture": self.inp_t_facture.text(), "title_versement": self.inp_t_vers.text(), 
-            "text_arrete": self.inp_t_arrete.text(),
-            "policy_paid": self.inp_p_paid.text(), "policy_debt": self.inp_p_debt.text(), 
-            "arabic_paid": self.inp_a_paid.text(), "arabic_debt": self.inp_a_debt.text()
-        }
+        self._write_widgets_to_config()
+        self.pdf_config["active_theme"] = self.current_theme_name
+        self.pdf_config.setdefault("themes", {})[self.current_theme_name] = self._theme_from_config(self.pdf_config)
 
     def save_config_local(self):
         self.update_config_dict(); self.save_callback()
 
     def generate_preview(self):
+        if getattr(self, "_loading_theme", False):
+            return
         self.update_config_dict(); cfg = self.pdf_config
         c_txt = cfg["colors"]["text_primary"]; c_th = cfg["colors"]["table_header_bg"]
         c_grn = cfg["colors"]["paid_green"]; c_red = cfg["colors"]["debt_red"]

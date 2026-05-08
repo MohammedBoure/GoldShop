@@ -92,6 +92,7 @@ class SettingsTab(QWidget):
             },
             
             "thermal_config": {
+                "active_theme": "Default",
                 "printer_name": "",
                 "print_profile": "default",
                 "paper_width": "80mm",
@@ -103,6 +104,7 @@ class SettingsTab(QWidget):
             
             "label_config": {
                 "server": {"port": 38476},
+                "active_theme": "Default",
                 "printer_name": "", 
                 "label": {"width_mm": 80, "height_mm": 10, "gap_mm": 3},
                 "print_area": {"x_pos_mm": 0, "y_pos_mm": 0},
