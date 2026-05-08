@@ -78,8 +78,58 @@ class ThermalPrinterTab(QWidget):
         super().__init__()
         self.config = config
         self.save_callback = save_callback
+        self._ensure_theme_config()
         self.logo_settings = self.config.get("thermal_config", {}).get("logo_settings", {'scale': 100, 'threshold': 127})
         self.init_ui()
+
+    def _ensure_theme_config(self):
+        tc = self.config.setdefault("thermal_config", {})
+        active_theme = str(tc.get("active_theme") or "Default").strip() or "Default"
+        themes = tc.get("themes")
+        if not isinstance(themes, dict):
+            themes = {}
+            tc["themes"] = themes
+
+        if not themes:
+            themes[active_theme] = self._theme_from_config(tc)
+        elif active_theme not in themes:
+            themes[active_theme] = self._theme_from_config(tc)
+
+        self.current_theme_name = active_theme
+        tc["active_theme"] = active_theme
+        self._apply_theme_to_config(themes[active_theme])
+        self._loading_theme = False
+
+    def _theme_from_config(self, source):
+        return {
+            key: copy.deepcopy(value)
+            for key, value in (source or {}).items()
+            if key not in ("active_theme", "themes")
+        }
+
+    def _apply_theme_to_config(self, theme):
+        tc = self.config.setdefault("thermal_config", {})
+        for key, value in (theme or {}).items():
+            tc[key] = copy.deepcopy(value)
+
+    def _set_combo_text(self, combo, text):
+        text = str(text or "")
+        if text and combo.findText(text) < 0:
+            combo.addItem(text)
+        combo.setCurrentText(text)
+
+    def _theme_names(self):
+        return list(self.config.setdefault("thermal_config", {}).setdefault("themes", {}).keys())
+
+    def _refresh_theme_combo(self):
+        if not hasattr(self, "cmb_theme"):
+            return
+
+        self.cmb_theme.blockSignals(True)
+        self.cmb_theme.clear()
+        self.cmb_theme.addItems(self._theme_names())
+        self.cmb_theme.setCurrentText(self.current_theme_name)
+        self.cmb_theme.blockSignals(False)
 
     def get_system_printers(self):
         try: return QPrinterInfo.availablePrinterNames()
@@ -99,10 +149,37 @@ class ThermalPrinterTab(QWidget):
         content = QWidget(); form_layout = QVBoxLayout(content)
         tc = self.config.get("thermal_config", {})
 
+        grp_theme = QGroupBox("Themes ticket thermique")
+        f_theme = QFormLayout(grp_theme)
+        self.cmb_theme = QComboBox()
+        self._refresh_theme_combo()
+        self.cmb_theme.currentTextChanged.connect(self.on_theme_changed)
+
+        theme_buttons = QHBoxLayout()
+        self.btn_theme_new = QPushButton("Nouveau")
+        self.btn_theme_duplicate = QPushButton("Dupliquer")
+        self.btn_theme_rename = QPushButton("Renommer")
+        self.btn_theme_delete = QPushButton("Supprimer")
+        self.btn_theme_new.clicked.connect(self.create_theme)
+        self.btn_theme_duplicate.clicked.connect(self.duplicate_theme)
+        self.btn_theme_rename.clicked.connect(self.rename_theme)
+        self.btn_theme_delete.clicked.connect(self.delete_theme)
+        for btn in (
+            self.btn_theme_new,
+            self.btn_theme_duplicate,
+            self.btn_theme_rename,
+            self.btn_theme_delete,
+        ):
+            theme_buttons.addWidget(btn)
+
+        f_theme.addRow("Theme actif:", self.cmb_theme)
+        f_theme.addRow(theme_buttons)
+        form_layout.addWidget(grp_theme)
+
         # --- Hardware ---
         grp_hw = QGroupBox("1. Imprimante"); f_hw = QFormLayout(grp_hw)
         self.cmb_printer = QComboBox(); self.cmb_printer.addItems([""] + self.get_system_printers())
-        self.cmb_printer.setCurrentText(tc.get("printer_name", ""))
+        self._set_combo_text(self.cmb_printer, tc.get("printer_name", ""))
         f_hw.addRow("Sélection:", self.cmb_printer); form_layout.addWidget(grp_hw)
 
         # --- Identity & Logo ---
@@ -213,6 +290,158 @@ class ThermalPrinterTab(QWidget):
     # ==========================================
     # LOGIC & GENERATORS
     # ==========================================
+    def _collect_theme_from_widgets(self):
+        tc = self._theme_from_config(self.config.setdefault("thermal_config", {}))
+        tc.update({
+            "printer_name": self.cmb_printer.currentText(),
+            "store_name": self.inp_name.text(),
+            "activity": self.inp_activity.text(),
+            "address": self.inp_address.text(),
+            "phone": self.inp_phone.text(),
+            "mobile": self.inp_mobile.text(),
+            "logo_path": "" if self.lbl_logo.text() == "Aucun logo" else self.lbl_logo.text(),
+            "logo_settings": copy.deepcopy(self.logo_settings),
+            "qr_link": self.inp_qr_link.text(),
+            "qr_text": self.inp_qr_text.text(),
+            "qr_size": self.spin_qr_size.value(),
+            "qr_pos": self.cmb_qr_pos.currentText(),
+            "show_barcode": self.chk_show_barcode.isChecked(),
+            "barcode_height": self.spin_barcode_height.value(),
+            "show_item_barcode": self.chk_show_item_barcode.isChecked(),
+            "show_weight": self.chk_show_weight.isChecked(),
+            "show_history": self.chk_show_history.isChecked(),
+            "page_width": self.spin_w.value(),
+            "center_x": self.spin_cx.value(),
+            "margin": self.spin_m.value(),
+            "font_title": self.spin_f_title.value(),
+            "font_normal": self.spin_f_norm.value(),
+        })
+        return tc
+
+    def _apply_theme_to_widgets(self, theme):
+        self._loading_theme = True
+        try:
+            self._set_combo_text(self.cmb_printer, theme.get("printer_name", ""))
+            self.inp_name.setText(theme.get("store_name", "Bijouterie GoldShop"))
+            self.inp_activity.setText(theme.get("activity", "Vente_Reparation_Transformation"))
+            self.inp_address.setText(theme.get("address", "CAMP CHEVALIER_JIJEL_ALGERIA"))
+            self.inp_phone.setText(theme.get("phone", "0.30.51.49.84"))
+            self.inp_mobile.setText(theme.get("mobile", "06.74.59.60.48"))
+            self.lbl_logo.setText(theme.get("logo_path") or "Aucun logo")
+            self.logo_settings = copy.deepcopy(theme.get("logo_settings", {'scale': 100, 'threshold': 127}))
+            self.inp_qr_link.setText(theme.get("qr_link", ""))
+            self.inp_qr_text.setText(theme.get("qr_text", "JEWELRY AMINE LAOUICI"))
+            self.spin_qr_size.setValue(int(theme.get("qr_size", 70)))
+            self._set_combo_text(self.cmb_qr_pos, theme.get("qr_pos", "Haut (Ã€ Gauche)"))
+            self.chk_show_barcode.setChecked(bool(theme.get("show_barcode", True)))
+            self.spin_barcode_height.setValue(int(theme.get("barcode_height", 50)))
+            self.chk_show_item_barcode.setChecked(bool(theme.get("show_item_barcode", True)))
+            self.chk_show_weight.setChecked(bool(theme.get("show_weight", True)))
+            self.chk_show_history.setChecked(bool(theme.get("show_history", True)))
+            self.spin_w.setValue(int(theme.get("page_width", 576)))
+            self.spin_cx.setValue(int(theme.get("center_x", 288)))
+            self.spin_m.setValue(int(theme.get("margin", 20)))
+            self.spin_f_title.setValue(int(theme.get("font_title", 32)))
+            self.spin_f_norm.setValue(int(theme.get("font_normal", 22)))
+        finally:
+            self._loading_theme = False
+        self.generate_preview()
+
+    def _store_current_theme_from_widgets(self):
+        if not hasattr(self, "cmb_printer"):
+            return
+        tc = self.config.setdefault("thermal_config", {})
+        tc.setdefault("themes", {})[self.current_theme_name] = self._collect_theme_from_widgets()
+
+    def _theme_name_from_user(self, title, label, default=""):
+        name, ok = QInputDialog.getText(self, title, label, QLineEdit.Normal, default)
+        if not ok:
+            return None
+        name = name.strip()
+        if not name:
+            QMessageBox.warning(self, "Erreur", "Le nom du theme est obligatoire.")
+            return None
+        return name
+
+    def on_theme_changed(self, name):
+        if self._loading_theme or not name or name == self.current_theme_name:
+            return
+        themes = self.config.setdefault("thermal_config", {}).setdefault("themes", {})
+        if name not in themes:
+            return
+        self._store_current_theme_from_widgets()
+        self.current_theme_name = name
+        self.config["thermal_config"]["active_theme"] = name
+        self._apply_theme_to_config(themes[name])
+        self._apply_theme_to_widgets(themes[name])
+
+    def create_theme(self):
+        name = self._theme_name_from_user("Nouveau theme", "Nom du nouveau theme:")
+        if not name:
+            return
+        themes = self.config.setdefault("thermal_config", {}).setdefault("themes", {})
+        if name in themes:
+            QMessageBox.warning(self, "Erreur", "Ce theme existe deja.")
+            return
+        self._store_current_theme_from_widgets()
+        themes[name] = self._collect_theme_from_widgets()
+        self.current_theme_name = name
+        self.config["thermal_config"]["active_theme"] = name
+        self._apply_theme_to_config(themes[name])
+        self._refresh_theme_combo()
+
+    def duplicate_theme(self):
+        name = self._theme_name_from_user("Dupliquer theme", "Nom de la copie:", f"{self.current_theme_name} copie")
+        if not name:
+            return
+        themes = self.config.setdefault("thermal_config", {}).setdefault("themes", {})
+        if name in themes:
+            QMessageBox.warning(self, "Erreur", "Ce theme existe deja.")
+            return
+        self._store_current_theme_from_widgets()
+        themes[name] = copy.deepcopy(themes[self.current_theme_name])
+        self.current_theme_name = name
+        self.config["thermal_config"]["active_theme"] = name
+        self._apply_theme_to_config(themes[name])
+        self._refresh_theme_combo()
+
+    def rename_theme(self):
+        old_name = self.current_theme_name
+        name = self._theme_name_from_user("Renommer theme", "Nouveau nom:", old_name)
+        if not name or name == old_name:
+            return
+        themes = self.config.setdefault("thermal_config", {}).setdefault("themes", {})
+        if name in themes:
+            QMessageBox.warning(self, "Erreur", "Ce theme existe deja.")
+            return
+        self._store_current_theme_from_widgets()
+        themes[name] = themes.pop(old_name)
+        self.current_theme_name = name
+        self.config["thermal_config"]["active_theme"] = name
+        self._apply_theme_to_config(themes[name])
+        self._refresh_theme_combo()
+
+    def delete_theme(self):
+        themes = self.config.setdefault("thermal_config", {}).setdefault("themes", {})
+        if len(themes) <= 1:
+            QMessageBox.warning(self, "Erreur", "Impossible de supprimer le dernier theme.")
+            return
+        reply = QMessageBox.question(
+            self,
+            "Confirmation",
+            f"Supprimer le theme '{self.current_theme_name}' ?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        del themes[self.current_theme_name]
+        self.current_theme_name = next(iter(themes))
+        self.config["thermal_config"]["active_theme"] = self.current_theme_name
+        self._apply_theme_to_config(themes[self.current_theme_name])
+        self._refresh_theme_combo()
+        self._apply_theme_to_widgets(themes[self.current_theme_name])
+
     def browse_logo_file(self):
         path, _ = QFileDialog.getOpenFileName(self, "Choisir le Logo", "", "Images (*.png *.jpg *.bmp *.jpeg)")
         if path:
@@ -484,6 +713,8 @@ class ThermalPrinterTab(QWidget):
         return y + 20
 
     def generate_preview(self):
+        if getattr(self, "_loading_theme", False):
+            return
         w = self.spin_w.value()
         pixmap = QPixmap(w, 2000); pixmap.fill(Qt.white)
         painter = QPainter(pixmap); painter.setRenderHint(QPainter.Antialiasing)
@@ -543,6 +774,8 @@ class ThermalPrinterTab(QWidget):
         tc["margin"] = self.spin_m.value()
         tc["font_title"] = self.spin_f_title.value()
         tc["font_normal"] = self.spin_f_norm.value()
+        tc["active_theme"] = self.current_theme_name
+        tc.setdefault("themes", {})[self.current_theme_name] = self._collect_theme_from_widgets()
 
     def save_config_local(self):
         self.update_config_dict() 
