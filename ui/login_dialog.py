@@ -14,7 +14,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QPixmap
 import qtawesome as qta
 
-SESSION_FILE = "session.json"
+RUNTIME_DIR = "runtime"
+SESSION_FILE = os.path.join(RUNTIME_DIR, "session.json")
+LEGACY_SESSION_FILE = "session.json"
 
 def get_resource_path(relative_path):
     try:
@@ -198,6 +200,7 @@ class LoginDialog(QDialog):
     def save_session(self, username, password):
         if self.chk_remember.isChecked():
             try:
+                os.makedirs(RUNTIME_DIR, exist_ok=True)
                 pwd_bytes = password.encode('utf-8')
                 pwd_b64 = base64.b64encode(pwd_bytes).decode('utf-8')
                 
@@ -209,11 +212,14 @@ class LoginDialog(QDialog):
         else:
             if os.path.exists(SESSION_FILE):
                 os.remove(SESSION_FILE)
+            if os.path.exists(LEGACY_SESSION_FILE):
+                os.remove(LEGACY_SESSION_FILE)
 
     def load_session(self):
-        if os.path.exists(SESSION_FILE):
+        session_file = SESSION_FILE if os.path.exists(SESSION_FILE) else LEGACY_SESSION_FILE
+        if os.path.exists(session_file):
             try:
-                with open(SESSION_FILE, 'r') as f:
+                with open(session_file, 'r') as f:
                     data = json.load(f)
                     
                 username = data.get("username", "")

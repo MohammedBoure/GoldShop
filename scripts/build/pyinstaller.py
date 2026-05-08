@@ -8,8 +8,8 @@ import mysql.connector
 
 def build_production():
 
-    project_dir = os.path.abspath(os.path.dirname(__file__))
-    main_script = "main.py"
+    project_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    main_script = os.path.join(project_dir, "main.py")
     exe_name = "GOLDSHOP"
 
     # Detect MySQL connector paths (pure Python)
@@ -56,14 +56,15 @@ def build_production():
 
     try:
         print(f"🏗️ Building {exe_name} for production...\n")
-        subprocess.check_call(command)
+        subprocess.check_call(command, cwd=project_dir)
 
         # 3. Post-build: copy external config files
         dist_path = os.path.join(project_dir, "dist", exe_name)
 
         for cfg in (".env", "config.json"):
-            if os.path.exists(cfg):
-                shutil.copy(cfg, dist_path)
+            cfg_path = os.path.join(project_dir, cfg)
+            if os.path.exists(cfg_path):
+                shutil.copy(cfg_path, dist_path)
                 print(f"✅ Copied external config: {cfg}")
 
         # 4. Create runtime folders

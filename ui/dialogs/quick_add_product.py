@@ -17,6 +17,10 @@ import qtawesome as qta
 
 from ui.widgets.inventory.tabs_batches.tabs_batches import ProductNameSelectionDialog, CategorySelectionDialog
 
+RUNTIME_DIR = "runtime"
+INVENTORY_STATE_FILE = os.path.join(RUNTIME_DIR, "inventory_last_state.json")
+LEGACY_INVENTORY_STATE_FILE = "inventory_last_state.json"
+
 class QuickAddProductDialog(QDialog):
     def __init__(self, manager, parent=None):
         super().__init__(parent)
@@ -318,17 +322,19 @@ class QuickAddProductDialog(QDialog):
             "item_type": self.combo_item_type.currentData()
         }
         try:
-            with open("inventory_last_state.json", "w", encoding="utf-8") as f:
+            os.makedirs(RUNTIME_DIR, exist_ok=True)
+            with open(INVENTORY_STATE_FILE, "w", encoding="utf-8") as f:
                 json.dump(state, f, ensure_ascii=False, indent=4)
         except Exception as e:
             pass # Ignore errors on save
 
     # 🟢 2. دالة استرجاع الحالة
     def load_last_state(self):
-        if not os.path.exists("inventory_last_state.json"):
+        state_file = INVENTORY_STATE_FILE if os.path.exists(INVENTORY_STATE_FILE) else LEGACY_INVENTORY_STATE_FILE
+        if not os.path.exists(state_file):
             return
         try:
-            with open("inventory_last_state.json", "r", encoding="utf-8") as f:
+            with open(state_file, "r", encoding="utf-8") as f:
                 state = json.load(f)
 
             # 1. استعادة الاسم
