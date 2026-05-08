@@ -102,7 +102,7 @@ class VirtualNumpad(QDialog):
         """)
         btn_backspace.clicked.connect(self.backspace)
 
-        btn_enter_text = "Fermer" if self.mode == "direct" else "✔ Valider"
+        btn_enter_text = "Valider" if self.mode == "direct" else "✔ Valider"
         btn_enter = QPushButton(btn_enter_text)
         btn_enter.setFixedHeight(70)
         btn_enter.setStyleSheet("""
