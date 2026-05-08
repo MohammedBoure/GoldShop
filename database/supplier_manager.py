@@ -13,13 +13,24 @@ class SupplierManager:
     def __init__(self, db_instance):
         self.db = db_instance
 
+    @staticmethod
+    def _is_silver_asset(metal_id=None, asset_name: str = "", metal_category: str = "") -> bool:
+        if str(metal_category or "").upper() == "SILVER":
+            return True
+
+        name = str(asset_name or "").upper()
+        return "ARG" in name or metal_id in (6, 7, 8, 9)
+
     def add_supplier(self, name: str, phone: str = "", address: str = "", base_metal_id: int = None, bal_gold: float = 0.0, bal_money: float = 0.0, bal_silver: float = 0.0) -> Optional[int]:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
                 
-                query_sup = "INSERT INTO Suppliers (name, phone, address) VALUES (%s, %s, %s)"
-                cursor.execute(query_sup, (name, phone, address))
+                query_sup = """
+                    INSERT INTO Suppliers (name, phone, address, base_metal_type_id)
+                    VALUES (%s, %s, %s, %s)
+                """
+                cursor.execute(query_sup, (name, phone, address, base_metal_id))
                 supplier_id = cursor.lastrowid
                 
                 if float(bal_money) != 0:
@@ -51,7 +62,14 @@ class SupplierManager:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
                 
-                cursor.execute("UPDATE Suppliers SET name=%s, phone=%s, address=%s WHERE id=%s", (name, phone, address, sid))
+                cursor.execute(
+                    """
+                    UPDATE Suppliers
+                    SET name=%s, phone=%s, address=%s, base_metal_type_id=%s
+                    WHERE id=%s
+                    """,
+                    (name, phone, address, base_metal_id, sid),
+                )
                 cursor.execute("DELETE FROM PartnerInitialBalances WHERE partner_id=%s AND partner_type='SUPPLIER'", (sid,))
                 
                 if float(bal_money) != 0:
@@ -99,17 +117,56 @@ class SupplierManager:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
                 query = """
-                    SELECT 
+                    SELECT
                         s.*,
+                        (
+                            SELECT metal_type_id
+                            FROM PartnerInitialBalances
+                            WHERE partner_id = s.id
+                              AND partner_type = 'SUPPLIER'
+                              AND metal_type_id IS NOT NULL
+                            LIMIT 1
+                        ) AS base_metal_type_id_from_initial,
                         (SELECT COALESCE(SUM(initial_amount), 0) FROM PartnerInitialBalances WHERE partner_id = s.id AND partner_type = 'SUPPLIER' AND currency_id IS NOT NULL) AS initial_balance_money,
-                        (SELECT COALESCE(SUM(initial_amount), 0) FROM PartnerInitialBalances WHERE partner_id = s.id AND partner_type = 'SUPPLIER' AND metal_type_id IN (1,2,3,4,5)) AS initial_balance_gold,
-                        (SELECT COALESCE(SUM(initial_amount), 0) FROM PartnerInitialBalances WHERE partner_id = s.id AND partner_type = 'SUPPLIER' AND metal_type_id IN (6,7)) AS initial_balance_silver,
-                        (SELECT metal_type_id FROM PartnerInitialBalances WHERE partner_id = s.id AND partner_type = 'SUPPLIER' AND metal_type_id IS NOT NULL LIMIT 1) AS base_metal_type_id
+                        (
+                            SELECT COALESCE(SUM(pib.initial_amount), 0)
+                            FROM PartnerInitialBalances pib
+                            LEFT JOIN MetalTypes mt ON mt.id = pib.metal_type_id
+                            WHERE pib.partner_id = s.id
+                              AND pib.partner_type = 'SUPPLIER'
+                              AND pib.metal_type_id IS NOT NULL
+                              AND (
+                                  mt.metal_category = 'GOLD'
+                                  OR (
+                                      COALESCE(mt.metal_category, '') <> 'SILVER'
+                                      AND LOWER(COALESCE(mt.name, '')) NOT LIKE '%argent%'
+                                      AND pib.metal_type_id NOT IN (6,7,8,9)
+                                  )
+                              )
+                        ) AS initial_balance_gold,
+                        (
+                            SELECT COALESCE(SUM(pib.initial_amount), 0)
+                            FROM PartnerInitialBalances pib
+                            LEFT JOIN MetalTypes mt ON mt.id = pib.metal_type_id
+                            WHERE pib.partner_id = s.id
+                              AND pib.partner_type = 'SUPPLIER'
+                              AND pib.metal_type_id IS NOT NULL
+                              AND (
+                                  mt.metal_category = 'SILVER'
+                                  OR LOWER(COALESCE(mt.name, '')) LIKE '%argent%'
+                                  OR pib.metal_type_id IN (6,7,8,9)
+                              )
+                        ) AS initial_balance_silver
                     FROM Suppliers s
                     ORDER BY s.name ASC
                 """
                 cursor.execute(query)
-                return cursor.fetchall()
+                suppliers = cursor.fetchall()
+                for supplier in suppliers:
+                    fallback_metal_id = supplier.pop('base_metal_type_id_from_initial', None)
+                    if not supplier.get('base_metal_type_id'):
+                        supplier['base_metal_type_id'] = fallback_metal_id
+                return suppliers
         except Exception as e:
             logging.error(f"Error getting suppliers: {e}")
             return []
@@ -122,11 +179,23 @@ class SupplierManager:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
-                cursor.execute("SELECT * FROM PartnerInitialBalances WHERE partner_id=%s AND partner_type='SUPPLIER'", (supplier_id,))
+                cursor.execute(
+                    """
+                    SELECT pib.*, mt.name AS metal_name, mt.metal_category
+                    FROM PartnerInitialBalances pib
+                    LEFT JOIN MetalTypes mt ON mt.id = pib.metal_type_id
+                    WHERE pib.partner_id=%s AND pib.partner_type='SUPPLIER'
+                    """,
+                    (supplier_id,),
+                )
                 for row in cursor.fetchall():
                     if row.get('currency_id'):
                         money_bal += float(row.get('initial_amount') or 0)
-                    elif row.get('metal_type_id') in [6, 7]:
+                    elif self._is_silver_asset(
+                        row.get('metal_type_id'),
+                        row.get('metal_name', ''),
+                        row.get('metal_category', ''),
+                    ):
                         silver_bal += float(row.get('initial_amount') or 0)
                     else:
                         gold_bal += float(row.get('initial_amount') or 0)
@@ -143,9 +212,9 @@ class SupplierManager:
                 asset_name = str(trans.get('asset_name', '')).upper()
                 metal_id = trans.get('metal_type_id')
 
-                if 'ARG' in asset_name or metal_id in [6, 7]:
+                if self._is_silver_asset(metal_id, asset_name, trans.get('metal_category', '')):
                     silver_bal += (val * sign)
-                elif 'OR' in asset_name or metal_id in [1, 2, 3, 4, 5]:
+                elif 'OR' in asset_name or metal_id:
                     gold_bal += (val * sign)
                 else:
                     money_bal += (val * sign)
@@ -165,6 +234,7 @@ class SupplierManager:
                 query = """
                     SELECT t.*, 
                            COALESCE(c.code, m.name, 'Or (Global)') as asset_name,
+                           m.metal_category,
                            CASE WHEN t.currency_id IS NOT NULL THEN 'CURRENCY' ELSE 'METAL' END as asset_type
                     FROM SupplierTransactions t
                     LEFT JOIN Currencies c ON t.currency_id = c.id

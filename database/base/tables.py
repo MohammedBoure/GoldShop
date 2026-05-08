@@ -130,11 +130,15 @@ PARTNER_TABLE_QUERIES = [
         name VARCHAR(150) NOT NULL,
         phone VARCHAR(20),
         address TEXT,
+        base_metal_type_id INT NULL,
         supplier_type ENUM('SUPPLIER', 'ARTISAN', 'BOTH') DEFAULT 'SUPPLIER',
         specialization VARCHAR(100),
         is_active BOOLEAN DEFAULT TRUE,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (base_metal_type_id) REFERENCES MetalTypes(id)
     );""",
+    """ALTER TABLE Suppliers
+       ADD COLUMN base_metal_type_id INT NULL;""",
 
     """CREATE TABLE IF NOT EXISTS Clients (
         id INT PRIMARY KEY AUTO_INCREMENT,
@@ -156,6 +160,17 @@ PARTNER_TABLE_QUERIES = [
         FOREIGN KEY (currency_id) REFERENCES Currencies(id),
         FOREIGN KEY (metal_type_id) REFERENCES MetalTypes(id)
     );""",
+    """UPDATE Suppliers s
+       SET base_metal_type_id = (
+           SELECT pib.metal_type_id
+           FROM PartnerInitialBalances pib
+           WHERE pib.partner_id = s.id
+             AND pib.partner_type = 'SUPPLIER'
+             AND pib.metal_type_id IS NOT NULL
+           ORDER BY pib.id
+           LIMIT 1
+       )
+       WHERE s.base_metal_type_id IS NULL;""",
 ]
 
 # ============================================================
