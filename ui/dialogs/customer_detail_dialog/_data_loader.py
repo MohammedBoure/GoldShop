@@ -53,6 +53,13 @@ class DataLoader:
                 amt  = float(v['amount'])
                 used = float(v['used_amount'])
                 rem  = float(v['remaining_amount'])
+                rate = float(v.get('metal_rate_at_payment') or 0)
+                total_weight = float(v.get('purchased_weight') or 0)
+                rem_weight = 0.0
+                if rate > 0:
+                    rem_weight = rem / rate
+                elif total_weight > 0 and amt > 0:
+                    rem_weight = total_weight * (rem / amt)
                 total_available += rem
 
                 d.tbl_active.setItem(idx, 0, QTableWidgetItem(date_str))
@@ -72,6 +79,15 @@ class DataLoader:
                 i_rem.setForeground(QColor("#27ae60"))
                 d.tbl_active.setItem(idx, 3, i_rem)
 
+                i_weight = QTableWidgetItem(f"{rem_weight:.3f} g" if rem_weight > 0 else "-")
+                i_weight.setTextAlignment(Qt.AlignCenter)
+                if rem_weight > 0:
+                    i_weight.setFont(QFont("", -1, QFont.Bold))
+                    i_weight.setForeground(QColor("#2980b9"))
+                else:
+                    i_weight.setForeground(QColor("#bdc3c7"))
+                d.tbl_active.setItem(idx, 4, i_weight)
+
                 # 🟢 إضافة زر الحذف للرصيد الحر
                 action_widget = QWidget()
                 action_layout = QHBoxLayout(action_widget)
@@ -86,7 +102,7 @@ class DataLoader:
                     btn_del.clicked.connect(lambda _, p=v: d._delete_payment(p))
                     action_layout.addWidget(btn_del)
                 
-                d.tbl_active.setCellWidget(idx, 4, action_widget)
+                d.tbl_active.setCellWidget(idx, 5, action_widget)
 
         except Exception as e:
             print(f"[DataLoader] Error active versements: {e}")
@@ -411,7 +427,15 @@ class DataLoader:
             item.setText(2, f"{float(t['amount']):,.2f} DA")
             item.setTextAlignment(2, Qt.AlignRight | Qt.AlignVCenter)
             item.setFont(2, font_bold)
-            item.setText(3, t.get('notes', ''))
+            notes = t.get('notes', '') or ''
+            weight = float(t.get('purchased_weight') or 0)
+            rate = float(t.get('metal_rate_at_payment') or 0)
+            if weight > 0:
+                weight_txt = f"Poids acquis: {weight:.3f} g"
+                if rate > 0:
+                    weight_txt += f" @ {rate:,.2f} DA/g"
+                notes = f"{notes} | {weight_txt}" if notes and weight_txt not in notes else (notes or weight_txt)
+            item.setText(3, notes)
             item.setForeground(3, QColor("#7f8c8d"))
 
             btn_del = QPushButton("🗑️")

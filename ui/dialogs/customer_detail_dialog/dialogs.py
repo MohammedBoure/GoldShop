@@ -396,6 +396,7 @@ class TransactionDialog(QDialog):
         super().__init__(parent)
         self.action_type        = action_type
         self.available_deposits = available_deposits or []
+        self.currencies         = currencies or []
 
         if action_type == 'DEPOSIT':
             self.setWindowTitle("Nouveau Versement / Dépôt")
@@ -406,7 +407,7 @@ class TransactionDialog(QDialog):
             color     = "#c0392b"
             btn_title = "✅ Confirmer le Retrait"
 
-        self.setFixedWidth(450)
+        self.setFixedWidth(520)
         self.setStyleSheet(f"QDialog{{border-top:5px solid {color};background-color:white;}}")
 
         layout = QVBoxLayout(self)
@@ -438,6 +439,39 @@ class TransactionDialog(QDialog):
         al.addWidget(self.inp_amount)
         al.addWidget(btn_num)
 
+        self.chk_weight = QCheckBox("Achat poids sans produit")
+        self.chk_weight.setStyleSheet("font-size:14px;font-weight:bold;color:#2980b9;")
+
+        self.weight_fields = QWidget()
+        wf = QFormLayout(self.weight_fields)
+        wf.setContentsMargins(0, 0, 0, 0)
+        wf.setVerticalSpacing(10)
+
+        rate_row = QHBoxLayout()
+        self.inp_gold_rate = QLineEdit()
+        self.inp_gold_rate.setFixedHeight(38)
+        self.inp_gold_rate.setStyleSheet(input_style)
+        self.inp_gold_rate.setPlaceholderText("Prix/g")
+        default_rate = self._default_gold_rate()
+        if default_rate > 0:
+            self.inp_gold_rate.setText(f"{default_rate:.2f}")
+        btn_rate = QPushButton("123")
+        btn_rate.setFixedSize(38, 38)
+        btn_rate.clicked.connect(self._open_rate_numpad)
+        rate_row.addWidget(self.inp_gold_rate)
+        rate_row.addWidget(btn_rate)
+
+        self.inp_purchased_weight = QLineEdit()
+        self.inp_purchased_weight.setFixedHeight(38)
+        self.inp_purchased_weight.setReadOnly(True)
+        self.inp_purchased_weight.setStyleSheet(
+            input_style + "font-weight:bold;color:#2980b9;background-color:#f4f8fb;"
+        )
+        self.inp_purchased_weight.setPlaceholderText("0.000 g")
+
+        wf.addRow(QLabel("Prix/g:", styleSheet=lbl_style), rate_row)
+        wf.addRow(QLabel("Poids acquis:", styleSheet=lbl_style), self.inp_purchased_weight)
+
         # Withdrawal deposits selector
         self.wdz_container = QWidget()
         wl = QVBoxLayout(self.wdz_container)
@@ -463,6 +497,8 @@ class TransactionDialog(QDialog):
 
         form.addRow(QLabel("Devise / Métal:", styleSheet=lbl_style), self.combo_currency)
         form.addRow(self.lbl_amount, self.amt_widget)
+        form.addRow(self.chk_weight)
+        form.addRow("", self.weight_fields)
         form.addRow("", self.wdz_container)
 
         # Source location
@@ -516,10 +552,14 @@ class TransactionDialog(QDialog):
         layout.addLayout(btn_row)
 
         self.combo_currency.currentTextChanged.connect(self._toggle_mode)
+        self.inp_amount.textChanged.connect(self._update_purchased_weight)
+        self.inp_gold_rate.textChanged.connect(self._update_purchased_weight)
+        self.chk_weight.toggled.connect(self._toggle_weight_fields)
         self._toggle_mode()
 
     def _toggle_mode(self):
         is_dzd_w = (self.action_type == 'WITHDRAWAL' and self.combo_currency.currentText() == 'DZD')
+        is_weight_deposit = (self.action_type == 'DEPOSIT' and self.combo_currency.currentText() == 'DZD')
         if is_dzd_w:
             self.amt_widget.hide()
             self.wdz_container.show()
@@ -528,6 +568,45 @@ class TransactionDialog(QDialog):
             self.amt_widget.show()
             self.wdz_container.hide()
             self.lbl_amount.setText("Montant / Poids:")
+        self.chk_weight.setVisible(is_weight_deposit)
+        if not is_weight_deposit:
+            self.chk_weight.setChecked(False)
+        self._toggle_weight_fields()
+
+    def _toggle_weight_fields(self):
+        show_fields = (
+            self.action_type == 'DEPOSIT'
+            and self.combo_currency.currentText() == 'DZD'
+            and self.chk_weight.isChecked()
+        )
+        self.weight_fields.setVisible(show_fields)
+        self._update_purchased_weight()
+
+    def _default_gold_rate(self):
+        for curr in self.currencies:
+            if str(curr.get('code', '')).upper() == 'OR':
+                return float(curr.get('exchange_rate') or 0)
+        for curr in self.currencies:
+            code = str(curr.get('code', '')).upper()
+            symbol = str(curr.get('symbol', '')).lower()
+            if code != 'DZD' and symbol == 'g':
+                return float(curr.get('exchange_rate') or 0)
+        return 0.0
+
+    @staticmethod
+    def _to_float(text):
+        try:
+            return float(str(text or "").replace(" ", "").replace(",", "."))
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _update_purchased_weight(self, *_):
+        if not hasattr(self, 'inp_purchased_weight'):
+            return
+        amount = self._to_float(self.inp_amount.text())
+        rate = self._to_float(self.inp_gold_rate.text())
+        weight = (amount / rate) if rate > 0 else 0.0
+        self.inp_purchased_weight.setText(f"{weight:.3f} g" if weight > 0 else "0.000 g")
 
     def _open_selection(self):
         dlg = DepositSelectionDialog(self.available_deposits, self.selected_deposits, self)
@@ -545,6 +624,11 @@ class TransactionDialog(QDialog):
         if pad.exec() == QDialog.Accepted and pad.get_value():
             self.inp_amount.setText(pad.get_value())
 
+    def _open_rate_numpad(self):
+        pad = VirtualNumpad("Saisir le Prix/g", allow_decimal=True, parent=self)
+        if pad.exec() == QDialog.Accepted and pad.get_value():
+            self.inp_gold_rate.setText(pad.get_value())
+
     def _open_keyboard(self):
         self.inp_notes.setFocus()
         if not hasattr(self, '_vkb') or self._vkb is None:
@@ -557,10 +641,14 @@ class TransactionDialog(QDialog):
         if is_dzd_w:
             amount = sum(float(d['remaining_amount']) for d in self.selected_deposits)
         else:
-            try:
-                amount = float(self.inp_amount.text())
-            except ValueError:
-                amount = 0.0
+            amount = self._to_float(self.inp_amount.text())
+        track_weight = (
+            self.action_type == 'DEPOSIT'
+            and self.combo_currency.currentText() == 'DZD'
+            and self.chk_weight.isChecked()
+        )
+        metal_rate = self._to_float(self.inp_gold_rate.text()) if track_weight else 0.0
+        purchased_weight = (amount / metal_rate) if (track_weight and metal_rate > 0) else 0.0
         return {
             'amount':            amount,
             'currency_id':       self.combo_currency.currentData(),
@@ -569,5 +657,8 @@ class TransactionDialog(QDialog):
             'location_id':       self.combo_source.currentData(),
             'currency_code':     self.combo_currency.currentText(),
             'selected_deposits': self.selected_deposits,
-            'is_dzd_withdrawal': is_dzd_w
+            'is_dzd_withdrawal': is_dzd_w,
+            'track_weight':      track_weight,
+            'metal_rate_at_payment': metal_rate,
+            'purchased_weight':  purchased_weight
         }
