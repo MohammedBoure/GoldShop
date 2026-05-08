@@ -28,7 +28,9 @@ _SCROLL_OPT_OUT_PROP = "goldshop_table_touch_scroll_disabled"
 _COLUMN_ORDER_OPT_OUT_PROP = "goldshop_table_column_order_disabled"
 _COLUMN_ORDER_KEY_OVERRIDE_PROP = "goldshop_table_layout_key"
 
-_SETTINGS_FILE = "table_layouts.ini"
+_RUNTIME_DIR = "runtime"
+_SETTINGS_FILE = os.path.join(_RUNTIME_DIR, "table_layouts.ini")
+_LEGACY_SETTINGS_FILE = "table_layouts.ini"
 _settings = None
 
 
@@ -222,7 +224,9 @@ def _load_saved_column_order(key: str, column_count: int) -> list[int]:
 def _table_layout_settings() -> QSettings:
     global _settings
     if _settings is None:
-        _settings = QSettings(os.path.abspath(_SETTINGS_FILE), QSettings.IniFormat)
+        os.makedirs(_RUNTIME_DIR, exist_ok=True)
+        settings_file = _SETTINGS_FILE if os.path.exists(_SETTINGS_FILE) or not os.path.exists(_LEGACY_SETTINGS_FILE) else _LEGACY_SETTINGS_FILE
+        _settings = QSettings(os.path.abspath(settings_file), QSettings.IniFormat)
         _settings.setFallbacksEnabled(False)
     return _settings
 
