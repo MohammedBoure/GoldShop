@@ -268,7 +268,12 @@ class SaleWriter:
                     SET sale_id = NULL,
                         inventory_id = NULL,
                         payment_type = 'VERSEMENT_LIBRE',
-                        purchased_weight = 0.0,
+                        used_amount = 0.0,
+                        metal_rate_at_payment = CASE
+                            WHEN COALESCE(purchased_weight, 0) > 0
+                            THEN ROUND(amount / purchased_weight, 2)
+                            ELSE COALESCE(metal_rate_at_payment, 0)
+                        END,
                         notes = CONCAT(%s, COALESCE(notes, ''))
                     WHERE sale_id = %s
                 """, (f"Récupéré (Annulation Vente #{sale_id}) | ", sale_id))
