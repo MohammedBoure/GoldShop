@@ -214,7 +214,8 @@ class SuppliersView(QWidget):
             btn_edit = QPushButton()
             btn_edit.setIcon(qta.icon("fa5s.edit", color="#546e7a"))
             btn_edit.setFixedSize(32, 32)
-            btn_edit.clicked.connect(lambda _, r=row: self.select_and_open_trans(r))
+            btn_edit.setToolTip("Modifier les informations")
+            btn_edit.clicked.connect(lambda _, r=row: self.select_supplier_for_edit(r))
 
             lay_btns.addWidget(btn_edit)
             self.table.setCellWidget(row, 7, cell_widget)
@@ -251,10 +252,10 @@ class SuppliersView(QWidget):
         self.btn_history.setEnabled(True)
         self.btn_save.setText("Modifier")
 
-    def select_and_open_trans(self, row: int):
+    def select_supplier_for_edit(self, row: int):
         self.table.selectRow(row)
+        self.table.setCurrentCell(row, 1)
         self.on_table_click()
-        self.open_transaction_dialog()
 
     def clear_form(self):
         self.current_edit_id = None
@@ -363,20 +364,38 @@ class SuppliersView(QWidget):
 
     def save_supplier(self):
         name = self.inp_name.text().strip()
-        if not name: return
+        if not name:
+            QMessageBox.warning(self, "Erreur", "Le nom est obligatoire.")
+            return
+
         metal_id = self.combo_metal.currentData()
 
         if self.current_edit_id:
-            self.manager.suppliers.update_supplier(
-                self.current_edit_id, name, self.inp_phone.text(),
-                self.inp_address.toPlainText(), metal_id,
-                self.spin_init_gold.value(), self.spin_init_money.value(), self.spin_init_silver.value()
+            success = self.manager.suppliers.update_supplier(
+                sid=self.current_edit_id,
+                name=name,
+                phone=self.inp_phone.text(),
+                address=self.inp_address.toPlainText(),
+                base_metal_id=metal_id,
+                bal_gold=self.spin_init_gold.value(),
+                bal_money=self.spin_init_money.value(),
+                bal_silver=self.spin_init_silver.value(),
             )
         else:
-            self.manager.suppliers.add_supplier(
-                name, self.inp_phone.text(), self.inp_address.toPlainText(),
-                metal_id, self.spin_init_gold.value(), self.spin_init_money.value(), self.spin_init_silver.value()
-            )
+            success = bool(self.manager.suppliers.add_supplier(
+                name=name,
+                phone=self.inp_phone.text(),
+                address=self.inp_address.toPlainText(),
+                base_metal_id=metal_id,
+                bal_gold=self.spin_init_gold.value(),
+                bal_money=self.spin_init_money.value(),
+                bal_silver=self.spin_init_silver.value(),
+            ))
+
+        if not success:
+            QMessageBox.critical(self, "Erreur", "Impossible d'enregistrer le fournisseur.")
+            return
+
         self.load_data()
         self.clear_form()
 
