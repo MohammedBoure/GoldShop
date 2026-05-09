@@ -10,12 +10,13 @@ import unicodedata
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QCursor
 from PySide6.QtWidgets import (
     QApplication,
     QAbstractItemView,
     QDialog,
     QGroupBox,
+    QHeaderView,
     QLabel,
     QListWidget,
     QMenu,
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import (
     QTableView,
     QTableWidget,
     QToolButton,
+    QToolTip,
     QTreeWidget,
     QWidget,
 )
@@ -52,7 +54,10 @@ _AUTO_CONTAINER_KEY_PROP = "auto_permission_container_key"
 _AUTO_CONTAINER_LABEL_PROP = "auto_permission_container_label"
 _AUTO_DISPLAY_KEY_PROP = "auto_permission_display_key"
 _ORIGINAL_TOOLTIP_PROP = "auto_permission_original_tooltip"
+_COLUMN_KEYS_PROP = "auto_permission_column_keys"
+_COLUMN_TOOLTIPS_PROP = "auto_permission_column_tooltips"
 _TECHNICAL_KEY_LABEL = "Cle technique"
+_SCAN_DELAY_MS = 80
 
 DATA_CONTAINER_TYPES = (QGroupBox, QTableWidget, QTableView, QTreeWidget, QListWidget)
 TABLE_TYPES = (QTableWidget, QTableView, QTreeWidget)
@@ -74,6 +79,7 @@ class AutoPermissionRegistry:
     def __init__(self, path=None):
         self.path = Path(path) if path else get_auto_permissions_registry_path()
         self._data = None
+        self._dirty = False
 
     def load(self):
         if self._data is not None:
@@ -111,8 +117,14 @@ class AutoPermissionRegistry:
             with temp_path.open("w", encoding="utf-8") as fh:
                 json.dump(data, fh, indent=2, ensure_ascii=False, sort_keys=True)
             temp_path.replace(self.path)
+            return True
         except Exception as exc:
             LOGGER.warning("Unable to write auto permission registry: %s", exc)
+            return False
+
+    def flush(self):
+        if self._dirty and self.save():
+            self._dirty = False
 
     def register(self, record):
         key = record.get("key")
@@ -126,7 +138,7 @@ class AutoPermissionRegistry:
             return True
 
         permissions[key] = record
-        self.save()
+        self._dirty = True
         return previous is not None
 
     def contains(self, key):
@@ -188,40 +200,54 @@ class AutoPermissionController(QObject):
         """Scan a widget subtree now. Safe to call repeatedly."""
         if root_widget is None or not _is_live_widget(root_widget):
             return
-        self._install_filter_tree(root_widget)
+        try:
+            self._install_filter_tree(root_widget)
 
-        widgets = [root_widget]
-        widgets.extend(root_widget.findChildren(QWidget))
+            widgets = [root_widget]
+            widgets.extend(root_widget.findChildren(QWidget))
 
-        containers = [
-            widget
-            for widget in widgets
-            if self._is_data_container(widget, root_widget)
-        ]
-        containers.sort(key=lambda widget: _widget_depth(widget))
+            containers = [
+                widget
+                for widget in widgets
+                if self._is_data_container(widget, root_widget)
+            ]
+            containers.sort(key=lambda widget: _widget_depth(widget))
 
-        for container in containers:
-            self._bind_data_container(container, root_widget)
+            for container in containers:
+                self._bind_data_container(container, root_widget)
 
-        for table in containers:
-            if isinstance(table, TABLE_TYPES):
-                self._bind_table_columns(table, root_widget)
+            for table in containers:
+                if isinstance(table, TABLE_TYPES):
+                    self._bind_table_columns(table, root_widget)
 
-        for widget in widgets:
-            if self._is_display_label(widget, root_widget):
-                self._bind_display_label(widget, root_widget)
+            for widget in widgets:
+                if self._is_display_label(widget, root_widget):
+                    self._bind_display_label(widget, root_widget)
 
-        buttons = [widget for widget in widgets if isinstance(widget, BUTTON_TYPES)]
+            buttons = [widget for widget in widgets if isinstance(widget, BUTTON_TYPES)]
 
-        for button in buttons:
-            self._bind_button(button, root_widget)
+            for button in buttons:
+                self._bind_button(button, root_widget)
 
-        for widget in widgets:
-            self._bind_widget_actions(widget, root_widget)
+            for widget in widgets:
+                self._bind_widget_actions(widget, root_widget)
+        finally:
+            self.registry.flush()
 
     def eventFilter(self, obj, event):
         event_type = event.type()
-        if isinstance(obj, QWidget) and event_type == QEvent.Show:
+        if event_type == QEvent.ToolTip and isinstance(obj, QWidget):
+            if self._show_technical_tooltip_if_requested(obj, event):
+                return True
+        elif event_type == QEvent.Enter and isinstance(obj, QWidget):
+            self._show_technical_tooltip_if_requested(obj, event)
+        elif event_type == QEvent.KeyPress and _event_key(event) == Qt.Key_Alt:
+            self._show_technical_tooltip_under_cursor(force=True)
+        elif event_type == QEvent.KeyRelease and _event_key(event) == Qt.Key_Alt:
+            QToolTip.hideText()
+        elif event_type == QEvent.Leave and isinstance(obj, QWidget):
+            QToolTip.hideText()
+        elif isinstance(obj, QWidget) and event_type == QEvent.Show:
             self._schedule_scan(self._scan_root_for(obj))
         elif (
             isinstance(obj, QWidget)
@@ -230,6 +256,48 @@ class AutoPermissionController(QObject):
         ):
             self._schedule_scan(self._scan_root_for(obj))
         return super().eventFilter(obj, event)
+
+    def _show_technical_tooltip_under_cursor(self, force=False):
+        if not force and not self._alt_modifier_active():
+            return False
+        widget = QApplication.widgetAt(QCursor.pos())
+        if widget is None:
+            return False
+        return self._show_technical_tooltip_if_requested(widget, force=force)
+
+    def _show_technical_tooltip_if_requested(self, widget, event=None, force=False):
+        if not force and not self._alt_modifier_active():
+            return False
+
+        context = self._technical_tooltip_context(widget, event)
+        if context is None:
+            return False
+
+        target, key, original = context
+        global_pos = _event_global_pos(event) or QCursor.pos()
+        QToolTip.showText(global_pos, _technical_tooltip(original, key), target)
+        if event is not None and hasattr(event, "accept"):
+            event.accept()
+        return True
+
+    def _technical_tooltip_context(self, widget, event=None):
+        current = widget if isinstance(widget, QWidget) else None
+        while current is not None:
+            if isinstance(current, QHeaderView):
+                section = _header_section_at(current, event)
+                key = _header_column_key(current, section)
+                if key:
+                    return current, key, _header_column_tooltip(current, section)
+
+            key = current.property(_KEY_PROP)
+            if key:
+                return current, str(key), _source_tooltip(current)
+
+            current = current.parentWidget()
+        return None
+
+    def _alt_modifier_active(self):
+        return bool(QApplication.keyboardModifiers() & Qt.AltModifier)
 
     def _schedule_scan(self, widget):
         if widget is None or not _is_live_widget(widget):
@@ -241,7 +309,7 @@ class AutoPermissionController(QObject):
 
         self._pending_scan_ids.add(marker)
         QTimer.singleShot(
-            0,
+            _SCAN_DELAY_MS,
             lambda widget=widget, marker=marker: self._run_scheduled_scan(widget, marker),
         )
 
@@ -380,14 +448,12 @@ class AutoPermissionController(QObject):
             return
 
         try:
-            original = control.property(_ORIGINAL_TOOLTIP_PROP)
-            if original is None:
-                original = control.toolTip() if hasattr(control, "toolTip") else ""
-                control.setProperty(_ORIGINAL_TOOLTIP_PROP, str(original or ""))
-            tooltip = _technical_tooltip(original, key)
-            control.setToolTip(tooltip)
+            original = _stored_or_current_tooltip(control)
+            control.setProperty(_ORIGINAL_TOOLTIP_PROP, original)
+            if control.toolTip() != original:
+                control.setToolTip(original)
             if isinstance(control, QAction):
-                control.setStatusTip(tooltip)
+                control.setStatusTip(_strip_technical_tooltip(control.statusTip()))
         except RuntimeError:
             return
 
@@ -396,8 +462,24 @@ class AutoPermissionController(QObject):
             return
 
         try:
-            tooltip = _technical_tooltip(_table_column_tooltip(table, column), key)
-            _set_table_column_tooltip(table, column, tooltip)
+            header = _table_header_widget(table)
+            if header is None:
+                return
+
+            column_key = str(column)
+            column_keys = dict(header.property(_COLUMN_KEYS_PROP) or {})
+            column_tooltips = dict(header.property(_COLUMN_TOOLTIPS_PROP) or {})
+            original = _strip_technical_tooltip(_table_column_tooltip(table, column))
+
+            column_keys[column_key] = key
+            column_tooltips[column_key] = original
+            header.setProperty(_COLUMN_KEYS_PROP, column_keys)
+            header.setProperty(_COLUMN_TOOLTIPS_PROP, column_tooltips)
+            _set_table_column_tooltip(table, column, original)
+
+            if not header.property(_FILTER_PROP):
+                header.installEventFilter(self)
+                header.setProperty(_FILTER_PROP, True)
         except RuntimeError:
             return
 
@@ -628,7 +710,6 @@ class AutoPermissionController(QObject):
                     type(label).__name__,
                     label.objectName().strip(),
                     attr_name,
-                    _clean_label(label.text()),
                     self._source_for_control(label),
                 ]
             ).encode("utf-8")
@@ -642,7 +723,6 @@ class AutoPermissionController(QObject):
             "context_slug": "display_fields",
             "record_type": "display_field",
             "control_type": "display_field",
-            "current_text": _clean_label(label.text()),
             "scope_class": type(scope_widget).__name__ if scope_widget else "",
             "scope_module": type(scope_widget).__module__ if scope_widget else "",
             "object_name": label.objectName().strip(),
@@ -1008,6 +1088,14 @@ def _table_header_label(table, column):
     return f"Colonne {column + 1}"
 
 
+def _table_header_widget(table):
+    if isinstance(table, QTreeWidget):
+        return table.header()
+    if hasattr(table, "horizontalHeader"):
+        return table.horizontalHeader()
+    return None
+
+
 def _table_column_tooltip(table, column):
     if isinstance(table, QTableWidget):
         item = table.horizontalHeaderItem(column)
@@ -1047,6 +1135,29 @@ def _set_table_column_tooltip(table, column, tooltip):
             model.setHeaderData(column, Qt.Horizontal, tooltip, Qt.ToolTipRole)
         except TypeError:
             return
+
+
+def _header_section_at(header, event=None):
+    try:
+        if event is not None and hasattr(event, "pos"):
+            return int(header.logicalIndexAt(event.pos()))
+        return int(header.logicalIndexAt(header.mapFromGlobal(QCursor.pos())))
+    except RuntimeError:
+        return -1
+
+
+def _header_column_key(header, section):
+    if section < 0:
+        return ""
+    column_keys = header.property(_COLUMN_KEYS_PROP) or {}
+    return str(column_keys.get(str(section)) or column_keys.get(section) or "")
+
+
+def _header_column_tooltip(header, section):
+    if section < 0:
+        return ""
+    column_tooltips = header.property(_COLUMN_TOOLTIPS_PROP) or {}
+    return str(column_tooltips.get(str(section)) or column_tooltips.get(section) or "")
 
 
 def _widget_depth(widget):
@@ -1121,12 +1232,37 @@ def _humanize_ui_name(value):
     return humanized.title() if humanized else ""
 
 
+def _event_key(event):
+    try:
+        return event.key()
+    except AttributeError:
+        return None
+
+
+def _event_global_pos(event):
+    if event is None:
+        return None
+    for attr in ("globalPos", "globalPosition"):
+        if not hasattr(event, attr):
+            continue
+        try:
+            pos = getattr(event, attr)()
+            return pos.toPoint() if hasattr(pos, "toPoint") else pos
+        except RuntimeError:
+            return None
+    return None
+
+
+def _stored_or_current_tooltip(control):
+    original = control.property(_ORIGINAL_TOOLTIP_PROP)
+    if original is not None:
+        return str(original or "")
+    return _strip_technical_tooltip(control.toolTip() if hasattr(control, "toolTip") else "")
+
+
 def _source_tooltip(control):
     try:
-        original = control.property(_ORIGINAL_TOOLTIP_PROP)
-        if original is not None:
-            return str(original or "")
-        return _strip_technical_tooltip(control.toolTip() if hasattr(control, "toolTip") else "")
+        return _stored_or_current_tooltip(control)
     except RuntimeError:
         return ""
 
@@ -1150,6 +1286,8 @@ def _technical_tooltip(original, key):
 def _append_denied_tooltip(tooltip):
     tooltip = _clean_label(tooltip)
     denied = "Acces refuse par les permissions."
+    if denied in tooltip:
+        return tooltip
     return f"{tooltip}\n{denied}" if tooltip else denied
 
 

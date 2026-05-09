@@ -141,7 +141,6 @@ class MainWindow(QMainWindow):
         self.auto_permissions.install_global(QApplication.instance(), self)
 
         QTimer.singleShot(120, self._open_first_available_page)
-        QTimer.singleShot(1800, self._prime_auto_permission_discovery)
         QTimer.singleShot(3000, self._start_auto_backup)
 
     def _start_auto_backup(self):
