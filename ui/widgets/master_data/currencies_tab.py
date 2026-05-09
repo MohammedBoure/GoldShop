@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 import qtawesome as qta
+from ui.deferred_loading import defer_initial_load
 
 class CurrenciesTab(QWidget):
     def __init__(self, manager):
@@ -98,7 +99,7 @@ class CurrenciesTab(QWidget):
         layout.addLayout(table_layout, stretch=1)
         layout.addWidget(form_container)
         
-        self.load_data()
+        defer_initial_load(self, self.load_data)
 
     def load_data(self):
         self.table.setRowCount(0)

@@ -6,8 +6,10 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import QColor, QFont, QIcon
 import qtawesome as qta
+from ui.deferred_loading import defer_initial_load
 from .transfer_dialog import TransferDialog
 
+from .balance_details_dialog import BalanceDetailsDialog
 
 
 class TreasuryCard(QFrame):
@@ -124,34 +126,35 @@ class TreasuryCard(QFrame):
             row.addWidget(lbl_amt)
             
             # --- الزر الدائري الجديد (التفاصيل) ---
-            btn_details = QPushButton()
-            btn_details.setIcon(qta.icon("fa5s.eye", color="#3498db"))
-            btn_details.setIconSize(QSize(16, 16))
-            btn_details.setFixedSize(30, 30)
-            btn_details.setCursor(Qt.PointingHandCursor)
-            
-            # 💡 إلغاء تأثيرات styles.qss عن طريق تعيين الحشوة إلى 0
-            btn_details.setStyleSheet("""
-                QPushButton {
-                    background: #f0f8ff; 
-                    border: 1px solid #d6eaf8; 
-                    border-radius: 15px; 
-                    padding: 0px; 
-                    margin: 0px; 
-                    min-height: 0px;
-                }
-                QPushButton:hover { background: #d6eaf8; }
-            """)
-            btn_details.setToolTip("Voir les détails / Stock Physique")
-            
-            curr_id = bal.get('currency_id') or bal.get('id')
-            btn_details.clicked.connect(
-                lambda checked=False, l_id=location_data['id'], c_id=curr_id, c_code=bal['code']: 
-                self.show_balance_details(l_id, c_id, c_code)
-            )
-            
-            row.addSpacing(10)
-            row.addWidget(btn_details)
+            # 🟢 التعديل هنا: إظهار العين فقط إذا كان الكود OR (ذهب) أو ARG (فضة)
+            if bal['code'] in ['OR', 'ARG']:
+                btn_details = QPushButton()
+                btn_details.setIcon(qta.icon("fa5s.eye", color="#3498db"))
+                btn_details.setIconSize(QSize(16, 16))
+                btn_details.setFixedSize(30, 30)
+                btn_details.setCursor(Qt.PointingHandCursor)
+                
+                btn_details.setStyleSheet("""
+                    QPushButton {
+                        background: #f0f8ff; 
+                        border: 1px solid #d6eaf8; 
+                        border-radius: 15px; 
+                        padding: 0px; 
+                        margin: 0px; 
+                        min-height: 0px;
+                    }
+                    QPushButton:hover { background: #d6eaf8; }
+                """)
+                btn_details.setToolTip("Voir le Stock Physique (Pièces)")
+                
+                curr_id = bal.get('currency_id') or bal.get('id')
+                btn_details.clicked.connect(
+                    lambda checked=False, l_id=location_data['id'], c_id=curr_id, c_code=bal['code']: 
+                    self.show_balance_details(l_id, c_id, c_code)
+                )
+                
+                row.addSpacing(10)
+                row.addWidget(btn_details)
             
             c_layout.addLayout(row)
             
@@ -248,7 +251,7 @@ class TreasuryDashboard(QWidget):
         scroll.setWidget(self.content_widget)
         layout.addWidget(scroll)
         
-        self.load_data()
+        defer_initial_load(self, self.load_data)
 
     def load_data(self):
         while self.main_content_layout.count():

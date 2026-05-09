@@ -15,6 +15,7 @@ from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
+from ui.deferred_loading import defer_initial_load
 
 # --- Improved Thread ---
 class AutoFetcherThread(QThread):
@@ -111,8 +112,8 @@ class MarketView(QWidget):
         super().__init__()
         self.manager = manager
         self.thread = None 
+        self._auto_update_started = False
         self.init_ui()
-        QTimer.singleShot(1000, self.start_auto_update)
 
     def init_ui(self):
         self.main_layout = QVBoxLayout(self)
@@ -195,7 +196,18 @@ class MarketView(QWidget):
 
         self.main_layout.addWidget(self.tabs)
         
+        defer_initial_load(self, self.refresh_data)
+
+    def refresh_data(self):
         self.refresh_view()
+        if not self._auto_update_started:
+            QTimer.singleShot(1000, self._start_auto_update_once)
+
+    def _start_auto_update_once(self):
+        if self._auto_update_started or not self.isVisible():
+            return
+        self._auto_update_started = True
+        self.start_auto_update()
 
     def setup_data_tab(self):
         layout = QHBoxLayout(self.tab_data)

@@ -1,0 +1,7 @@
+feat(core): massive refactor of database logic and UI components
+
+Restructured POS and Inventory modules into sub-packages.
+
+Integrated automated backups and advanced system logging.
+
+Enhanced multi-currency payment and financial reporting tools.

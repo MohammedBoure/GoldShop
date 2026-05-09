@@ -4,7 +4,9 @@ import mysql.connector
 import logging
 from typing import List, Dict, Optional, Tuple
 from decimal import Decimal
+from .system_logger import log_methods 
 
+@log_methods("InventoryManager")
 class InventoryManager:
     """
     Gère les opérations pour la table Inventory.
@@ -207,11 +209,14 @@ class InventoryManager:
                     SELECT i.*, 
                            c.name as category_name, 
                            mt.name as metal_type_name,
-                           cl.name as reserved_client_name
+                           mt.purity_value as metal_purity,
+                           cl.name as reserved_client_name,
+                           s.name as supplier_name  -- 🟢 تمت الإضافة
                     FROM Inventory i
                     LEFT JOIN Categories c ON i.category_id = c.id
                     LEFT JOIN MetalTypes mt ON i.metal_type_id = mt.id
                     LEFT JOIN Clients cl ON i.reserved_for_client_id = cl.id
+                    LEFT JOIN Suppliers s ON i.supplier_id = s.id -- 🟢 تمت الإضافة
                     WHERE i.barcode = %s
                 """
                 cursor.execute(query, (barcode,))
@@ -230,6 +235,7 @@ class InventoryManager:
                         i.*, 
                         c.name as category_name, 
                         mt.name as metal_type_name,
+                        mt.purity_value as metal_purity,
                         s.name as supplier_name,
                         cl.name as reserved_client_name
                     FROM Inventory i
@@ -264,7 +270,10 @@ class InventoryManager:
             return []
         
     def get_inventory_paginated(self, limit: int, offset: int, search_text: str = None, 
-                                show_zero_stock: bool = False, category_id: int = None) -> Tuple[List[Dict], int]:
+                                show_zero_stock: bool = False, category_id: int = None,
+                                sort_col: int = 0, sort_dir: str = 'DESC',
+                                status_filter: str = 'ALL',
+                                min_weight: float = None, max_weight: float = None) -> Tuple[List[Dict], int, float]:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
@@ -280,22 +289,51 @@ class InventoryManager:
                 params = []
 
                 if not show_zero_stock:
-                    base_query += " AND i.status IN ('Available', 'Partially_Sold') AND (i.remaining_quantity > 0 OR i.remaining_weight > 0)"
+                    base_query += " AND (i.remaining_quantity > 0 OR i.remaining_weight > 0)"
+
+                if status_filter != 'ALL':
+                    base_query += " AND i.status = %s"
+                    params.append(status_filter)
+                elif not show_zero_stock:
+                    base_query += " AND i.status IN ('Available', 'Partially_Sold', 'Reserved')"
 
                 if category_id:
                     base_query += " AND i.category_id = %s"
                     params.append(category_id)
 
                 if search_text:
-                    base_query += " AND (i.barcode LIKE %s OR i.name LIKE %s)"
-                    params.extend([f"%{search_text}%", f"%{search_text}%"])
+                    base_query += " AND (i.barcode LIKE %s OR i.name LIKE %s OR cl.name LIKE %s)"
+                    params.extend([f"%{search_text}%", f"%{search_text}%", f"%{search_text}%"])
 
-                # Count query
-                count_query = "SELECT COUNT(*) as total " + base_query
+                # --- إضافة فلتر الوزن ---
+                if min_weight is not None:
+                    base_query += " AND i.item_type = 'WEIGHT' AND COALESCE(i.remaining_weight, i.weight) >= %s"
+                    params.append(min_weight)
+                if max_weight is not None:
+                    base_query += " AND i.item_type = 'WEIGHT' AND COALESCE(i.remaining_weight, i.weight) <= %s"
+                    params.append(max_weight)
+                # ------------------------
+
+                sort_mapping = {
+                    0: "i.id", 1: "i.barcode", 2: "i.name", 3: "c.name",
+                    4: "mt.name", 5: "i.weight", 6: "i.remaining_weight",
+                    7: "i.labor_cost_per_gram", 8: "i.margin_type", 9: "i.profit_margin",
+                    10: "i.selling_price", 11: "cl.name", 12: "i.status"
+                }
+                order_by_clause = sort_mapping.get(sort_col, "i.id")
+                direction = "ASC" if sort_dir.upper() == "ASC" else "DESC"
+
+                count_query = """
+                    SELECT 
+                        COUNT(*) as total, 
+                        SUM(IF(i.item_type = 'WEIGHT', i.remaining_weight, 0)) as total_weight 
+                """ + base_query
                 cursor.execute(count_query, tuple(params))
-                total_count = cursor.fetchone()['total']
+                count_res = cursor.fetchone()
+                
+                total_count = count_res['total']
+                total_weight = float(count_res['total_weight'] or 0.0)
 
-                # Data query
                 data_query = """
                     SELECT 
                         i.*, 
@@ -303,16 +341,17 @@ class InventoryManager:
                         mt.name as metal_type_name,
                         s.name as supplier_name,
                         cl.name as reserved_client_name
-                """ + base_query + " ORDER BY i.id DESC LIMIT %s OFFSET %s"
+                """ + base_query + f" ORDER BY {order_by_clause} {direction} LIMIT %s OFFSET %s"
                 
                 params.extend([limit, offset])
                 cursor.execute(data_query, tuple(params))
                 items = cursor.fetchall()
                 
-                return items, total_count
+                return items, total_count, total_weight
         except Exception as e:
+            import logging
             logging.error(f"Error get_inventory_paginated: {e}")
-            return [], 0
+            return [], 0, 0.0
         
     def update_gold_price_by_metal(self, metal_type_id, new_price_per_gram):
         try:
@@ -352,9 +391,11 @@ class InventoryManager:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
                 
+                # الشروط الأساسية
                 where_clause = "WHERE status IN ('Available', 'Partially_Sold') AND item_type = 'WEIGHT'"
                 params = []
 
+                # تحديد الهدف (كل المخزون، فئة معينة، أو معدن معين)
                 if target_type == "CATEGORY" and target_id is not None:
                     where_clause += " AND category_id = %s"
                     params.append(target_id)
@@ -362,35 +403,28 @@ class InventoryManager:
                     where_clause += " AND metal_type_id = %s"
                     params.append(target_id)
                 
+                # 🟢 تحديد نوع العملية مع العزل التام
                 if operation_type == 0:  # PERCENTAGE (%)
-                    factor = 1 + (value / 100.0)
-                    update_expr = """
-                        profit_margin = profit_margin * %s, 
-                        -- 🟢 نستخدم profit_margin مباشرة لأنه تم تحديثه في السطر السابق
-                        selling_price = CASE 
-                            WHEN margin_type = 'PERCENTAGE' THEN 
-                                (metal_cost_per_gram + COALESCE(labor_cost_per_gram, 0)) * (1 + (profit_margin / 100)) * COALESCE(remaining_weight, weight)
-                            ELSE 
-                                total_cost + (profit_margin * COALESCE(remaining_weight, weight))
-                        END
-                    """
-                    params.extend([factor])
-                    
-                elif operation_type == 1:  # FIXED AMOUNT (DA)
+                    where_clause += " AND margin_type = 'PERCENTAGE'" # 🛡️ عزل تام: يمس فقط النسب المئوية
                     update_expr = """
                         profit_margin = profit_margin + %s, 
-                        -- 🟢 نستخدم profit_margin مباشرة لأنه تم تحديثه في السطر السابق (لن يتضاعف الرقم بعد الآن)
-                        selling_price = CASE 
-                            WHEN margin_type = 'PERCENTAGE' THEN 
-                                (metal_cost_per_gram + COALESCE(labor_cost_per_gram, 0)) * (1 + (profit_margin / 100)) * COALESCE(remaining_weight, weight)
-                            ELSE 
-                                total_cost + (profit_margin * COALESCE(remaining_weight, weight))
-                        END
+                        -- حساب سعر البيع الخاص بالنسبة المئوية فقط
+                        selling_price = (metal_cost_per_gram + COALESCE(labor_cost_per_gram, 0)) * (1 + (profit_margin / 100)) * COALESCE(remaining_weight, weight)
+                    """
+                    params.extend([value])
+                    
+                elif operation_type == 1:  # FIXED AMOUNT (DA)
+                    where_clause += " AND margin_type = 'FIXED'" # 🛡️ عزل تام: يمس فقط المبالغ الثابتة
+                    update_expr = """
+                        profit_margin = profit_margin + %s, 
+                        -- حساب سعر البيع الخاص بالمبلغ الثابت فقط
+                        selling_price = total_cost + (profit_margin * COALESCE(remaining_weight, weight))
                     """
                     params.extend([value])
                 else:
                     return -1
 
+                # دمج الاستعلام النهائي
                 full_query = f"UPDATE Inventory SET {update_expr} {where_clause}"
                 
                 cursor.execute(full_query, tuple(params))
@@ -403,7 +437,46 @@ class InventoryManager:
             logging.error(f"Error in bulk_update_prices: {e}")
             return -1
         
-    def update_prices_by_reference(self, reference_purity: float, new_price: float, target_metal_ids: list, margin_adjustment: float = 0.0, freeze_margins: bool = False) -> int:
+    def update_margin_by_weight_range(self, min_weight: float, max_weight: float, margin_type: str, new_margin: float) -> int:
+        """
+        تحديث الفائدة لجميع القطع (الذهب) التي يقع وزنها ضمن نطاق محدد.
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                query = """
+                    UPDATE Inventory
+                    SET 
+                        profit_margin = %s,
+                        -- إعادة حساب السعر النهائي فوراً بعد تغيير الفائدة
+                        selling_price = CASE 
+                            WHEN margin_type = 'PERCENTAGE' THEN 
+                                (metal_cost_per_gram + COALESCE(labor_cost_per_gram, 0)) * (1 + (%s / 100.0)) * COALESCE(remaining_weight, weight)
+                            ELSE 
+                                (metal_cost_per_gram + COALESCE(labor_cost_per_gram, 0) + %s) * COALESCE(remaining_weight, weight)
+                        END
+                    WHERE item_type = 'WEIGHT'
+                    AND status IN ('Available', 'Partially_Sold')
+                    AND margin_type = %s
+                    AND COALESCE(remaining_weight, weight) >= %s 
+                    AND COALESCE(remaining_weight, weight) <= %s
+                """
+                # المعاملات: الفائدة الجديدة (للحفظ)، الفائدة للنسبة المئوية، الفائدة للمبلغ الثابت، نوع الفائدة، الوزن الأدنى، الوزن الأقصى
+                cursor.execute(query, (new_margin, new_margin, new_margin, margin_type, min_weight, max_weight))
+                rows_affected = cursor.rowcount
+                conn.commit()
+                return rows_affected
+
+        except Exception as e:
+            import logging
+            logging.error(f"Error update_margin_by_weight_range: {e}")
+            return -1
+        
+    def update_prices_by_reference(self, reference_purity: float, new_price: float, target_metal_ids: list, target_margin_type: str = 'PERCENTAGE', margin_adjustment: float = 0.0) -> int:
+        """
+        يحدث سعر الذهب لجميع القطع المحددة، لكنه يطبق زيادة/نقصان الفائدة 
+        فقط على القطع التي تطابق (target_margin_type) لمنع التداخل بين الثابت والمئوي.
+        """
         if not target_metal_ids or reference_purity <= 0 or new_price <= 0:
             return 0
             
@@ -412,66 +485,41 @@ class InventoryManager:
                 cursor = conn.cursor()
                 format_strings = ','.join(['%s'] * len(target_metal_ids))
                 
-                if freeze_margins:
-                    # 🟢 الخيار 1: تجميد الأرباح (Mode Gelé)
-                    params = [
-                        margin_adjustment, margin_adjustment, 
-                        new_price, reference_purity
-                    ] + target_metal_ids
-                    
-                    query = f"""
-                        UPDATE Inventory i
-                        JOIN MetalTypes mt ON i.metal_type_id = mt.id
-                        SET 
-                            -- 1. تحديث الفائدة وتحويلها إلى قيمة ثابتة
-                            i.profit_margin = CASE 
-                                WHEN i.margin_type = 'PERCENTAGE' THEN 
-                                    ((i.metal_cost_per_gram + COALESCE(i.labor_cost_per_gram, 0)) * (COALESCE(i.profit_margin, 0) / 100)) + %s
-                                ELSE 
-                                    COALESCE(i.profit_margin, 0) + %s
-                            END,
-                            i.margin_type = 'FIXED',
-                            
-                            -- 2. تحديث التكلفة بسعر السوق الجديد
-                            i.metal_cost_per_gram = (%s / %s) * mt.purity_value,
-                            
-                            -- 3. حساب التكلفة الكلية وسعر البيع بناءً على القيم المحدثة أعلاه فقط
-                            i.total_cost = (i.metal_cost_per_gram + COALESCE(i.labor_cost_per_gram, 0)) * COALESCE(i.remaining_weight, i.weight, 0),
-                            i.selling_price = (i.metal_cost_per_gram + COALESCE(i.labor_cost_per_gram, 0) + i.profit_margin) * COALESCE(i.remaining_weight, i.weight, 0)
-                            
-                        WHERE i.status IN ('Available', 'Partially_Sold') 
-                        AND i.item_type = 'WEIGHT'
-                        AND (i.remaining_weight > 0 OR i.weight > 0)
-                        AND mt.id IN ({format_strings})
-                    """
-                else:
-                    # 🟢 الخيار 2: ديناميكي / مختلط (Mode Dynamique / Mixte)
-                    params = [
-                        margin_adjustment, 
-                        new_price, reference_purity
-                    ] + target_metal_ids
-                    
-                    query = f"""
-                        UPDATE Inventory i
-                        JOIN MetalTypes mt ON i.metal_type_id = mt.id
-                        SET 
-                            i.profit_margin = COALESCE(i.profit_margin, 0) + %s,
-                            i.metal_cost_per_gram = (%s / %s) * mt.purity_value,
-                            i.total_cost = (i.metal_cost_per_gram + COALESCE(i.labor_cost_per_gram, 0)) * COALESCE(i.remaining_weight, i.weight, 0),
-                            
-                            -- الاعتماد الكلي على المتغيرات المحدثة في نفس اللحظة
-                            i.selling_price = CASE 
-                                WHEN i.margin_type = 'PERCENTAGE' THEN 
-                                    (i.metal_cost_per_gram + COALESCE(i.labor_cost_per_gram, 0)) * (1 + (i.profit_margin / 100)) * COALESCE(i.remaining_weight, i.weight, 0)
-                                ELSE 
-                                    (i.metal_cost_per_gram + COALESCE(i.labor_cost_per_gram, 0) + i.profit_margin) * COALESCE(i.remaining_weight, i.weight, 0)
-                            END
-                            
-                        WHERE i.status IN ('Available', 'Partially_Sold') 
-                        AND i.item_type = 'WEIGHT'
-                        AND (i.remaining_weight > 0 OR i.weight > 0)
-                        AND mt.id IN ({format_strings})
-                    """
+                # المعاملات: (نوع الفائدة المستهدفة، قيمة التعديل، نوع الفائدة المستهدفة، قيمة التعديل، سعر الذهب، نقاوة المرجع، ايديهات المعادن)
+                params = [
+                    target_margin_type, margin_adjustment, 
+                    target_margin_type, margin_adjustment,
+                    new_price, reference_purity
+                ] + target_metal_ids
+                
+                query = f"""
+                    UPDATE Inventory i
+                    JOIN MetalTypes mt ON i.metal_type_id = mt.id
+                    SET 
+                        -- 1. تعديل الفائدة بأمان تام (يُعدل فقط إذا تطابق نوع الفائدة مع الخيار المحدد في الواجهة)
+                        i.profit_margin = CASE 
+                            WHEN i.margin_type = 'PERCENTAGE' AND %s = 'PERCENTAGE' THEN COALESCE(i.profit_margin, 0) + %s
+                            WHEN i.margin_type = 'FIXED' AND %s = 'FIXED' THEN COALESCE(i.profit_margin, 0) + %s
+                            ELSE COALESCE(i.profit_margin, 0)
+                        END,
+                        
+                        -- 2. تحديث تكلفة المعدن للجميع بسعر السوق الجديد
+                        i.metal_cost_per_gram = (%s / %s) * mt.purity_value,
+                        i.total_cost = (i.metal_cost_per_gram + COALESCE(i.labor_cost_per_gram, 0)) * COALESCE(i.remaining_weight, i.weight, 0),
+                        
+                        -- 3. إعادة حساب سعر البيع لكل قطعة بناءً على نوع فائدتها الأصلي
+                        i.selling_price = CASE 
+                            WHEN i.margin_type = 'PERCENTAGE' THEN 
+                                (i.metal_cost_per_gram + COALESCE(i.labor_cost_per_gram, 0)) * (1 + (i.profit_margin / 100)) * COALESCE(i.remaining_weight, i.weight, 0)
+                            ELSE 
+                                (i.metal_cost_per_gram + COALESCE(i.labor_cost_per_gram, 0) + i.profit_margin) * COALESCE(i.remaining_weight, i.weight, 0)
+                        END
+                        
+                    WHERE i.status IN ('Available', 'Partially_Sold') 
+                    AND i.item_type = 'WEIGHT'
+                    AND (i.remaining_weight > 0 OR i.weight > 0)
+                    AND mt.id IN ({format_strings})
+                """
                 
                 cursor.execute(query, tuple(params))
                 affected = cursor.rowcount
@@ -527,4 +575,43 @@ class InventoryManager:
                 return True
         except mysql.connector.Error as e:
             logging.error(f"Erreur lors de l'annulation de la réservation {item_id}: {e}")
+            return False
+        
+    def update_item_extended(self, item_id: int, barcode: str, name: str, item_type: str, 
+                             category_id: int, metal_type_id: int, weight: float, quantity: int, 
+                             metal_cost_per_gram: float, labor_cost_per_gram: float, 
+                             profit_margin: float, margin_type: str, total_cost: float, 
+                             selling_price: float, location_id: int, supplier_id: int,
+                             remaining_weight: float, remaining_quantity: int, 
+                             status: str, reserved_for_client_id: int) -> bool:
+        """
+        تحديث شامل للمنتج يشمل الحقول الأساسية والحقول الإضافية (الوزن المتبقي، الحالة، حجز العميل).
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                query = """
+                    UPDATE Inventory 
+                    SET barcode = %s, name = %s, item_type = %s, category_id = %s, 
+                        metal_type_id = %s, weight = %s, quantity = %s, 
+                        metal_cost_per_gram = %s, labor_cost_per_gram = %s, 
+                        profit_margin = %s, margin_type = %s, total_cost = %s, 
+                        selling_price = %s, location_id = %s, supplier_id = %s,
+                        remaining_weight = %s, remaining_quantity = %s, 
+                        status = %s, reserved_for_client_id = %s
+                    WHERE id = %s
+                """
+                cursor.execute(query, (
+                    barcode, name, item_type, category_id, metal_type_id, 
+                    weight, quantity, metal_cost_per_gram, labor_cost_per_gram, 
+                    profit_margin, margin_type, total_cost, selling_price, 
+                    location_id, supplier_id,
+                    remaining_weight, remaining_quantity, status, reserved_for_client_id,
+                    item_id
+                ))
+                conn.commit()
+                return True
+        except Exception as e:
+            import logging
+            logging.error(f"Erreur update_item_extended: {e}")
             return False

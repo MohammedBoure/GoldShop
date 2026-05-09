@@ -3,30 +3,27 @@
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem, 
     QHeaderView, QPushButton, QLabel, QFrame, QSplitter, QDateEdit, 
-    QComboBox, QGroupBox, QTabWidget, QHeaderView, QAbstractItemView
+    QComboBox, QGroupBox, QTabWidget, QAbstractItemView
 )
 from PySide6.QtCore import Qt, QDate
 from PySide6.QtGui import QColor, QFont, QIcon
 import qtawesome as qta
 import datetime
 
-from .products_history import ProductHistoryTab
+from .achievements_tab import AchievementsTab
 from .sales_history import SalesHistoryTab
 from .session_history import SessionHistoryTab
 
-# ============================================================
-# Main Class: الحاوية الرئيسية
-# ============================================================
 class GlobalHistoryView(QWidget):
     def __init__(self, manager):
         super().__init__()
         self.manager = manager
         
-        # Layout principal
+        # Main layout
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         
-        # Title
+        # Title Header
         header = QFrame()
         header.setStyleSheet("background-color: white; border-bottom: 1px solid #ddd;")
         header.setFixedHeight(50)
@@ -36,7 +33,7 @@ class GlobalHistoryView(QWidget):
         h_lay.addWidget(lbl_title)
         layout.addWidget(header)
 
-        # Tabs
+        # Tabs Setup
         self.tabs = QTabWidget()
         self.tabs.setStyleSheet("""
             QTabWidget::pane { border: 1px solid #e0e0e0; background: white; }
@@ -48,17 +45,27 @@ class GlobalHistoryView(QWidget):
         self.tab_sessions = SessionHistoryTab(manager)
         self.tabs.addTab(self.tab_sessions, qta.icon("fa5s.cash-register"), "Sessions & Caisse")
         
-        # Tab 2: [NEW] Ventes
+        # Tab 2: Sales
         self.tab_sales = SalesHistoryTab(manager)
         self.tabs.addTab(self.tab_sales, qta.icon("fa5s.shopping-cart"), "Historique des Ventes")
         
-        # Tab 3: Produits
-        self.tab_products = ProductHistoryTab(manager)
-        self.tabs.addTab(self.tab_products, qta.icon("fa5s.box-open"), "Historique Produits")
+        # Tab 3: Products
+        self.tab_products = AchievementsTab(manager)
+        self.tabs.addTab(self.tab_achievements, qta.icon("fa5s.star"), "Tableau des Réalisations")
+
         
         layout.addWidget(self.tabs)
         
+        # Connect the signal from Session Tab to the Navigation Method
+        self.tab_sessions.go_to_sale_signal.connect(self.navigate_to_sale)
+        
+    def navigate_to_sale(self, sale_id):
+        """Switch to the sales tab and show the specific sale"""
+        # Index 1 corresponds to "Historique des Ventes"
+        self.tabs.setCurrentIndex(1)
+        # Load and select the targeted sale
+        self.tab_sales.open_specific_sale(sale_id)
+
     def search_product_history(self, text):
-        """يمكن استدعاؤها من النافذة الرئيسية عند البحث"""
         self.tabs.setCurrentIndex(2)
-        # يمكن إضافة منطق البحث هنا لاحقاً
+        # Add search logic later if needed

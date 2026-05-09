@@ -10,6 +10,7 @@ import qtawesome as qta
 import datetime
 import calendar
 
+from ui.deferred_loading import defer_initial_load
 from .expense_dialogs import ExpenseDialog
 
 class ExpensesView(QWidget):
@@ -149,7 +150,7 @@ class ExpensesView(QWidget):
         
         layout.addWidget(self.footer_frame)
 
-        self.refresh_data()
+        defer_initial_load(self, self.refresh_data)
 
     def refresh_data(self):
         """ 🟢 تصفير المتغيرات وإعادة تحميل البيانات من الصفر """

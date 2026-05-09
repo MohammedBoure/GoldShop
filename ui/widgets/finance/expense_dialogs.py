@@ -1,7 +1,7 @@
 # ui/widgets/finance/expense_dialogs.py
 
 from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QFormLayout, 
+    QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QFormLayout,
     QMessageBox, QComboBox, QDoubleSpinBox, QLabel, QFrame,
     QTextEdit, QCheckBox, QApplication, QWidget, QAbstractSpinBox,
     QLineEdit
@@ -23,27 +23,27 @@ class ExpenseDialog(QDialog):
         self.manager = manager
         self.edit_data = edit_data
         self.vkb = None
-        
+
         # Metal physical tracking variables
         self.selected_metal_ids = []
         self.selected_metal_weight = 0.0
         self.selected_equiv_weight = 0.0
         self.is_metal = False
-        
+
         self._load_defaults()
-        
+
         mode_title = "MODIFIER DÉPENSE" if edit_data else "NOUVELLE DÉPENSE"
         self.setWindowTitle(mode_title)
-        
+
         # 🟢 تقليص الارتفاع الكلي لتوفير مساحة للوحة المفاتيح
-        self.setFixedSize(800, 580) 
-        
+        self.setFixedSize(800, 580)
+
         # Global Background
         self.setStyleSheet("QDialog { background-color: #f8f9fa; }")
-        
+
         self.init_ui(mode_title)
         self.load_combos()
-        
+
         if self.edit_data:
             self.populate_data()
 
@@ -67,7 +67,7 @@ class ExpenseDialog(QDialog):
         screen_geom = QApplication.primaryScreen().availableGeometry()
         x = (screen_geom.width() - self.width()) // 2
         # 🟢 التصاق النافذة بأعلى الشاشة لترك مساحة سفلية للوحة المفاتيح
-        y = 10 
+        y = 10
         self.move(x, y)
 
     def show_virtual_keyboard(self):
@@ -99,7 +99,7 @@ class ExpenseDialog(QDialog):
         if not self.combo_category.currentData():
             QMessageBox.warning(self, "Erreur", "Veuillez sélectionner une catégorie.")
             return
-            
+
         self.close_keyboard()
         self.accept()
 
@@ -107,23 +107,23 @@ class ExpenseDialog(QDialog):
         main_layout = QVBoxLayout(self)
         # 🟢 تقليل الهوامش الخارجية
         main_layout.setContentsMargins(15, 10, 15, 10)
-        
-        # 1. Header 
+
+        # 1. Header
         lbl_title = QLabel(f"📝 {title_text}")
         lbl_title.setStyleSheet("font-size: 20px; font-weight: bold; color: #2c3e50;")
         main_layout.addWidget(lbl_title)
-        
+
         # 2. Form Content (White Card with Spacing)
         form_frame = QFrame()
         # 🟢 تقليل الحشو الداخلي (padding) للإطار
         form_frame.setStyleSheet("background-color: white; border-radius: 8px; padding: 10px;")
         self.form = QFormLayout(form_frame)
         # 🟢 تقليل المسافة بين الأسطر لحشرها بذكاء دون إفساد اللمس
-        self.form.setVerticalSpacing(12) 
-        
+        self.form.setVerticalSpacing(12)
+
         # Reusable styles (حجم خط و padding معدل لتوفير المساحة)
         input_style = """
-            font-size: 16px; padding: 5px 10px; border: 2px solid #bdc3c7; 
+            font-size: 16px; padding: 5px 10px; border: 2px solid #bdc3c7;
             border-radius: 6px; background-color: #f9f9f9; color: #2c3e50;
         """
         lbl_style = "font-size: 15px; font-weight: bold; color: #34495e;"
@@ -138,7 +138,7 @@ class ExpenseDialog(QDialog):
         n_lay = QHBoxLayout(self.numpad_widget)
         n_lay.setContentsMargins(0, 0, 0, 0)
         n_lay.setSpacing(10)
-        
+
         self.spin_amount = QDoubleSpinBox()
         self.spin_amount.setRange(0, 100000000)
         self.spin_amount.setDecimals(3)
@@ -147,7 +147,7 @@ class ExpenseDialog(QDialog):
         self.spin_amount.setFixedHeight(45)
         self.spin_amount.setStyleSheet(input_style + " font-weight: bold; color: #c0392b;")
         n_lay.addWidget(self.spin_amount)
-        
+
         btn_num = QPushButton("🔢")
         btn_num.setFixedSize(60, 45)
         btn_num.setCursor(Qt.PointingHandCursor)
@@ -165,33 +165,33 @@ class ExpenseDialog(QDialog):
 
         amt_lay.addWidget(self.numpad_widget)
         amt_lay.addWidget(self.btn_select_metals)
-        
+
         # --- Other Inputs (كلها بارتفاع 45px للحفاظ على المساحة العمودية) ---
         self.combo_currency = QComboBox()
         self.combo_currency.setFixedHeight(45)
         self.combo_currency.setStyleSheet(input_style)
-        
+
         self.combo_location = QComboBox()
         self.combo_location.setFixedHeight(45)
         self.combo_location.setStyleSheet(input_style)
-        
+
         self.combo_type = QComboBox()
         self.combo_type.setFixedHeight(45)
         self.combo_type.setStyleSheet(input_style)
         self.combo_type.addItems(["OPERATIONAL", "PERSONAL_DRAWING", "ZAKAT"])
-        
+
         self.combo_category = QComboBox()
         self.combo_category.setFixedHeight(45)
         self.combo_category.setStyleSheet(input_style)
-        
+
         self.inp_beneficiary = QLineEdit()
         self.inp_beneficiary.setFixedHeight(45)
         self.inp_beneficiary.setStyleSheet(input_style)
         self.inp_beneficiary.setPlaceholderText("Ex: Sonelgaz, Employé X...")
-        
+
         self.txt_desc = QTextEdit()
         # 🟢 تقليل ارتفاع مربع النص
-        self.txt_desc.setFixedHeight(55) 
+        self.txt_desc.setFixedHeight(55)
         self.txt_desc.setStyleSheet(input_style)
         self.txt_desc.setPlaceholderText("Détails supplémentaires...")
 
@@ -212,21 +212,21 @@ class ExpenseDialog(QDialog):
         self.form.addRow(create_label("Catégorie :"), self.combo_category)
         self.form.addRow(create_label("Bénéficiaire :"), self.inp_beneficiary)
         self.form.addRow(create_label("Motif :"), self.txt_desc)
-        
+
         main_layout.addWidget(form_frame)
         main_layout.addWidget(self.chk_deduct_cash)
         main_layout.addStretch()
-        
+
         # 3. Footer (Action Buttons)
         bottom_layout = QHBoxLayout()
-        
+
         # 🟢 تقليل ارتفاع الأزرار السفلية إلى 50px
         btn_cancel = QPushButton("Retour")
         btn_cancel.setFixedHeight(50)
         btn_cancel.setCursor(Qt.PointingHandCursor)
         btn_cancel.setStyleSheet("background-color: #95a5a6; color: white; font-weight: bold; font-size: 16px; border-radius: 6px;")
         btn_cancel.clicked.connect(self.reject)
-        
+
         btn_kb = QPushButton("⌨️ Clavier")
         btn_kb.setFixedHeight(50)
         btn_kb.setCursor(Qt.PointingHandCursor)
@@ -240,11 +240,11 @@ class ExpenseDialog(QDialog):
         btn_confirm.clicked.connect(self.accept_dialog)
 
         bottom_layout.addWidget(btn_cancel, 1)
-        bottom_layout.addWidget(btn_kb, 1) 
+        bottom_layout.addWidget(btn_kb, 1)
         bottom_layout.addWidget(btn_confirm, 2)
-        
+
         main_layout.addLayout(bottom_layout)
-        
+
         self.combo_currency.currentIndexChanged.connect(self.on_currency_changed)
 
     def load_combos(self):
@@ -267,23 +267,23 @@ class ExpenseDialog(QDialog):
             for c in cats:
                 self.combo_category.addItem(c['name'], c['id'])
         except: pass
-        
+
         self.on_currency_changed()
 
     def on_currency_changed(self):
         curr_text = self.combo_currency.currentText()
         if not curr_text: return
-        
+
         curr_code = curr_text.split('-')[0].strip()
         self.is_metal = curr_code in ['OR', 'ARG', 'OC']
-        
+
         if self.is_metal:
             self.numpad_widget.setVisible(False)
             self.btn_select_metals.setVisible(True)
             self.btn_select_metals.setText(" Sélect. Pièces")
             self.selected_metal_ids = []
             self.spin_amount.setValue(0)
-            self.spin_amount.setReadOnly(True) 
+            self.spin_amount.setReadOnly(True)
         else:
             self.numpad_widget.setVisible(True)
             self.btn_select_metals.setVisible(False)
@@ -293,21 +293,21 @@ class ExpenseDialog(QDialog):
         loc_id = self.combo_location.currentData()
         curr_id = self.combo_currency.currentData()
         curr_code = self.combo_currency.currentText()
-        
+
         if not loc_id:
             QMessageBox.warning(self, "Erreur", "Veuillez d'abord sélectionner une caisse ou un coffre.")
             return
-            
+
         dlg = MetalSelectionDialog(self.manager, loc_id, curr_id, curr_code, self)
         if dlg.exec():
             self.selected_metal_ids = dlg.selected_ids
-            
+
             items = self.manager.treasury_metals.get_available_metals(loc_id, curr_id)
             selected_items = [it for it in items if it['id'] in self.selected_metal_ids]
 
             total_physical = 0.0
             total_equiv = 0.0
-            
+
             base_purity = self.default_gold_purity if 'OR' in curr_code.upper() else self.default_silver_purity
 
             for it in selected_items:
@@ -318,41 +318,41 @@ class ExpenseDialog(QDialog):
 
             self.selected_metal_weight = total_physical
             self.selected_equiv_weight = total_equiv
-            
+
             self.btn_select_metals.setText(f" {len(self.selected_metal_ids)} Pièce(s) | Poids: {total_physical:.2f}g | Équiv: {total_equiv:.3f}g")
-            
+
             self.spin_amount.blockSignals(True)
             self.spin_amount.setValue(total_equiv)
             self.spin_amount.blockSignals(False)
 
     def populate_data(self):
         self.spin_amount.setValue(float(self.edit_data['amount']))
-        
+
         idx_type = self.combo_type.findText(self.edit_data['expense_type'])
         if idx_type >= 0: self.combo_type.setCurrentIndex(idx_type)
-        
+
         idx_cat = self.combo_category.findData(self.edit_data.get('expense_category_id'))
         if idx_cat >= 0: self.combo_category.setCurrentIndex(idx_cat)
-        
+
         idx_loc = self.combo_location.findData(self.edit_data.get('location_id'))
         if idx_loc >= 0: self.combo_location.setCurrentIndex(idx_loc)
 
         idx_curr = self.combo_currency.findData(self.edit_data.get('currency_id'))
         if idx_curr >= 0: self.combo_currency.setCurrentIndex(idx_curr)
-        
+
         self.inp_beneficiary.setText(self.edit_data.get('beneficiary_name', ''))
         self.txt_desc.setPlainText(self.edit_data.get('description', ''))
-        
-        self.chk_deduct_cash.setChecked(False) 
+
+        self.chk_deduct_cash.setChecked(False)
         self.chk_deduct_cash.setEnabled(False)
-        
+
         if self.is_metal:
             self.btn_select_metals.setText(f" Équiv: {self.edit_data['amount']}g (Déjà consommé)")
             self.btn_select_metals.setEnabled(False)
 
     def get_data(self):
         return {
-            'amount': self.spin_amount.value(), 
+            'amount': self.spin_amount.value(),
             'currency_id': self.combo_currency.currentData(),
             'location_id': self.combo_location.currentData(),
             'type': self.combo_type.currentText(),
@@ -362,5 +362,5 @@ class ExpenseDialog(QDialog):
             'desc': self.txt_desc.toPlainText().strip(),
             'deduct_cash': self.chk_deduct_cash.isChecked(),
             'is_metal': self.is_metal,
-            'metal_ids': self.selected_metal_ids 
+            'metal_ids': self.selected_metal_ids
         }

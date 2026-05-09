@@ -1,13 +1,14 @@
 # ui/widgets/settings/settings_tab.py
 
+import copy
 import os
 import json
 import datetime
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, 
     QGroupBox, QFormLayout, QLineEdit, QTextEdit, QMessageBox, 
-    QFileDialog, QTabWidget, QSpinBox, QSlider, QComboBox,
-    QInputDialog 
+    QFileDialog, QTabWidget, QSpinBox, QDoubleSpinBox, QSlider, QComboBox,
+    QInputDialog, QCheckBox, QListWidget, QListWidgetItem
 )
 from PySide6.QtCore import Qt
 from PySide6.QtPrintSupport import QPrinterInfo 
@@ -15,6 +16,12 @@ import qtawesome as qta
 import sys 
 
 from .label_printer_tab import LabelPrinterSettingsTab 
+from .thermal_printer_tab import ThermalPrinterTab
+from .system_logs_tab import SystemLogsTab
+from .pdf_printer_tab import PdfPrinterTab
+from .interface_customization_tab import InterfaceCustomizationTab
+from ui.deferred_loading import defer_initial_load
+from ui.ui_customization import DEFAULT_UI_CUSTOMIZATION, ensure_ui_customization
 
 CONFIG_FILE = "config.json"
 
@@ -29,20 +36,80 @@ class SettingsTab(QWidget):
             "shop_phone": "0555 00 00 00",
             "shop_rc": "",
             "shop_nif": "",
-            "receipt_header": "Bienvenue chez GoldShop",
-            "receipt_footer": "Merci de votre visite !",
-            "printer_name": "",
             "invoice_path": "./factures",
             "currency": "DA",
-            "backup_path": "./backups",
+            "backup_paths": [],
             "theme": "Standard (Gold)",
             "zoom_level": 100,
             "animations": True,
-            "default_gold_purity": 730.0,   # 🟢 القيمة الافتراضية للذهب
-            "default_silver_purity": 925.0, # 🟢 القيمة الافتراضية للفضة
+            "ui_customization": copy.deepcopy(DEFAULT_UI_CUSTOMIZATION),
+            "default_gold_purity": 730.0,   
+            "default_silver_purity": 925.0, 
+            
+            # إعدادات الحفظ التلقائي 
+            "auto_backup_enabled": False,
+            "auto_backup_interval": 60.0,
+            "auto_backup_password": "",
+            
+            "print_settings": {
+                "default": {
+                    "page_width_pixels": 576,
+                    "center_x": 288,
+                    "margin": 20,
+                    "line_spacing": 10,
+                    "bottom_margin": 50,
+                    "extra_bottom_feed_pixels": 100,
+                    "fonts": {
+                        "title": {"name": "Tahoma", "height": 36, "weight": 700},
+                        "normal_bold": {"name": "Tahoma", "height": 28, "weight": 700},
+                        "normal": {"name": "Tahoma", "height": 26, "weight": 400},
+                        "small": {"name": "Tahoma", "height": 22, "weight": 400}
+                    }
+                },
+                "compact": { 
+                    "page_width_pixels": 576,
+                    "center_x": 288,
+                    "margin": 5,
+                    "line_spacing": 5,
+                    "bottom_margin": 15,
+                    "extra_bottom_feed_pixels": 30,
+                    "fonts": {
+                        "title": {"name": "Tahoma", "height": 30, "weight": 700},
+                        "normal_bold": {"name": "Tahoma", "height": 24, "weight": 700},
+                        "normal": {"name": "Tahoma", "height": 22, "weight": 400},
+                        "small": {"name": "Tahoma", "height": 18, "weight": 400}
+                    }
+                },
+                "xprinter365b": {
+                    "page_width_pixels": 566,
+                    "center_x": 283,
+                    "margin": 0,
+                    "line_spacing": 8,
+                    "bottom_margin": 40,
+                    "extra_bottom_feed_pixels": 70,
+                    "fonts": {
+                        "title": {"name": "Tahoma", "height": 34, "weight": 700},
+                        "normal_bold": {"name": "Tahoma", "height": 26, "weight": 700},
+                        "normal": {"name": "Tahoma", "height": 24, "weight": 400},
+                        "small": {"name": "Tahoma", "height": 20, "weight": 400}
+                    }
+                }
+            },
+            
+            "thermal_config": {
+                "active_theme": "Default",
+                "printer_name": "",
+                "print_profile": "default",
+                "paper_width": "80mm",
+                "header_text": "Bienvenue chez GoldShop",
+                "footer_text": "Merci de votre visite !",
+                "cut_paper": True,
+                "open_drawer": False
+            },
             
             "label_config": {
                 "server": {"port": 38476},
+                "active_theme": "Default",
                 "printer_name": "", 
                 "label": {"width_mm": 80, "height_mm": 10, "gap_mm": 3},
                 "print_area": {"x_pos_mm": 0, "y_pos_mm": 0},
@@ -68,19 +135,81 @@ class SettingsTab(QWidget):
             QTabBar::tab:selected { background: white; border-top: 2px solid #e67e22; font-weight: bold; }
         """)
 
+        # 1. تبويبة الإعدادات العامة
         self.tab_general = self.create_general_tab()
         self.tabs.addTab(self.tab_general, qta.icon("fa5s.sliders-h"), "Général")
 
+        # 2. تبويبة العرض
         self.tab_graphics = self.create_graphics_tab()
         self.tabs.addTab(self.tab_graphics, qta.icon("fa5s.desktop"), "Affichage")
-        
-        self.tab_label_printer = LabelPrinterSettingsTab(self.config["label_config"], self.save_config)
-        self.tabs.addTab(self.tab_label_printer, qta.icon("fa5s.tags"), "Imprimante Étiquettes")
 
+        self._add_lazy_tab(
+            "tab_interface_customization",
+            lambda: InterfaceCustomizationTab(self.config, self.save_config),
+            qta.icon("fa5s.palette"),
+            "Interface",
+        )
+        
+        # 3. تبويبة الطابعة الحرارية
+        self._add_lazy_tab(
+            "tab_thermal_printer",
+            lambda: ThermalPrinterTab(self.config, self.save_config),
+            qta.icon("fa5s.receipt"),
+            "Imprimante Thermique",
+        )
+        
+        # 4. تبويبة طابعة الملصقات
+        self._add_lazy_tab(
+            "tab_label_printer",
+            lambda: LabelPrinterSettingsTab(self.config["label_config"], self.save_config),
+            qta.icon("fa5s.tags"),
+            "Imprimante Etiquettes",
+        )
+
+        self._add_lazy_tab(
+            "tab_pdf_printer",
+            lambda: PdfPrinterTab(self.config, self.save_config),
+            qta.icon("fa5s.file-pdf"),
+            "Parametres PDF",
+        )
+
+        # 5. تبويبة قاعدة البيانات
         self.tab_db = self.create_db_tab()
         self.tabs.addTab(self.tab_db, qta.icon("fa5s.database"), "Base de Données")
 
         layout.addWidget(self.tabs)
+        self.tabs.currentChanged.connect(self._load_lazy_tab_at)
+
+    def _add_lazy_tab(self, attr_name, factory, icon, title):
+        placeholder = QWidget()
+        layout = QVBoxLayout(placeholder)
+        layout.setContentsMargins(20, 20, 20, 20)
+        label = QLabel("Le contenu sera charge lors de l'ouverture de cet onglet.")
+        label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(label, 1)
+        placeholder._lazy_attr_name = attr_name
+        placeholder._lazy_factory = factory
+        self.tabs.addTab(placeholder, icon, title)
+        return placeholder
+
+    def _load_lazy_tab_at(self, index):
+        widget = self.tabs.widget(index)
+        factory = getattr(widget, "_lazy_factory", None)
+        attr_name = getattr(widget, "_lazy_attr_name", None)
+        if not callable(factory) or not attr_name:
+            return widget
+
+        built = factory()
+        setattr(self, attr_name, built)
+
+        icon = self.tabs.tabIcon(index)
+        title = self.tabs.tabText(index)
+        self.tabs.blockSignals(True)
+        self.tabs.removeTab(index)
+        self.tabs.insertTab(index, built, icon, title)
+        self.tabs.setCurrentIndex(index)
+        self.tabs.blockSignals(False)
+        return built
 
     def get_system_printers(self):
         try: return QPrinterInfo.availablePrinterNames()
@@ -109,12 +238,8 @@ class SettingsTab(QWidget):
         
         layout.addWidget(grp_shop)
 
-        grp_print = QGroupBox("Paramètres d'Impression (A5 / A4)")
-        form_print = QFormLayout(grp_print)
-        
-        self.cmb_receipt_printer = QComboBox()
-        self.cmb_receipt_printer.addItems(self.get_system_printers())
-        self.cmb_receipt_printer.setCurrentText(self.config.get("printer_name", ""))
+        grp_export = QGroupBox("Dossier d'exportation (Factures PDF / A4)")
+        form_export = QFormLayout(grp_export)
 
         self.inp_invoice_path = QLineEdit(self.config.get("invoice_path", "./factures"))
         btn_browse_invoice = QPushButton("...")
@@ -125,46 +250,17 @@ class SettingsTab(QWidget):
         h_invoice_lay.setContentsMargins(0, 0, 0, 0)
         h_invoice_lay.addWidget(self.inp_invoice_path)
         h_invoice_lay.addWidget(btn_browse_invoice)
-        
-        self.inp_header = QLineEdit(self.config.get("receipt_header", ""))
-        self.inp_footer = QTextEdit(self.config.get("receipt_footer", ""))
-        self.inp_footer.setMaximumHeight(50)
-        
-        form_print.addRow("Imprimante par défaut:", self.cmb_receipt_printer)
-        form_print.addRow("Message d'accueil (Haut):", self.inp_header)
-        form_print.addRow("Message de fin (Bas):", self.inp_footer)
-        
-        layout.addWidget(grp_print)
+        form_export.addRow("Chemin de sauvegarde:", h_invoice_lay)
+        layout.addWidget(grp_export)
 
-        # 🟢 إضافة قسم العيارات الافتراضية للذهب والفضة
         grp_metals = QGroupBox("Métaux par Défaut (Fonte / Coffre)")
         form_metals = QFormLayout(grp_metals)
         
         self.combo_default_gold = QComboBox()
         self.combo_default_silver = QComboBox()
         
-        # إضافة القيم الثابتة كاحتياط
-        self.combo_default_gold.addItem("Standard Or (730.0‰)", 730.0)
-        self.combo_default_silver.addItem("Standard Argent (925.0‰)", 925.0)
-        
-        try:
-            with self.manager.db.get_db_connection() as conn:
-                cursor = conn.cursor(dictionary=True)
-                cursor.execute("SELECT name, purity_value FROM MetalTypes ORDER BY purity_value DESC")
-                metals = cursor.fetchall()
-                for m in metals:
-                    val = float(m['purity_value'])
-                    text = f"{m['name']} ({val}‰)"
-                    self.combo_default_gold.addItem(text, val)
-                    self.combo_default_silver.addItem(text, val)
-        except Exception as e:
-            print(f"Erreur chargement métaux: {e}")
-            
-        idx_gold = self.combo_default_gold.findData(float(self.config.get("default_gold_purity", 730.0)))
-        if idx_gold >= 0: self.combo_default_gold.setCurrentIndex(idx_gold)
-        
-        idx_silver = self.combo_default_silver.findData(float(self.config.get("default_silver_purity", 925.0)))
-        if idx_silver >= 0: self.combo_default_silver.setCurrentIndex(idx_silver)
+        self.load_default_metal_options(include_database=False)
+        defer_initial_load(self, self.refresh_data)
         
         form_metals.addRow("Titre d'Or par défaut:", self.combo_default_gold)
         form_metals.addRow("Titre d'Argent par défaut:", self.combo_default_silver)
@@ -179,6 +275,48 @@ class SettingsTab(QWidget):
         
         layout.addStretch()
         return widget
+
+    def refresh_data(self):
+        self.load_default_metal_options(include_database=True)
+
+    def load_default_metal_options(self, include_database=True):
+        if not hasattr(self, "combo_default_gold") or not hasattr(self, "combo_default_silver"):
+            return
+
+        selected_gold = float(self.config.get("default_gold_purity", 730.0))
+        selected_silver = float(self.config.get("default_silver_purity", 925.0))
+
+        self.combo_default_gold.blockSignals(True)
+        self.combo_default_silver.blockSignals(True)
+        self.combo_default_gold.clear()
+        self.combo_default_silver.clear()
+        self.combo_default_gold.addItem("Standard Or (730.0‰)", 730.0)
+        self.combo_default_silver.addItem("Standard Argent (925.0‰)", 925.0)
+
+        if include_database:
+            try:
+                with self.manager.db.get_db_connection() as conn:
+                    cursor = conn.cursor(dictionary=True)
+                    cursor.execute("SELECT name, purity_value FROM MetalTypes ORDER BY purity_value DESC")
+                    metals = cursor.fetchall()
+                    for m in metals:
+                        val = float(m['purity_value'])
+                        text = f"{m['name']} ({val}‰)"
+                        self.combo_default_gold.addItem(text, val)
+                        self.combo_default_silver.addItem(text, val)
+            except Exception as e:
+                print(f"Erreur chargement métaux: {e}")
+
+        idx_gold = self.combo_default_gold.findData(selected_gold)
+        if idx_gold >= 0:
+            self.combo_default_gold.setCurrentIndex(idx_gold)
+
+        idx_silver = self.combo_default_silver.findData(selected_silver)
+        if idx_silver >= 0:
+            self.combo_default_silver.setCurrentIndex(idx_silver)
+
+        self.combo_default_gold.blockSignals(False)
+        self.combo_default_silver.blockSignals(False)
 
     def create_graphics_tab(self):
         widget = QWidget()
@@ -216,37 +354,100 @@ class SettingsTab(QWidget):
         widget = QWidget()
         layout = QVBoxLayout(widget)
         
-        grp_backup = QGroupBox("Backup")
-        h = QHBoxLayout(grp_backup)
-        self.inp_backup = QLineEdit(self.config.get("backup_path", ""))
-        btn_b = QPushButton("...")
-        btn_b.clicked.connect(self.browse_backup_folder)
-        btn_c = QPushButton("Créer")
-        btn_c.clicked.connect(self.action_backup)
-        h.addWidget(self.inp_backup)
-        h.addWidget(btn_b)
-        h.addWidget(btn_c)
-        layout.addWidget(grp_backup)
+        # 1. إعدادات مسارات الحفظ (متعددة)
+        grp_backup = QGroupBox("Dossiers de Sauvegarde (Backup Paths)")
+        v_backup = QVBoxLayout(grp_backup)
         
+        self.list_backup_paths = QListWidget()
+        self.list_backup_paths.setFixedHeight(80) 
+        
+        saved_paths = self.config.get("backup_paths", [])
+        if not saved_paths and "backup_path" in self.config:
+            saved_paths = [self.config["backup_path"]]
+            
+        for path in saved_paths:
+            if path: self.list_backup_paths.addItem(path)
+
+        h_btn_paths = QHBoxLayout()
+        btn_add_path = QPushButton(" Ajouter un dossier")
+        btn_add_path.setIcon(qta.icon("fa5s.plus", color="green"))
+        btn_add_path.clicked.connect(self.add_backup_path)
+        
+        btn_remove_path = QPushButton(" Supprimer le dossier")
+        btn_remove_path.setIcon(qta.icon("fa5s.trash", color="red"))
+        btn_remove_path.clicked.connect(self.remove_backup_path)
+        
+        btn_manual_backup = QPushButton(" Créer une sauvegarde maintenant")
+        btn_manual_backup.setStyleSheet("background-color: #f39c12; color: white; font-weight: bold;")
+        btn_manual_backup.clicked.connect(self.action_backup)
+
+        h_btn_paths.addWidget(btn_add_path)
+        h_btn_paths.addWidget(btn_remove_path)
+        h_btn_paths.addStretch()
+        h_btn_paths.addWidget(btn_manual_backup)
+
+        v_backup.addWidget(QLabel("Le système créera une copie dans <b>tous</b> ces dossiers simultanément :"))
+        v_backup.addWidget(self.list_backup_paths)
+        v_backup.addLayout(h_btn_paths)
+        
+        layout.addWidget(grp_backup)
+
+        # 2. إعدادات الحفظ التلقائي
+        grp_auto_backup = QGroupBox("Sauvegarde Automatique (Auto-Backup)")
+        form_auto_backup = QFormLayout(grp_auto_backup)
+
+        self.chk_auto_backup = QCheckBox("Activer la sauvegarde automatique en arrière-plan")
+        self.chk_auto_backup.setChecked(self.config.get("auto_backup_enabled", False))
+
+        # تم استبدال QSpinBox بـ QDoubleSpinBox لدعم الكسور (مثل 0.2)
+        self.spin_interval = QDoubleSpinBox()
+        self.spin_interval.setDecimals(1)
+        self.spin_interval.setRange(0.2, 14400.0) 
+        self.spin_interval.setSuffix(" minutes")
+        self.spin_interval.setValue(float(self.config.get("auto_backup_interval", 60.0)))
+
+        self.inp_backup_password = QLineEdit(self.config.get("auto_backup_password", ""))
+        self.inp_backup_password.setEchoMode(QLineEdit.Password) 
+        self.inp_backup_password.setPlaceholderText("Optionnel: Mot de passe pour protéger le fichier ZIP")
+
+        self.spin_interval.setEnabled(self.chk_auto_backup.isChecked())
+        self.inp_backup_password.setEnabled(self.chk_auto_backup.isChecked())
+        self.chk_auto_backup.toggled.connect(self.spin_interval.setEnabled)
+        self.chk_auto_backup.toggled.connect(self.inp_backup_password.setEnabled)
+
+        form_auto_backup.addRow(self.chk_auto_backup)
+        form_auto_backup.addRow("Intervalle d'exécution:", self.spin_interval)
+        form_auto_backup.addRow("Mot de passe ZIP:", self.inp_backup_password)
+        
+        lbl_info = QLabel("<i>* Le système conservera uniquement la dernière sauvegarde automatique pour économiser l'espace.</i>")
+        lbl_info.setStyleSheet("color: #7f8c8d; font-size: 11px;")
+        form_auto_backup.addRow(lbl_info)
+
+        layout.addWidget(grp_auto_backup)
+        
+        # 3. إعدادات الصيانة والخطر
         grp_danger = QGroupBox("Maintenance (Danger)")
         grp_danger.setStyleSheet("border: 1px solid red;")
         v = QVBoxLayout(grp_danger)
-        btn_r = QPushButton("Restaurer")
+        btn_r = QPushButton("Restaurer (Depuis un fichier ZIP)")
         btn_r.clicked.connect(self.action_restore)
-        btn_s = QPushButton("Données Démo")
-        btn_s.clicked.connect(self.action_seed_db)
         
         btn_z = QPushButton(" ⚠️ Supprimer la Base de Données (Reset Total)")
         btn_z.setStyleSheet("background-color: #c0392b; color: white; font-weight: bold; padding: 10px;")
         btn_z.clicked.connect(self.action_reset_db)
         
         v.addWidget(btn_r)
-        v.addWidget(btn_s)
         v.addWidget(btn_z)
         layout.addWidget(grp_danger)
+
+        # زر حفظ التغييرات لهذه التبويبة
+        btn_save_db = QPushButton("Enregistrer les paramètres de sauvegarde")
+        btn_save_db.setStyleSheet("background-color: #2980b9; color: white; font-weight: bold; padding: 8px;")
+        btn_save_db.clicked.connect(self.save_config)
+        layout.addWidget(btn_save_db)
         
         layout.addStretch()
-        return widget
+        return widget # 🟢 السطر الذي كان مفقوداً وتمت إضافته
 
     def load_config(self):
         if os.path.exists(CONFIG_FILE):
@@ -255,6 +456,7 @@ class SettingsTab(QWidget):
                     data = json.load(f)
                     self._update_dict_recursive(self.config, data)
             except: pass
+        ensure_ui_customization(self.config)
 
     def _update_dict_recursive(self, d, u):
         for k, v in u.items():
@@ -265,34 +467,85 @@ class SettingsTab(QWidget):
         return d
 
     def save_config(self):
+        # General Settings
         self.config["shop_name"] = self.inp_shop_name.text()
         self.config["shop_address"] = self.inp_shop_address.text()
         self.config["shop_phone"] = self.inp_shop_phone.text()
         self.config["shop_rc"] = self.inp_shop_rc.text()
         self.config["shop_nif"] = self.inp_shop_nif.text()
-        
         self.config["currency"] = self.inp_currency.text()
-        self.config["printer_name"] = self.cmb_receipt_printer.currentText() 
         self.config["invoice_path"] = self.inp_invoice_path.text()
-        self.config["receipt_header"] = self.inp_header.text()
-        self.config["receipt_footer"] = self.inp_footer.toPlainText()
-        
         self.config["zoom_level"] = self.spin_zoom.value()
-        self.config["backup_path"] = self.inp_backup.text()
-
-        # 🟢 حفظ العيارات المحددة
         self.config["default_gold_purity"] = self.combo_default_gold.currentData()
         self.config["default_silver_purity"] = self.combo_default_silver.currentData()
 
-        self.tab_label_printer.update_config_dict()
+        # حفظ قائمة المسارات الجديدة
+        paths = []
+        for i in range(self.list_backup_paths.count()):
+            paths.append(self.list_backup_paths.item(i).text())
+        self.config["backup_paths"] = paths
+
+        # حفظ إعدادات النسخ التلقائي
+        self.config["auto_backup_enabled"] = self.chk_auto_backup.isChecked()
+        self.config["auto_backup_interval"] = float(self.spin_interval.value()) # 🟢 تحويل لـ Float
+        self.config["auto_backup_password"] = self.inp_backup_password.text()
+
+        # تحديث بيانات الطابعات من الكلاسات المستقلة
+        if hasattr(self, "tab_thermal_printer"):
+            self.tab_thermal_printer.update_config_dict()
+        if hasattr(self, "tab_label_printer"):
+            self.tab_label_printer.update_config_dict()
+        if hasattr(self, "tab_pdf_printer"):
+            self.tab_pdf_printer.update_config_dict()
+        if hasattr(self, "tab_interface_customization"):
+            self.tab_interface_customization.update_config_dict()
 
         try:
             with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
                 json.dump(self.config, f, indent=4, ensure_ascii=False)
             self.apply_graphics_live()
+
+            # إرسال إشارة للنافذة الرئيسية لتحديث المؤقت فوراً دون الحاجة لإعادة التشغيل
+            main_window = self.window()
+            if hasattr(main_window, 'apply_ui_customization_config'):
+                main_window.apply_ui_customization_config(self.config.get("ui_customization"))
+            if hasattr(main_window, 'setup_auto_backup_timer'):
+                main_window.setup_auto_backup_timer()
+
             QMessageBox.information(self, "Succès", "Les paramètres ont été enregistrés avec succès.")
+                
         except Exception as e:
             QMessageBox.critical(self, "Erreur", f"Erreur lors de la sauvegarde : {str(e)}")
+
+    def add_backup_path(self):
+        d = QFileDialog.getExistingDirectory(self, "Sélectionner un dossier de sauvegarde")
+        if d:
+            for i in range(self.list_backup_paths.count()):
+                if self.list_backup_paths.item(i).text() == d:
+                    return
+            self.list_backup_paths.addItem(d)
+
+    def remove_backup_path(self):
+        current_row = self.list_backup_paths.currentRow()
+        if current_row >= 0:
+            self.list_backup_paths.takeItem(current_row)
+
+    def action_backup(self):
+        """نسخ يدوي إلى جميع المسارات المحددة"""
+        paths = [self.list_backup_paths.item(i).text() for i in range(self.list_backup_paths.count())]
+        if not paths:
+            QMessageBox.warning(self, "Erreur", "Veuillez ajouter au moins un dossier de sauvegarde.")
+            return
+            
+        if hasattr(self.manager.db, '_backup') and hasattr(self.manager.db._backup, 'create_multi_backup'):
+            password = self.inp_backup_password.text()
+            success, msgs = self.manager.db._backup.create_multi_backup(paths, password, is_auto=False)
+            if success:
+                QMessageBox.information(self, "Succès", f"Sauvegarde créée dans {len(paths)} emplacement(s).")
+            else:
+                QMessageBox.warning(self, "Attention", "Certaines sauvegardes ont échoué. Vérifiez les logs.")
+        else:
+             QMessageBox.critical(self, "Erreur", "La fonction multi-sauvegarde n'est pas disponible.")
 
     def apply_graphics_live(self):
         main_window = self.window()
@@ -301,31 +554,41 @@ class SettingsTab(QWidget):
             main_window.refresh_ui_scaling()
             main_window.save_zoom_setting()
 
-    def browse_backup_folder(self):
-        d = QFileDialog.getExistingDirectory(self, "Dossier")
-        if d: self.inp_backup.setText(d)
-
     def browse_invoice_folder(self):
         d = QFileDialog.getExistingDirectory(self, "Sélectionner le dossier des factures")
         if d: self.inp_invoice_path.setText(d)
 
-    def action_backup(self):
-        if hasattr(self.manager.db, 'export_all_tables_to_csv_zip'):
-            name = f"backup_{datetime.datetime.now().strftime('%Y%m%d')}.zip"
-            path, _ = QFileDialog.getSaveFileName(self, "Save", name, "ZIP (*.zip)")
-            if path: self.manager.db.export_all_tables_to_csv_zip(path)
-
     def action_restore(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Open", "", "ZIP (*.zip)")
-        if path and hasattr(self.manager.db, 'restore_from_archive_zip_destructive'):
-            self.manager.db.restore_from_archive_zip_destructive(path)
+        # استخدام أول مسار في القائمة كنقطة بداية للبحث
+        start_path = ""
+        if self.list_backup_paths.count() > 0:
+            start_path = self.list_backup_paths.item(0).text()
+            
+        path, _ = QFileDialog.getOpenFileName(self, "Sélectionner le fichier de sauvegarde", start_path, "Archives ZIP (*.zip)")
+        if not path:
+            return
 
-    def action_seed_db(self):
-        try:
-            from database.data_seeder import DataSeeder
-            DataSeeder().run()
-            QMessageBox.information(self, "Ok", "Done.")
-        except: pass
+        reply = QMessageBox.warning(
+            self, "Attention (Récupération des données)",
+            "La restauration remplacera toutes les données actuelles de la base de données par celles de la sauvegarde.\n\nÊtes-vous sûr de vouloir continuer ?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+        )
+        
+        if reply == QMessageBox.Yes:
+            try:
+                if hasattr(self.manager.db, 'restore_from_archive_zip_destructive'):
+                    success, message = self.manager.db.restore_from_archive_zip_destructive(path)
+                    if success:
+                        QMessageBox.information(
+                            self, "Succès", 
+                            f"Restauration terminée avec succès !\n\nDétails : {message}\n\nVeuillez redémarrer l'application pour appliquer les changements."
+                        )
+                    else:
+                        QMessageBox.critical(self, "Échec de la Restauration", f"La restauration a échoué.\n\nRaison : {message}")
+                else:
+                    QMessageBox.critical(self, "Erreur", "La fonction de restauration n'est pas disponible dans le gestionnaire de base de données.")
+            except Exception as e:
+                QMessageBox.critical(self, "Erreur Critique", f"Une erreur inattendue s'est produite:\n\n{str(e)}")
 
     def action_reset_db(self):
         reply = QMessageBox.critical(self, "Avertissement Critique",
@@ -352,4 +615,4 @@ class SettingsTab(QWidget):
                     else:
                         QMessageBox.critical(self, "Échec de l'autorisation", msg)
                 else:
-                    QMessageBox.critical(self, "Erreur", "La fonction de réinitialisation n'est pas disponible dans le gestionnaire de base de données.")
+                    QMessageBox.critical(self, "Erreur", "La fonction n'est pas disponible.")

@@ -4,31 +4,45 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem,
     QHeaderView, QPushButton, QLineEdit, QFormLayout, QGroupBox,
     QMessageBox, QSplitter, QLabel, QFrame, QDialog, QComboBox,
-    QDoubleSpinBox, QDialogButtonBox, QDateEdit
+    QDoubleSpinBox, QDateEdit
 )
 from PySide6.QtCore import Qt, QDate
 from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 import datetime
-
+from ui.deferred_loading import defer_initial_load
+from .repairs_dialog import TopTouchDialog
 # ============================================================
-# نافذة الدفع للحرفي (محدثة لدعم الفضة والذهب والعملات)
+# Dialog: Payer Artisan
 # ============================================================
-class ArtisanPaymentDialog(QDialog):
+class ArtisanPaymentDialog(TopTouchDialog):
     def __init__(self, artisan_name, balances_text, locations, currencies, parent=None):
-        super().__init__(parent)
+        # تمرير العرض 500 ليكون مريحاً للمس
+        super().__init__(parent, width=500)
         self.setWindowTitle(f"Payer Artisan: {artisan_name}")
-        self.setFixedWidth(380)
         self.currencies = currencies
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(15, 15, 15, 15)
+        layout.setSpacing(15)
 
-        lbl_info = QLabel(f"Dettes Actuelles:\n{balances_text}")
-        lbl_info.setStyleSheet("font-weight: bold; color: #2c3e50; font-size: 13px; margin-bottom: 10px; background-color: #ecf0f1; padding: 10px; border-radius: 5px;")
+        # 🟢 تحسين شكل مربع الديون الحالية ليكون بارزاً
+        lbl_info = QLabel(f"Dettes Actuelles :\n{balances_text}")
+        lbl_info.setStyleSheet("""
+            font-weight: bold;
+            color: #c0392b;
+            font-size: 16px;
+            background-color: white;
+            padding: 15px;
+            border: 1px solid #dcdde1;
+            border-radius: 8px;
+        """)
         lbl_info.setAlignment(Qt.AlignCenter)
         layout.addWidget(lbl_info)
 
         form = QFormLayout()
+        form.setVerticalSpacing(15)
+        form.setLabelAlignment(Qt.AlignRight)
 
         self.spin_amount = QDoubleSpinBox()
         self.spin_amount.setRange(-10000000, 10000000)
@@ -47,17 +61,46 @@ class ArtisanPaymentDialog(QDialog):
         self.inp_note = QLineEdit()
         self.inp_note.setPlaceholderText("Notes (optionnel)")
 
-        form.addRow("Devise / Métal:", self.combo_currency)
-        form.addRow("Montant / Poids:", self.spin_amount)
-        form.addRow("Source (Caisse):", self.combo_source)
-        form.addRow("Note:", self.inp_note)
+        # دالة صغيرة لتنسيق النصوص (Labels)
+        def add_styled_row(label_text, widget):
+            lbl = QLabel(label_text)
+            lbl.setStyleSheet("font-weight: bold; color: #7f8c8d; font-size: 15px;")
+            form.addRow(lbl, widget)
+
+        add_styled_row("Devise / Métal :", self.combo_currency)
+        add_styled_row("Montant / Poids :", self.spin_amount)
+        add_styled_row("Source (Caisse) :", self.combo_source)
+        add_styled_row("Note :", self.inp_note)
 
         layout.addLayout(form)
+        layout.addStretch()
 
-        btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        btns.accepted.connect(self.accept)
-        btns.rejected.connect(self.reject)
-        layout.addWidget(btns)
+        # 🟢 الأزرار السفلية (إلغاء، لوحة مفاتيح، تأكيد)
+        btn_box = QHBoxLayout()
+        btn_box.setSpacing(10)
+
+        self.btn_cancel = QPushButton("Annuler")
+        self.btn_cancel.setCursor(Qt.PointingHandCursor)
+        self.btn_cancel.setFixedHeight(45)
+        self.btn_cancel.setStyleSheet("background-color: #95a5a6; color: white; font-weight: bold; padding: 10px; border-radius: 5px; font-size: 14px;")
+        self.btn_cancel.clicked.connect(self.reject)
+
+        self.btn_kb = QPushButton("⌨️ Clavier")
+        self.btn_kb.setCursor(Qt.PointingHandCursor)
+        self.btn_kb.setFixedHeight(45)
+        self.btn_kb.setStyleSheet("background-color: #34495e; color: white; font-weight: bold; padding: 10px; border-radius: 5px; font-size: 14px;")
+        self.btn_kb.clicked.connect(self.show_virtual_keyboard)
+
+        self.btn_confirm = QPushButton("Confirmer le Paiement")
+        self.btn_confirm.setCursor(Qt.PointingHandCursor)
+        self.btn_confirm.setFixedHeight(45)
+        self.btn_confirm.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; padding: 10px; border-radius: 5px; font-size: 14px;")
+        self.btn_confirm.clicked.connect(self.accept)
+
+        btn_box.addWidget(self.btn_cancel)
+        btn_box.addWidget(self.btn_kb)
+        btn_box.addWidget(self.btn_confirm, stretch=1)
+        layout.addLayout(btn_box)
 
         self.update_spinbox_suffix()
 
@@ -79,9 +122,6 @@ class ArtisanPaymentDialog(QDialog):
             'note': self.inp_note.text()
         }
 
-# ============================================================
-# الواجهة الرئيسية (ArtisansTab)
-# ============================================================
 class ArtisansTab(QWidget):
     def __init__(self, manager):
         super().__init__()
@@ -193,7 +233,7 @@ class ArtisansTab(QWidget):
         splitter.setStretchFactor(1, 2)
 
         main_layout.addWidget(splitter)
-        self.load_artisans_list()
+        defer_initial_load(self, self.refresh_all_data)
 
     def refresh_all_data(self):
         self.load_artisans_list()

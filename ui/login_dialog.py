@@ -14,9 +14,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QPixmap
 import qtawesome as qta
 
-from ui.tools.virtual_keyboard import VirtualKeyboardDialog
-
-SESSION_FILE = "session.json"
+RUNTIME_DIR = "runtime"
+SESSION_FILE = os.path.join(RUNTIME_DIR, "session.json")
+LEGACY_SESSION_FILE = "session.json"
 
 def get_resource_path(relative_path):
     try:
@@ -77,12 +77,12 @@ class LoginDialog(QDialog):
             QLineEdit { 
                 padding: 12px; border: 2px solid #ccc; border-radius: 8px; font-size: 16px; 
             }
-            QLineEdit:focus { border: 2px solid #d4af37; background-color: #fcfbf5; }
+            QLineEdit:focus { border: 2px solid #0f8f83; background-color: #f8fffd; }
             QPushButton#btn_login {
-                background-color: #d4af37; color: white; font-weight: bold; 
+                background-color: #0f8f83; color: white; font-weight: bold;
                 padding: 15px; border-radius: 8px; font-size: 18px;
             }
-            QPushButton#btn_login:hover { background-color: #b3922d; }
+            QPushButton#btn_login:hover { background-color: #0a7c72; }
             QPushButton#btn_cancel {
                 background-color: #ecf0f1; color: #7f8c8d; font-weight: bold; border: none; font-size: 16px; padding: 15px; border-radius: 8px;
             }
@@ -97,7 +97,7 @@ class LoginDialog(QDialog):
 
         # --- 1. الشعار ---
         lbl_icon = QLabel()
-        lbl_icon.setPixmap(qta.icon('fa5s.gem', color='#d4af37').pixmap(80, 80))
+        lbl_icon.setPixmap(qta.icon('fa5s.gem', color='#0f8f83').pixmap(80, 80))
         lbl_icon.setAlignment(Qt.AlignCenter)
         layout.addWidget(lbl_icon)
 
@@ -167,6 +167,7 @@ class LoginDialog(QDialog):
     # 🟢 دالة إظهار الكيبورد الافتراضي
     def show_virtual_keyboard(self):
         if self.vkb is None:
+            from ui.tools.virtual_keyboard import VirtualKeyboardDialog
             self.vkb = VirtualKeyboardDialog(self)
         
         # وضع التركيز تلقائياً على حقل اسم المستخدم إذا لم يكن هناك حقل محدد
@@ -199,6 +200,7 @@ class LoginDialog(QDialog):
     def save_session(self, username, password):
         if self.chk_remember.isChecked():
             try:
+                os.makedirs(RUNTIME_DIR, exist_ok=True)
                 pwd_bytes = password.encode('utf-8')
                 pwd_b64 = base64.b64encode(pwd_bytes).decode('utf-8')
                 
@@ -210,11 +212,14 @@ class LoginDialog(QDialog):
         else:
             if os.path.exists(SESSION_FILE):
                 os.remove(SESSION_FILE)
+            if os.path.exists(LEGACY_SESSION_FILE):
+                os.remove(LEGACY_SESSION_FILE)
 
     def load_session(self):
-        if os.path.exists(SESSION_FILE):
+        session_file = SESSION_FILE if os.path.exists(SESSION_FILE) else LEGACY_SESSION_FILE
+        if os.path.exists(session_file):
             try:
-                with open(SESSION_FILE, 'r') as f:
+                with open(session_file, 'r') as f:
                     data = json.load(f)
                     
                 username = data.get("username", "")

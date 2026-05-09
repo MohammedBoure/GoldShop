@@ -1,8 +1,0 @@
-feat(caisse): amélioration globale du POS, correction des poids et refonte de l'historique
-
-- Redesigned POS dialogs (`DailySalesDialog`, `MultiCurrencyPaymentDialog`) with a modern, flat UI theme for better visibility.
-- Integrated `QSplitter` in the daily sales history to seamlessly display selected sale details (allocated items and specific payment history) in a single unified view.
-- Added virtual keyboard integration (`VirtualKeyboardDialog`) across sales dialogs for optimized touch-screen search functionality.
-- Implemented top-screen anchoring (`y=0`) for dialogs to improve the POS user experience.
-- Improved debt tracking logic to strictly separate DZD (currency/labor) and Gold (weight) remaining balances.
-- Enhanced the payment history tracking to accurately fetch and display specific partial payments (versements/acomptes) linked to a target sale ID.

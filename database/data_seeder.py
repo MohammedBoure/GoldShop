@@ -10,7 +10,9 @@ from database.base import Database
 
 logging.basicConfig(level=logging.INFO, format='%(message)s')
 logger = logging.getLogger("DataSeeder")
+from .system_logger import log_methods 
 
+@log_methods("DataSeeder")
 class DataSeeder:
     def __init__(self):
         self.db = Database()

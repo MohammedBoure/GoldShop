@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 import qtawesome as qta
+from ui.deferred_loading import defer_initial_load
 
 class CategoriesTab(QWidget):
     def __init__(self, manager):
@@ -38,8 +39,8 @@ class CategoriesTab(QWidget):
         table_layout.addLayout(btn_layout)
 
         self.table = QTableWidget()
-        self.table.setColumnCount(2)
-        self.table.setHorizontalHeaderLabels(["ID", "Nom de la Catégorie"])
+        self.table.setColumnCount(3) # تم التغيير إلى 3 أعمدة
+        self.table.setHorizontalHeaderLabels(["ID", "Nom de la Catégorie", "Nom sur Facture"])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -59,7 +60,12 @@ class CategoriesTab(QWidget):
         self.inp_name = QLineEdit()
         self.inp_name.setPlaceholderText("Ex: Bagues, Colliers, Bracelets...")
 
+        # الحقل الجديد للاسم على الفاتورة
+        self.inp_invoice_name = QLineEdit()
+        self.inp_invoice_name.setPlaceholderText("Ex: Bague Or 18k...")
+
         form.addRow("Nom Catégorie:", self.inp_name)
+        form.addRow("Nom sur Facture:", self.inp_invoice_name) # إضافة الحقل للنموذج
         
         form_layout.addLayout(form)
         
@@ -82,7 +88,7 @@ class CategoriesTab(QWidget):
         layout.addLayout(table_layout, stretch=1)
         layout.addWidget(form_container)
         
-        self.load_data()
+        defer_initial_load(self, self.load_data)
 
     def load_data(self):
         self.table.setRowCount(0)
@@ -100,19 +106,32 @@ class CategoriesTab(QWidget):
             name_item.setData(Qt.UserRole, cat)
             self.table.setItem(row_idx, 1, name_item)
 
+            # جلب وعرض الاسم المخصص للفاتورة
+            invoice_name = str(cat.get('invoice_display_name') or "")
+            invoice_item = QTableWidgetItem(invoice_name)
+            invoice_item.setTextAlignment(Qt.AlignCenter)
+            self.table.setItem(row_idx, 2, invoice_item)
+
     def save_category(self):
         name = self.inp_name.text().strip()
+        invoice_name = self.inp_invoice_name.text().strip()
         
+        # إذا كان حقل الفاتورة فارغاً، نرسله كـ None ليتم تخزينه كـ NULL في قاعدة البيانات
+        if not invoice_name:
+            invoice_name = None
+
         if not name:
             QMessageBox.warning(self, "Attention", "Veuillez entrer un nom de catégorie.")
             return
 
         try:
             if self.current_edit_id:
-                success = self.manager.categories.update_category(self.current_edit_id, name)
+                # تمرير المتغير الجديد لدالة التحديث
+                success = self.manager.categories.update_category(self.current_edit_id, name, invoice_name)
                 if success: pass
             else:
-                new_id = self.manager.categories.add_category(name)
+                # تمرير المتغير الجديد لدالة الإضافة
+                new_id = self.manager.categories.add_category(name, invoice_name)
                 if new_id: QMessageBox.information(self, "Succès", "Nouvelle catégorie ajoutée.")
             
             self.clear_form()
@@ -148,11 +167,14 @@ class CategoriesTab(QWidget):
         if data:
             self.current_edit_id = data['id']
             self.inp_name.setText(data['name'])
+            # ملء حقل الفاتورة عند النقر للتعديل
+            self.inp_invoice_name.setText(data.get('invoice_display_name') or "")
             self.btn_save.setText("Modifier")
 
     def clear_form(self):
         self.current_edit_id = None
         self.inp_name.clear()
+        self.inp_invoice_name.clear() # تفريغ الحقل الجديد
         self.btn_save.setText("Enregistrer")
 
     def refresh_data(self):

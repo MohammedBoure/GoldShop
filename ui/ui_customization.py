@@ -1,0 +1,701 @@
+"""Shared UI customization helpers for themes and discovered UI elements."""
+
+from __future__ import annotations
+
+import copy
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QTableWidget, QTreeWidget
+
+
+DEFAULT_THEME_NAME = "ERP Clair"
+_CONTROL_BASE_PROP = "_ui_customization_base_state"
+_CONTROL_APPLIED_PROP = "_ui_customization_applied"
+_COLUMN_BASE_PROP = "_ui_customization_column_base_state"
+_COLUMN_APPLIED_PROP = "_ui_customization_column_applied"
+
+DEFAULT_SIDEBAR_ITEMS = [
+    {"page_id": 0, "key": "nav_dashboard", "label": "Tableau de Bord", "icon": "fa5s.chart-line"},
+    {"page_id": 1, "key": "nav_inventory", "label": "Stock", "icon": "fa5s.ring"},
+    {"page_id": 2, "key": "nav_sales", "label": "Point de Vente (POS)", "icon": "fa5s.cash-register"},
+    {"page_id": 11, "key": "nav_versement", "label": "Versements & Dettes", "icon": "fa5s.hand-holding-usd"},
+    {"page_id": 3, "key": "nav_partners", "label": "Partenaires", "icon": "fa5s.users"},
+    {"page_id": 4, "key": "nav_services", "label": "Atelier", "icon": "fa5s.tools"},
+    {"page_id": 5, "key": "nav_finance", "label": "Finance", "icon": "fa5s.wallet"},
+    {"page_id": 8, "key": "nav_reports", "label": "Rapports", "icon": "fa5s.chart-pie"},
+    {"page_id": 9, "key": "nav_history", "label": "Tracabilite", "icon": "fa5s.history"},
+    {"page_id": 6, "key": "nav_data", "label": "Donnees de Base", "icon": "fa5s.database"},
+    {"page_id": 7, "key": "nav_settings", "label": "Parametres", "icon": "fa5s.cog"},
+]
+
+DEFAULT_SIDEBAR_GROUPS = [
+    {
+        "id": "main",
+        "label": "Principal",
+        "items": ["nav_dashboard", "nav_sales", "nav_versement", "nav_inventory"],
+    },
+    {
+        "id": "management",
+        "label": "Gestion",
+        "items": ["nav_partners", "nav_services", "nav_finance", "nav_reports", "nav_history"],
+    },
+    {
+        "id": "system",
+        "label": "Systeme",
+        "items": ["nav_data", "nav_settings"],
+    },
+]
+
+DEFAULT_TAB_LAYOUTS = {
+    "nav_inventory": [
+        {"key": "tab_inv_list", "label": "Stock"},
+        {"key": "tab_inv_form", "label": "Ajouter Produit"},
+    ],
+    "nav_partners": [
+        {"key": "tab_clients", "label": "Clients"},
+        {"key": "tab_suppliers", "label": "Fournisseurs"},
+    ],
+    "nav_services": [
+        {"key": "tab_repairs", "label": "Reparations"},
+        {"key": "tab_artisans", "label": "Artisans"},
+    ],
+    "nav_finance": [
+        {"key": "finance_view", "label": "Vue d'ensemble"},
+        {"key": "tab_treasury_ops", "label": "Operations Rapides"},
+        {"key": "tab_cashbox", "label": "Journal de Caisse"},
+        {"key": "tab_expenses", "label": "Depenses"},
+    ],
+    "nav_data": [
+        {"key": "tab_metals", "label": "Types de Metaux"},
+        {"key": "tab_categories", "label": "Categories (Produits)"},
+        {"key": "tab_product_names", "label": "Designations (Noms)"},
+        {"key": "tab_locations", "label": "Emplacements (Stock)"},
+        {"key": "tab_currencies", "label": "Devises (Change)"},
+        {"key": "tab_treasury_locs", "label": "Coffres & Caisses"},
+        {"key": "tab_exp_cats", "label": "Categories Depenses"},
+        {"key": "tab_invoice_notes", "label": "Notes Facture"},
+    ],
+    "nav_settings": [
+        {"key": "tab_config", "label": "Configuration"},
+        {"key": "tab_users", "label": "Utilisateurs"},
+        {"key": "tab_system_logs", "label": "Logs Systeme"},
+    ],
+    "nav_history": [
+        {"key": "tab_hist_sessions", "label": "Sessions & Caisse"},
+        {"key": "tab_hist_sales", "label": "Historique Ventes"},
+        {"key": "tab_hist_products", "label": "Tableau des Realisations"},
+    ],
+}
+
+DEFAULT_LAYOUT_STRUCTURE = {
+    "sidebar": {
+        "groups": copy.deepcopy(DEFAULT_SIDEBAR_GROUPS),
+        "hidden": [],
+    },
+    "tabs": {
+        page_key: {
+            "order": [item["key"] for item in items],
+            "advanced": [],
+            "hidden": [],
+        }
+        for page_key, items in DEFAULT_TAB_LAYOUTS.items()
+    },
+    "button_zones": {},
+    "hidden_elements": [],
+}
+
+DEFAULT_UI_CUSTOMIZATION = {
+    "active_theme": DEFAULT_THEME_NAME,
+    "themes": {
+        DEFAULT_THEME_NAME: {
+            "description": "Theme clair, sobre et dense pour usage ERP.",
+            "palette": {
+                "primary": "#007572",
+                "primary_hover": "#006a67",
+                "accent": "#d88a21",
+                "background": "#f5f7f9",
+                "surface": "#ffffff",
+                "surface_alt": "#eef3f7",
+                "text": "#1f2933",
+                "muted": "#6b7280",
+                "border": "#d9e1e8",
+                "success": "#1f8f61",
+                "danger": "#b42318",
+                "sidebar": "#ffffff",
+                "selection": "#dff2f1",
+            },
+            "layout": {
+                "font_size": 13,
+                "button_height": 32,
+                "input_height": 32,
+                "table_row_height": 34,
+                "radius": 5,
+                "spacing": 8,
+                "sidebar_full_width": 250,
+                "sidebar_compact_width": 70,
+                "density": "compact",
+            },
+        }
+    },
+    "element_overrides": {},
+    "custom_qss": "",
+    "active_qss_profile": "",
+    "qss_profiles": {},
+    "layout_structure": copy.deepcopy(DEFAULT_LAYOUT_STRUCTURE),
+}
+
+
+def ensure_ui_customization(config):
+    """Ensure config contains the full UI customization shape."""
+    ui_config = config.setdefault("ui_customization", {})
+    defaults = copy.deepcopy(DEFAULT_UI_CUSTOMIZATION)
+
+    ui_config.setdefault("active_theme", defaults["active_theme"])
+    themes = ui_config.setdefault("themes", {})
+    if not isinstance(themes, dict):
+        themes = {}
+        ui_config["themes"] = themes
+    if not themes:
+        themes.update(defaults["themes"])
+    elif DEFAULT_THEME_NAME not in themes:
+        themes[DEFAULT_THEME_NAME] = defaults["themes"][DEFAULT_THEME_NAME]
+
+    active = str(ui_config.get("active_theme") or "").strip() or DEFAULT_THEME_NAME
+    if active not in themes:
+        active = next(iter(themes.keys()), DEFAULT_THEME_NAME)
+    ui_config["active_theme"] = active
+
+    for name, theme in list(themes.items()):
+        themes[name] = normalize_theme(theme)
+
+    overrides = ui_config.setdefault("element_overrides", {})
+    if not isinstance(overrides, dict):
+        ui_config["element_overrides"] = {}
+    ui_config.setdefault("custom_qss", "")
+    if not isinstance(ui_config.get("custom_qss", ""), str):
+        ui_config["custom_qss"] = ""
+
+    profiles = ui_config.setdefault("qss_profiles", {})
+    if not isinstance(profiles, dict):
+        profiles = {}
+        ui_config["qss_profiles"] = profiles
+    else:
+        cleaned_profiles = {}
+        for name, qss_text in profiles.items():
+            clean_name = str(name or "").strip()
+            if not clean_name:
+                continue
+            cleaned_profiles[clean_name] = qss_text if isinstance(qss_text, str) else str(qss_text or "")
+        profiles = cleaned_profiles
+        ui_config["qss_profiles"] = profiles
+
+    active_qss_profile = str(ui_config.get("active_qss_profile") or "").strip()
+    if active_qss_profile and active_qss_profile not in profiles:
+        active_qss_profile = ""
+    ui_config["active_qss_profile"] = active_qss_profile
+    ensure_layout_structure(ui_config)
+    return ui_config
+
+
+def ensure_layout_structure(ui_config):
+    layout = ui_config.setdefault("layout_structure", {})
+    if not isinstance(layout, dict):
+        layout = {}
+        ui_config["layout_structure"] = layout
+
+    sidebar = layout.setdefault("sidebar", {})
+    if not isinstance(sidebar, dict):
+        sidebar = {}
+        layout["sidebar"] = sidebar
+    sidebar["groups"] = _normalize_sidebar_groups(sidebar.get("groups"))
+    sidebar["hidden"] = _clean_string_list(sidebar.get("hidden"))
+
+    tabs = layout.setdefault("tabs", {})
+    if not isinstance(tabs, dict):
+        tabs = {}
+        layout["tabs"] = tabs
+    for page_key, items in DEFAULT_TAB_LAYOUTS.items():
+        default_order = [item["key"] for item in items]
+        page_config = tabs.setdefault(page_key, {})
+        if not isinstance(page_config, dict):
+            page_config = {}
+            tabs[page_key] = page_config
+        page_config["order"] = _merge_known_order(page_config.get("order"), default_order)
+        page_config["advanced"] = [
+            key for key in _clean_string_list(page_config.get("advanced")) if key in default_order
+        ]
+        page_config["hidden"] = [
+            key for key in _clean_string_list(page_config.get("hidden")) if key in default_order
+        ]
+
+    button_zones = layout.setdefault("button_zones", {})
+    if not isinstance(button_zones, dict):
+        button_zones = {}
+        layout["button_zones"] = button_zones
+    layout["button_zones"] = {
+        str(key): str(value)
+        for key, value in button_zones.items()
+        if str(key or "").strip() and str(value or "").strip()
+    }
+    layout["hidden_elements"] = _clean_string_list(layout.get("hidden_elements"))
+    return layout
+
+
+def _normalize_sidebar_groups(groups):
+    if not isinstance(groups, list):
+        groups = copy.deepcopy(DEFAULT_SIDEBAR_GROUPS)
+
+    known_keys = [item["key"] for item in DEFAULT_SIDEBAR_ITEMS]
+    used = set()
+    normalized = []
+    for index, group in enumerate(groups):
+        if not isinstance(group, dict):
+            continue
+        group_id = str(group.get("id") or f"group_{index + 1}").strip() or f"group_{index + 1}"
+        label = str(group.get("label") or group_id).strip() or group_id
+        items = []
+        for key in _clean_string_list(group.get("items")):
+            if key in known_keys and key not in used:
+                items.append(key)
+                used.add(key)
+        normalized.append({"id": group_id, "label": label, "items": items})
+
+    missing = [key for key in known_keys if key not in used]
+    if missing:
+        if normalized:
+            normalized[0]["items"].extend(missing)
+        else:
+            normalized.append({"id": "main", "label": "Principal", "items": missing})
+    return normalized
+
+
+def _clean_string_list(value):
+    if not isinstance(value, list):
+        return []
+    cleaned = []
+    for item in value:
+        text = str(item or "").strip()
+        if text and text not in cleaned:
+            cleaned.append(text)
+    return cleaned
+
+
+def _merge_known_order(current_order, default_order):
+    current = [key for key in _clean_string_list(current_order) if key in default_order]
+    return current + [key for key in default_order if key not in current]
+
+
+def layout_structure(ui_config):
+    return ensure_layout_structure(ui_config or {})
+
+
+def is_layout_hidden(ui_config, key):
+    key = str(key or "")
+    layout = layout_structure(ui_config)
+    if key in layout.get("hidden_elements", []):
+        return True
+    if key.startswith("nav_") and key in layout.get("sidebar", {}).get("hidden", []):
+        return True
+    return False
+
+
+def normalize_theme(theme):
+    base = copy.deepcopy(DEFAULT_UI_CUSTOMIZATION["themes"][DEFAULT_THEME_NAME])
+    if isinstance(theme, dict):
+        base["description"] = theme.get("description", base["description"])
+        base["palette"].update(theme.get("palette") or {})
+        base["layout"].update(theme.get("layout") or {})
+    return base
+
+
+def active_theme(ui_config):
+    ui_config = ui_config or {}
+    themes = ui_config.get("themes") or {}
+    name = ui_config.get("active_theme") or DEFAULT_THEME_NAME
+    return normalize_theme(themes.get(name) or themes.get(DEFAULT_THEME_NAME) or {})
+
+
+def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True):
+    theme = active_theme(ui_config)
+    palette = theme["palette"]
+    layout = theme["layout"]
+    scale = max(0.5, float(zoom_scale or 1.0))
+    font_size = _px(layout.get("font_size", 13), scale)
+    button_height = _px(layout.get("button_height", 32), scale)
+    input_height = _px(layout.get("input_height", 32), scale)
+    row_height = _px(layout.get("table_row_height", 34), scale)
+    radius = _px(layout.get("radius", 5), scale)
+    spacing = _px(layout.get("spacing", 8), scale)
+
+    stylesheet = f"""
+    QMainWindow, QDialog, QWidget {{
+        color: {palette['text']};
+        font-size: {font_size}px;
+    }}
+    QDialog {{
+        background: {palette['background']};
+        color: {palette['text']};
+    }}
+    QDialog#structureDesignerDialog, QWidget#interfaceCustomizationTab {{
+        background: {palette['background']};
+    }}
+    QWidget#main_widget, QStackedWidget {{
+        background: {palette['background']};
+    }}
+    QLabel#pageTitle {{
+        color: {palette['text']};
+        font-size: {_px(22, scale)}px;
+        font-weight: 800;
+    }}
+    QLabel#sectionTitle {{
+        color: {palette['text']};
+        font-size: {_px(15, scale)}px;
+        font-weight: 700;
+    }}
+    QLabel#mutedLabel {{
+        color: {palette['muted']};
+    }}
+    QFrame#panel {{
+        background: {palette['surface']};
+        border: 1px solid {palette['border']};
+        border-radius: {radius}px;
+    }}
+    QFrame#sidebar_container, QWidget#header_container, QWidget#nav_content {{
+        background: {palette['sidebar']};
+    }}
+    QPushButton {{
+        min-height: {button_height}px;
+        border: 1px solid {palette['border']};
+        border-radius: {radius}px;
+        padding: 4px {spacing}px;
+        background: {palette['surface']};
+        color: {palette['text']};
+        font-weight: 600;
+    }}
+    QPushButton:hover {{
+        background: {palette['surface_alt']};
+        border-color: {palette['primary']};
+    }}
+    QPushButton[primary="true"] {{
+        background: {palette['primary']};
+        color: #ffffff;
+        border-color: {palette['primary']};
+    }}
+    QPushButton[danger="true"] {{
+        color: {palette['danger']};
+        border-color: {palette['danger']};
+    }}
+    QPushButton[ui_action_zone="primary"] {{
+        background: {palette['primary']};
+        color: #ffffff;
+        border-color: {palette['primary']};
+    }}
+    QPushButton[ui_action_zone="secondary"] {{
+        background: {palette['surface_alt']};
+        border-style: dashed;
+    }}
+    QPushButton[ui_action_zone="tools"] {{
+        color: {palette['accent']};
+        border-color: {palette['accent']};
+    }}
+    QPushButton[ui_action_zone="danger"] {{
+        color: {palette['danger']};
+        border-color: {palette['danger']};
+    }}
+    QPushButton[class="nav_button"] {{
+        text-align: left;
+        border: none;
+        border-radius: {radius}px;
+        margin: 2px 8px;
+        background: transparent;
+    }}
+    QPushButton[class="nav_button"]:hover {{
+        background: {palette['surface_alt']};
+    }}
+    QPushButton[class="nav_button"]:checked {{
+        background: {palette['selection']};
+        color: {palette['primary']};
+    }}
+    QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
+        min-height: {input_height}px;
+        border: 1px solid {palette['border']};
+        border-radius: {radius}px;
+        padding: 3px 7px;
+        background: {palette['surface']};
+        color: {palette['text']};
+    }}
+    QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus,
+    QSpinBox:focus, QDoubleSpinBox:focus {{
+        border-color: {palette['primary']};
+    }}
+    QGroupBox {{
+        background: {palette['surface']};
+        border: 1px solid {palette['border']};
+        border-radius: {radius}px;
+        margin-top: 12px;
+        padding: {spacing}px;
+        font-weight: 700;
+    }}
+    QGroupBox::title {{
+        subcontrol-origin: margin;
+        left: 10px;
+        padding: 0 4px;
+        color: {palette['text']};
+    }}
+    QTableWidget, QTreeWidget, QListWidget {{
+        background: {palette['surface']};
+        alternate-background-color: {palette['background']};
+        border: 1px solid {palette['border']};
+        border-radius: {radius}px;
+        selection-background-color: {palette['selection']};
+        selection-color: {palette['text']};
+        gridline-color: {palette['border']};
+    }}
+    QTableView::item, QTableWidget::item, QTreeWidget::item {{
+        min-height: {row_height}px;
+    }}
+    QHeaderView::section {{
+        background: {palette['surface_alt']};
+        color: {palette['text']};
+        border: none;
+        border-right: 1px solid {palette['border']};
+        padding: 6px;
+        font-weight: 700;
+    }}
+    QTabWidget::pane {{
+        border: 1px solid {palette['border']};
+        background: {palette['surface']};
+        border-radius: {radius}px;
+    }}
+    QTabBar::tab {{
+        background: {palette['surface_alt']};
+        color: {palette['text']};
+        padding: 8px 14px;
+        margin-right: 2px;
+        border-top-left-radius: {radius}px;
+        border-top-right-radius: {radius}px;
+    }}
+    QTabBar::tab:selected {{
+        background: {palette['surface']};
+        color: {palette['primary']};
+        border-top: 2px solid {palette['primary']};
+        font-weight: 700;
+    }}
+    """
+    if include_custom:
+        custom_qss = str((ui_config or {}).get("custom_qss") or "").strip()
+        if custom_qss:
+            stylesheet = f"{stylesheet}\n\n/* User custom QSS */\n{custom_qss}"
+    stylesheet = f"""
+    {stylesheet}
+
+    /* Dialog theme safeguard: keep top-level dialogs off the OS dark palette. */
+    QDialog, QMessageBox {{
+        background: {palette['background']};
+        color: {palette['text']};
+    }}
+    QDialog QLabel, QMessageBox QLabel {{
+        color: {palette['text']};
+    }}
+    """
+    return stylesheet
+
+
+def apply_control_override(control, override):
+    if not isinstance(override, dict):
+        return
+
+    try:
+        if not override:
+            if control.property(_CONTROL_APPLIED_PROP):
+                _restore_control_state(control)
+                control.setProperty(_CONTROL_APPLIED_PROP, False)
+            return
+
+        _ensure_control_base_state(control)
+
+        if "visible" in override:
+            control.setVisible(bool(override.get("visible")))
+        else:
+            _restore_control_field(control, "visible")
+
+        if "enabled" in override:
+            control.setEnabled(bool(override.get("enabled")))
+        else:
+            _restore_control_field(control, "enabled")
+
+        text = str(override.get("text") or "").strip()
+        if text and hasattr(control, "setText"):
+            control.setText(text)
+        elif hasattr(control, "setText"):
+            _restore_control_field(control, "text")
+
+        tooltip = str(override.get("tooltip") or "").strip()
+        if tooltip and hasattr(control, "setToolTip"):
+            control.setToolTip(tooltip)
+        elif hasattr(control, "setToolTip"):
+            _restore_control_field(control, "tooltip")
+
+        _restore_control_field(control, "minimum_width")
+        _restore_control_field(control, "minimum_height")
+        _restore_control_field(control, "style_sheet")
+
+        control.setProperty(_CONTROL_APPLIED_PROP, True)
+    except RuntimeError:
+        return
+
+
+def apply_table_column_override(table, column, override):
+    if not isinstance(override, dict):
+        return
+    try:
+        if not override:
+            if _column_applied(table, column):
+                _restore_column_state(table, column)
+                _set_column_applied(table, column, False)
+            return
+
+        _ensure_column_base_state(table, column)
+
+        if "visible" in override:
+            table.setColumnHidden(column, not bool(override.get("visible")))
+        else:
+            _restore_column_field(table, column, "hidden")
+
+        _restore_column_field(table, column, "width")
+
+        label = str(override.get("text") or "").strip()
+        if label:
+            _set_header_label(table, column, label)
+        else:
+            _restore_column_field(table, column, "label")
+
+        _set_column_applied(table, column, True)
+    except RuntimeError:
+        return
+
+
+def _ensure_control_base_state(control):
+    if control.property(_CONTROL_BASE_PROP):
+        return
+    base = {}
+    if hasattr(control, "isVisible"):
+        base["visible"] = control.isVisible()
+    if hasattr(control, "isEnabled"):
+        base["enabled"] = control.isEnabled()
+    if hasattr(control, "text"):
+        base["text"] = control.text()
+    if hasattr(control, "toolTip"):
+        base["tooltip"] = control.toolTip()
+    if hasattr(control, "minimumWidth"):
+        base["minimum_width"] = control.minimumWidth()
+    if hasattr(control, "minimumHeight"):
+        base["minimum_height"] = control.minimumHeight()
+    if hasattr(control, "styleSheet"):
+        base["style_sheet"] = control.styleSheet()
+    control.setProperty(_CONTROL_BASE_PROP, base)
+
+
+def _restore_control_state(control):
+    for field in ("visible", "enabled", "text", "tooltip", "minimum_width", "minimum_height", "style_sheet"):
+        _restore_control_field(control, field)
+
+
+def _restore_control_field(control, field):
+    base = control.property(_CONTROL_BASE_PROP) or {}
+    if field not in base:
+        return
+    value = base[field]
+    if field == "visible" and hasattr(control, "setVisible"):
+        control.setVisible(bool(value))
+    elif field == "enabled" and hasattr(control, "setEnabled"):
+        control.setEnabled(bool(value))
+    elif field == "text" and hasattr(control, "setText"):
+        control.setText(str(value))
+    elif field == "tooltip" and hasattr(control, "setToolTip"):
+        control.setToolTip(str(value))
+    elif field == "minimum_width" and hasattr(control, "setMinimumWidth"):
+        control.setMinimumWidth(int(value))
+    elif field == "minimum_height" and hasattr(control, "setMinimumHeight"):
+        control.setMinimumHeight(int(value))
+    elif field == "style_sheet" and hasattr(control, "setStyleSheet"):
+        control.setStyleSheet(str(value))
+
+
+def _ensure_column_base_state(table, column):
+    column_key = str(column)
+    base_map = dict(table.property(_COLUMN_BASE_PROP) or {})
+    if column_key in base_map:
+        return
+    base_map[column_key] = {
+        "hidden": table.isColumnHidden(column) if hasattr(table, "isColumnHidden") else False,
+        "width": table.columnWidth(column) if hasattr(table, "columnWidth") else 0,
+        "label": _header_label(table, column),
+    }
+    table.setProperty(_COLUMN_BASE_PROP, base_map)
+
+
+def _restore_column_state(table, column):
+    for field in ("hidden", "width", "label"):
+        _restore_column_field(table, column, field)
+
+
+def _restore_column_field(table, column, field):
+    base_map = table.property(_COLUMN_BASE_PROP) or {}
+    state = base_map.get(str(column)) or {}
+    if field not in state:
+        return
+    value = state[field]
+    if field == "hidden" and hasattr(table, "setColumnHidden"):
+        table.setColumnHidden(column, bool(value))
+    elif field == "width" and int(value) > 0 and hasattr(table, "setColumnWidth"):
+        table.setColumnWidth(column, int(value))
+    elif field == "label":
+        _set_header_label(table, column, str(value))
+
+
+def _column_applied(table, column):
+    applied = table.property(_COLUMN_APPLIED_PROP) or {}
+    return bool(applied.get(str(column)))
+
+
+def _set_column_applied(table, column, value):
+    applied = dict(table.property(_COLUMN_APPLIED_PROP) or {})
+    applied[str(column)] = bool(value)
+    table.setProperty(_COLUMN_APPLIED_PROP, applied)
+
+
+def _set_header_label(table, column, label):
+    if isinstance(table, QTableWidget):
+        item = table.horizontalHeaderItem(column)
+        if item is not None:
+            item.setText(label)
+            return
+    if isinstance(table, QTreeWidget):
+        item = table.headerItem()
+        if item is not None:
+            item.setText(column, label)
+            return
+    model = table.model() if hasattr(table, "model") else None
+    if model is not None and hasattr(model, "setHeaderData"):
+        model.setHeaderData(column, Qt.Horizontal, label)
+
+
+def _header_label(table, column):
+    if isinstance(table, QTableWidget):
+        item = table.horizontalHeaderItem(column)
+        if item is not None:
+            return item.text()
+    if isinstance(table, QTreeWidget):
+        item = table.headerItem()
+        if item is not None:
+            return item.text(column)
+    model = table.model() if hasattr(table, "model") else None
+    if model is not None and hasattr(model, "headerData"):
+        value = model.headerData(column, Qt.Horizontal)
+        return "" if value is None else str(value)
+    return ""
+
+
+def _px(value, scale):
+    return max(1, int(float(value) * scale))

@@ -7,3 +7,8 @@ app.log
 .env
 config.json
 inventory_last_state.json
+table_layouts.ini
+screenshots&data/
+factures/
+runtime/auto_permissions_registry.json
+config/permission_profiles.json

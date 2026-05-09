@@ -3,169 +3,422 @@
 import mysql.connector
 import logging
 from typing import List, Dict, Optional
+from decimal import Decimal
 from datetime import datetime
+from .system_logger import log_methods 
 
+@log_methods("ClientPaymentManager")
 class ClientPaymentManager:
     """
-    Gère l'historique des paiements des clients (Table ClientPayments).
-    Utilisé principalement pour consulter l'historique ou ajouter des paiements
-    généraux (Acomptes libres) non liés spécifiquement à une vente lors de la saisie.
+    Manages client payment history merging both ClientPayments and ClientWalletTransactions.
     """
 
     def __init__(self, db_instance):
         self.db = db_instance
 
-    def add_payment(self, client_id: int, amount: float, notes: str = "") -> Optional[int]:
-        """
-        Enregistre un paiement simple (ex: Acompte global ou régularisation).
-        Note: Pour payer une vente spécifique, il vaut mieux passer par SalesManager.add_payment
-        pour que le statut de la vente se mette à jour.
-        """
+    def add_payment(self, client_id: int, amount: float, payment_type: str = 'VERSEMENT_LIBRE', 
+                    sale_id: Optional[int] = None, inventory_id: Optional[int] = None, 
+                    user_id: Optional[int] = None, notes: str = "",
+                    metal_rate_at_payment: float = 0.0, purchased_weight: float = 0.0,
+                    metal_purity_at_payment: float = 0.0,
+                    source_payment_id: Optional[int] = None) -> Optional[int]:
         try:
+            amount = float(amount or 0)
+            if amount <= 0:
+                logging.warning(f"Rejected non-positive payment for client {client_id}: {amount}")
+                return None
+
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
                 query = """
-                    INSERT INTO ClientPayments (client_id, payment_date, amount, notes)
-                    VALUES (%s, NOW(), %s, %s)
+                    INSERT INTO ClientPayments 
+                    (client_id, sale_id, inventory_id, amount, payment_type, user_id, notes,
+                     metal_rate_at_payment, purchased_weight, metal_purity_at_payment, source_payment_id)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """
-                cursor.execute(query, (client_id, amount, notes))
+                cursor.execute(query, (
+                    client_id, sale_id, inventory_id, amount, payment_type, 
+                    user_id, notes, metal_rate_at_payment, purchased_weight,
+                    metal_purity_at_payment, source_payment_id
+                ))
                 conn.commit()
                 
                 new_id = cursor.lastrowid
-                logging.info(f"Paiement de {amount} ajouté pour le client {client_id} (ID: {new_id}).")
+                logging.info(f"Payment of {amount} ({payment_type}) added for client {client_id} (ID: {new_id}).")
                 return new_id
-
         except mysql.connector.Error as e:
-            logging.error(f"Erreur lors de l'ajout du paiement pour le client {client_id}: {e}")
+            logging.error(f"Error adding payment for client {client_id}: {e}")
             return None
 
-    def get_payments_by_client(self, client_id: int) -> List[Dict]:
+
+    def consume_payment(self, payment_id: int, amount_to_use: float) -> bool:
         """
-        Récupère tout l'historique des paiements d'un client.
+        Consumes part or all of an available deposit Safely using Row Locking (FOR UPDATE).
         """
+        if amount_to_use <= 0:
+            return False
+
+        if payment_id < 0:
+            return True 
+
+        conn = None
+        try:
+            # نستخدم raw_connection لضمان التحكم اليدوي في الـ Transaction
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+
+            # 1. قفل السطر الخاص بالدفعة لمنع أي تعديل متزامن
+            cursor.execute("""
+                SELECT amount, used_amount 
+                FROM ClientPayments 
+                WHERE id = %s 
+                FOR UPDATE
+            """, (payment_id,))
+            
+            row = cursor.fetchone()
+            
+            if not row:
+                conn.rollback()
+                return False
+
+            # 2. تحويل القيم إلى Decimal لتفادي أخطاء التقريب
+            amount_total = Decimal(str(row['amount'] or 0))
+            used_so_far = Decimal(str(row['used_amount'] or 0))
+            amount_needed = Decimal(str(amount_to_use))
+            
+            remaining = amount_total - used_so_far
+
+            # 3. التحقق من الرصيد مع هامش تسامح بسيط جداً لتفادي البقايا الوهمية
+            if remaining >= (amount_needed - Decimal('0.05')):
+                # 4. التحديث الآن آمن 100%
+                cursor.execute("""
+                    UPDATE ClientPayments 
+                    SET used_amount = used_amount + %s 
+                    WHERE id = %s
+                """, (float(amount_needed), payment_id))
+                
+                conn.commit()
+                return True
+            else:
+                # الرصيد الفعلي لا يكفي (ربما استهلكه مستخدم آخر في نفس اللحظة)
+                conn.rollback()
+                return False
+
+        except Exception as e:
+            if conn: conn.rollback()
+            import logging
+            logging.error(f"Error consuming deposit {payment_id}: {e}")
+            return False
+        finally:
+            if conn: conn.close()
+
+    def get_available_deposits(self, client_id: int) -> List[Dict]:
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                
+                query_cp = """
+                    SELECT cp.*, i.name as product_name 
+                    FROM ClientPayments cp
+                    LEFT JOIN Inventory i ON cp.inventory_id = i.id
+                    WHERE cp.client_id = %s 
+                    AND cp.payment_state IN ('UNUSED', 'PARTIALLY_USED')
+                    AND cp.payment_type = 'VERSEMENT_LIBRE'
+                    ORDER BY cp.payment_date ASC
+                """
+                cursor.execute(query_cp, (client_id,))
+                deposits = cursor.fetchall()
+
+                query_wallet = """
+                    SELECT SUM(CASE WHEN transaction_type = 'DEPOSIT' THEN amount ELSE -amount END) as net
+                    FROM ClientWalletTransactions
+                    WHERE client_id = %s AND currency_id = 1
+                    AND description NOT LIKE 'ACOMPTE_VENTE|%'
+                """
+                cursor.execute(query_wallet, (client_id,))
+                wallet_res = cursor.fetchone()
+                net_wallet = float(wallet_res['net'] or 0.0)
+
+                if net_wallet > 0:
+                    deposits.append({
+                        'id': -999999,
+                        'client_id': client_id,
+                        'sale_id': None,
+                        'inventory_id': None,
+                        'amount': net_wallet,
+                        'used_amount': 0.0,
+                        'remaining_amount': net_wallet,
+                        'metal_rate_at_payment': 0.0,
+                        'purchased_weight': 0.0,
+                        'metal_purity_at_payment': 0.0,
+                        'source_payment_id': None,
+                        'payment_type': 'VERSEMENT_LIBRE',
+                        'payment_date': datetime.now(),
+                        'product_name': 'Solde Portefeuille (Amanat)',
+                        'notes': 'Cumul Automatique'
+                    })
+
+                return deposits
+        except Exception as e:
+            logging.error(f"Error retrieving available deposits: {e}")
+            return []
+
+    def get_ongoing_product_acomptes(self, client_id: int) -> List[Dict]:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
                 query = """
-                    SELECT * FROM ClientPayments 
-                    WHERE client_id = %s 
-                    ORDER BY payment_date DESC
+                    SELECT 
+                        s.sale_date as payment_date,
+                        i.name as product_name,
+                        i.barcode,
+                        s.id as sale_id,
+                        si.item_paid_weight as purchased_weight,
+                        si.sold_price,
+                        si.sold_weight,
+                        si.inventory_id,
+                        s.total_amount,
+                        s.final_amount,
+                        (SELECT COALESCE(SUM(amount), 0) 
+                         FROM ClientPayments 
+                         WHERE sale_id = s.id AND (inventory_id = i.id OR inventory_id IS NULL)
+                         AND payment_type IN ('ACOMPTE_PRODUIT', 'PAIEMENT_FACTURE')
+                        ) as exact_item_payment
+                    FROM SaleItems si
+                    JOIN Sales s ON si.sale_id = s.id
+                    JOIN Inventory i ON si.inventory_id = i.id
+                    WHERE s.client_id = %s 
+                    AND (si.is_delivered = FALSE OR si.is_delivered IS NULL)
+                    AND s.payment_status != 'Paid'
+                    ORDER BY s.sale_date ASC
                 """
                 cursor.execute(query, (client_id,))
+                results = cursor.fetchall()
+                
+                for r in results:
+                    exact_payment = float(r.get('exact_item_payment') or 0)
+                    if exact_payment > 0:
+                        r['amount'] = exact_payment
+                    else:
+                        sold_price = float(r.get('sold_price') or 0)
+                        sold_weight = float(r.get('sold_weight') or 1)
+                        paid_w = float(r.get('purchased_weight') or 0)
+                        total_amt = float(r.get('total_amount') or 1)
+                        final_amt = float(r.get('final_amount') or 1)
+                        
+                        discount_ratio = final_amt / total_amt if total_amt > 0 else 1.0
+                        net_sold_price = sold_price * discount_ratio
+                        rate = net_sold_price / sold_weight if sold_weight > 0 else 0
+                        r['amount'] = paid_w * rate
+                        
+                    r['payment_type'] = 'ACOMPTE_PRODUIT'
+                return results
+        except Exception as e:
+            import logging
+            logging.error(f"Error ongoing acomptes: {e}")
+            return []
+    def get_payments_by_client(self, client_id: int) -> List[Dict]:
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                query = """
+                    SELECT 
+                        cp.id, cp.sale_id, cp.inventory_id, cp.amount, cp.payment_type, cp.notes, 
+                        cp.payment_date, cp.used_amount, cp.remaining_amount,
+                        cp.metal_rate_at_payment, cp.purchased_weight,
+                        cp.metal_purity_at_payment, cp.source_payment_id,
+                        i.name as product_name, i.barcode
+                    FROM ClientPayments cp
+                    LEFT JOIN Inventory i ON cp.inventory_id = i.id
+                    WHERE cp.client_id = %s 
+
+                    UNION ALL
+
+                    SELECT 
+                        -cwt.id as id, 
+                        NULL as sale_id, 
+                        NULL as inventory_id,
+                        cwt.amount, 
+                        CASE 
+                            WHEN cwt.transaction_type = 'DEPOSIT' THEN 'VERSEMENT_LIBRE'
+                            WHEN cwt.transaction_type = 'WITHDRAWAL' THEN 'WALLET_USE'
+                            ELSE cwt.transaction_type 
+                        END as payment_type, 
+                        cwt.description as notes, 
+                        cwt.transaction_date as payment_date, 
+                        0.0 as used_amount,
+                        cwt.amount as remaining_amount,
+                        0.0 as metal_rate_at_payment,
+                        0.0 as purchased_weight, 
+                        0.0 as metal_purity_at_payment,
+                        NULL as source_payment_id,
+                        'Opération Portefeuille' as product_name,
+                        NULL as barcode
+                    FROM ClientWalletTransactions cwt
+                    WHERE cwt.client_id = %s
+                    AND cwt.description NOT LIKE 'ACOMPTE_VENTE|%'
+                    
+                    ORDER BY payment_date DESC
+                """
+                cursor.execute(query, (client_id, client_id))
                 return cursor.fetchall()
         except Exception as e:
-            logging.error(f"Erreur récupération paiements client {client_id}: {e}")
+            logging.error(f"Error retrieving client payments {client_id}: {e}")
             return []
 
     def get_all_payments_history(self, start_date=None, end_date=None) -> List[Dict]:
-        """
-        Récupère l'historique global des paiements (Tous les clients).
-        Utile pour le journal de caisse (Recettes).
-        """
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
                 query = """
-                    SELECT cp.*, c.name as client_name
+                    SELECT cp.*, c.name as client_name, i.name as product_name
                     FROM ClientPayments cp
                     JOIN Clients c ON cp.client_id = c.id
+                    LEFT JOIN Inventory i ON cp.inventory_id = i.id
                     WHERE 1=1
                 """
                 params = []
                 if start_date and end_date:
-                    query += " AND cp.payment_date BETWEEN %s AND %s"
-                    params.append(start_date)
-                    params.append(end_date)
-                
+                    query += " AND DATE(cp.payment_date) BETWEEN %s AND %s"
+                    params.extend([start_date, end_date])
                 query += " ORDER BY cp.payment_date DESC"
-                
                 cursor.execute(query, tuple(params))
                 return cursor.fetchall()
         except Exception as e:
-            logging.error(f"Erreur historique global paiements: {e}")
             return []
 
     def delete_payment(self, payment_id: int) -> bool:
-        """
-        Supprime un paiement et ajuste automatiquement la facture (Sales) et le stock (Inventory)
-        de manière proportionnelle, en annulant uniquement le poids de cette transaction.
-        """
         conn = None
         try:
             conn = self.db.get_raw_connection()
             conn.start_transaction()
             cursor = conn.cursor(dictionary=True)
 
-            # 1. جلب تفاصيل الدفعة قبل حذفها
-            cursor.execute("SELECT * FROM ClientPayments WHERE id = %s FOR UPDATE", (payment_id,))
+            # 1. جلب بيانات الدفعة
+            cursor.execute("SELECT * FROM ClientPayments WHERE id = %s", (payment_id,))
             payment = cursor.fetchone()
-            
             if not payment:
                 conn.rollback()
                 return False
 
-            amount_to_remove = float(payment['amount'])
-            notes = payment['notes'] or ""
-
-            # 2. استخراج رقم الفاتورة المرتبطة إن وجدت (من الملاحظات)
-            import re
-            match = re.search(r"Vente #(\d+)", notes)
-            if match:
-                sale_id = int(match.group(1))
-
-                # 3. تحديث الفاتورة بدقة تامة
-                cursor.execute("SELECT id, final_amount, paid_amount, total_weight FROM Sales WHERE id = %s FOR UPDATE", (sale_id,))
+            sale_id = payment.get('sale_id')
+            if not sale_id and float(payment.get('used_amount') or 0) > 0.001:
+                conn.rollback()
+                logging.warning(f"Rejected deletion of consumed free payment {payment_id}.")
+                return False
+            
+            # 2. إذا كانت الدفعة مرتبطة بفاتورة مبيعات
+            if sale_id:
+                cursor.execute("SELECT final_amount, total_weight, paid_amount, paid_weight FROM Sales WHERE id = %s FOR UPDATE", (sale_id,))
                 sale = cursor.fetchone()
-
+                
                 if sale:
                     final_amount = float(sale['final_amount'] or 0)
-                    old_paid_amount = float(sale['paid_amount'] or 0)
                     total_weight = float(sale['total_weight'] or 0)
-                    
-                    # إنقاص المبلغ المالي
-                    new_paid_amount = max(0.0, old_paid_amount - amount_to_remove)
-                    
-                    # إعادة حساب الوزن: نخصم الوزن الموازي لهذه الدفعة فقط
-                    ratio = new_paid_amount / final_amount if final_amount > 0 else 0.0
-                    ratio = min(1.0, max(0.0, ratio))
-                    
-                    new_paid_weight = round(total_weight * ratio, 3)
-                    new_remaining_weight = max(0.0, round(total_weight - new_paid_weight, 3))
-                    
-                    new_status = 'Unpaid' if new_paid_amount <= 0.01 else 'Partial'
+                    current_paid = float(sale['paid_amount'] or 0)
+                    current_paid_w = float(sale['paid_weight'] or 0)
 
+                    payment_amount = float(payment['amount'] or 0)
+                    payment_weight = float(payment['purchased_weight'] or 0)
+
+                    # حساب المجاميع الجديدة بعد حذف الدفعة
+                    new_paid_amount = max(0.0, current_paid - payment_amount)
+                    new_paid_weight = max(0.0, current_paid_w - payment_weight)
+
+                    new_remaining_amount = max(0.0, final_amount - new_paid_amount)
+                    new_remaining_weight = max(0.0, total_weight - new_paid_weight)
+
+                    if new_remaining_amount <= 0.05 and new_remaining_weight <= 0.005:
+                        new_status = 'Paid'
+                    elif new_paid_amount > 0:
+                        new_status = 'Partial'
+                    else:
+                        new_status = 'Unpaid'
+
+                    # 🟢 أ. تحديث المبيعات (Sales)
                     cursor.execute("""
                         UPDATE Sales 
-                        SET paid_amount = %s, payment_status = %s, paid_weight = %s, remaining_weight = %s
+                        SET paid_amount = %s, payment_status = %s,
+                            paid_weight = %s, remaining_weight = %s
                         WHERE id = %s
                     """, (new_paid_amount, new_status, new_paid_weight, new_remaining_weight, sale_id))
 
-                    # 4. تحديث الأوزان المحجوزة في المخزون (Inventory)
-                    cursor.execute("SELECT inventory_id, sold_weight FROM SaleItems WHERE sale_id = %s", (sale_id,))
-                    for s_item in cursor.fetchall():
-                        inv_id = s_item['inventory_id']
-                        i_weight = float(s_item['sold_weight'])
-                        
-                        i_paid_w = i_weight * ratio
-                        i_rem_w = max(0.0, i_weight - i_paid_w)
-                        
-                        cursor.execute("""
-                            UPDATE Inventory 
-                            SET remaining_weight = CASE WHEN weight IS NOT NULL THEN LEAST(weight, %s) ELSE %s END,
-                                status = CASE WHEN %s <= 0.005 THEN 'Sold' ELSE 'Partially_Sold' END
-                            WHERE id = %s AND status != 'Available'
-                        """, (i_rem_w, i_rem_w, i_rem_w, inv_id))
+                    # 🟢 ب. تحديث المخزون بدقة (Inventory) باستخدام الدالة الجديدة
+                    self._distribute_remaining_weight_to_inventory(cursor, sale_id, new_remaining_weight)
 
-            # 5. أخيراً، حذف الدفعة
+            # 3. حذف الدفعة من السجل
             cursor.execute("DELETE FROM ClientPayments WHERE id = %s", (payment_id,))
-
             conn.commit()
-            logging.info(f"Paiement {payment_id} annulé. Les soldes de la vente ont été mis à jour.")
             return True
 
         except Exception as e:
             if conn: conn.rollback()
-            logging.error(f"Erreur suppression paiement {payment_id}: {e}")
+            logging.error(f"Error deleting payment {payment_id}: {e}")
             return False
         finally:
             if conn: conn.close()
+
+    def _distribute_remaining_weight_to_inventory(self, cursor, sale_id: int, total_remaining_weight: float):
+        """
+        يوزع الوزن المتبقي بدقة متناهية على المخزون (Inventory) وتفاصيل الفاتورة (SaleItems)
+        لمنع أي تناقض في البيانات بين الواجهات.
+        """
+        # 🟢 قمنا بإضافة جلب الـ 'id' الخاص بجدول SaleItems
+        cursor.execute("SELECT id, inventory_id, sold_weight FROM SaleItems WHERE sale_id = %s", (sale_id,))
+        items = cursor.fetchall()
+        
+        if not items: return
+        
+        total_sold_weight = sum(float(item['sold_weight'] or 0.0) for item in items)
+        distributed_weight = 0.0
+        
+        for i, item in enumerate(items):
+            si_id = item['id']  # معرف سطر التفاصيل
+            inv_id = item['inventory_id']
+            i_weight = float(item['sold_weight'] or 0.0)
+            
+            if i == len(items) - 1:
+                i_rem_w = max(0.0, total_remaining_weight - distributed_weight)
+            else:
+                proportion = (i_weight / total_sold_weight) if total_sold_weight > 0 else 0
+                i_rem_w = round(total_remaining_weight * proportion, 2)
+                distributed_weight += i_rem_w
+
+            # 🟢 حساب الوزن المدفوع لهذه القطعة تحديداً
+            i_paid_w = max(0.0, i_weight - i_rem_w)
+
+            # 1. تحديث جدول SaleItems (هذا السطر هو الذي يصحح واجهة التفاصيل!)
+            cursor.execute("""
+                UPDATE SaleItems 
+                SET item_paid_weight = %s 
+                WHERE id = %s
+            """, (i_paid_w, si_id))
+                
+            # 2. تحديث جدول Inventory (لتصحيح بيانات المخزون)
+            cursor.execute("""
+                UPDATE Inventory 
+                SET remaining_weight = CASE WHEN weight IS NOT NULL THEN LEAST(weight, %s) ELSE %s END,
+                    status = CASE WHEN %s <= 0.005 THEN 'Sold' ELSE 'Partially_Sold' END
+                WHERE id = %s AND status != 'Available'
+            """, (i_rem_w, i_rem_w, i_rem_w, inv_id))
+
+    def _update_inventory_status_from_sale(self, sale_id: int):
+        """
+        تحديث حالة المخزون بناءً على الوزن الرسمي المتبقي في الفاتورة
+        """
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                
+                # جلب الوزن المتبقي الرسمي من المبيعات ليكون هو المصدر المرجعي الأساسي
+                cursor.execute("SELECT remaining_weight FROM Sales WHERE id = %s", (sale_id,))
+                sale = cursor.fetchone()
+                
+                if sale:
+                    rem_weight = float(sale['remaining_weight'] or 0.0)
+                    self._distribute_remaining_weight_to_inventory(cursor, sale_id, rem_weight)
+                    
+                conn.commit()
+        except Exception as e:
+            logging.error(f"Error updating inventory status: {e}")

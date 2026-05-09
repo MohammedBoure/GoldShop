@@ -1,0 +1,12 @@
+{
+    "name": "boucle",
+    "category_id": 35,
+    "metal_type_id": 1,
+    "metal_cost": 25000.0,
+    "labor_cost": 3000.0,
+    "margin": 40.0,
+    "margin_type": "PERCENTAGE",
+    "location_id": 1,
+    "supplier_id": 7,
+    "item_type": "WEIGHT"
+}

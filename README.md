@@ -1,5 +1,16 @@
 # GoldShop
 
+## Project layout
+
+- `main.py`, `app.py`: desktop and Flask entry points.
+- `config.json`, `.env`: runtime configuration loaded from the project root.
+- `database/`, `ui/`, `templates/`: application code.
+- `scripts/maintenance/`: database and admin maintenance scripts.
+- `scripts/build/`: packaging/build scripts.
+- `scripts/git/`: local git helper scripts.
+- `docs/dev/`: development notes and commit-message drafts.
+- `runtime/`: local runtime state such as sessions and table layouts.
+
 
 1. تطوير هيكلة المخزون (Multi-Category Inventory)
 حالياً النظام "وزني" (بناءً على الجرام). لكي يشمل الألماس والساعات، نحتاج تعديل InventoryManager وواجهته:

@@ -1,10 +1,11 @@
 # ui/widgets/settings/label_printer_tab.py
 
+import copy
 import io
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QGroupBox, QCheckBox, 
     QLabel, QDoubleSpinBox, QSpinBox, QScrollArea, QComboBox, QPushButton,
-    QMessageBox, QLineEdit
+    QMessageBox, QLineEdit, QInputDialog
 )
 from PySide6.QtPrintSupport import QPrinterInfo 
 from PySide6.QtGui import QImage, QPixmap
@@ -37,10 +38,38 @@ class LabelPrinterSettingsTab(QWidget):
 
     def _ensure_config_defaults(self):
         """Ensures all new keys exist in the configuration to prevent KeyErrors."""
-        if "elements" not in self.cfg:
-            self.cfg["elements"] = {}
-            
-        elements_defaults = {
+        self.cfg.setdefault("server", {"port": 38476})
+        self.cfg.setdefault("printer_name", "")
+        self.cfg.setdefault("label", {"width_mm": 80, "height_mm": 10, "gap_mm": 3})
+        self.cfg.setdefault("print_area", {"x_pos_mm": 0, "y_pos_mm": 0})
+        self.cfg.setdefault("elements", {})
+        self._ensure_theme_defaults(self.cfg)
+
+        active_theme = str(self.cfg.get("active_theme") or "Default").strip() or "Default"
+        themes = self.cfg.get("themes")
+        if not isinstance(themes, dict):
+            themes = {}
+            self.cfg["themes"] = themes
+
+        if not themes:
+            themes[active_theme] = self._theme_from_config(self.cfg)
+        else:
+            for name in list(themes.keys()):
+                if not isinstance(themes[name], dict):
+                    del themes[name]
+                    continue
+                self._ensure_theme_defaults(themes[name])
+
+        if active_theme not in themes:
+            themes[active_theme] = self._theme_from_config(self.cfg)
+
+        self.current_theme_name = active_theme
+        self.cfg["active_theme"] = active_theme
+        self._apply_theme_to_config(themes[active_theme])
+        self._loading_theme = False
+
+    def _element_defaults(self):
+        return {
             "product_name": {"show": True, "center_x_mm": 20, "y_pos_mm": 3, "font_size": 12, "font_family": "arial.ttf"},
             "category": {"show": True, "center_x_mm": 10, "y_pos_mm": 9, "font_size": 10, "font_family": "arial.ttf"},
             "price": {"show": True, "center_x_mm": 20, "y_pos_mm": 8, "font_size": 14, "font_family": "arial.ttf"},
@@ -52,13 +81,36 @@ class LabelPrinterSettingsTab(QWidget):
             "weight": {"show": True, "center_x_mm": 20, "y_pos_mm": 15, "font_size": 10, "font_family": "arial.ttf", "prefix": "Poids: ", "suffix": " g", "decimals": 2}
         }
 
-        for key, defaults in elements_defaults.items():
-            if key not in self.cfg["elements"]:
-                self.cfg["elements"][key] = defaults
-            else:
-                for sub_key, sub_val in defaults.items():
-                    if sub_key not in self.cfg["elements"][key]:
-                        self.cfg["elements"][key][sub_key] = sub_val
+    def _ensure_theme_defaults(self, theme):
+        theme.setdefault("printer_name", "")
+        theme.setdefault("label", {})
+        theme["label"].setdefault("width_mm", 80)
+        theme["label"].setdefault("height_mm", 10)
+        theme["label"].setdefault("gap_mm", 3)
+        theme.setdefault("print_area", {})
+        theme["print_area"].setdefault("x_pos_mm", 0)
+        theme["print_area"].setdefault("y_pos_mm", 0)
+        theme.setdefault("elements", {})
+
+        for key, defaults in self._element_defaults().items():
+            element = theme["elements"].setdefault(key, {})
+            for sub_key, sub_val in defaults.items():
+                element.setdefault(sub_key, sub_val)
+
+    def _theme_from_config(self, source):
+        theme = {
+            "printer_name": source.get("printer_name", ""),
+            "label": copy.deepcopy(source.get("label", {})),
+            "print_area": copy.deepcopy(source.get("print_area", {})),
+            "elements": copy.deepcopy(source.get("elements", {})),
+        }
+        self._ensure_theme_defaults(theme)
+        return theme
+
+    def _apply_theme_to_config(self, theme):
+        self._ensure_theme_defaults(theme)
+        for key in ("printer_name", "label", "print_area", "elements"):
+            self.cfg[key] = copy.deepcopy(theme[key])
 
     def _create_double_spinbox(self, value, min_v=-100, max_v=200, step=0.5, dec=2):
         sb = QDoubleSpinBox()
@@ -88,267 +140,198 @@ class LabelPrinterSettingsTab(QWidget):
     def get_system_printers(self):
         return QPrinterInfo.availablePrinterNames()
 
+    def _set_combo_text(self, combo, text):
+        text = str(text or "")
+        if text and combo.findText(text) < 0:
+            combo.addItem(text)
+        combo.setCurrentText(text)
+
+    def _theme_names(self):
+        return list(self.cfg.get("themes", {}).keys())
+
+    def _refresh_theme_combo(self):
+        if not hasattr(self, "cmb_theme"):
+            return
+
+        self.cmb_theme.blockSignals(True)
+        self.cmb_theme.clear()
+        self.cmb_theme.addItems(self._theme_names())
+        self.cmb_theme.setCurrentText(self.current_theme_name)
+        self.cmb_theme.blockSignals(False)
+
     def init_ui(self):
-        main_layout = QHBoxLayout(self)
-        main_layout.setSpacing(15)
-        
-        # ==========================================
-        # Left Panel: Settings
-        # ==========================================
-        left_panel = QWidget()
-        left_layout = QVBoxLayout(left_panel)
-        left_layout.setContentsMargins(0, 0, 0, 0)
-        
+        # التخطيط الرئيسي: عمودي
+        main_layout = QVBoxLayout(self)
+        main_layout.setSpacing(10)
+        main_layout.setContentsMargins(10, 10, 10, 10)
+
+        # 1. قسم المعاينة (Aperçu) - الجزء العلوي
+        preview_panel = QGroupBox("👁️ Aperçu en direct")
+        preview_layout = QVBoxLayout(preview_panel)
+        self.lbl_preview = QLabel("Chargement...")
+        self.lbl_preview.setAlignment(Qt.AlignCenter)
+        self.lbl_preview.setStyleSheet("background-color: #ffffff; border: 2px dashed #bdc3c7; border-radius: 8px;")
+        preview_layout.addWidget(self.lbl_preview)
+        main_layout.addWidget(preview_panel, 1)
+
+        # 2. منطقة الإعدادات - الجزء السفلي (مقسمة يمين ويسار)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.NoFrame)
-        
         scroll_content = QWidget()
-        layout = QVBoxLayout(scroll_content)
-        layout.setSpacing(15)
+        settings_split_layout = QHBoxLayout(scroll_content)
 
-        # 0. Printer Selection
-        grp_printer = QGroupBox("🖨️ Choix de l'imprimante (Étiquettes)")
-        form_printer = QFormLayout(grp_printer)
+        # --- العمود الأيسر: الإعدادات العامة ---
+        left_column = QVBoxLayout()
+
+        grp_theme = QGroupBox("Themes d'etiquette")
+        f_theme = QFormLayout(grp_theme)
+        self.cmb_theme = QComboBox()
+        self._refresh_theme_combo()
+        self.cmb_theme.currentTextChanged.connect(self.on_theme_changed)
+
+        theme_buttons = QHBoxLayout()
+        self.btn_theme_new = QPushButton("Nouveau")
+        self.btn_theme_duplicate = QPushButton("Dupliquer")
+        self.btn_theme_rename = QPushButton("Renommer")
+        self.btn_theme_delete = QPushButton("Supprimer")
+        self.btn_theme_new.clicked.connect(self.create_theme)
+        self.btn_theme_duplicate.clicked.connect(self.duplicate_theme)
+        self.btn_theme_rename.clicked.connect(self.rename_theme)
+        self.btn_theme_delete.clicked.connect(self.delete_theme)
+        for btn in (
+            self.btn_theme_new,
+            self.btn_theme_duplicate,
+            self.btn_theme_rename,
+            self.btn_theme_delete,
+        ):
+            theme_buttons.addWidget(btn)
+
+        f_theme.addRow("Theme actif:", self.cmb_theme)
+        f_theme.addRow(theme_buttons)
+        left_column.addWidget(grp_theme)
+        
+        # الطابعة والقياسات والإزاحة
+        grp_gen = QGroupBox("🖨️ Configuration Générale")
+        f_gen = QFormLayout(grp_gen)
         self.cmb_label_printer = QComboBox()
+        self.cmb_label_printer.addItem("")
         self.cmb_label_printer.addItems(self.get_system_printers())
-        self.cmb_label_printer.setCurrentText(self.cfg.get("printer_name", ""))
-        self.cmb_label_printer.setMinimumHeight(30)
-        form_printer.addRow("Imprimante:", self.cmb_label_printer)
-        layout.addWidget(grp_printer)
-
-        # 1. Label Dimensions
-        grp_label = QGroupBox("📏 Dimensions de l'étiquette (mm)")
-        form_label = QFormLayout(grp_label)
+        self._set_combo_text(self.cmb_label_printer, self.cfg.get("printer_name", ""))
+        
         self.lbl_w = self._create_double_spinbox(self.cfg["label"]["width_mm"])
         self.lbl_h = self._create_double_spinbox(self.cfg["label"]["height_mm"])
         self.lbl_gap = self._create_double_spinbox(self.cfg["label"]["gap_mm"])
-        form_label.addRow("Largeur (Width):", self.lbl_w)
-        form_label.addRow("Hauteur (Height):", self.lbl_h)
-        form_label.addRow("Espace (Gap):", self.lbl_gap)
-        layout.addWidget(grp_label)
-
-        # 2. Print Offset
-        grp_offset = QGroupBox("🎯 Ajustement de l'impression sur papier")
-        form_offset = QFormLayout(grp_offset)
         self.off_x = self._create_double_spinbox(self.cfg["print_area"]["x_pos_mm"])
         self.off_y = self._create_double_spinbox(self.cfg["print_area"]["y_pos_mm"])
-        form_offset.addRow("Décalage X (mm):", self.off_x)
-        form_offset.addRow("Décalage Y (mm):", self.off_y)
-        layout.addWidget(grp_offset)
-
-        # 3. Elements Positioning
-        grp_elements = QGroupBox("✏️ Positionnement des éléments")
-        v_elements = QVBoxLayout(grp_elements)
-
-        # -- Static Text --
-        e_static = self.cfg["elements"]["static_text"]
-        form_static = QFormLayout()
-        self.chk_static_show = QCheckBox("Afficher texte statique (ex: Nom Boutique)")
-        self.chk_static_show.setChecked(e_static["show"])
-        self.static_text_input = QLineEdit(e_static["text"])
-        self.static_cx = self._create_double_spinbox(e_static["center_x_mm"])
-        self.static_y = self._create_double_spinbox(e_static["y_pos_mm"])
-        self.static_font = self._create_spinbox(e_static["font_size"], 1, 50)
-        self.static_font_family = self._create_font_combobox(e_static["font_family"])
-        form_static.addRow(self.chk_static_show)
-        form_static.addRow("Texte:", self.static_text_input)
-        form_static.addRow("Centre X:", self.static_cx)
-        form_static.addRow("Position Y:", self.static_y)
-        form_static.addRow("Taille Police:", self.static_font)
-        form_static.addRow("Type Police:", self.static_font_family)
-        v_elements.addLayout(form_static)
-        v_elements.addWidget(QLabel("<hr>"))
-
-        # -- Product Name --
-        e_name = self.cfg["elements"]["product_name"]
-        form_name = QFormLayout()
-        self.chk_name_show = QCheckBox("Afficher le nom du produit")
-        self.chk_name_show.setChecked(e_name["show"])
-        self.name_cx = self._create_double_spinbox(e_name["center_x_mm"])
-        self.name_y = self._create_double_spinbox(e_name["y_pos_mm"])
-        self.name_font = self._create_spinbox(e_name["font_size"], 1, 50)
-        self.name_font_family = self._create_font_combobox(e_name.get("font_family", "arial.ttf"))
-        form_name.addRow(self.chk_name_show)
-        form_name.addRow("Centre X:", self.name_cx)
-        form_name.addRow("Position Y:", self.name_y)
-        form_name.addRow("Taille Police:", self.name_font)
-        form_name.addRow("Type Police:", self.name_font_family)
-        v_elements.addLayout(form_name)
-        v_elements.addWidget(QLabel("<hr>")) 
-
-        # -- Category (Catégorie) --
-        e_cat = self.cfg["elements"].get("category", {"show": False, "center_x_mm": 10, "y_pos_mm": 9, "font_size": 10, "font_family": "arial.ttf"})
-        form_cat = QFormLayout()
-        self.chk_category_show = QCheckBox("Afficher la catégorie")
-        self.chk_category_show.setChecked(e_cat["show"])
-        self.category_cx = self._create_double_spinbox(e_cat["center_x_mm"])
-        self.category_y = self._create_double_spinbox(e_cat["y_pos_mm"])
-        self.category_font = self._create_spinbox(e_cat["font_size"], 1, 50)
-        self.category_font_family = self._create_font_combobox(e_cat.get("font_family", "arial.ttf"))
-        form_cat.addRow(self.chk_category_show)
-        form_cat.addRow("Centre X:", self.category_cx)
-        form_cat.addRow("Position Y:", self.category_y)
-        form_cat.addRow("Taille Police:", self.category_font)
-        form_cat.addRow("Type Police:", self.category_font_family)
-        v_elements.addLayout(form_cat)
-        v_elements.addWidget(QLabel("<hr>"))
-
-        # -- Model Name --
-        e_model = self.cfg["elements"]["model_name"]
-        form_model = QFormLayout()
-        self.chk_model_show = QCheckBox("Afficher le modèle")
-        self.chk_model_show.setChecked(e_model["show"])
-        self.model_cx = self._create_double_spinbox(e_model["center_x_mm"])
-        self.model_y = self._create_double_spinbox(e_model["y_pos_mm"])
-        self.model_font = self._create_spinbox(e_model["font_size"], 1, 50)
-        self.model_font_family = self._create_font_combobox(e_model["font_family"])
-        form_model.addRow(self.chk_model_show)
-        form_model.addRow("Centre X:", self.model_cx)
-        form_model.addRow("Position Y:", self.model_y)
-        form_model.addRow("Taille Police:", self.model_font)
-        form_model.addRow("Type Police:", self.model_font_family)
-        v_elements.addLayout(form_model)
-        v_elements.addWidget(QLabel("<hr>"))
-
-        # -- Metal Type --
-        e_metal = self.cfg["elements"]["metal_type"]
-        form_metal = QFormLayout()
-        self.chk_metal_show = QCheckBox("Afficher le type de métal")
-        self.chk_metal_show.setChecked(e_metal["show"])
-        self.metal_cx = self._create_double_spinbox(e_metal["center_x_mm"])
-        self.metal_y = self._create_double_spinbox(e_metal["y_pos_mm"])
-        self.metal_font = self._create_spinbox(e_metal["font_size"], 1, 50)
-        self.metal_font_family = self._create_font_combobox(e_metal["font_family"])
-        form_metal.addRow(self.chk_metal_show)
-        form_metal.addRow("Centre X:", self.metal_cx)
-        form_metal.addRow("Position Y:", self.metal_y)
-        form_metal.addRow("Taille Police:", self.metal_font)
-        form_metal.addRow("Type Police:", self.metal_font_family)
-        v_elements.addLayout(form_metal)
-        v_elements.addWidget(QLabel("<hr>"))
-
-        # -- Price --
-        e_price = self.cfg["elements"]["price"]
-        form_price = QFormLayout()
-        self.chk_price_show = QCheckBox("Afficher le prix")
-        self.chk_price_show.setChecked(e_price["show"])
-        self.price_cx = self._create_double_spinbox(e_price["center_x_mm"])
-        self.price_y = self._create_double_spinbox(e_price["y_pos_mm"])
-        self.price_font = self._create_spinbox(e_price["font_size"], 1, 50)
-        self.price_font_family = self._create_font_combobox(e_price.get("font_family", "arial.ttf"))
-        form_price.addRow(self.chk_price_show)
-        form_price.addRow("Centre X:", self.price_cx)
-        form_price.addRow("Position Y:", self.price_y)
-        form_price.addRow("Taille Police:", self.price_font)
-        form_price.addRow("Type Police:", self.price_font_family)
-        v_elements.addLayout(form_price)
-        v_elements.addWidget(QLabel("<hr>"))
-
-        # -- Barcode Lines --
-        e_bc = self.cfg["elements"]["barcode"]
-        form_bc = QFormLayout()
-        self.chk_bc_show = QCheckBox("Afficher les lignes du code-barres")
-        self.chk_bc_show.setChecked(e_bc["show"])
-        self.bc_cx = self._create_double_spinbox(e_bc["center_x_mm"])
-        self.bc_y = self._create_double_spinbox(e_bc["y_pos_mm"])
-        self.bc_w = self._create_double_spinbox(e_bc["module_width_mm"], 0.01, 2.0, 0.01, 3)
-        self.bc_h = self._create_double_spinbox(e_bc["height_mm"])
-        form_bc.addRow(self.chk_bc_show)
-        form_bc.addRow("Centre X (Lignes):", self.bc_cx)
-        form_bc.addRow("Position Y (Lignes):", self.bc_y)
-        form_bc.addRow("Largeur Module:", self.bc_w)
-        form_bc.addRow("Hauteur Code:", self.bc_h)
-        v_elements.addLayout(form_bc)
-        v_elements.addWidget(QLabel("<hr>"))
-
-        # -- Barcode Text (Numbers) -- 🆕 New Section
-        e_bc_text = self.cfg["elements"]["barcode_text"]
-        form_bc_text = QFormLayout()
-        self.chk_bc_text_show = QCheckBox("Afficher le texte du code-barres (Numéros)")
-        self.chk_bc_text_show.setChecked(e_bc_text["show"])
-        self.bc_text_cx = self._create_double_spinbox(e_bc_text["center_x_mm"])
-        self.bc_text_y = self._create_double_spinbox(e_bc_text["y_pos_mm"])
-        self.bc_text_font = self._create_spinbox(e_bc_text["font_size"], 1, 50)
-        self.bc_text_font_family = self._create_font_combobox(e_bc_text["font_family"])
-        form_bc_text.addRow(self.chk_bc_text_show)
-        form_bc_text.addRow("Centre X (Texte):", self.bc_text_cx)
-        form_bc_text.addRow("Position Y (Texte):", self.bc_text_y)
-        form_bc_text.addRow("Taille Police:", self.bc_text_font)
-        form_bc_text.addRow("Type Police:", self.bc_text_font_family)
-        v_elements.addLayout(form_bc_text)
-
-        v_elements.addWidget(QLabel("<hr>"))
-
-        # -- Weight (Poids) --
-        e_weight = self.cfg["elements"]["weight"]
-        form_weight = QFormLayout()
-        self.chk_weight_show = QCheckBox("Afficher le poids (Weight)")
-        self.chk_weight_show.setChecked(e_weight["show"])
-        self.weight_cx = self._create_double_spinbox(e_weight["center_x_mm"])
-        self.weight_y = self._create_double_spinbox(e_weight["y_pos_mm"])
-        self.weight_font = self._create_spinbox(e_weight["font_size"], 1, 50)
-        self.weight_font_family = self._create_font_combobox(e_weight.get("font_family", "arial.ttf"))
-        self.weight_prefix = QLineEdit(e_weight.get("prefix", "Poids: "))
-        self.weight_suffix = QLineEdit(e_weight.get("suffix", " g"))
-        self.weight_decimals = self._create_spinbox(e_weight.get("decimals", 2), 0, 5)
-        form_weight.addRow(self.chk_weight_show)
-        form_weight.addRow("Centre X:", self.weight_cx)
-        form_weight.addRow("Position Y:", self.weight_y)
-        form_weight.addRow("Taille Police:", self.weight_font)
-        form_weight.addRow("Type Police:", self.weight_font_family)
-        form_weight.addRow("Préfixe:", self.weight_prefix)
-        form_weight.addRow("Suffixe:", self.weight_suffix)
-        form_weight.addRow("Décimales:", self.weight_decimals)
-        v_elements.addLayout(form_weight)
-
-        layout.addWidget(grp_elements)
-        layout.addStretch()
         
+        f_gen.addRow("Imprimante:", self.cmb_label_printer)
+        f_gen.addRow("Largeur (mm):", self.lbl_w)
+        f_gen.addRow("Hauteur (mm):", self.lbl_h)
+        f_gen.addRow("Gap (mm):", self.lbl_gap)
+        f_gen.addRow("Offset X:", self.off_x)
+        f_gen.addRow("Offset Y:", self.off_y)
+        left_column.addWidget(grp_gen)
+        left_column.addStretch()
+        settings_split_layout.addLayout(left_column, 1)
+
+        # --- العمود الأيمن: إعدادات العناصر والخطوط (تعريف صريح 100%) ---
+        right_column = QVBoxLayout()
+        grp_el = QGroupBox("✏️ Personnalisation des Éléments")
+        v_el = QVBoxLayout(grp_el)
+
+        def make_row(key, label):
+            e = self.cfg["elements"].get(key, {})
+            row_v = QVBoxLayout()
+            row_h1 = QHBoxLayout()
+            chk = QCheckBox(label)
+            chk.setChecked(e.get("show", True))
+            cx = self._create_double_spinbox(e.get("center_x_mm", 20))
+            yp = self._create_double_spinbox(e.get("y_pos_mm", 5))
+            row_h1.addWidget(chk, 2); row_h1.addWidget(QLabel("X:")); row_h1.addWidget(cx, 1)
+            row_h1.addWidget(QLabel("Y:")); row_h1.addWidget(yp, 1)
+            
+            row_h2 = QHBoxLayout()
+            fs = self._create_spinbox(e.get("font_size", 10), 1, 50)
+            ff = self._create_font_combobox(e.get("font_family", "arial.ttf"))
+            row_h2.addWidget(QLabel("Taille:")); row_h2.addWidget(fs, 1)
+            row_h2.addWidget(QLabel("Font:")); row_h2.addWidget(ff, 2)
+            
+            row_v.addLayout(row_h1); row_v.addLayout(row_h2)
+            v_el.addLayout(row_v)
+            v_el.addWidget(QLabel("<hr>"))
+            return chk, cx, yp, fs, ff
+
+        # تعريف كل عنصر لضمان وجود الـ Attributes المطلوبة في دالة الرسم
+        self.chk_static_show, self.static_cx, self.static_y, self.static_font, self.static_font_family = make_row("static_text", "En-tête (Magasin)")
+        self.static_text_input = QLineEdit(self.cfg["elements"]["static_text"].get("text", "Moussi"))
+        v_el.insertWidget(v_el.count()-1, self.static_text_input)
+
+        self.chk_name_show, self.name_cx, self.name_y, self.name_font, self.name_font_family = make_row("product_name", "Produit")
+        self.chk_category_show, self.category_cx, self.category_y, self.category_font, self.category_font_family = make_row("category", "Catégorie")
+        self.chk_model_show, self.model_cx, self.model_y, self.model_font, self.model_font_family = make_row("model_name", "Modèle")
+        self.chk_metal_show, self.metal_cx, self.metal_y, self.metal_font, self.metal_font_family = make_row("metal_type", "Métal")
+        self.chk_price_show, self.price_cx, self.price_y, self.price_font, self.price_font_family = make_row("price", "Prix")
+
+        # عنصر الوزن (مع إصلاح الـ weight_decimals)
+        self.chk_weight_show, self.weight_cx, self.weight_y, self.weight_font, self.weight_font_family = make_row("weight", "Poids")
+        ew = self.cfg["elements"]["weight"]
+        self.weight_prefix = QLineEdit(ew.get("prefix", "Poids: "))
+        self.weight_suffix = QLineEdit(ew.get("suffix", " g"))
+        self.weight_decimals = self._create_spinbox(ew.get("decimals", 2), 0, 5) # 🎯 هذا هو المفقود
+        w_lay = QHBoxLayout()
+        w_lay.addWidget(QLabel("Préf:")); w_lay.addWidget(self.weight_prefix)
+        w_lay.addWidget(QLabel("Suff:")); w_lay.addWidget(self.weight_suffix)
+        w_lay.addWidget(QLabel("Dec:")); w_lay.addWidget(self.weight_decimals)
+        v_el.insertLayout(v_el.count()-1, w_lay)
+
+        # الباركود (الخطوط)
+        eb = self.cfg["elements"]["barcode"]
+        grp_bc = QGroupBox("📊 Code-barres (Barres)")
+        f_bc = QFormLayout(grp_bc)
+        self.chk_bc_show = QCheckBox("Afficher les lignes")
+        self.chk_bc_show.setChecked(eb["show"])
+        self.bc_cx = self._create_double_spinbox(eb["center_x_mm"])
+        self.bc_y = self._create_double_spinbox(eb["y_pos_mm"])
+        self.bc_w = self._create_double_spinbox(eb["module_width_mm"], 0.01, 2.0, 0.01, 3)
+        self.bc_h = self._create_double_spinbox(eb["height_mm"])
+        f_bc.addRow(self.chk_bc_show)
+        f_bc.addRow("X:", self.bc_cx); f_bc.addRow("Y:", self.bc_y)
+        f_bc.addRow("Largeur Mod:", self.bc_w); f_bc.addRow("Hauteur:", self.bc_h)
+        v_el.addWidget(grp_bc)
+
+        # الباركود (النص)
+        ebt = self.cfg["elements"]["barcode_text"]
+        grp_bct = QGroupBox("🔢 Code-barres (Texte)")
+        f_bct = QFormLayout(grp_bct)
+        self.chk_bc_text_show = QCheckBox("Afficher numéros")
+        self.chk_bc_text_show.setChecked(ebt["show"])
+        self.bc_text_cx = self._create_double_spinbox(ebt["center_x_mm"])
+        self.bc_text_y = self._create_double_spinbox(ebt["y_pos_mm"])
+        self.bc_text_font = self._create_spinbox(ebt["font_size"], 1, 50)
+        self.bc_text_font_family = self._create_font_combobox(ebt["font_family"])
+        f_bct.addRow(self.chk_bc_text_show)
+        f_bct.addRow("X:", self.bc_text_cx); f_bct.addRow("Y:", self.bc_text_y)
+        f_bct.addRow("Taille:", self.bc_text_font); f_bct.addRow("Font:", self.bc_text_font_family)
+        v_el.addWidget(grp_bct)
+
+        right_column.addWidget(grp_el)
+        settings_split_layout.addLayout(right_column, 2)
         scroll.setWidget(scroll_content)
-        left_layout.addWidget(scroll)
+        main_layout.addWidget(scroll, 2)
 
-        # === Action Buttons ===
-        btn_layout = QHBoxLayout()
-        
-        btn_save = QPushButton("💾 Enregistrer")
-        btn_save.setMinimumHeight(35)
-        btn_save.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; border-radius: 4px;")
-        btn_save.setCursor(Qt.PointingHandCursor)
-        btn_save.clicked.connect(self.save_callback)
-        
-        btn_test = QPushButton("🖨️ Imprimer un Test")
-        btn_test.setMinimumHeight(35)
-        btn_test.setStyleSheet("background-color: #2980b9; color: white; font-weight: bold; border-radius: 4px;")
-        btn_test.setCursor(Qt.PointingHandCursor)
-        btn_test.clicked.connect(self.print_test_label)
-        
-        btn_layout.addWidget(btn_save)
-        btn_layout.addWidget(btn_test)
-        left_layout.addLayout(btn_layout)
-
-        # ==========================================
-        # Right Panel: Live Preview
-        # ==========================================
-        right_panel = QGroupBox("👁️ Aperçu en direct")
-        right_layout = QVBoxLayout(right_panel)
-        right_layout.setAlignment(Qt.AlignCenter)
-        
-        self.lbl_preview = QLabel("Chargement de l'aperçu...")
-        self.lbl_preview.setAlignment(Qt.AlignCenter)
-        self.lbl_preview.setStyleSheet("background-color: #ffffff; border: 2px dashed #bdc3c7; border-radius: 8px; padding: 20px;")
-        
-        hint = QLabel("💡 1 carreau = 1 mm | Ligne bleue = 5 mm | Ligne rouge = 10 mm")
-        hint.setStyleSheet("color: #7f8c8d; font-weight: bold; font-size: 11px;")
-        hint.setAlignment(Qt.AlignCenter)
-
-        right_layout.addStretch()
-        right_layout.addWidget(self.lbl_preview)
-        right_layout.addWidget(hint)
-        right_layout.addStretch()
-
-        main_layout.addWidget(left_panel, 1) 
-        main_layout.addWidget(right_panel, 1) 
+        # أزرار الحفظ والطباعة
+        btns = QHBoxLayout()
+        self.btn_save = QPushButton("💾 Enregistrer")
+        self.btn_save.setMinimumHeight(40)
+        self.btn_save.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; border-radius: 6px;")
+        self.btn_save.clicked.connect(self.save_callback)
+        self.btn_test = QPushButton("🖨️ Imprimer Test")
+        self.btn_test.setMinimumHeight(40)
+        self.btn_test.setStyleSheet("background-color: #2980b9; color: white; font-weight: bold; border-radius: 6px;")
+        self.btn_test.clicked.connect(self.print_test_label)
+        btns.addWidget(self.btn_save); btns.addWidget(self.btn_test)
+        main_layout.addLayout(btns)
 
     def connect_signals_for_preview(self):
         for widget in self.findChildren(QDoubleSpinBox) + self.findChildren(QSpinBox):
@@ -361,7 +344,259 @@ class LabelPrinterSettingsTab(QWidget):
         self.weight_prefix.textChanged.connect(self.trigger_preview)
         self.weight_suffix.textChanged.connect(self.trigger_preview)
 
+    def _text_element_from_widgets(self, chk, cx, yp, fs, ff):
+        return {
+            "show": chk.isChecked(),
+            "center_x_mm": cx.value(),
+            "y_pos_mm": yp.value(),
+            "font_size": fs.value(),
+            "font_family": ff.currentText(),
+        }
+
+    def _collect_theme_from_widgets(self):
+        theme = {
+            "printer_name": self.cmb_label_printer.currentText(),
+            "label": {
+                "width_mm": self.lbl_w.value(),
+                "height_mm": self.lbl_h.value(),
+                "gap_mm": self.lbl_gap.value(),
+            },
+            "print_area": {
+                "x_pos_mm": self.off_x.value(),
+                "y_pos_mm": self.off_y.value(),
+            },
+            "elements": {
+                "static_text": self._text_element_from_widgets(
+                    self.chk_static_show,
+                    self.static_cx,
+                    self.static_y,
+                    self.static_font,
+                    self.static_font_family,
+                ),
+                "product_name": self._text_element_from_widgets(
+                    self.chk_name_show,
+                    self.name_cx,
+                    self.name_y,
+                    self.name_font,
+                    self.name_font_family,
+                ),
+                "category": self._text_element_from_widgets(
+                    self.chk_category_show,
+                    self.category_cx,
+                    self.category_y,
+                    self.category_font,
+                    self.category_font_family,
+                ),
+                "model_name": self._text_element_from_widgets(
+                    self.chk_model_show,
+                    self.model_cx,
+                    self.model_y,
+                    self.model_font,
+                    self.model_font_family,
+                ),
+                "metal_type": self._text_element_from_widgets(
+                    self.chk_metal_show,
+                    self.metal_cx,
+                    self.metal_y,
+                    self.metal_font,
+                    self.metal_font_family,
+                ),
+                "price": self._text_element_from_widgets(
+                    self.chk_price_show,
+                    self.price_cx,
+                    self.price_y,
+                    self.price_font,
+                    self.price_font_family,
+                ),
+                "barcode": {
+                    "show": self.chk_bc_show.isChecked(),
+                    "center_x_mm": self.bc_cx.value(),
+                    "y_pos_mm": self.bc_y.value(),
+                    "module_width_mm": self.bc_w.value(),
+                    "height_mm": self.bc_h.value(),
+                },
+                "barcode_text": {
+                    "show": self.chk_bc_text_show.isChecked(),
+                    "center_x_mm": self.bc_text_cx.value(),
+                    "y_pos_mm": self.bc_text_y.value(),
+                    "font_size": self.bc_text_font.value(),
+                    "font_family": self.bc_text_font_family.currentText(),
+                },
+                "weight": self._text_element_from_widgets(
+                    self.chk_weight_show,
+                    self.weight_cx,
+                    self.weight_y,
+                    self.weight_font,
+                    self.weight_font_family,
+                ),
+            },
+        }
+        theme["elements"]["static_text"]["text"] = self.static_text_input.text()
+        theme["elements"]["weight"]["prefix"] = self.weight_prefix.text()
+        theme["elements"]["weight"]["suffix"] = self.weight_suffix.text()
+        theme["elements"]["weight"]["decimals"] = self.weight_decimals.value()
+        self._ensure_theme_defaults(theme)
+        return theme
+
+    def _set_text_element_widgets(self, element, chk, cx, yp, fs, ff):
+        chk.setChecked(bool(element.get("show", True)))
+        cx.setValue(float(element.get("center_x_mm", 20)))
+        yp.setValue(float(element.get("y_pos_mm", 5)))
+        fs.setValue(int(element.get("font_size", 10)))
+        self._set_combo_text(ff, element.get("font_family", "arial.ttf"))
+
+    def _apply_theme_to_widgets(self, theme):
+        self._ensure_theme_defaults(theme)
+        self._loading_theme = True
+        try:
+            self._set_combo_text(self.cmb_label_printer, theme.get("printer_name", ""))
+            self.lbl_w.setValue(float(theme["label"].get("width_mm", 80)))
+            self.lbl_h.setValue(float(theme["label"].get("height_mm", 10)))
+            self.lbl_gap.setValue(float(theme["label"].get("gap_mm", 3)))
+            self.off_x.setValue(float(theme["print_area"].get("x_pos_mm", 0)))
+            self.off_y.setValue(float(theme["print_area"].get("y_pos_mm", 0)))
+
+            elements = theme["elements"]
+            self._set_text_element_widgets(elements["static_text"], self.chk_static_show, self.static_cx, self.static_y, self.static_font, self.static_font_family)
+            self.static_text_input.setText(elements["static_text"].get("text", "Moussi"))
+            self._set_text_element_widgets(elements["product_name"], self.chk_name_show, self.name_cx, self.name_y, self.name_font, self.name_font_family)
+            self._set_text_element_widgets(elements["category"], self.chk_category_show, self.category_cx, self.category_y, self.category_font, self.category_font_family)
+            self._set_text_element_widgets(elements["model_name"], self.chk_model_show, self.model_cx, self.model_y, self.model_font, self.model_font_family)
+            self._set_text_element_widgets(elements["metal_type"], self.chk_metal_show, self.metal_cx, self.metal_y, self.metal_font, self.metal_font_family)
+            self._set_text_element_widgets(elements["price"], self.chk_price_show, self.price_cx, self.price_y, self.price_font, self.price_font_family)
+            self._set_text_element_widgets(elements["weight"], self.chk_weight_show, self.weight_cx, self.weight_y, self.weight_font, self.weight_font_family)
+            self.weight_prefix.setText(elements["weight"].get("prefix", "Poids: "))
+            self.weight_suffix.setText(elements["weight"].get("suffix", " g"))
+            self.weight_decimals.setValue(int(elements["weight"].get("decimals", 2)))
+
+            barcode_cfg = elements["barcode"]
+            self.chk_bc_show.setChecked(bool(barcode_cfg.get("show", True)))
+            self.bc_cx.setValue(float(barcode_cfg.get("center_x_mm", 20)))
+            self.bc_y.setValue(float(barcode_cfg.get("y_pos_mm", 16)))
+            self.bc_w.setValue(float(barcode_cfg.get("module_width_mm", 0.2)))
+            self.bc_h.setValue(float(barcode_cfg.get("height_mm", 6)))
+
+            barcode_text_cfg = elements["barcode_text"]
+            self.chk_bc_text_show.setChecked(bool(barcode_text_cfg.get("show", True)))
+            self.bc_text_cx.setValue(float(barcode_text_cfg.get("center_x_mm", 20)))
+            self.bc_text_y.setValue(float(barcode_text_cfg.get("y_pos_mm", 22)))
+            self.bc_text_font.setValue(int(barcode_text_cfg.get("font_size", 10)))
+            self._set_combo_text(self.bc_text_font_family, barcode_text_cfg.get("font_family", "arial.ttf"))
+        finally:
+            self._loading_theme = False
+
+        self.trigger_preview()
+
+    def _store_current_theme_from_widgets(self):
+        if not hasattr(self, "lbl_w"):
+            return
+
+        themes = self.cfg.setdefault("themes", {})
+        themes[self.current_theme_name] = self._collect_theme_from_widgets()
+
+    def _theme_name_from_user(self, title, label, default=""):
+        name, ok = QInputDialog.getText(self, title, label, QLineEdit.Normal, default)
+        if not ok:
+            return None
+
+        name = name.strip()
+        if not name:
+            QMessageBox.warning(self, "Erreur", "Le nom du theme est obligatoire.")
+            return None
+
+        return name
+
+    def on_theme_changed(self, name):
+        if self._loading_theme or not name or name == self.current_theme_name:
+            return
+
+        themes = self.cfg.setdefault("themes", {})
+        if name not in themes:
+            return
+
+        self._store_current_theme_from_widgets()
+        self.current_theme_name = name
+        self.cfg["active_theme"] = name
+        self._apply_theme_to_config(themes[name])
+        self._apply_theme_to_widgets(themes[name])
+
+    def create_theme(self):
+        name = self._theme_name_from_user("Nouveau theme", "Nom du nouveau theme:")
+        if not name:
+            return
+        if name in self.cfg.get("themes", {}):
+            QMessageBox.warning(self, "Erreur", "Ce theme existe deja.")
+            return
+
+        self._store_current_theme_from_widgets()
+        self.cfg["themes"][name] = self._collect_theme_from_widgets()
+        self.current_theme_name = name
+        self.cfg["active_theme"] = name
+        self._apply_theme_to_config(self.cfg["themes"][name])
+        self._refresh_theme_combo()
+
+    def duplicate_theme(self):
+        name = self._theme_name_from_user(
+            "Dupliquer theme",
+            "Nom de la copie:",
+            f"{self.current_theme_name} copie",
+        )
+        if not name:
+            return
+        if name in self.cfg.get("themes", {}):
+            QMessageBox.warning(self, "Erreur", "Ce theme existe deja.")
+            return
+
+        self._store_current_theme_from_widgets()
+        self.cfg["themes"][name] = copy.deepcopy(self.cfg["themes"][self.current_theme_name])
+        self.current_theme_name = name
+        self.cfg["active_theme"] = name
+        self._apply_theme_to_config(self.cfg["themes"][name])
+        self._refresh_theme_combo()
+
+    def rename_theme(self):
+        old_name = self.current_theme_name
+        name = self._theme_name_from_user("Renommer theme", "Nouveau nom:", old_name)
+        if not name or name == old_name:
+            return
+        if name in self.cfg.get("themes", {}):
+            QMessageBox.warning(self, "Erreur", "Ce theme existe deja.")
+            return
+
+        self._store_current_theme_from_widgets()
+        themes = self.cfg.setdefault("themes", {})
+        themes[name] = themes.pop(old_name)
+        self.current_theme_name = name
+        self.cfg["active_theme"] = name
+        self._apply_theme_to_config(themes[name])
+        self._refresh_theme_combo()
+
+    def delete_theme(self):
+        themes = self.cfg.setdefault("themes", {})
+        if len(themes) <= 1:
+            QMessageBox.warning(self, "Erreur", "Impossible de supprimer le dernier theme.")
+            return
+
+        reply = QMessageBox.question(
+            self,
+            "Confirmation",
+            f"Supprimer le theme '{self.current_theme_name}' ?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+
+        del themes[self.current_theme_name]
+        self.current_theme_name = next(iter(themes))
+        self.cfg["active_theme"] = self.current_theme_name
+        self._apply_theme_to_config(themes[self.current_theme_name])
+        self._refresh_theme_combo()
+        self._apply_theme_to_widgets(themes[self.current_theme_name])
+
     def trigger_preview(self, *args):
+        if getattr(self, "_loading_theme", False):
+            return
         self.preview_timer.start()
 
     # ==========================================
@@ -658,3 +893,6 @@ class LabelPrinterSettingsTab(QWidget):
         self.cfg["elements"]["weight"]["prefix"] = self.weight_prefix.text()
         self.cfg["elements"]["weight"]["suffix"] = self.weight_suffix.text()
         self.cfg["elements"]["weight"]["decimals"] = self.weight_decimals.value()
+
+        self.cfg["active_theme"] = self.current_theme_name
+        self.cfg.setdefault("themes", {})[self.current_theme_name] = self._theme_from_config(self.cfg)
