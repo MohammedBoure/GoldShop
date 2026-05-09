@@ -6,7 +6,7 @@ import copy
 
 import qtawesome as qta
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QBrush, QColor, QPainter, QPen
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -14,6 +14,11 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
     QGroupBox,
+    QGraphicsItem,
+    QGraphicsRectItem,
+    QGraphicsScene,
+    QGraphicsSimpleTextItem,
+    QGraphicsView,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -63,6 +68,11 @@ class InterfaceCustomizationTab(QWidget):
         self._layout_inputs = {}
         self._records_by_key = {}
         self._selected_key = None
+        self._structure_current_group = None
+        self._structure_group_map = {}
+        self._structure_items_by_key = {}
+        self._structure_selected_key = None
+        self._structure_syncing_selection = False
         self._current_theme_name = self.ui_config.get("active_theme", DEFAULT_THEME_NAME)
         self.init_ui()
 
@@ -94,6 +104,7 @@ class InterfaceCustomizationTab(QWidget):
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_theme_tab(), qta.icon("fa5s.palette"), "Themes")
+        self.tabs.addTab(self._build_structure_tab(), qta.icon("fa5s.sitemap"), "Structure")
         self.tabs.addTab(self._build_elements_tab(), qta.icon("fa5s.mouse-pointer"), "Elements")
         main_layout.addWidget(self.tabs, 1)
 
@@ -328,6 +339,179 @@ class InterfaceCustomizationTab(QWidget):
         self._set_element_editor_enabled(False)
         return page
 
+    def _build_structure_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        splitter = QSplitter(Qt.Horizontal)
+        layout.addWidget(splitter, 1)
+
+        left = QFrame()
+        left.setObjectName("panel")
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(12, 12, 12, 12)
+        left_layout.setSpacing(8)
+
+        left_title = QLabel("Interfaces detectees")
+        left_title.setObjectName("sectionTitle")
+        left_layout.addWidget(left_title)
+
+        self.inp_structure_search = QLineEdit()
+        self.inp_structure_search.setPlaceholderText("Rechercher interface, section, cle...")
+        self.inp_structure_search.setClearButtonEnabled(True)
+        self.inp_structure_search.textChanged.connect(self.filter_structure_pages)
+        left_layout.addWidget(self.inp_structure_search)
+
+        action_row = QHBoxLayout()
+        self.btn_refresh_structure = self._make_button("Actualiser", "fa5s.sync")
+        self.btn_refresh_structure.clicked.connect(self.refresh_structure)
+        self.btn_scan_structure = self._make_button("Analyser pages", "fa5s.search")
+        self.btn_scan_structure.clicked.connect(self.scan_all_pages)
+        action_row.addWidget(self.btn_refresh_structure)
+        action_row.addWidget(self.btn_scan_structure)
+        left_layout.addLayout(action_row)
+
+        self.tree_structure_pages = QTreeWidget()
+        self.tree_structure_pages.setColumnCount(2)
+        self.tree_structure_pages.setHeaderLabels(["Interface / section", "Elements"])
+        self.tree_structure_pages.setAlternatingRowColors(True)
+        self.tree_structure_pages.itemSelectionChanged.connect(self.on_structure_group_selected)
+        left_layout.addWidget(self.tree_structure_pages, 1)
+        splitter.addWidget(left)
+
+        center = QFrame()
+        center.setObjectName("panel")
+        center_layout = QVBoxLayout(center)
+        center_layout.setContentsMargins(12, 12, 12, 12)
+        center_layout.setSpacing(8)
+
+        view_header = QHBoxLayout()
+        title_box = QVBoxLayout()
+        self.lbl_structure_title = QLabel("Plan visuel")
+        self.lbl_structure_title.setObjectName("sectionTitle")
+        self.lbl_structure_hint = QLabel("Selectionnez une interface puis un element pour le modifier directement.")
+        self.lbl_structure_hint.setObjectName("mutedLabel")
+        title_box.addWidget(self.lbl_structure_title)
+        title_box.addWidget(self.lbl_structure_hint)
+        view_header.addLayout(title_box)
+        view_header.addStretch()
+        for text, color in [
+            ("Boutons", "#d9ecff"),
+            ("Donnees", "#dcfce7"),
+            ("Tables", "#ffedd5"),
+            ("Texte", "#ede9fe"),
+        ]:
+            chip = QLabel(text)
+            chip.setObjectName("legendChip")
+            chip.setStyleSheet(
+                f"background: {color}; border: 1px solid #cbd5e1; border-radius: 10px; padding: 3px 8px;"
+            )
+            view_header.addWidget(chip)
+        center_layout.addLayout(view_header)
+
+        self.structure_scene = QGraphicsScene(self)
+        self.structure_scene.selectionChanged.connect(self.on_structure_scene_selection_changed)
+        self.view_structure = QGraphicsView(self.structure_scene)
+        self.view_structure.setRenderHint(QPainter.Antialiasing)
+        self.view_structure.setDragMode(QGraphicsView.ScrollHandDrag)
+        self.view_structure.setTransformationAnchor(QGraphicsView.AnchorUnderMouse)
+        self.view_structure.setResizeAnchor(QGraphicsView.AnchorViewCenter)
+        self.view_structure.setObjectName("structureCanvas")
+        center_layout.addWidget(self.view_structure, 1)
+        splitter.addWidget(center)
+
+        right_scroll = QScrollArea()
+        right_scroll.setWidgetResizable(True)
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(12, 0, 0, 0)
+        right_layout.setSpacing(10)
+
+        info_box = QGroupBox("Element du plan")
+        info_form = QFormLayout(info_box)
+        self.lbl_structure_element_label = QLabel("-")
+        self.lbl_structure_element_type = QLabel("-")
+        self.txt_structure_key = QTextEdit()
+        self.txt_structure_key.setReadOnly(True)
+        self.txt_structure_key.setFixedHeight(58)
+        self.txt_structure_source = QTextEdit()
+        self.txt_structure_source.setReadOnly(True)
+        self.txt_structure_source.setFixedHeight(70)
+        info_form.addRow("Libelle", self.lbl_structure_element_label)
+        info_form.addRow("Type", self.lbl_structure_element_type)
+        info_form.addRow("Cle", self.txt_structure_key)
+        info_form.addRow("Source", self.txt_structure_source)
+        right_layout.addWidget(info_box)
+
+        behavior_box = QGroupBox("Modification rapide")
+        behavior_form = QFormLayout(behavior_box)
+        self.chk_structure_visible = QCheckBox("Visible")
+        self.chk_structure_visible.setChecked(True)
+        self.chk_structure_enabled = QCheckBox("Actif")
+        self.chk_structure_enabled.setChecked(True)
+        self.inp_structure_text = QLineEdit()
+        self.inp_structure_text.setPlaceholderText("Texte alternatif")
+        self.inp_structure_tooltip = QLineEdit()
+        self.inp_structure_tooltip.setPlaceholderText("Tooltip alternatif")
+        behavior_form.addRow(self.chk_structure_visible)
+        behavior_form.addRow(self.chk_structure_enabled)
+        behavior_form.addRow("Texte", self.inp_structure_text)
+        behavior_form.addRow("Tooltip", self.inp_structure_tooltip)
+        right_layout.addWidget(behavior_box)
+
+        layout_box = QGroupBox("Dimensions")
+        layout_form = QFormLayout(layout_box)
+        self.spin_structure_width = QSpinBox()
+        self.spin_structure_width.setRange(0, 2000)
+        self.spin_structure_width.setSpecialValueText("Auto")
+        self.spin_structure_height = QSpinBox()
+        self.spin_structure_height.setRange(0, 400)
+        self.spin_structure_height.setSpecialValueText("Auto")
+        self.spin_structure_column_width = QSpinBox()
+        self.spin_structure_column_width.setRange(0, 1200)
+        self.spin_structure_column_width.setSpecialValueText("Auto")
+        layout_form.addRow("Largeur min", self.spin_structure_width)
+        layout_form.addRow("Hauteur min", self.spin_structure_height)
+        layout_form.addRow("Largeur colonne", self.spin_structure_column_width)
+        right_layout.addWidget(layout_box)
+
+        style_box = QGroupBox("Style specifique")
+        style_layout = QVBoxLayout(style_box)
+        self.txt_structure_style = QTextEdit()
+        self.txt_structure_style.setPlaceholderText("Ex: background-color: #007572; color: white;")
+        self.txt_structure_style.setFixedHeight(110)
+        style_layout.addWidget(self.txt_structure_style)
+        right_layout.addWidget(style_box)
+
+        edit_row = QHBoxLayout()
+        self.btn_structure_copy_key = self._make_button("Copier cle", "fa5s.copy")
+        self.btn_structure_copy_key.clicked.connect(self.copy_structure_key)
+        self.btn_structure_open_list = self._make_button("Voir liste", "fa5s.list")
+        self.btn_structure_open_list.clicked.connect(self.open_structure_key_in_elements)
+        edit_row.addWidget(self.btn_structure_copy_key)
+        edit_row.addWidget(self.btn_structure_open_list)
+        right_layout.addLayout(edit_row)
+
+        save_row = QHBoxLayout()
+        self.btn_structure_reset = self._make_button("Reinitialiser", "fa5s.undo")
+        self.btn_structure_reset.clicked.connect(self.reset_structure_override)
+        self.btn_structure_save = self._make_button("Enregistrer", "fa5s.save", primary=True)
+        self.btn_structure_save.clicked.connect(self.save_structure_override)
+        save_row.addStretch()
+        save_row.addWidget(self.btn_structure_reset)
+        save_row.addWidget(self.btn_structure_save)
+        right_layout.addLayout(save_row)
+        right_layout.addStretch()
+
+        right_scroll.setWidget(right)
+        splitter.addWidget(right_scroll)
+        splitter.setSizes([260, 720, 340])
+
+        self.refresh_structure()
+        self._set_structure_editor_enabled(False)
+        return page
+
     def update_config_dict(self):
         self._store_active_theme_from_widgets()
         ensure_ui_customization(self.config)
@@ -338,6 +522,8 @@ class InterfaceCustomizationTab(QWidget):
         if hasattr(main_window, "apply_ui_customization_config"):
             main_window.apply_ui_customization_config(self.ui_config)
         self.refresh_elements()
+        if hasattr(self, "tree_structure_pages"):
+            self.refresh_structure()
 
     def save_now(self):
         self.update_config_dict()
@@ -470,7 +656,7 @@ class InterfaceCustomizationTab(QWidget):
         swatch.setStyleSheet(f"background: {color}; border: 1px solid #9aa6b2; border-radius: 4px;")
 
     def refresh_elements(self):
-        self._records_by_key = {item["key"]: item for item in load_auto_permission_items()}
+        self._reload_records()
         self.tree_elements.blockSignals(True)
         self.tree_elements.clear()
 
@@ -508,6 +694,390 @@ class InterfaceCustomizationTab(QWidget):
         self.tree_elements.resizeColumnToContents(0)
         self.tree_elements.blockSignals(False)
         self.filter_elements()
+
+    def _reload_records(self):
+        self._records_by_key = {
+            item["key"]: item for item in load_auto_permission_items() if item.get("key")
+        }
+        return self._records_by_key
+
+    def refresh_structure(self):
+        if not hasattr(self, "tree_structure_pages"):
+            return
+        previous_group = self._structure_current_group
+        previous_key = self._structure_selected_key
+        self._reload_records()
+        self._structure_group_map = {}
+        self.tree_structure_pages.blockSignals(True)
+        self.tree_structure_pages.clear()
+
+        grouped = {}
+        for record in self._records_by_key.values():
+            parent = self._record_parent_label(record)
+            context = self._record_context_label(record)
+            grouped.setdefault(parent, {}).setdefault(context, []).append(record)
+
+        for parent in sorted(grouped):
+            contexts = grouped[parent]
+            total = sum(len(records) for records in contexts.values())
+            parent_id = self._register_structure_group(parent, None)
+            parent_item = QTreeWidgetItem(self.tree_structure_pages)
+            parent_item.setText(0, parent)
+            parent_item.setText(1, str(total))
+            parent_item.setData(0, Qt.UserRole, parent_id)
+            for context in sorted(contexts):
+                records = contexts[context]
+                context_id = self._register_structure_group(parent, context)
+                child = QTreeWidgetItem(parent_item)
+                child.setText(0, context)
+                child.setText(1, str(len(records)))
+                child.setData(0, Qt.UserRole, context_id)
+
+        self.tree_structure_pages.expandToDepth(1)
+        self.tree_structure_pages.resizeColumnToContents(0)
+        self.tree_structure_pages.blockSignals(False)
+        self.filter_structure_pages()
+
+        if previous_group in self._structure_group_map:
+            self._select_structure_group(previous_group)
+        elif self.tree_structure_pages.topLevelItemCount():
+            self.tree_structure_pages.setCurrentItem(self.tree_structure_pages.topLevelItem(0))
+        else:
+            self._draw_empty_structure("Aucun element detecte. Lancez Analyser pages.")
+
+        if previous_key in self._records_by_key:
+            self._select_structure_key(previous_key)
+
+    def filter_structure_pages(self):
+        if not hasattr(self, "tree_structure_pages"):
+            return
+        query = self.inp_structure_search.text().strip().lower() if hasattr(self, "inp_structure_search") else ""
+        for i in range(self.tree_structure_pages.topLevelItemCount()):
+            parent_item = self.tree_structure_pages.topLevelItem(i)
+            parent_match = self._structure_group_matches(parent_item.data(0, Qt.UserRole), query)
+            child_visible = False
+            for child_index in range(parent_item.childCount()):
+                child = parent_item.child(child_index)
+                match = self._structure_group_matches(child.data(0, Qt.UserRole), query)
+                child.setHidden(not match)
+                child_visible = child_visible or match
+            parent_item.setHidden(not (parent_match or child_visible))
+
+    def on_structure_group_selected(self):
+        items = self.tree_structure_pages.selectedItems()
+        group_id = items[0].data(0, Qt.UserRole) if items else None
+        if not group_id:
+            return
+        self._structure_current_group = group_id
+        self._draw_structure_group(group_id)
+
+    def on_structure_scene_selection_changed(self):
+        if self._structure_syncing_selection:
+            return
+        for item in self.structure_scene.selectedItems():
+            key = item.data(0)
+            if key:
+                self._select_structure_key(key, update_scene=False)
+                return
+
+    def _draw_structure_group(self, group_id):
+        parent, context = self._structure_group_map.get(group_id, ("Interface", None))
+        records = self._records_for_structure_group(group_id)
+        self.structure_scene.clear()
+        self._structure_items_by_key = {}
+        self._set_structure_editor_enabled(False)
+
+        if not records:
+            self._draw_empty_structure("Aucun element dans cette section.")
+            return
+
+        title = parent if context is None else f"{parent} / {context}"
+        self.lbl_structure_title.setText(title)
+        self.lbl_structure_hint.setText(f"{len(records)} elements detectes. Cliquez sur un bloc pour le modifier.")
+
+        page_width = 1040
+        x_margin = 24
+        y = 22
+        header = QGraphicsRectItem(0, 0, page_width, 62)
+        header.setBrush(QBrush(QColor("#ffffff")))
+        header.setPen(QPen(QColor("#cbd5e1"), 1))
+        self.structure_scene.addItem(header)
+        self._add_scene_text(title, 22, 15, "#0f172a", bold=True)
+        self._add_scene_text("Vue logique des pages, sections, boutons, donnees et colonnes", 22, 38, "#64748b")
+        y += 78
+
+        contexts = {}
+        for record in records:
+            contexts.setdefault(self._record_context_label(record), []).append(record)
+
+        card_w = 222
+        card_h = 80
+        gap = 12
+        usable_w = page_width - (x_margin * 2)
+        columns = max(1, min(4, usable_w // (card_w + gap)))
+        overrides = self.ui_config.setdefault("element_overrides", {})
+
+        for section_name in sorted(contexts):
+            section_records = sorted(
+                contexts[section_name],
+                key=lambda item: (self._record_type(item), self._record_label(item).lower(), item.get("key") or ""),
+            )
+            rows = (len(section_records) + columns - 1) // columns
+            section_h = 46 + rows * (card_h + gap) + 14
+            band = QGraphicsRectItem(0, y, page_width, section_h)
+            band.setBrush(QBrush(QColor("#f8fafc")))
+            band.setPen(QPen(QColor("#dbe4ee"), 1))
+            self.structure_scene.addItem(band)
+            self._add_scene_text(section_name, x_margin, y + 13, "#1f2937", bold=True)
+
+            for index, record in enumerate(section_records):
+                key = record.get("key")
+                row = index // columns
+                col = index % columns
+                x = x_margin + col * (card_w + gap)
+                card_y = y + 42 + row * (card_h + gap)
+                self._draw_structure_record(record, overrides.get(key, {}), x, card_y, card_w, card_h)
+            y += section_h + 14
+
+        self.structure_scene.setSceneRect(0, 0, page_width, max(y, 360))
+        QTimer.singleShot(0, self._fit_structure_view)
+
+    def _draw_structure_record(self, record, override, x, y, width, height):
+        key = record.get("key")
+        record_type = self._record_type(record)
+        fill, border = self._structure_colors(record_type)
+        rect = QGraphicsRectItem(x, y, width, height)
+        rect.setBrush(QBrush(QColor(fill)))
+        pen = QPen(QColor(border), 1.4)
+        if override.get("visible") is False:
+            pen.setColor(QColor("#dc2626"))
+            pen.setStyle(Qt.DashLine)
+            rect.setOpacity(0.48)
+        elif override.get("enabled") is False:
+            pen.setColor(QColor("#64748b"))
+            pen.setStyle(Qt.DashLine)
+            rect.setOpacity(0.72)
+        rect.setPen(pen)
+        rect.setData(0, key)
+        rect.setToolTip(key)
+        rect.setFlag(QGraphicsItem.ItemIsSelectable, True)
+        self.structure_scene.addItem(rect)
+        self._structure_items_by_key[key] = rect
+
+        badge = self._short_text(record_type or "element", 18)
+        label = self._short_text(self._record_label(record), 28)
+        key_text = self._short_text(key or "", 32)
+        self._add_scene_text(badge, x + 10, y + 8, "#334155", parent=rect)
+        self._add_scene_text(label, x + 10, y + 30, "#0f172a", bold=True, parent=rect)
+        self._add_scene_text(key_text, x + 10, y + 55, "#64748b", parent=rect)
+
+    def _draw_empty_structure(self, message):
+        self.structure_scene.clear()
+        self._structure_items_by_key = {}
+        self.lbl_structure_title.setText("Plan visuel")
+        self.lbl_structure_hint.setText(message)
+        self._add_scene_text(message, 28, 28, "#64748b")
+        self.structure_scene.setSceneRect(0, 0, 720, 240)
+        QTimer.singleShot(0, self._fit_structure_view)
+
+    def _add_scene_text(self, text, x, y, color, bold=False, parent=None):
+        item = QGraphicsSimpleTextItem(text, parent)
+        font = item.font()
+        font.setPointSize(9)
+        font.setBold(bold)
+        item.setFont(font)
+        item.setBrush(QBrush(QColor(color)))
+        item.setPos(x, y)
+        item.setAcceptedMouseButtons(Qt.NoButton)
+        if parent is None:
+            self.structure_scene.addItem(item)
+        return item
+
+    def _fit_structure_view(self):
+        if not hasattr(self, "view_structure"):
+            return
+        rect = self.structure_scene.sceneRect().adjusted(-20, -20, 20, 20)
+        if rect.isValid():
+            self.view_structure.fitInView(rect, Qt.KeepAspectRatio)
+
+    def _select_structure_group(self, group_id):
+        for i in range(self.tree_structure_pages.topLevelItemCount()):
+            top = self.tree_structure_pages.topLevelItem(i)
+            if top.data(0, Qt.UserRole) == group_id:
+                self.tree_structure_pages.setCurrentItem(top)
+                return True
+            for child_index in range(top.childCount()):
+                child = top.child(child_index)
+                if child.data(0, Qt.UserRole) == group_id:
+                    self.tree_structure_pages.setCurrentItem(child)
+                    return True
+        return False
+
+    def _select_structure_key(self, key, update_scene=True):
+        record = self._records_by_key.get(key)
+        if not record:
+            return
+        self._structure_selected_key = key
+        self._set_structure_editor_enabled(True)
+        self.lbl_structure_element_label.setText(self._record_label(record))
+        self.lbl_structure_element_type.setText(self._record_type(record))
+        self.txt_structure_key.setPlainText(key)
+        self.txt_structure_source.setPlainText(record.get("source") or "")
+        self._load_structure_override_to_editor(key)
+        if update_scene and key in self._structure_items_by_key:
+            self._structure_syncing_selection = True
+            for item_key, item in self._structure_items_by_key.items():
+                item.setSelected(item_key == key)
+            self._structure_syncing_selection = False
+
+    def _load_structure_override_to_editor(self, key):
+        override = self.ui_config.setdefault("element_overrides", {}).get(key, {})
+        self.chk_structure_visible.setChecked(bool(override.get("visible", True)))
+        self.chk_structure_enabled.setChecked(bool(override.get("enabled", True)))
+        self.inp_structure_text.setText(str(override.get("text") or ""))
+        self.inp_structure_tooltip.setText(str(override.get("tooltip") or ""))
+        self.spin_structure_width.setValue(int(override.get("width") or 0))
+        self.spin_structure_height.setValue(int(override.get("height") or 0))
+        self.spin_structure_column_width.setValue(int(override.get("column_width") or 0))
+        self.txt_structure_style.setPlainText(str(override.get("style_sheet") or ""))
+
+    def save_structure_override(self):
+        if not self._structure_selected_key:
+            return
+        override = {
+            "visible": self.chk_structure_visible.isChecked(),
+            "enabled": self.chk_structure_enabled.isChecked(),
+            "text": self.inp_structure_text.text().strip(),
+            "tooltip": self.inp_structure_tooltip.text().strip(),
+            "width": self.spin_structure_width.value(),
+            "height": self.spin_structure_height.value(),
+            "column_width": self.spin_structure_column_width.value(),
+            "style_sheet": self.txt_structure_style.toPlainText().strip(),
+        }
+        cleaned = {key: value for key, value in override.items() if value not in ("", 0)}
+        cleaned["visible"] = override["visible"]
+        cleaned["enabled"] = override["enabled"]
+        self.ui_config.setdefault("element_overrides", {})[self._structure_selected_key] = cleaned
+        self.apply_now()
+
+    def reset_structure_override(self):
+        if not self._structure_selected_key:
+            return
+        self.ui_config.setdefault("element_overrides", {}).pop(self._structure_selected_key, None)
+        self._load_structure_override_to_editor(self._structure_selected_key)
+        self.apply_now()
+
+    def copy_structure_key(self):
+        if self._structure_selected_key:
+            from PySide6.QtWidgets import QApplication
+
+            QApplication.clipboard().setText(self._structure_selected_key)
+
+    def open_structure_key_in_elements(self):
+        if not self._structure_selected_key:
+            return
+        self.tabs.setCurrentIndex(2)
+        item = self._find_tree_item_by_key(self.tree_elements, self._structure_selected_key)
+        if item:
+            self.tree_elements.setCurrentItem(item)
+            self.tree_elements.scrollToItem(item)
+
+    def _find_tree_item_by_key(self, tree, key):
+        for i in range(tree.topLevelItemCount()):
+            found = self._find_child_item_by_key(tree.topLevelItem(i), key)
+            if found:
+                return found
+        return None
+
+    def _find_child_item_by_key(self, item, key):
+        if item.data(0, Qt.UserRole) == key:
+            return item
+        for index in range(item.childCount()):
+            found = self._find_child_item_by_key(item.child(index), key)
+            if found:
+                return found
+        return None
+
+    def _set_structure_editor_enabled(self, enabled):
+        widgets = [
+            self.chk_structure_visible,
+            self.chk_structure_enabled,
+            self.inp_structure_text,
+            self.inp_structure_tooltip,
+            self.spin_structure_width,
+            self.spin_structure_height,
+            self.spin_structure_column_width,
+            self.txt_structure_style,
+            self.btn_structure_copy_key,
+            self.btn_structure_open_list,
+            self.btn_structure_save,
+            self.btn_structure_reset,
+        ]
+        for widget in widgets:
+            widget.setEnabled(enabled)
+
+    def _register_structure_group(self, parent, context):
+        group_id = f"{parent}\x1f{context if context is not None else '*'}"
+        self._structure_group_map[group_id] = (parent, context)
+        return group_id
+
+    def _records_for_structure_group(self, group_id):
+        parent, context = self._structure_group_map.get(group_id, ("", None))
+        records = []
+        for record in self._records_by_key.values():
+            if self._record_parent_label(record) != parent:
+                continue
+            if context is not None and self._record_context_label(record) != context:
+                continue
+            records.append(record)
+        return records
+
+    def _structure_group_matches(self, group_id, query):
+        if not query:
+            return True
+        parent, context = self._structure_group_map.get(group_id, ("", ""))
+        records = self._records_for_structure_group(group_id)
+        blob = " ".join(
+            [parent or "", context or ""]
+            + [
+                " ".join(
+                    str(record.get(field) or "")
+                    for field in ("key", "label", "control_type", "record_type", "source", "parent_label")
+                )
+                for record in records
+            ]
+        ).lower()
+        return query in blob
+
+    def _record_parent_label(self, record):
+        return record.get("parent_label") or record.get("parent_key") or "Interface"
+
+    def _record_context_label(self, record):
+        return record.get("context_label") or record.get("control_type") or "Elements"
+
+    def _record_type(self, record):
+        return str(record.get("control_type") or record.get("record_type") or "")
+
+    def _record_label(self, record):
+        return str(record.get("label") or record.get("key") or "Element")
+
+    def _structure_colors(self, record_type):
+        value = (record_type or "").lower()
+        if "button" in value or "action" in value:
+            return "#d9ecff", "#60a5fa"
+        if "table" in value or "column" in value:
+            return "#ffedd5", "#fb923c"
+        if "data" in value or "container" in value:
+            return "#dcfce7", "#22c55e"
+        if "label" in value or "field" in value or "text" in value:
+            return "#ede9fe", "#a78bfa"
+        return "#f1f5f9", "#94a3b8"
+
+    def _short_text(self, text, limit):
+        value = str(text or "")
+        if len(value) <= limit:
+            return value
+        return value[: max(0, limit - 3)] + "..."
 
     def filter_elements(self):
         query = self.inp_element_search.text().strip().lower() if hasattr(self, "inp_element_search") else ""
