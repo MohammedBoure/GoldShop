@@ -2,6 +2,7 @@
 
 import json
 import logging
+import unicodedata
 
 import qtawesome as qta
 from PySide6.QtCore import Qt
@@ -236,7 +237,7 @@ class UsersManagementView(QWidget):
 
         permission_toolbar = QHBoxLayout()
         self.inp_perm_search = QLineEdit()
-        self.inp_perm_search.setPlaceholderText("Rechercher module, bouton, action, cle...")
+        self.inp_perm_search.setPlaceholderText("Rechercher permission ou Cle technique...")
         self.inp_perm_search.setClearButtonEnabled(True)
         self.inp_perm_search.textChanged.connect(self.filter_permissions_tree)
         self.chk_auto_only = QCheckBox("Auto seulement")
@@ -563,12 +564,16 @@ class UsersManagementView(QWidget):
     def _add_permission_node(self, parent, node, header_font, depth=0):
         item = QTreeWidgetItem(parent)
         key = node.get("key")
-        item.setText(0, node.get("label", key or node.get("id", "")))
+        label = node.get("label", key or node.get("id", ""))
+        item.setText(0, label)
         item.setText(1, key or "")
         item.setData(0, Qt.UserRole, key)
         item.setData(0, Qt.UserRole + 1, bool(node.get("auto")))
         item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
         item.setCheckState(0, Qt.Unchecked)
+        if key:
+            item.setToolTip(0, f"{label}\n\nCle technique: {key}")
+            item.setToolTip(1, key)
 
         icon_name = node.get("icon") or self._fallback_permission_icon(key)
         icon_color = "#007572" if depth == 0 else "#6b7280"
@@ -592,16 +597,30 @@ class UsersManagementView(QWidget):
     def filter_permissions_tree(self):
         if not hasattr(self, "tree_perms"):
             return
-        query = self.inp_perm_search.text().strip().lower()
+        query = self._normalise_permission_search(self.inp_perm_search.text())
         auto_only = self.chk_auto_only.isChecked()
         for i in range(self.tree_perms.topLevelItemCount()):
             item = self.tree_perms.topLevelItem(i)
             visible = self._filter_permission_item(item, query, auto_only)
             item.setHidden(not visible)
 
+    def _normalise_permission_search(self, text):
+        raw = str(text or "").strip().lower()
+        folded = self._fold_search_text(raw)
+        for prefix in ("cle technique:", "cle:", "key:", "permission_key:"):
+            if folded.startswith(prefix):
+                return raw[len(prefix):].strip()
+        return raw
+
     def _filter_permission_item(self, item, query, auto_only):
-        key = str(item.data(0, Qt.UserRole) or "").lower()
-        text = item.text(0).lower()
+        key = str(item.data(0, Qt.UserRole) or "")
+        searchable_values = (
+            item.text(0),
+            item.text(1),
+            key,
+            item.toolTip(0),
+            item.toolTip(1),
+        )
         is_auto = bool(item.data(0, Qt.UserRole + 1))
 
         child_visible = False
@@ -611,12 +630,33 @@ class UsersManagementView(QWidget):
             child.setHidden(not child_match)
             child_visible = child_visible or child_match
 
-        query_match = not query or query in text or query in key
+        query_match = not query or any(
+            self._permission_search_contains(value, query)
+            for value in searchable_values
+        )
         auto_match = not auto_only or is_auto or child_visible
         visible = (query_match and auto_match) or child_visible
         if visible and (query or auto_only):
             item.setExpanded(True)
         return visible
+
+    @staticmethod
+    def _permission_search_contains(value, query):
+        value = str(value or "").lower()
+        query = str(query or "").lower()
+        if query in value:
+            return True
+        folded_query = UsersManagementView._fold_search_text(query)
+        return bool(folded_query and folded_query in UsersManagementView._fold_search_text(value))
+
+    @staticmethod
+    def _fold_search_text(value):
+        return (
+            unicodedata.normalize("NFKD", str(value or ""))
+            .encode("ascii", "ignore")
+            .decode("ascii")
+            .lower()
+        )
 
     @staticmethod
     def _fallback_permission_icon(key):

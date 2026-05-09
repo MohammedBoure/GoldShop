@@ -51,6 +51,8 @@ _AUTO_SCOPE_PREFIX = "auto_scope."
 _AUTO_CONTAINER_KEY_PROP = "auto_permission_container_key"
 _AUTO_CONTAINER_LABEL_PROP = "auto_permission_container_label"
 _AUTO_DISPLAY_KEY_PROP = "auto_permission_display_key"
+_ORIGINAL_TOOLTIP_PROP = "auto_permission_original_tooltip"
+_TECHNICAL_KEY_LABEL = "Cle technique"
 
 DATA_CONTAINER_TYPES = (QGroupBox, QTableWidget, QTableView, QTreeWidget, QListWidget)
 TABLE_TYPES = (QTableWidget, QTableView, QTreeWidget)
@@ -351,6 +353,7 @@ class AutoPermissionController(QObject):
     def _bind_table_column(self, table, column, record):
         key = record["key"]
         known = self.registry.contains(key)
+        self._install_table_column_hint(table, column, key)
         if self.is_admin() or known:
             self.registry.register(record)
         if self.is_admin() or not known:
@@ -365,11 +368,38 @@ class AutoPermissionController(QObject):
         key = record["key"]
         known = self.registry.contains(key)
         control.setProperty(_KEY_PROP, key)
+        self._install_technical_key_hint(control, key)
         if self.is_admin() or known:
             self.registry.register(record)
         if self.is_admin() or known:
             self._apply_permission(control, key)
         control.setProperty(_BOUND_PROP, True)
+
+    def _install_technical_key_hint(self, control, key):
+        if not key or not hasattr(control, "setToolTip"):
+            return
+
+        try:
+            original = control.property(_ORIGINAL_TOOLTIP_PROP)
+            if original is None:
+                original = control.toolTip() if hasattr(control, "toolTip") else ""
+                control.setProperty(_ORIGINAL_TOOLTIP_PROP, str(original or ""))
+            tooltip = _technical_tooltip(original, key)
+            control.setToolTip(tooltip)
+            if isinstance(control, QAction):
+                control.setStatusTip(tooltip)
+        except RuntimeError:
+            return
+
+    def _install_table_column_hint(self, table, column, key):
+        if not key:
+            return
+
+        try:
+            tooltip = _technical_tooltip(_table_column_tooltip(table, column), key)
+            _set_table_column_tooltip(table, column, tooltip)
+        except RuntimeError:
+            return
 
     def _is_data_container(self, widget, root_widget):
         if not isinstance(widget, DATA_CONTAINER_TYPES):
@@ -405,7 +435,7 @@ class AutoPermissionController(QObject):
         if self._has_internal_ancestor(button, root_widget):
             return True
         text = _clean_label(button.text())
-        tooltip = _clean_label(button.toolTip())
+        tooltip = _clean_label(_source_tooltip(button))
         object_name = button.objectName().strip()
         return not (text or tooltip or object_name or self._table_button_context(button))
 
@@ -417,7 +447,7 @@ class AutoPermissionController(QObject):
         if owner_widget and self._has_internal_ancestor(owner_widget, None):
             return True
         text = _clean_label(action.text())
-        tooltip = _clean_label(action.toolTip())
+        tooltip = _clean_label(_source_tooltip(action))
         object_name = action.objectName().strip()
         return not (text or tooltip or object_name)
 
@@ -821,7 +851,7 @@ class AutoPermissionController(QObject):
 
         for value in (
             control.text() if hasattr(control, "text") else "",
-            control.toolTip() if hasattr(control, "toolTip") else "",
+            _source_tooltip(control),
             control.accessibleName() if hasattr(control, "accessibleName") else "",
         ):
             cleaned = _clean_label(value)
@@ -978,6 +1008,47 @@ def _table_header_label(table, column):
     return f"Colonne {column + 1}"
 
 
+def _table_column_tooltip(table, column):
+    if isinstance(table, QTableWidget):
+        item = table.horizontalHeaderItem(column)
+        if item is not None:
+            return item.toolTip()
+
+    if isinstance(table, QTreeWidget):
+        header_item = table.headerItem()
+        if header_item is not None:
+            return header_item.toolTip(column)
+
+    model = table.model() if hasattr(table, "model") else None
+    if model is not None:
+        try:
+            return model.headerData(column, Qt.Horizontal, Qt.ToolTipRole) or ""
+        except RuntimeError:
+            return ""
+    return ""
+
+
+def _set_table_column_tooltip(table, column, tooltip):
+    if isinstance(table, QTableWidget):
+        item = table.horizontalHeaderItem(column)
+        if item is not None:
+            item.setToolTip(tooltip)
+            return
+
+    if isinstance(table, QTreeWidget):
+        header_item = table.headerItem()
+        if header_item is not None:
+            header_item.setToolTip(column, tooltip)
+            return
+
+    model = table.model() if hasattr(table, "model") else None
+    if model is not None and hasattr(model, "setHeaderData"):
+        try:
+            model.setHeaderData(column, Qt.Horizontal, tooltip, Qt.ToolTipRole)
+        except TypeError:
+            return
+
+
 def _widget_depth(widget):
     depth = 0
     current = widget.parentWidget() if isinstance(widget, QWidget) else None
@@ -1048,6 +1119,32 @@ def _humanize_ui_name(value):
             break
     humanized = _humanize_identifier(text)
     return humanized.title() if humanized else ""
+
+
+def _source_tooltip(control):
+    try:
+        original = control.property(_ORIGINAL_TOOLTIP_PROP)
+        if original is not None:
+            return str(original or "")
+        return _strip_technical_tooltip(control.toolTip() if hasattr(control, "toolTip") else "")
+    except RuntimeError:
+        return ""
+
+
+def _strip_technical_tooltip(value):
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    pattern = rf"(?is)\s*{re.escape(_TECHNICAL_KEY_LABEL)}\s*:.*$"
+    return re.sub(pattern, "", text).strip()
+
+
+def _technical_tooltip(original, key):
+    original = _strip_technical_tooltip(original)
+    hint = f"{_TECHNICAL_KEY_LABEL}: {key}"
+    if not original:
+        return hint
+    return f"{original}\n\n{hint}" if original else hint
 
 
 def _append_denied_tooltip(tooltip):
