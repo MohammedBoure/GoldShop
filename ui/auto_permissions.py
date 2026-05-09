@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from permissions_catalog import get_auto_permissions_registry_path
+from permissions_catalog import get_auto_permissions_registry_path, is_static_permission_key
 from ui.ui_customization import (
     apply_control_override,
     apply_table_column_override,
@@ -120,6 +120,16 @@ class AutoPermissionRegistry:
             }
         if not isinstance(permissions, dict):
             permissions = {}
+        else:
+            cleaned_permissions = {}
+            for key, item in permissions.items():
+                key = str(key or "").strip()
+                if not key or is_static_permission_key(key):
+                    continue
+                cleaned_permissions[key] = item
+            if len(cleaned_permissions) != len(permissions):
+                self._dirty = True
+            permissions = cleaned_permissions
 
         self._data = {"version": 1, "permissions": permissions}
         return self._data
@@ -144,6 +154,8 @@ class AutoPermissionRegistry:
     def register(self, record):
         key = record.get("key")
         if not key:
+            return False
+        if is_static_permission_key(key):
             return False
 
         data = self.load()
@@ -589,13 +601,14 @@ class AutoPermissionController(QObject):
         record = _with_ui_customization_metadata(record)
         key = record["key"]
         known = self.registry.contains(key)
+        static_key = is_static_permission_key(key)
         control.setProperty(_KEY_PROP, key)
         self._install_ui_element_metadata(control, record)
         self._install_technical_key_hint(control, key)
         self._apply_ui_control_customization(control, key)
-        if self.is_admin() or known:
+        if not static_key and (self.is_admin() or known):
             self.registry.register(record)
-        if self.is_admin() or known:
+        if static_key or self.is_admin() or known:
             self._apply_permission(control, key)
         control.setProperty(_BOUND_PROP, True)
 
@@ -760,6 +773,29 @@ class AutoPermissionController(QObject):
         explicit_key = str(control.property(_KEY_PROP) or "").strip()
         if explicit_key:
             explicit_type = str(control.property(_UI_TYPE_PROP) or "").strip()
+            if is_static_permission_key(explicit_key):
+                scope_widget, parent_key, parent_label = self._nearest_scope(anchor, root_widget)
+                label = self._control_label(control, anchor) or explicit_key
+                context_label, context_slug = self._context_for_control(anchor, scope_widget)
+                control_type = explicit_type or ("action" if isinstance(control, QAction) else "button")
+                return {
+                    "key": explicit_key,
+                    "label": label,
+                    "parent_key": parent_key if parent_key and parent_key != explicit_key else "",
+                    "parent_label": parent_label if parent_key and parent_key != explicit_key else "",
+                    "context_label": context_label,
+                    "context_slug": context_slug,
+                    "record_type": control_type,
+                    "button_class": type(control).__name__,
+                    "control_type": control_type,
+                    "scope_class": type(scope_widget).__name__ if scope_widget else "",
+                    "scope_module": type(scope_widget).__module__ if scope_widget else "",
+                    "object_name": control.objectName().strip(),
+                    "auto_scope": False,
+                    "permission_target": True,
+                    "customizable": True,
+                    "source": "Catalogue permissions",
+                }
             existing = self.registry.get(explicit_key)
             if existing:
                 record = dict(existing)

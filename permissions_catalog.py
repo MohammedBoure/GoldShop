@@ -14,6 +14,8 @@ from pathlib import Path
 
 AUTO_PERMISSIONS_ENV = "GOLDSHOP_AUTO_PERMISSIONS_REGISTRY"
 AUTO_PERMISSIONS_REGISTRY = Path("runtime") / "auto_permissions_registry.json"
+_STATIC_PERMISSION_KEYS_CACHE = None
+_STATIC_PERMISSION_KEY_SET_CACHE = None
 
 PERMISSION_TREE = [
     {
@@ -308,12 +310,14 @@ def load_auto_permission_items():
         return []
 
     clean_items = []
+    static_keys = set(get_static_permission_keys())
     for item in items:
         if (
             isinstance(item, dict)
             and item.get("key")
             and item.get("parent_key")
             and item.get("permission_target", True)
+            and str(item.get("key")) not in static_keys
         ):
             clean_items.append(item)
     return sorted(
@@ -337,6 +341,15 @@ def get_permission_tree(include_auto=True):
 
 def merge_auto_permissions(tree, auto_items):
     """Attach discovered runtime UI permissions below their owning UI node."""
+    if not auto_items:
+        return tree
+
+    static_keys = set(get_static_permission_keys())
+    auto_items = [
+        item
+        for item in auto_items
+        if item.get("key") and str(item.get("key")) not in static_keys
+    ]
     if not auto_items:
         return tree
 
@@ -533,6 +546,22 @@ def flatten_permission_keys(nodes=None):
             seen.add(key)
             keys.append(key)
     return keys
+
+
+def get_static_permission_keys():
+    """Return predefined catalog keys only, without runtime-discovered items."""
+    global _STATIC_PERMISSION_KEYS_CACHE
+    if _STATIC_PERMISSION_KEYS_CACHE is None:
+        _STATIC_PERMISSION_KEYS_CACHE = tuple(flatten_permission_keys(PERMISSION_TREE))
+    return list(_STATIC_PERMISSION_KEYS_CACHE)
+
+
+def is_static_permission_key(key):
+    """Return True when a key belongs to the predefined permission catalog."""
+    global _STATIC_PERMISSION_KEY_SET_CACHE
+    if _STATIC_PERMISSION_KEY_SET_CACHE is None:
+        _STATIC_PERMISSION_KEY_SET_CACHE = set(get_static_permission_keys())
+    return str(key or "") in _STATIC_PERMISSION_KEY_SET_CACHE
 
 
 def build_permission_parent_map(nodes=None, parent_keys=None, parent_map=None):
