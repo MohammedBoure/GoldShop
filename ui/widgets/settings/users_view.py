@@ -196,7 +196,7 @@ class UsersManagementView(QWidget):
 
     def _collect_checked_permissions(self, item, selected):
         key = item.data(0, Qt.UserRole)
-        if key and item.checkState(0) == Qt.Checked:
+        if key and item.checkState(0) != Qt.Unchecked:
             selected.append(key)
         for i in range(item.childCount()):
             self._collect_checked_permissions(item.child(i), selected)
@@ -227,10 +227,11 @@ class UsersManagementView(QWidget):
             self._apply_permissions_to_item(item.child(i), perms_set)
             for i in range(item.childCount())
         ]
-        if key and key in perms_set:
+        key_selected = key and key in perms_set
+        if all(state == Qt.Checked for state in child_states):
             item.setCheckState(0, Qt.Checked)
-        elif all(state == Qt.Checked for state in child_states):
-            item.setCheckState(0, Qt.Checked)
+        elif key_selected or any(state != Qt.Unchecked for state in child_states):
+            item.setCheckState(0, Qt.PartiallyChecked)
         elif all(state == Qt.Unchecked for state in child_states):
             item.setCheckState(0, Qt.Unchecked)
         else:

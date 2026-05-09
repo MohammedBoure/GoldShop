@@ -14,6 +14,7 @@ from PySide6.QtGui import QPixmap, QIcon
 import qtawesome as qta
 
 from database import active_user_id
+from permissions_catalog import expand_permission_keys
 
 def get_resource_path(relative_path):
     try:
@@ -174,20 +175,20 @@ class MainWindow(QMainWindow):
     def _parse_permissions(self):
         """تفكيك الصلاحيات بشكل آمن ومتوافق مع نظام إدارة المستخدمين"""
         if hasattr(self.data_manager.users, 'get_user_permissions'):
-            return self.data_manager.users.get_user_permissions(self.current_user)
+            return expand_permission_keys(self.data_manager.users.get_user_permissions(self.current_user))
         
         # Fallback إذا لم تكن الدالة موجودة
         perms_str = self.current_user.get('permissions', '[]')
         try:
             if isinstance(perms_str, list):
-                return perms_str
-            return json.loads(perms_str)
+                return expand_permission_keys(perms_str)
+            return expand_permission_keys(json.loads(perms_str))
         except Exception as e:
             logging.error(f"Error parsing permissions: {e}")
             return []
 
     def has_permission(self, perm_key):
-        """التحقق المباشر من امتلاك المستخدم لمفتاح صلاحية معين"""
+        """التحقق من الصلاحية بعد توسيع صلاحيات الأب في الشجرة."""
         return perm_key in self.user_permissions
 
     def _open_first_available_page(self):
