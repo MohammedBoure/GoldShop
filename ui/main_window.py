@@ -18,6 +18,7 @@ import qtawesome as qta
 from database import active_user_id
 from permissions_catalog import expand_permission_keys
 from ui.auto_permissions import AutoPermissionController, set_permission_scope
+from ui.dialog_theme import apply_dialog_theme
 from ui.deferred_loading import (
     SCHEDULED_REFRESH_PROP,
     has_deferred_initial_load,
@@ -116,6 +117,7 @@ class MainWindow(QMainWindow):
         self.user_permissions_set = set(self.user_permissions)
         self._permission_source_token = self._current_permission_source_token()
         self._permission_signature_cache = None
+        self._skip_exit_confirmation = False
         self.auto_permissions = AutoPermissionController(
             self.has_permission,
             is_admin=self._is_admin_user,
@@ -178,9 +180,34 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         """يتم استدعاؤها تلقائياً عند إغلاق نافذة البرنامج"""
+        if not self._skip_exit_confirmation and not self._confirm_application_exit():
+            event.ignore()
+            return
+
         if hasattr(self, 'auto_backup_thread') and self.auto_backup_thread.isRunning():
             self.auto_backup_thread.stop()
         event.accept()
+
+    def _confirm_application_exit(self):
+        dialog = QMessageBox(self)
+        apply_dialog_theme(dialog, self, "exitConfirmationDialog")
+        dialog.setIcon(QMessageBox.Question)
+        dialog.setWindowTitle("Confirmation de sortie")
+        dialog.setText("Voulez-vous vraiment quitter le programme ?")
+        dialog.setInformativeText("Verifiez que les operations en cours sont terminees avant de fermer.")
+        dialog.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        dialog.setDefaultButton(QMessageBox.No)
+
+        yes_button = dialog.button(QMessageBox.Yes)
+        no_button = dialog.button(QMessageBox.No)
+        if yes_button is not None:
+            yes_button.setText("Quitter")
+            yes_button.setProperty("danger", True)
+        if no_button is not None:
+            no_button.setText("Annuler")
+            no_button.setProperty("primary", True)
+
+        return dialog.exec() == QMessageBox.Yes
 
     def open_numpad(self):
         # 🟢 دالة فتح لوحة الأرقام
@@ -766,8 +793,12 @@ class MainWindow(QMainWindow):
                                        "Voulez-vous vraiment vous déconnecter ?", 
                                        QMessageBox.Yes | QMessageBox.No)
         if confirm == QMessageBox.Yes:
-            self.close()
-            os.execl(sys.executable, sys.executable, *sys.argv)
+            self._skip_exit_confirmation = True
+            try:
+                if self.close():
+                    os.execl(sys.executable, sys.executable, *sys.argv)
+            finally:
+                self._skip_exit_confirmation = False
 
     def open_zakat(self):
         if not hasattr(self, 'zakat_dialog') or self.zakat_dialog is None:
