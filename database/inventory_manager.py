@@ -209,6 +209,7 @@ class InventoryManager:
                     SELECT i.*, 
                            c.name as category_name, 
                            mt.name as metal_type_name,
+                           mt.purity_value as metal_purity,
                            cl.name as reserved_client_name,
                            s.name as supplier_name  -- 🟢 تمت الإضافة
                     FROM Inventory i
@@ -234,6 +235,7 @@ class InventoryManager:
                         i.*, 
                         c.name as category_name, 
                         mt.name as metal_type_name,
+                        mt.purity_value as metal_purity,
                         s.name as supplier_name,
                         cl.name as reserved_client_name
                     FROM Inventory i

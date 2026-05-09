@@ -344,6 +344,8 @@ PAYMENT_TABLE_QUERIES = [
         ) STORED,
         metal_rate_at_payment DECIMAL(15, 2) DEFAULT 0,
         purchased_weight DECIMAL(10, 3) DEFAULT 0,
+        metal_purity_at_payment DECIMAL(7, 2) DEFAULT 0,
+        source_payment_id INT NULL,
         notes TEXT,
         user_id INT,
         currency_id INT DEFAULT 1,
@@ -370,10 +372,13 @@ PAYMENT_TABLE_QUERIES = [
     ) STORED AFTER remaining_amount;""",
     """ALTER TABLE ClientPayments ADD COLUMN metal_rate_at_payment DECIMAL(15, 2) DEFAULT 0 AFTER payment_state;""",
     """ALTER TABLE ClientPayments ADD COLUMN purchased_weight DECIMAL(10, 3) DEFAULT 0 AFTER metal_rate_at_payment;""",
+    """ALTER TABLE ClientPayments ADD COLUMN metal_purity_at_payment DECIMAL(7, 2) DEFAULT 0 AFTER purchased_weight;""",
+    """ALTER TABLE ClientPayments ADD COLUMN source_payment_id INT NULL AFTER metal_purity_at_payment;""",
     """ALTER TABLE ClientPayments ADD CONSTRAINT fk_clientpayments_sale FOREIGN KEY (sale_id) REFERENCES Sales(id) ON DELETE CASCADE;""",
     """ALTER TABLE ClientPayments ADD CONSTRAINT fk_clientpayments_inventory FOREIGN KEY (inventory_id) REFERENCES Inventory(id) ON DELETE SET NULL;""",
     """ALTER TABLE ClientPayments ADD CONSTRAINT fk_clientpayments_user FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE SET NULL;""",
     """ALTER TABLE ClientPayments ADD INDEX idx_client_payments_state (client_id, payment_state);""",
+    """ALTER TABLE ClientPayments ADD INDEX idx_client_payments_source (source_payment_id);""",
     """ALTER TABLE ClientPayments ADD INDEX idx_payment_date (payment_date);""",
 
     """CREATE TABLE IF NOT EXISTS ClientWalletTransactions (

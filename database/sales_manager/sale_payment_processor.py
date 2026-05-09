@@ -242,7 +242,9 @@ class SalePaymentProcessor:
                                       old_sale_id: int, amount_paid: float,
                                       applied_discount: float, paid_weight: float,
                                       metal_rate: float, user_id: int,
-                                      item_name: str) -> bool:
+                                      item_name: str,
+                                      source_payment_id: int = None,
+                                      metal_purity_at_payment: float = 0.0) -> bool:
         conn = None
         try:
             conn = self.db.get_raw_connection()
@@ -252,10 +254,12 @@ class SalePaymentProcessor:
             cursor.execute("""
                 INSERT INTO ClientPayments
                 (client_id, sale_id, inventory_id, amount, used_amount, payment_type,
-                 user_id, notes, metal_rate_at_payment, purchased_weight)
-                VALUES (%s, %s, %s, %s, %s, 'ACOMPTE_PRODUIT', %s, %s, %s, %s)
+                 user_id, notes, metal_rate_at_payment, purchased_weight,
+                 metal_purity_at_payment, source_payment_id)
+                VALUES (%s, %s, %s, %s, %s, 'ACOMPTE_PRODUIT', %s, %s, %s, %s, %s, %s)
             """, (client_id, old_sale_id, inventory_id, amount_paid, amount_paid,
-                  user_id, f"Complément acompte sur: {item_name}", metal_rate, paid_weight))
+                  user_id, f"Complément acompte sur: {item_name}", metal_rate, paid_weight,
+                  metal_purity_at_payment, source_payment_id))
 
             payment_id = cursor.lastrowid
 
@@ -306,9 +310,11 @@ class SalePaymentProcessor:
                 effective_rate = round((amount_paid / paid_weight), 2) if paid_weight > 0 else metal_rate
                 cursor.execute("""
                     UPDATE ClientPayments
-                    SET metal_rate_at_payment = %s, purchased_weight = %s
+                    SET metal_rate_at_payment = %s,
+                        purchased_weight = %s,
+                        metal_purity_at_payment = %s
                     WHERE id = %s
-                """, (effective_rate, paid_weight, payment_id))
+                """, (effective_rate, paid_weight, metal_purity_at_payment, payment_id))
 
             conn.commit()
             self.recalculate_sale_status(old_sale_id)

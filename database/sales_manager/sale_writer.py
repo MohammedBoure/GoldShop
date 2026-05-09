@@ -262,6 +262,21 @@ class SaleWriter:
                 """, (loc_id, p['currency_id'], -p['amount'], f"Remboursement (Annulation Vente #{sale_id})", target_sess_id))
 
             if client_id and client_id != 1 and paid_amount > 0:
+                cursor.execute("""
+                    SELECT source_payment_id, amount
+                    FROM ClientPayments
+                    WHERE sale_id = %s
+                      AND source_payment_id IS NOT NULL
+                      AND source_payment_id > 0
+                """, (sale_id,))
+                source_uses = cursor.fetchall()
+
+                for source_use in source_uses:
+                    cursor.execute("""
+                        UPDATE ClientPayments
+                        SET used_amount = GREATEST(0, used_amount - %s)
+                        WHERE id = %s
+                    """, (float(source_use['amount'] or 0), source_use['source_payment_id']))
                 
                 cursor.execute("""
                     UPDATE ClientPayments
@@ -276,6 +291,7 @@ class SaleWriter:
                         END,
                         notes = CONCAT(%s, COALESCE(notes, ''))
                     WHERE sale_id = %s
+                      AND (source_payment_id IS NULL OR source_payment_id <= 0)
                 """, (f"Récupéré (Annulation Vente #{sale_id}) | ", sale_id))
 
                 if payments:

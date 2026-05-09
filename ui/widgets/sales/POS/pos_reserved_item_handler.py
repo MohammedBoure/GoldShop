@@ -49,6 +49,65 @@ class POSReservedItemHandler:
 
             print(f"[DEBUG-POS] Metal rate: {metal_rate} | Poids calculé: {paid_weight}")
 
+            applications = item.get('wallet_source_applications') or []
+            if applications:
+                total_app_amount = sum(float(app.get('amount') or 0) for app in applications)
+                total_app_weight = sum(float(app.get('applied_weight') or 0) for app in applications)
+                all_success = True
+
+                for app in applications:
+                    app_amount = float(app.get('amount') or 0)
+                    app_weight = float(app.get('applied_weight') or 0)
+                    if app_amount <= 0:
+                        continue
+                    app_discount = (
+                        applied_discount * (app_amount / amount_paid)
+                        if amount_paid > 0 else 0.0
+                    )
+                    app_rate = round((app_amount / app_weight), 2) if app_weight > 0 else effective_rate
+                    ok = self.manager.sales.process_reserved_item_payment(
+                        client_id=client_id,
+                        inventory_id=inventory_id,
+                        old_sale_id=old_sale_id,
+                        amount_paid=app_amount,
+                        applied_discount=app_discount,
+                        paid_weight=app_weight,
+                        metal_rate=app_rate,
+                        user_id=self.session_info['user_id'],
+                        item_name=item.get('name', 'Article'),
+                        source_payment_id=app.get('source_payment_id'),
+                        metal_purity_at_payment=float(item.get('metal_purity_at_sale') or 0)
+                    )
+                    all_success = all_success and ok
+
+                remaining_amount = max(0.0, amount_paid - total_app_amount)
+                remaining_weight = max(0.0, paid_weight - total_app_weight)
+                if remaining_amount > 0.005:
+                    rem_discount = max(0.0, applied_discount - (
+                        applied_discount * (total_app_amount / amount_paid)
+                        if amount_paid > 0 else 0.0
+                    ))
+                    rem_rate = round((remaining_amount / remaining_weight), 2) if remaining_weight > 0 else effective_rate
+                    ok = self.manager.sales.process_reserved_item_payment(
+                        client_id=client_id,
+                        inventory_id=inventory_id,
+                        old_sale_id=old_sale_id,
+                        amount_paid=remaining_amount,
+                        applied_discount=rem_discount,
+                        paid_weight=remaining_weight,
+                        metal_rate=rem_rate,
+                        user_id=self.session_info['user_id'],
+                        item_name=item.get('name', 'Article'),
+                        metal_purity_at_payment=float(item.get('metal_purity_at_sale') or 0)
+                    )
+                    all_success = all_success and ok
+
+                if all_success:
+                    print(f"[DEBUG-POS] === FIN _apply_versement_to_old_sale SUCCÈS ===\n")
+                else:
+                    print(f"[DEBUG-POS-ERROR] Echec de la transaction en base de données.")
+                return
+
             # تمرير المعاملة للمدير المالي لضمان الـ ACID
             success = self.manager.sales.process_reserved_item_payment(
                 client_id=client_id,
@@ -59,7 +118,8 @@ class POSReservedItemHandler:
                 paid_weight=paid_weight,
                 metal_rate=effective_rate,
                 user_id=self.session_info['user_id'],
-                item_name=item.get('name', 'Article')
+                item_name=item.get('name', 'Article'),
+                metal_purity_at_payment=float(item.get('metal_purity_at_sale') or 0)
             )
 
             if success:

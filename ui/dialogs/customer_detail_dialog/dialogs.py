@@ -461,6 +461,18 @@ class TransactionDialog(QDialog):
         rate_row.addWidget(self.inp_gold_rate)
         rate_row.addWidget(btn_rate)
 
+        purity_row = QHBoxLayout()
+        self.inp_gold_purity = QLineEdit()
+        self.inp_gold_purity.setFixedHeight(38)
+        self.inp_gold_purity.setStyleSheet(input_style)
+        self.inp_gold_purity.setPlaceholderText("Titre")
+        self.inp_gold_purity.setText("750")
+        btn_purity = QPushButton("123")
+        btn_purity.setFixedSize(38, 38)
+        btn_purity.clicked.connect(self._open_purity_numpad)
+        purity_row.addWidget(self.inp_gold_purity)
+        purity_row.addWidget(btn_purity)
+
         self.inp_purchased_weight = QLineEdit()
         self.inp_purchased_weight.setFixedHeight(38)
         self.inp_purchased_weight.setReadOnly(True)
@@ -470,6 +482,7 @@ class TransactionDialog(QDialog):
         self.inp_purchased_weight.setPlaceholderText("0.000 g")
 
         wf.addRow(QLabel("Prix/g:", styleSheet=lbl_style), rate_row)
+        wf.addRow(QLabel("Titre:", styleSheet=lbl_style), purity_row)
         wf.addRow(QLabel("Poids acquis:", styleSheet=lbl_style), self.inp_purchased_weight)
 
         # Withdrawal deposits selector
@@ -629,6 +642,11 @@ class TransactionDialog(QDialog):
         if pad.exec() == QDialog.Accepted and pad.get_value():
             self.inp_gold_rate.setText(pad.get_value())
 
+    def _open_purity_numpad(self):
+        pad = VirtualNumpad("Saisir le Titre", allow_decimal=True, parent=self)
+        if pad.exec() == QDialog.Accepted and pad.get_value():
+            self.inp_gold_purity.setText(pad.get_value())
+
     def _open_keyboard(self):
         self.inp_notes.setFocus()
         if not hasattr(self, '_vkb') or self._vkb is None:
@@ -648,6 +666,7 @@ class TransactionDialog(QDialog):
             and self.chk_weight.isChecked()
         )
         metal_rate = self._to_float(self.inp_gold_rate.text()) if track_weight else 0.0
+        metal_purity = self._to_float(self.inp_gold_purity.text()) if track_weight else 0.0
         purchased_weight = (amount / metal_rate) if (track_weight and metal_rate > 0) else 0.0
         return {
             'amount':            amount,
@@ -660,5 +679,6 @@ class TransactionDialog(QDialog):
             'is_dzd_withdrawal': is_dzd_w,
             'track_weight':      track_weight,
             'metal_rate_at_payment': metal_rate,
+            'metal_purity_at_payment': metal_purity,
             'purchased_weight':  purchased_weight
         }

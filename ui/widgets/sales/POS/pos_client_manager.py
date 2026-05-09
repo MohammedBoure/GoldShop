@@ -174,14 +174,18 @@ class POSClientManager:
             return
 
         metal_rate = float(data.get('metal_rate_at_payment') or 0)
+        metal_purity = float(data.get('metal_purity_at_payment') or 0)
         purchased_weight = float(data.get('purchased_weight') or 0)
-        if data.get('track_weight') and (metal_rate <= 0 or purchased_weight <= 0):
-            QMessageBox.warning(self, "Erreur", "Prix/g invalide pour le versement par poids.")
+        if data.get('track_weight') and (metal_rate <= 0 or metal_purity <= 0 or purchased_weight <= 0):
+            QMessageBox.warning(self, "Erreur", "Prix/g ou titre invalide pour le versement par poids.")
             return
 
         notes = data['notes'] or "Depot d'acompte / Versement"
         if purchased_weight > 0:
-            weight_note = f"Poids acquis: {purchased_weight:.3f} g @ {metal_rate:,.2f} DA/g"
+            weight_note = (
+                f"Poids acquis: {purchased_weight:.3f} g "
+                f"@ {metal_rate:,.2f} DA/g [{metal_purity:.0f}‰]"
+            )
             notes = f"{notes} | {weight_note}"
 
         payment_id = self.manager.client_payments.add_payment(
@@ -191,7 +195,8 @@ class POSClientManager:
             user_id=self.session_info['user_id'],
             notes=notes,
             metal_rate_at_payment=metal_rate,
-            purchased_weight=purchased_weight
+            purchased_weight=purchased_weight,
+            metal_purity_at_payment=metal_purity
         )
         if payment_id:
             if data['apply_caisse'] and data['location_id']:

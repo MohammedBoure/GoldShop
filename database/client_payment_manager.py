@@ -19,7 +19,9 @@ class ClientPaymentManager:
     def add_payment(self, client_id: int, amount: float, payment_type: str = 'VERSEMENT_LIBRE', 
                     sale_id: Optional[int] = None, inventory_id: Optional[int] = None, 
                     user_id: Optional[int] = None, notes: str = "",
-                    metal_rate_at_payment: float = 0.0, purchased_weight: float = 0.0) -> Optional[int]:
+                    metal_rate_at_payment: float = 0.0, purchased_weight: float = 0.0,
+                    metal_purity_at_payment: float = 0.0,
+                    source_payment_id: Optional[int] = None) -> Optional[int]:
         try:
             amount = float(amount or 0)
             if amount <= 0:
@@ -30,12 +32,14 @@ class ClientPaymentManager:
                 cursor = conn.cursor()
                 query = """
                     INSERT INTO ClientPayments 
-                    (client_id, sale_id, inventory_id, amount, payment_type, user_id, notes, metal_rate_at_payment, purchased_weight)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    (client_id, sale_id, inventory_id, amount, payment_type, user_id, notes,
+                     metal_rate_at_payment, purchased_weight, metal_purity_at_payment, source_payment_id)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """
                 cursor.execute(query, (
                     client_id, sale_id, inventory_id, amount, payment_type, 
-                    user_id, notes, metal_rate_at_payment, purchased_weight
+                    user_id, notes, metal_rate_at_payment, purchased_weight,
+                    metal_purity_at_payment, source_payment_id
                 ))
                 conn.commit()
                 
@@ -147,6 +151,8 @@ class ClientPaymentManager:
                         'remaining_amount': net_wallet,
                         'metal_rate_at_payment': 0.0,
                         'purchased_weight': 0.0,
+                        'metal_purity_at_payment': 0.0,
+                        'source_payment_id': None,
                         'payment_type': 'VERSEMENT_LIBRE',
                         'payment_date': datetime.now(),
                         'product_name': 'Solde Portefeuille (Amanat)',
@@ -221,6 +227,7 @@ class ClientPaymentManager:
                         cp.id, cp.sale_id, cp.inventory_id, cp.amount, cp.payment_type, cp.notes, 
                         cp.payment_date, cp.used_amount, cp.remaining_amount,
                         cp.metal_rate_at_payment, cp.purchased_weight,
+                        cp.metal_purity_at_payment, cp.source_payment_id,
                         i.name as product_name, i.barcode
                     FROM ClientPayments cp
                     LEFT JOIN Inventory i ON cp.inventory_id = i.id
@@ -244,6 +251,8 @@ class ClientPaymentManager:
                         cwt.amount as remaining_amount,
                         0.0 as metal_rate_at_payment,
                         0.0 as purchased_weight, 
+                        0.0 as metal_purity_at_payment,
+                        NULL as source_payment_id,
                         'Opération Portefeuille' as product_name,
                         NULL as barcode
                     FROM ClientWalletTransactions cwt

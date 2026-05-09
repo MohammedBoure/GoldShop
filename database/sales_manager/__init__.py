@@ -58,10 +58,13 @@ class SalesManager:
                                       old_sale_id: int, amount_paid: float,
                                       applied_discount: float, paid_weight: float,
                                       metal_rate: float, user_id: int,
-                                      item_name: str) -> bool:
+                                      item_name: str,
+                                      source_payment_id: int = None,
+                                      metal_purity_at_payment: float = 0.0) -> bool:
         return self._payment.process_reserved_item_payment(
             client_id, inventory_id, old_sale_id, amount_paid,
-            applied_discount, paid_weight, metal_rate, user_id, item_name)
+            applied_discount, paid_weight, metal_rate, user_id, item_name,
+            source_payment_id, metal_purity_at_payment)
 
     def recalculate_sale_status(self, sale_id: int) -> bool:
         return self._payment.recalculate_sale_status(sale_id)
