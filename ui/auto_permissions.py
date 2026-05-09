@@ -12,6 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QObject, QTimer
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
+    QApplication,
     QDialog,
     QMenu,
     QPushButton,
@@ -40,6 +41,7 @@ _SCOPE_KEY_PROP = "permission_scope_key"
 _SCOPE_LABEL_PROP = "permission_scope_label"
 _KEY_PROP = "permission_key"
 _LABEL_PROP = "permission_label"
+_AUTO_SCOPE_PREFIX = "auto_scope."
 
 
 def set_permission_scope(widget, key, label=None):
@@ -117,7 +119,7 @@ class AutoPermissionRegistry:
 
 
 class AutoPermissionController(QObject):
-    """Discover buttons in non-dialog widgets and enforce permissions."""
+    """Discover live Qt controls and enforce permissions."""
 
     def __init__(self, has_permission, is_admin=None, denied_mode="hide", parent=None):
         super().__init__(parent)
@@ -126,6 +128,36 @@ class AutoPermissionController(QObject):
         self.denied_mode = denied_mode
         self.registry = AutoPermissionRegistry()
         self._bound_roots = []
+        self._global_app = None
+        self._pending_scan_ids = set()
+
+    def install_global(self, app=None, root_widget=None):
+        """Install application-wide discovery for widgets/actions created later."""
+        app = app or QApplication.instance()
+        if app is None:
+            return
+
+        if self._global_app is not app:
+            if self._global_app is not None:
+                try:
+                    self._global_app.removeEventFilter(self)
+                except RuntimeError:
+                    pass
+            app.installEventFilter(self)
+            self._global_app = app
+
+        if root_widget is not None:
+            self._remember_root(root_widget)
+            self._install_filter_tree(root_widget)
+            self._schedule_scan(root_widget)
+
+        try:
+            widgets = list(app.allWidgets())
+        except RuntimeError:
+            widgets = []
+
+        for widget in widgets:
+            self._schedule_scan(self._scan_root_for(widget))
 
     def bind(self, root_widget, scope_key=None, scope_label=None):
         """Bind discovery/enforcement to a loaded page or tab tree."""
@@ -139,21 +171,18 @@ class AutoPermissionController(QObject):
 
     def scan(self, root_widget):
         """Scan a widget subtree now. Safe to call repeatedly."""
-        if root_widget is None:
+        if root_widget is None or not _is_live_widget(root_widget):
             return
         self._install_filter_tree(root_widget)
 
         widgets = [root_widget]
         widgets.extend(root_widget.findChildren(QWidget))
 
-        buttons = []
-        if isinstance(root_widget, BUTTON_TYPES):
-            buttons.append(root_widget)
-        buttons.extend(
+        buttons = [
             widget
             for widget in widgets
             if isinstance(widget, BUTTON_TYPES)
-        )
+        ]
 
         for button in buttons:
             self._bind_button(button, root_widget)
@@ -162,9 +191,37 @@ class AutoPermissionController(QObject):
             self._bind_widget_actions(widget, root_widget)
 
     def eventFilter(self, obj, event):
-        if event.type() in (QEvent.ChildAdded, QEvent.ActionAdded) and isinstance(obj, QWidget):
-            QTimer.singleShot(0, lambda obj=obj: self._safe_scan(self._scan_root_for(obj)))
+        event_type = event.type()
+        if isinstance(obj, QWidget) and event_type in (
+            QEvent.ChildAdded,
+            QEvent.ActionAdded,
+            QEvent.Show,
+            QEvent.Polish,
+        ):
+            self._schedule_scan(self._scan_root_for(obj))
+        elif event_type == QEvent.ChildAdded and hasattr(event, "child"):
+            child = event.child()
+            if isinstance(child, QWidget):
+                self._schedule_scan(self._scan_root_for(child))
         return super().eventFilter(obj, event)
+
+    def _schedule_scan(self, widget):
+        if widget is None or not _is_live_widget(widget):
+            return
+
+        marker = id(widget)
+        if marker in self._pending_scan_ids:
+            return
+
+        self._pending_scan_ids.add(marker)
+        QTimer.singleShot(
+            0,
+            lambda widget=widget, marker=marker: self._run_scheduled_scan(widget, marker),
+        )
+
+    def _run_scheduled_scan(self, widget, marker):
+        self._pending_scan_ids.discard(marker)
+        self._safe_scan(widget)
 
     def _safe_scan(self, widget):
         try:
@@ -190,13 +247,21 @@ class AutoPermissionController(QObject):
         self._bound_roots.append(root_widget)
 
     def _scan_root_for(self, widget):
-        for root in list(self._bound_roots):
+        if not isinstance(widget, QWidget):
+            return None
+
+        for root in list(reversed(self._bound_roots)):
             if not _is_live_widget(root):
                 self._bound_roots.remove(root)
                 continue
             if root is widget or root.isAncestorOf(widget):
                 return root
-        return widget
+
+        try:
+            window = widget.window()
+        except RuntimeError:
+            return widget
+        return window or widget
 
     def _bind_button(self, button, root_widget):
         if self._should_ignore(button, root_widget):
@@ -311,14 +376,18 @@ class AutoPermissionController(QObject):
             "button_class": type(control).__name__,
             "control_type": "action" if isinstance(control, QAction) else "button",
             "scope_class": type(scope_widget).__name__ if scope_widget else "",
+            "scope_module": type(scope_widget).__module__ if scope_widget else "",
             "object_name": control.objectName().strip(),
+            "auto_scope": str(parent_key).startswith(_AUTO_SCOPE_PREFIX),
+            "permission_target": True,
+            "customizable": True,
             "source": self._source_for_control(anchor),
         }
 
     def _nearest_scope(self, anchor, root_widget):
-        current = anchor
-        fallback_key = root_widget.property(_SCOPE_KEY_PROP)
-        fallback_label = root_widget.property(_SCOPE_LABEL_PROP)
+        current = anchor if isinstance(anchor, QWidget) else None
+        fallback_key = root_widget.property(_SCOPE_KEY_PROP) if isinstance(root_widget, QWidget) else None
+        fallback_label = root_widget.property(_SCOPE_LABEL_PROP) if isinstance(root_widget, QWidget) else None
         fallback_widget = root_widget
 
         while current is not None:
@@ -331,7 +400,67 @@ class AutoPermissionController(QObject):
 
         if fallback_key:
             return fallback_widget, str(fallback_key), str(fallback_label or fallback_key)
-        return None, None, None
+
+        return self._infer_scope(anchor, root_widget)
+
+    def _infer_scope(self, anchor, root_widget):
+        anchor_widget = anchor if isinstance(anchor, QWidget) else root_widget
+        if not isinstance(anchor_widget, QWidget):
+            return None, None, None
+
+        scope_widget = self._auto_scope_candidate(anchor_widget, root_widget)
+        if scope_widget is None:
+            return None, None, None
+
+        parent_key, parent_label = self._auto_scope_identity(scope_widget)
+        return scope_widget, parent_key, parent_label
+
+    def _auto_scope_candidate(self, anchor, root_widget):
+        top_widget = root_widget if isinstance(root_widget, QWidget) else None
+        if top_widget is None:
+            try:
+                top_widget = anchor.window()
+            except RuntimeError:
+                top_widget = anchor
+
+        candidates = []
+        current = anchor
+        while current is not None:
+            if self._is_auto_scope_candidate(current):
+                candidates.append(current)
+            if current is top_widget:
+                break
+            current = current.parentWidget()
+
+        for candidate in reversed(candidates):
+            if type(candidate).__name__ != "MainWindow":
+                return candidate
+        if candidates:
+            return candidates[-1]
+        return top_widget or anchor
+
+    def _is_auto_scope_candidate(self, widget):
+        class_name = type(widget).__name__
+        module = type(widget).__module__ or ""
+        if class_name in {"QWidget", "QFrame", "QStackedWidget", "QScrollArea"}:
+            return False
+        if module.startswith("ui."):
+            return True
+        if isinstance(widget, (QDialog, QMenu)):
+            return True
+        return bool(_clean_label(widget.windowTitle()) and widget is widget.window())
+
+    def _auto_scope_identity(self, widget):
+        module = type(widget).__module__ or ""
+        class_name = type(widget).__name__
+        object_name = widget.objectName().strip()
+        title = _clean_label(widget.windowTitle())
+        tab_label = _tab_label_for_widget(widget)
+        label = title or tab_label or object_name or _humanize_identifier(class_name)
+        basis = "|".join([module, class_name, object_name, title, tab_label])
+        digest = hashlib.sha1(basis.encode("utf-8")).hexdigest()[:8]
+        slug_base = ".".join(part for part in (module, class_name, object_name or title or tab_label) if part)
+        return f"{_AUTO_SCOPE_PREFIX}{_slugify(slug_base)}_{digest}", label
 
     def _context_for_control(self, anchor, scope_widget):
         labels = []
@@ -470,6 +599,17 @@ def _tab_label_containing(tab_widget, target):
         tab_page = tab_widget.widget(index)
         if tab_page is target or tab_page.isAncestorOf(target):
             return _clean_label(tab_widget.tabText(index))
+    return ""
+
+
+def _tab_label_for_widget(widget):
+    current = widget.parentWidget() if isinstance(widget, QWidget) else None
+    while current is not None:
+        if isinstance(current, QTabWidget):
+            label = _tab_label_containing(current, widget)
+            if label:
+                return label
+        current = current.parentWidget()
     return ""
 
 

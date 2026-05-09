@@ -309,7 +309,12 @@ def load_auto_permission_items():
 
     clean_items = []
     for item in items:
-        if isinstance(item, dict) and item.get("key") and item.get("parent_key"):
+        if (
+            isinstance(item, dict)
+            and item.get("key")
+            and item.get("parent_key")
+            and item.get("permission_target", True)
+        ):
             clean_items.append(item)
     return sorted(
         clean_items,
@@ -346,12 +351,21 @@ def merge_auto_permissions(tree, auto_items):
             if fallback_root is None:
                 fallback_root = {
                     "id": "auto_permissions",
-                    "label": "Boutons detectes automatiquement",
-                    "icon": "fa5s.mouse-pointer",
+                    "label": "Interfaces detectees automatiquement",
+                    "icon": "fa5s.window-maximize",
                     "children": [],
                 }
                 tree.append(fallback_root)
-            parent_node = fallback_root
+            parent_node = _find_auto_scope_node(fallback_root.setdefault("children", []), parent_key)
+            if parent_node is None:
+                parent_node = {
+                    "key": parent_key,
+                    "label": _auto_scope_label(parent_key, items),
+                    "icon": "fa5s.window-maximize",
+                    "auto": True,
+                    "children": [],
+                }
+                fallback_root["children"].append(parent_node)
 
         parent_children = parent_node.setdefault("children", [])
         groups = {}
@@ -399,6 +413,21 @@ def _find_child_group(children, group_id):
         if child.get("id") == group_id:
             return child
     return None
+
+
+def _find_auto_scope_node(children, key):
+    for child in children:
+        if child.get("key") == key:
+            return child
+    return None
+
+
+def _auto_scope_label(parent_key, items):
+    for item in items:
+        label = item.get("parent_label")
+        if label:
+            return label
+    return parent_key
 
 
 def iter_permission_nodes(nodes=None):

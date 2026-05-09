@@ -5,7 +5,7 @@ import sys
 import re
 import json
 import logging
-from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, 
+from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                                QStackedWidget, QLabel, QPushButton, QFrame, QButtonGroup, 
                                QTabWidget, QMessageBox, QScrollArea, QDialog, QGridLayout, QSizePolicy,
                                QScroller) 
@@ -138,6 +138,7 @@ class MainWindow(QMainWindow):
         
         self._init_placeholders()
         self.refresh_ui_scaling() 
+        self.auto_permissions.install_global(QApplication.instance(), self)
 
         QTimer.singleShot(120, self._open_first_available_page)
         QTimer.singleShot(3000, self._start_auto_backup)
