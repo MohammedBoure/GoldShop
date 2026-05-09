@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QBrush
 import qtawesome as qta
-from permissions_catalog import PERMISSION_TREE
+from permissions_catalog import get_permission_tree
 
 class UsersManagementView(QWidget):
     def __init__(self, manager):
@@ -31,7 +31,7 @@ class UsersManagementView(QWidget):
         btn_lay = QHBoxLayout()
         self.btn_refresh = QPushButton("Actualiser")
         self.btn_refresh.setIcon(qta.icon("fa5s.sync"))
-        self.btn_refresh.clicked.connect(self.load_users)
+        self.btn_refresh.clicked.connect(self.refresh_view_data)
         
         self.btn_delete = QPushButton("Supprimer")
         self.btn_delete.setIcon(qta.icon("fa5s.trash"))
@@ -114,7 +114,7 @@ class UsersManagementView(QWidget):
         header_font.setBold(True)
         header_font.setPointSize(10)
 
-        for node in PERMISSION_TREE:
+        for node in get_permission_tree():
             self._add_permission_node(self.tree_perms, node, header_font, depth=0)
 
         self.tree_perms.expandAll()
@@ -264,6 +264,16 @@ class UsersManagementView(QWidget):
         self.chk_active.setChecked(bool(data['is_active']))
         self.set_permissions_from_json(data.get('permissions', '[]'))
         self.btn_save.setText("Modifier l'utilisateur")
+
+    def refresh_view_data(self):
+        """Reload users and the permission tree, including auto-discovered buttons."""
+        current_permissions = "[]"
+        if self.current_edit_id:
+            current_permissions = self.get_selected_permissions()
+
+        self.build_permissions_tree()
+        self.set_permissions_from_json(current_permissions)
+        self.load_users()
 
     def save_user(self):
         username = self.inp_username.text().strip()

@@ -4,6 +4,16 @@ Permissions are stored as a flat JSON list, but edited as a tree:
 sidebar access -> page tabs -> actions inside each tab.
 """
 
+from __future__ import annotations
+
+import copy
+import json
+import os
+from pathlib import Path
+
+
+AUTO_PERMISSIONS_ENV = "GOLDSHOP_AUTO_PERMISSIONS_REGISTRY"
+AUTO_PERMISSIONS_REGISTRY = Path("runtime") / "auto_permissions_registry.json"
 
 PERMISSION_TREE = [
     {
@@ -272,9 +282,128 @@ PERMISSION_TREE = [
 ]
 
 
+def get_auto_permissions_registry_path():
+    """Return the JSON path used by runtime button permission discovery."""
+    return Path(os.environ.get(AUTO_PERMISSIONS_ENV, AUTO_PERMISSIONS_REGISTRY))
+
+
+def load_auto_permission_items():
+    """Load runtime-discovered button permissions from the registry file."""
+    path = get_auto_permissions_registry_path()
+    if not path.exists():
+        return []
+
+    try:
+        with path.open("r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception:
+        return []
+
+    permissions = data.get("permissions", {})
+    if isinstance(permissions, dict):
+        items = permissions.values()
+    elif isinstance(permissions, list):
+        items = permissions
+    else:
+        return []
+
+    clean_items = []
+    for item in items:
+        if isinstance(item, dict) and item.get("key") and item.get("parent_key"):
+            clean_items.append(item)
+    return sorted(
+        clean_items,
+        key=lambda item: (
+            str(item.get("parent_key") or ""),
+            str(item.get("context_label") or ""),
+            str(item.get("label") or ""),
+            str(item.get("key") or ""),
+        ),
+    )
+
+
+def get_permission_tree(include_auto=True):
+    """Return a copy of the permission tree, optionally merged with auto buttons."""
+    tree = copy.deepcopy(PERMISSION_TREE)
+    if include_auto:
+        merge_auto_permissions(tree, load_auto_permission_items())
+    return tree
+
+
+def merge_auto_permissions(tree, auto_items):
+    """Attach discovered button permissions below their page/tab parent node."""
+    if not auto_items:
+        return tree
+
+    fallback_root = None
+    grouped = {}
+    for item in auto_items:
+        grouped.setdefault(item["parent_key"], []).append(item)
+
+    for parent_key, items in grouped.items():
+        parent_node = find_permission_node(tree, parent_key)
+        if parent_node is None:
+            if fallback_root is None:
+                fallback_root = {
+                    "id": "auto_permissions",
+                    "label": "Boutons detectes automatiquement",
+                    "icon": "fa5s.mouse-pointer",
+                    "children": [],
+                }
+                tree.append(fallback_root)
+            parent_node = fallback_root
+
+        parent_children = parent_node.setdefault("children", [])
+        groups = {}
+        for item in items:
+            context_slug = item.get("context_slug") or "actions"
+            context_label = item.get("context_label") or "Boutons automatiques"
+            group_id = f"auto_group_{parent_key}_{context_slug}"
+            group_node = groups.get(group_id)
+            if group_node is None:
+                group_node = _find_child_group(parent_children, group_id)
+                if group_node is None:
+                    group_node = {
+                        "id": group_id,
+                        "label": context_label,
+                        "icon": "fa5s.mouse-pointer",
+                        "children": [],
+                    }
+                    parent_children.append(group_node)
+                groups[group_id] = group_node
+
+            group_node.setdefault("children", []).append(
+                {
+                    "key": item["key"],
+                    "label": item.get("label") or item["key"],
+                    "icon": "fa5s.mouse-pointer",
+                    "auto": True,
+                }
+            )
+    return tree
+
+
+def find_permission_node(nodes, key):
+    """Find a node by key in a permission tree."""
+    for node in nodes:
+        if node.get("key") == key:
+            return node
+        child = find_permission_node(node.get("children") or [], key)
+        if child is not None:
+            return child
+    return None
+
+
+def _find_child_group(children, group_id):
+    for child in children:
+        if child.get("id") == group_id:
+            return child
+    return None
+
+
 def iter_permission_nodes(nodes=None):
     """Yield every node in depth-first order."""
-    for node in nodes or PERMISSION_TREE:
+    for node in nodes or get_permission_tree():
         yield node
         children = node.get("children") or []
         if children:
@@ -299,7 +428,7 @@ def build_permission_parent_map(nodes=None, parent_keys=None, parent_map=None):
         parent_keys = []
     if parent_map is None:
         parent_map = {}
-    for node in nodes or PERMISSION_TREE:
+    for node in nodes or get_permission_tree():
         key = node.get("key")
         if key:
             parent_map[key] = list(parent_keys)
@@ -313,12 +442,15 @@ def build_permission_parent_map(nodes=None, parent_keys=None, parent_map=None):
 
 def expand_permission_keys(permission_keys):
     """Return permissions plus their keyed parents in stable tree order."""
+    current_tree = get_permission_tree()
+    all_keys = flatten_permission_keys(current_tree)
+    parent_map = build_permission_parent_map(current_tree)
     raw_keys = list(permission_keys or [])
     selected = set(raw_keys)
     for key in list(selected):
-        selected.update(PERMISSION_PARENT_KEYS.get(key, []))
+        selected.update(parent_map.get(key, []))
 
-    ordered = [key for key in ALL_PERMISSION_KEYS if key in selected]
+    ordered = [key for key in all_keys if key in selected]
     seen = set(ordered)
     for key in raw_keys:
         if key not in seen:
@@ -327,5 +459,5 @@ def expand_permission_keys(permission_keys):
     return ordered
 
 
-ALL_PERMISSION_KEYS = flatten_permission_keys()
-PERMISSION_PARENT_KEYS = build_permission_parent_map()
+ALL_PERMISSION_KEYS = flatten_permission_keys(get_permission_tree())
+PERMISSION_PARENT_KEYS = build_permission_parent_map(get_permission_tree())

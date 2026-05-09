@@ -15,6 +15,7 @@ import qtawesome as qta
 
 from database import active_user_id
 from permissions_catalog import expand_permission_keys
+from ui.auto_permissions import AutoPermissionController, set_permission_scope
 
 def get_resource_path(relative_path):
     try:
@@ -94,6 +95,11 @@ class MainWindow(QMainWindow):
 
         # --- 1. تهيئة الصلاحيات ---
         self.user_permissions = self._parse_permissions()
+        self.auto_permissions = AutoPermissionController(
+            self.has_permission,
+            is_admin=self._is_admin_user,
+            parent=self,
+        )
 
         self.config_file = "config.json"
         
@@ -189,7 +195,55 @@ class MainWindow(QMainWindow):
 
     def has_permission(self, perm_key):
         """التحقق من الصلاحية بعد توسيع صلاحيات الأب في الشجرة."""
+        if self._is_admin_user():
+            return True
         return perm_key in self.user_permissions
+
+    def _is_admin_user(self):
+        return self.current_user.get('role') == 'Admin'
+
+    def _scope_widget(self, widget, permission_key, label=None):
+        return set_permission_scope(widget, permission_key, label)
+
+    def _add_scoped_tab(self, tabs, widget, permission_key, label, icon=None):
+        self._scope_widget(widget, permission_key, label)
+        if icon is None:
+            tabs.addTab(widget, label)
+        else:
+            tabs.addTab(widget, icon, label)
+        return widget
+
+    def _page_permission_key(self, page_id):
+        return {
+            0: "nav_dashboard",
+            1: "nav_inventory",
+            2: "nav_sales",
+            3: "nav_partners",
+            4: "nav_services",
+            5: "nav_finance",
+            6: "nav_data",
+            7: "nav_settings",
+            8: "nav_reports",
+            9: "nav_history",
+            10: "nav_market",
+            11: "nav_versement",
+        }.get(page_id)
+
+    def _page_permission_label(self, page_id):
+        return {
+            0: "Tableau de Bord",
+            1: "Stock",
+            2: "Point de Vente",
+            3: "Partenaires",
+            4: "Atelier",
+            5: "Finance",
+            6: "Donnees de Base",
+            7: "Parametres",
+            8: "Rapports",
+            9: "Tracabilite",
+            10: "Marche",
+            11: "Versements & Dettes",
+        }.get(page_id)
 
     def _open_first_available_page(self):
         """فتح أول صفحة يملك المستخدم صلاحية الوصول إليها بدلاً من الصفر دائماً"""
@@ -498,7 +552,7 @@ class MainWindow(QMainWindow):
         # 0. Dashboard
         if page_id == 0: 
             from .widgets.dashboard.dashboard_view import DashboardView
-            widget = DashboardView(self.data_manager)
+            widget = self._scope_widget(DashboardView(self.data_manager), "nav_dashboard", "Tableau de Bord")
 
         # 1. Inventory
         elif page_id == 1:
@@ -513,11 +567,11 @@ class MainWindow(QMainWindow):
             
             if self.has_permission('tab_inv_list'):
                 tab_list = InventoryListTab(self.data_manager)
-                tabs.addTab(tab_list, qta.icon("fa5s.box-open"), "Stock")
+                self._add_scoped_tab(tabs, tab_list, 'tab_inv_list', "Stock", qta.icon("fa5s.box-open"))
                 
             if self.has_permission('tab_inv_form'):
                 tab_form = InventoryFormTab(self.data_manager)
-                tabs.addTab(tab_form, qta.icon("fa5s.plus-circle"), "Ajouter Produit")
+                self._add_scoped_tab(tabs, tab_form, 'tab_inv_form', "Ajouter Produit", qta.icon("fa5s.plus-circle"))
                 
             if tab_list and tab_form:
                 tab_form.item_saved.connect(tab_list.reset_and_load)
@@ -527,7 +581,7 @@ class MainWindow(QMainWindow):
         # 2. Sales
         elif page_id == 2: 
             from .widgets.sales.sales_view import SalesView
-            widget = SalesView(self.data_manager, self.current_user)
+            widget = self._scope_widget(SalesView(self.data_manager, self.current_user), "nav_sales", "Point de Vente")
 
         # 3. Partners
         elif page_id == 3:
@@ -535,9 +589,9 @@ class MainWindow(QMainWindow):
             from .widgets.partners.suppliers_view import SuppliersView
             tabs = QTabWidget()
             if self.has_permission('tab_clients'):
-                tabs.addTab(ClientsTab(self.data_manager), "Clients")
+                self._add_scoped_tab(tabs, ClientsTab(self.data_manager), 'tab_clients', "Clients")
             if self.has_permission('tab_suppliers'):
-                tabs.addTab(SuppliersView(self.data_manager), "Fournisseurs")
+                self._add_scoped_tab(tabs, SuppliersView(self.data_manager), 'tab_suppliers', "Fournisseurs")
             widget = tabs if tabs.count() > 0 else None
 
         # 4. Services
@@ -546,9 +600,9 @@ class MainWindow(QMainWindow):
             from .widgets.services.artisans_tab import ArtisansTab 
             tabs = QTabWidget()
             if self.has_permission('tab_repairs'):
-                tabs.addTab(RepairsView(self.data_manager), "Réparations")
+                self._add_scoped_tab(tabs, RepairsView(self.data_manager), 'tab_repairs', "Réparations")
             if self.has_permission('tab_artisans'):
-                tabs.addTab(ArtisansTab(self.data_manager), "Artisans")
+                self._add_scoped_tab(tabs, ArtisansTab(self.data_manager), 'tab_artisans', "Artisans")
             widget = tabs if tabs.count() > 0 else None
 
         # 5. Finance
@@ -560,16 +614,16 @@ class MainWindow(QMainWindow):
             
             tabs = QTabWidget()
             if self.has_permission('finance_view'):
-                tabs.addTab(TreasuryDashboard(self.data_manager), "📊 Vue d'ensemble")
+                self._add_scoped_tab(tabs, TreasuryDashboard(self.data_manager), 'finance_view', "Vue d'ensemble")
             
             if self.has_permission('tab_treasury_ops'):
-                tabs.addTab(TreasuryOperationsTab(self.data_manager), "⚡ Opérations Rapides")
+                self._add_scoped_tab(tabs, TreasuryOperationsTab(self.data_manager), 'tab_treasury_ops', "Opérations Rapides")
                 
             if self.has_permission('tab_cashbox'):
-                tabs.addTab(CashBoxView(self.data_manager), "Journal de Caisse")
+                self._add_scoped_tab(tabs, CashBoxView(self.data_manager), 'tab_cashbox', "Journal de Caisse")
                 
             if self.has_permission('tab_expenses'):
-                tabs.addTab(ExpensesView(self.data_manager), "Dépenses")
+                self._add_scoped_tab(tabs, ExpensesView(self.data_manager), 'tab_expenses', "Dépenses")
                 
 
             widget = tabs if tabs.count() > 0 else None
@@ -588,28 +642,28 @@ class MainWindow(QMainWindow):
             tabs = QTabWidget()
             
             if self.has_permission('tab_metals'):
-                tabs.addTab(MetalsTab(self.data_manager), "Types de Métaux")
+                self._add_scoped_tab(tabs, MetalsTab(self.data_manager), 'tab_metals', "Types de Métaux")
                 
             if self.has_permission('tab_categories'):
-                tabs.addTab(CategoriesTab(self.data_manager), "Catégories (Produits)")
+                self._add_scoped_tab(tabs, CategoriesTab(self.data_manager), 'tab_categories', "Catégories (Produits)")
                 
             if self.has_permission('tab_product_names'):
-                tabs.addTab(ProductNamesTab(self.data_manager), "Désignations (Noms)")
+                self._add_scoped_tab(tabs, ProductNamesTab(self.data_manager), 'tab_product_names', "Désignations (Noms)")
                 
             if self.has_permission('tab_locations'):
-                tabs.addTab(LocationsTab(self.data_manager), "Emplacements (Stock)")
+                self._add_scoped_tab(tabs, LocationsTab(self.data_manager), 'tab_locations', "Emplacements (Stock)")
                 
             if self.has_permission('tab_currencies'):
-                tabs.addTab(CurrenciesTab(self.data_manager), "Devises (Change)")
+                self._add_scoped_tab(tabs, CurrenciesTab(self.data_manager), 'tab_currencies', "Devises (Change)")
                 
             if self.has_permission('tab_treasury_locs'):
-                tabs.addTab(TreasuryLocationsTab(self.data_manager), "Coffres & Caisses")
+                self._add_scoped_tab(tabs, TreasuryLocationsTab(self.data_manager), 'tab_treasury_locs', "Coffres & Caisses")
                 
             if self.has_permission('tab_exp_cats'):
-                tabs.addTab(ExpenseCategoriesTab(self.data_manager), "Catégories Dépenses")
+                self._add_scoped_tab(tabs, ExpenseCategoriesTab(self.data_manager), 'tab_exp_cats', "Catégories Dépenses")
                 
             if self.has_permission('tab_invoice_notes'):  # ou utilisez une autre permission existante si vous préférez
-                tabs.addTab(InvoiceNotesTab(self.data_manager), "Notes Facture")
+                self._add_scoped_tab(tabs, InvoiceNotesTab(self.data_manager), 'tab_invoice_notes', "Notes Facture")
                 
             widget = tabs if tabs.count() > 0 else None
 
@@ -623,25 +677,25 @@ class MainWindow(QMainWindow):
             
             if self.has_permission('tab_config'):
                 settings_widget = SettingsTab(self.data_manager)
-                tabs.addTab(settings_widget, qta.icon("fa5s.cogs"), "Configuration")
+                self._add_scoped_tab(tabs, settings_widget, 'tab_config', "Configuration", qta.icon("fa5s.cogs"))
             
             if self.has_permission('tab_users'):
                 users_widget = UsersManagementView(self.data_manager)
-                tabs.addTab(users_widget, qta.icon("fa5s.users-cog"), "Utilisateurs")
+                self._add_scoped_tab(tabs, users_widget, 'tab_users', "Utilisateurs", qta.icon("fa5s.users-cog"))
 
             # 🟢 إضافة تبويبة السجلات (System Logs) في نفس المستوى
             # نتحقق من صلاحية جديدة (tab_system_logs) أو نستخدم صلاحية الإعدادات كبديل
             if self.has_permission('tab_system_logs') or self.has_permission('tab_config'):
                 from .widgets.settings.system_logs_tab import SystemLogsTab
                 system_logs_widget = SystemLogsTab(self.data_manager)
-                tabs.addTab(system_logs_widget, qta.icon("fa5s.clipboard-list"), "Logs Système")
+                self._add_scoped_tab(tabs, system_logs_widget, 'tab_system_logs', "Logs Système", qta.icon("fa5s.clipboard-list"))
             
             widget = tabs if tabs.count() > 0 else None
 
         # 8. Reports
         elif page_id == 8: 
             from .widgets.reports.reports_view import ReportsView
-            widget = ReportsView(self.data_manager)
+            widget = self._scope_widget(ReportsView(self.data_manager), "nav_reports", "Rapports")
         
         # 9. History
         elif page_id == 9: 
@@ -650,17 +704,17 @@ class MainWindow(QMainWindow):
             from .widgets.history.session_history import SessionHistoryTab
             tabs = QTabWidget()
             if self.has_permission('tab_hist_sessions'):
-                tabs.addTab(SessionHistoryTab(self.data_manager), qta.icon("fa5s.cash-register"), "Sessions & Caisse")
+                self._add_scoped_tab(tabs, SessionHistoryTab(self.data_manager), 'tab_hist_sessions', "Sessions & Caisse", qta.icon("fa5s.cash-register"))
             if self.has_permission('tab_hist_sales'):
-                tabs.addTab(SalesHistoryTab(self.data_manager), qta.icon("fa5s.shopping-cart"), "Historique Ventes")
+                self._add_scoped_tab(tabs, SalesHistoryTab(self.data_manager), 'tab_hist_sales', "Historique Ventes", qta.icon("fa5s.shopping-cart"))
             if self.has_permission('tab_hist_products'):
-                tabs.addTab(AchievementsTab(self.data_manager), qta.icon("fa5s.barcode"), "Tableau des Réalisations")
+                self._add_scoped_tab(tabs, AchievementsTab(self.data_manager), 'tab_hist_products', "Tableau des Réalisations", qta.icon("fa5s.barcode"))
             widget = tabs if tabs.count() > 0 else None
             
         # 10. Market
         elif page_id == 10: 
             from .tools.market_view import MarketView
-            widget = MarketView(self.data_manager)
+            widget = self._scope_widget(MarketView(self.data_manager), "nav_market", "Marche")
 
         elif page_id == 11:
             from .widgets.payment.clients import ClientExcelTab
@@ -668,13 +722,16 @@ class MainWindow(QMainWindow):
                 self.current_user.get('role') == 'Admin'
                 or self.has_permission('act_sale_correction')
             )
-            widget = ClientExcelTab(
+            widget = self._scope_widget(ClientExcelTab(
                 self.data_manager,
                 current_user=self.current_user,
                 can_correct_sales=can_correct_sales
-            )
+            ), "nav_versement", "Versements & Dettes")
 
         if widget:
+            page_scope = self._page_permission_key(page_id)
+            if page_scope:
+                self.auto_permissions.bind(widget, page_scope, self._page_permission_label(page_id))
             old_widget = self.content_area.widget(page_id)
             self.content_area.removeWidget(old_widget)
             self.content_area.insertWidget(page_id, widget)
@@ -743,4 +800,6 @@ class MainWindow(QMainWindow):
                 if method_name == 'reset_and_load' and hasattr(widget, 'load_combos'):
                     widget.load_combos()
                 method()
+                if hasattr(self, 'auto_permissions'):
+                    QTimer.singleShot(0, lambda w=widget: self.auto_permissions.scan(w))
                 return
