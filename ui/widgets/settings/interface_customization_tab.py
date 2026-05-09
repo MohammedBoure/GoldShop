@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 
 import qtawesome as qta
 from PySide6.QtCore import Qt, QTimer
@@ -37,7 +38,12 @@ from PySide6.QtWidgets import (
 )
 
 from permissions_catalog import load_auto_permission_items
-from ui.ui_customization import DEFAULT_THEME_NAME, active_theme, ensure_ui_customization
+from ui.ui_customization import (
+    DEFAULT_THEME_NAME,
+    active_theme,
+    build_application_stylesheet,
+    ensure_ui_customization,
+)
 
 
 PALETTE_FIELDS = [
@@ -106,6 +112,7 @@ class InterfaceCustomizationTab(QWidget):
         self.tabs.addTab(self._build_theme_tab(), qta.icon("fa5s.palette"), "Themes")
         self.tabs.addTab(self._build_structure_tab(), qta.icon("fa5s.sitemap"), "Structure")
         self.tabs.addTab(self._build_elements_tab(), qta.icon("fa5s.mouse-pointer"), "Elements")
+        self.tabs.addTab(self._build_qss_tab(), qta.icon("fa5s.code"), "QSS")
         main_layout.addWidget(self.tabs, 1)
 
     def _build_theme_tab(self):
@@ -512,9 +519,78 @@ class InterfaceCustomizationTab(QWidget):
         self._set_structure_editor_enabled(False)
         return page
 
+    def _build_qss_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        splitter = QSplitter(Qt.Horizontal)
+        layout.addWidget(splitter, 1)
+
+        left = QFrame()
+        left.setObjectName("panel")
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(12, 12, 12, 12)
+        left_layout.setSpacing(8)
+
+        title = QLabel("QSS programme")
+        title.setObjectName("sectionTitle")
+        left_layout.addWidget(title)
+
+        self.txt_qss_current = QTextEdit()
+        self.txt_qss_current.setLineWrapMode(QTextEdit.NoWrap)
+        left_layout.addWidget(self.txt_qss_current, 1)
+
+        current_actions = QHBoxLayout()
+        self.btn_qss_refresh = self._make_button("Actualiser", "fa5s.sync")
+        self.btn_qss_refresh.clicked.connect(self.refresh_qss_preview)
+        self.btn_qss_copy_current = self._make_button("Utiliser comme perso.", "fa5s.copy")
+        self.btn_qss_copy_current.clicked.connect(self.copy_current_qss_to_custom)
+        current_actions.addWidget(self.btn_qss_refresh)
+        current_actions.addWidget(self.btn_qss_copy_current)
+        left_layout.addLayout(current_actions)
+        splitter.addWidget(left)
+
+        right = QFrame()
+        right.setObjectName("panel")
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(12, 12, 12, 12)
+        right_layout.setSpacing(8)
+
+        custom_title = QLabel("QSS personnalise")
+        custom_title.setObjectName("sectionTitle")
+        right_layout.addWidget(custom_title)
+
+        self.txt_custom_qss = QTextEdit()
+        self.txt_custom_qss.setLineWrapMode(QTextEdit.NoWrap)
+        self.txt_custom_qss.setPlaceholderText(
+            "QPushButton[primary=\"true\"] {\n    background: #0f766e;\n    color: white;\n}"
+        )
+        right_layout.addWidget(self.txt_custom_qss, 1)
+
+        qss_actions = QHBoxLayout()
+        self.btn_qss_clear = self._make_button("Vider", "fa5s.eraser")
+        self.btn_qss_clear.clicked.connect(self.clear_custom_qss)
+        self.btn_qss_apply = self._make_button("Appliquer QSS", "fa5s.play", primary=True)
+        self.btn_qss_apply.clicked.connect(self.apply_now)
+        self.btn_qss_save = self._make_button("Enregistrer", "fa5s.save", primary=True)
+        self.btn_qss_save.clicked.connect(self.save_now)
+        qss_actions.addStretch()
+        qss_actions.addWidget(self.btn_qss_clear)
+        qss_actions.addWidget(self.btn_qss_apply)
+        qss_actions.addWidget(self.btn_qss_save)
+        right_layout.addLayout(qss_actions)
+        splitter.addWidget(right)
+
+        splitter.setSizes([540, 620])
+        self.load_qss_to_widgets()
+        return page
+
     def update_config_dict(self):
         self._store_active_theme_from_widgets()
         ensure_ui_customization(self.config)
+        if hasattr(self, "txt_custom_qss"):
+            self.ui_config["custom_qss"] = self.txt_custom_qss.toPlainText()
 
     def apply_now(self):
         self.update_config_dict()
@@ -524,10 +600,52 @@ class InterfaceCustomizationTab(QWidget):
         self.refresh_elements()
         if hasattr(self, "tree_structure_pages"):
             self.refresh_structure()
+        if hasattr(self, "txt_qss_current"):
+            self.refresh_qss_preview()
 
     def save_now(self):
         self.update_config_dict()
         self.save_callback()
+        if hasattr(self, "txt_qss_current"):
+            self.refresh_qss_preview()
+
+    def load_qss_to_widgets(self):
+        if hasattr(self, "txt_custom_qss"):
+            self.txt_custom_qss.setPlainText(str(self.ui_config.get("custom_qss") or ""))
+        self.refresh_qss_preview()
+
+    def refresh_qss_preview(self):
+        if not hasattr(self, "txt_qss_current"):
+            return
+        self._store_active_theme_from_widgets()
+        base_qss = self._read_base_qss()
+        generated_qss = build_application_stylesheet(self.ui_config, 1.0, include_custom=False)
+        custom_qss = self.txt_custom_qss.toPlainText() if hasattr(self, "txt_custom_qss") else ""
+        parts = [
+            "/* ui/styles.qss */",
+            base_qss.strip(),
+            "/* Theme QSS genere */",
+            generated_qss.strip(),
+        ]
+        if custom_qss.strip():
+            parts.extend(["/* QSS personnalise actif */", custom_qss.strip()])
+        self.txt_qss_current.setPlainText("\n\n".join(part for part in parts if part))
+
+    def copy_current_qss_to_custom(self):
+        if hasattr(self, "txt_custom_qss") and hasattr(self, "txt_qss_current"):
+            self.txt_custom_qss.setPlainText(self.txt_qss_current.toPlainText())
+
+    def clear_custom_qss(self):
+        if hasattr(self, "txt_custom_qss"):
+            self.txt_custom_qss.clear()
+            self.apply_now()
+
+    def _read_base_qss(self):
+        path = Path("ui") / "styles.qss"
+        try:
+            return path.read_text(encoding="utf-8")
+        except OSError:
+            return ""
 
     def _refresh_theme_combo(self):
         if not hasattr(self, "cmb_theme"):
@@ -775,6 +893,10 @@ class InterfaceCustomizationTab(QWidget):
         if self._structure_syncing_selection:
             return
         for item in self.structure_scene.selectedItems():
+            group_id = item.data(1)
+            if group_id:
+                self._select_structure_group(group_id)
+                return
             key = item.data(0)
             if key:
                 self._select_structure_key(key, update_scene=False)
@@ -782,65 +904,153 @@ class InterfaceCustomizationTab(QWidget):
 
     def _draw_structure_group(self, group_id):
         parent, context = self._structure_group_map.get(group_id, ("Interface", None))
+        page_records = self._records_for_structure_group(self._structure_group_id(parent, None), fallback_parent=parent)
         records = self._records_for_structure_group(group_id)
         self.structure_scene.clear()
         self._structure_items_by_key = {}
         self._set_structure_editor_enabled(False)
 
-        if not records:
+        if not page_records:
             self._draw_empty_structure("Aucun element dans cette section.")
             return
 
         title = parent if context is None else f"{parent} / {context}"
         self.lbl_structure_title.setText(title)
-        self.lbl_structure_hint.setText(f"{len(records)} elements detectes. Cliquez sur un bloc pour le modifier.")
+        self.lbl_structure_hint.setText(f"{len(records)} elements dans la vue. Sidebar, tabs et contenu restent accessibles.")
 
-        page_width = 1040
-        x_margin = 24
-        y = 22
-        header = QGraphicsRectItem(0, 0, page_width, 62)
-        header.setBrush(QBrush(QColor("#ffffff")))
-        header.setPen(QPen(QColor("#cbd5e1"), 1))
-        self.structure_scene.addItem(header)
-        self._add_scene_text(title, 22, 15, "#0f172a", bold=True)
-        self._add_scene_text("Vue logique des pages, sections, boutons, donnees et colonnes", 22, 38, "#64748b")
-        y += 78
-
-        contexts = {}
-        for record in records:
-            contexts.setdefault(self._record_context_label(record), []).append(record)
-
-        card_w = 222
-        card_h = 80
-        gap = 12
-        usable_w = page_width - (x_margin * 2)
-        columns = max(1, min(4, usable_w // (card_w + gap)))
+        page_width = 1180
+        sidebar_w = 238
+        main_x = sidebar_w + 16
+        main_w = page_width - main_x - 18
+        top = 16
         overrides = self.ui_config.setdefault("element_overrides", {})
 
+        sidebar = QGraphicsRectItem(0, 0, sidebar_w, 720)
+        sidebar.setBrush(QBrush(QColor("#ffffff")))
+        sidebar.setPen(QPen(QColor("#d9e1e8"), 1))
+        sidebar.setZValue(-10)
+        self.structure_scene.addItem(sidebar)
+        self._add_scene_text("GoldShop", 18, 18, "#0f766e", bold=True)
+        self._add_scene_text("Navigation", 18, 42, "#64748b")
+
+        nav_y = 76
+        for parent_label, count in self._structure_parent_counts():
+            nav_group_id = self._structure_group_id(parent_label, None)
+            selected = parent_label == parent
+            item_h = 34
+            nav_item = QGraphicsRectItem(12, nav_y, sidebar_w - 24, item_h)
+            nav_item.setBrush(QBrush(QColor("#e8f7f4" if selected else "#ffffff")))
+            nav_item.setPen(QPen(QColor("#0f8f83" if selected else "#edf1f5"), 1.1))
+            nav_item.setData(1, nav_group_id)
+            nav_item.setToolTip(nav_group_id)
+            nav_item.setFlag(QGraphicsItem.ItemIsSelectable, True)
+            self.structure_scene.addItem(nav_item)
+            self._add_scene_text(self._short_text(parent_label, 24), 10, 8, "#0f172a", bold=selected, parent=nav_item)
+            self._add_scene_text(str(count), sidebar_w - 62, 8, "#64748b", parent=nav_item)
+            nav_y += item_h + 6
+
+        header = QGraphicsRectItem(main_x, top, main_w, 64)
+        header.setBrush(QBrush(QColor("#ffffff")))
+        header.setPen(QPen(QColor("#d9e1e8"), 1))
+        self.structure_scene.addItem(header)
+        self._add_scene_text(parent, main_x + 18, top + 14, "#0f172a", bold=True)
+        self._add_scene_text("Representation proche de la fenetre: navigation, tabs, contenu, actions et donnees", main_x + 18, top + 40, "#64748b")
+
+        contexts = {}
+        for record in page_records:
+            contexts.setdefault(self._record_context_label(record), []).append(record)
+
+        tab_y = top + 78
+        tab_x = main_x
+        tab_row_y = tab_y
+        tab_h = 34
+        tab_gap = 5
+        complete_group_id = self._structure_group_id(parent, None)
+        tab_x, tab_row_y = self._draw_structure_tab_pill(
+            "Vue complete", complete_group_id, context is None, tab_x, tab_row_y, tab_h, tab_gap, main_x, main_w
+        )
         for section_name in sorted(contexts):
-            section_records = sorted(
-                contexts[section_name],
-                key=lambda item: (self._record_type(item), self._record_label(item).lower(), item.get("key") or ""),
+            section_group_id = self._structure_group_id(parent, section_name)
+            tab_x, tab_row_y = self._draw_structure_tab_pill(
+                section_name,
+                section_group_id,
+                context == section_name,
+                tab_x,
+                tab_row_y,
+                tab_h,
+                tab_gap,
+                main_x,
+                main_w,
             )
-            rows = (len(section_records) + columns - 1) // columns
-            section_h = 46 + rows * (card_h + gap) + 14
-            band = QGraphicsRectItem(0, y, page_width, section_h)
-            band.setBrush(QBrush(QColor("#f8fafc")))
-            band.setPen(QPen(QColor("#dbe4ee"), 1))
-            self.structure_scene.addItem(band)
-            self._add_scene_text(section_name, x_margin, y + 13, "#1f2937", bold=True)
 
-            for index, record in enumerate(section_records):
-                key = record.get("key")
-                row = index // columns
-                col = index % columns
-                x = x_margin + col * (card_w + gap)
-                card_y = y + 42 + row * (card_h + gap)
-                self._draw_structure_record(record, overrides.get(key, {}), x, card_y, card_w, card_h)
-            y += section_h + 14
+        y = tab_row_y + tab_h + 16
+        content = QGraphicsRectItem(main_x, y, main_w, 420)
+        content.setBrush(QBrush(QColor("#ffffff")))
+        content.setPen(QPen(QColor("#d9e1e8"), 1))
+        content.setZValue(-8)
+        self.structure_scene.addItem(content)
 
-        self.structure_scene.setSceneRect(0, 0, page_width, max(y, 360))
+        visible_contexts = [context] if context is not None else sorted(contexts)
+        for section_name in visible_contexts:
+            section_records = contexts.get(section_name, [])
+            y = self._draw_structure_context_section(section_name, section_records, main_x + 14, y + 14, main_w - 28, overrides)
+
+        scene_h = max(y + 28, nav_y + 16, 720)
+        content.setRect(main_x, tab_row_y + tab_h + 16, main_w, scene_h - (tab_row_y + tab_h + 34))
+        app_bg = QGraphicsRectItem(0, 0, page_width, scene_h)
+        app_bg.setBrush(QBrush(QColor("#f3f5f8")))
+        app_bg.setPen(QPen(QColor("#cbd5e1"), 1))
+        app_bg.setZValue(-30)
+        self.structure_scene.addItem(app_bg)
+        sidebar.setRect(0, 0, sidebar_w, scene_h)
+        self.structure_scene.setSceneRect(0, 0, page_width, scene_h)
         QTimer.singleShot(0, self._fit_structure_view)
+
+    def _draw_structure_tab_pill(self, label, group_id, selected, x, y, height, gap, main_x, main_w):
+        width = min(190, max(112, 54 + len(str(label)) * 7))
+        if x + width > main_x + main_w:
+            x = main_x
+            y += height + gap
+        tab = QGraphicsRectItem(x, y, width, height)
+        tab.setBrush(QBrush(QColor("#ffffff" if selected else "#eef3f7")))
+        tab.setPen(QPen(QColor("#0f8f83" if selected else "#d9e1e8"), 1.2))
+        tab.setData(1, group_id)
+        tab.setToolTip(group_id)
+        tab.setFlag(QGraphicsItem.ItemIsSelectable, True)
+        self.structure_scene.addItem(tab)
+        self._add_scene_text(self._short_text(label, 22), 10, 8, "#0f172a" if selected else "#475569", bold=selected, parent=tab)
+        return x + width + gap, y
+
+    def _draw_structure_context_section(self, section_name, records, x, y, width, overrides):
+        section_records = sorted(
+            records,
+            key=lambda item: (self._record_type(item), self._record_label(item).lower(), item.get("key") or ""),
+        )
+        card_w = 206
+        card_h = 74
+        gap = 10
+        columns = max(1, int((width + gap) // (card_w + gap)))
+        rows = (len(section_records) + columns - 1) // columns if section_records else 1
+        section_h = 42 + rows * (card_h + gap) + 12
+        band = QGraphicsRectItem(x, y, width, section_h)
+        band.setBrush(QBrush(QColor("#f8fafc")))
+        band.setPen(QPen(QColor("#dbe4ee"), 1))
+        self.structure_scene.addItem(band)
+        self._add_scene_text(section_name, x + 12, y + 12, "#1f2937", bold=True)
+        self._add_scene_text(f"{len(section_records)} elements", x + width - 112, y + 12, "#64748b")
+
+        if not section_records:
+            self._add_scene_text("Aucun element detecte", x + 16, y + 52, "#64748b")
+            return y + section_h + 12
+
+        for index, record in enumerate(section_records):
+            key = record.get("key")
+            row = index // columns
+            col = index % columns
+            card_x = x + 12 + col * (card_w + gap)
+            card_y = y + 42 + row * (card_h + gap)
+            self._draw_structure_record(record, overrides.get(key, {}), card_x, card_y, card_w, card_h)
+        return y + section_h + 12
 
     def _draw_structure_record(self, record, override, x, y, width, height):
         key = record.get("key")
@@ -867,9 +1077,9 @@ class InterfaceCustomizationTab(QWidget):
         badge = self._short_text(record_type or "element", 18)
         label = self._short_text(self._record_label(record), 28)
         key_text = self._short_text(key or "", 32)
-        self._add_scene_text(badge, x + 10, y + 8, "#334155", parent=rect)
-        self._add_scene_text(label, x + 10, y + 30, "#0f172a", bold=True, parent=rect)
-        self._add_scene_text(key_text, x + 10, y + 55, "#64748b", parent=rect)
+        self._add_scene_text(badge, 10, 7, "#334155", parent=rect)
+        self._add_scene_text(label, 10, 28, "#0f172a", bold=True, parent=rect)
+        self._add_scene_text(key_text, 10, 51, "#64748b", parent=rect)
 
     def _draw_empty_structure(self, message):
         self.structure_scene.clear()
@@ -896,9 +1106,13 @@ class InterfaceCustomizationTab(QWidget):
     def _fit_structure_view(self):
         if not hasattr(self, "view_structure"):
             return
-        rect = self.structure_scene.sceneRect().adjusted(-20, -20, 20, 20)
-        if rect.isValid():
-            self.view_structure.fitInView(rect, Qt.KeepAspectRatio)
+        rect = self.structure_scene.sceneRect()
+        self.view_structure.resetTransform()
+        viewport_width = max(1, self.view_structure.viewport().width() - 18)
+        if rect.isValid() and rect.width() > viewport_width:
+            scale = max(0.65, min(1.0, viewport_width / rect.width()))
+            self.view_structure.scale(scale, scale)
+        self.view_structure.centerOn(rect.left() + rect.width() / 2, rect.top() + 220)
 
     def _select_structure_group(self, group_id):
         for i in range(self.tree_structure_pages.topLevelItemCount()):
@@ -1017,12 +1231,15 @@ class InterfaceCustomizationTab(QWidget):
             widget.setEnabled(enabled)
 
     def _register_structure_group(self, parent, context):
-        group_id = f"{parent}\x1f{context if context is not None else '*'}"
+        group_id = self._structure_group_id(parent, context)
         self._structure_group_map[group_id] = (parent, context)
         return group_id
 
-    def _records_for_structure_group(self, group_id):
-        parent, context = self._structure_group_map.get(group_id, ("", None))
+    def _structure_group_id(self, parent, context):
+        return f"{parent}\x1f{context if context is not None else '*'}"
+
+    def _records_for_structure_group(self, group_id, fallback_parent=None):
+        parent, context = self._structure_group_map.get(group_id, (fallback_parent or "", None))
         records = []
         for record in self._records_by_key.values():
             if self._record_parent_label(record) != parent:
@@ -1031,6 +1248,13 @@ class InterfaceCustomizationTab(QWidget):
                 continue
             records.append(record)
         return records
+
+    def _structure_parent_counts(self):
+        counts = {}
+        for record in self._records_by_key.values():
+            parent = self._record_parent_label(record)
+            counts[parent] = counts.get(parent, 0) + 1
+        return sorted(counts.items(), key=lambda item: item[0].lower())
 
     def _structure_group_matches(self, group_id, query):
         if not query:

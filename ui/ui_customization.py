@@ -48,6 +48,7 @@ DEFAULT_UI_CUSTOMIZATION = {
         }
     },
     "element_overrides": {},
+    "custom_qss": "",
 }
 
 
@@ -77,6 +78,9 @@ def ensure_ui_customization(config):
     overrides = ui_config.setdefault("element_overrides", {})
     if not isinstance(overrides, dict):
         ui_config["element_overrides"] = {}
+    ui_config.setdefault("custom_qss", "")
+    if not isinstance(ui_config.get("custom_qss", ""), str):
+        ui_config["custom_qss"] = ""
     return ui_config
 
 
@@ -96,7 +100,7 @@ def active_theme(ui_config):
     return normalize_theme(themes.get(name) or themes.get(DEFAULT_THEME_NAME) or {})
 
 
-def build_application_stylesheet(ui_config, zoom_scale=1.0):
+def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True):
     theme = active_theme(ui_config)
     palette = theme["palette"]
     layout = theme["layout"]
@@ -108,7 +112,7 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0):
     radius = _px(layout.get("radius", 5), scale)
     spacing = _px(layout.get("spacing", 8), scale)
 
-    return f"""
+    stylesheet = f"""
     QMainWindow, QWidget {{
         color: {palette['text']};
         font-size: {font_size}px;
@@ -221,6 +225,11 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0):
         font-weight: 700;
     }}
     """
+    if include_custom:
+        custom_qss = str((ui_config or {}).get("custom_qss") or "").strip()
+        if custom_qss:
+            stylesheet = f"{stylesheet}\n\n/* User custom QSS */\n{custom_qss}"
+    return stylesheet
 
 
 def apply_control_override(control, override):
