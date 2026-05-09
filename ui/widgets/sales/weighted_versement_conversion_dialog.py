@@ -5,10 +5,12 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
+    QFrame,
     QHeaderView,
     QLabel,
     QTableWidget,
     QTableWidgetItem,
+    QHBoxLayout,
     QVBoxLayout,
 )
 
@@ -27,29 +29,102 @@ class WeightedVersementConversionDialog(QDialog):
 
         self.setWindowTitle("Conversion versement poids")
         self.resize(900, 420)
+        self.setMinimumSize(820, 420)
         self._build_ui()
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.setStyleSheet("""
+            QDialog {
+                background-color: #ffffff;
+            }
+            QTableWidget {
+                background-color: white;
+                alternate-background-color: #f8fafc;
+                border: 1px solid #dfe4ea;
+                border-radius: 8px;
+                gridline-color: #edf1f5;
+                color: #1f2d3d;
+                font-size: 13px;
+            }
+            QHeaderView::section {
+                background-color: #f6f8fa;
+                color: #596275;
+                border: none;
+                border-bottom: 1px solid #dfe4ea;
+                padding: 9px 10px;
+                font-size: 12px;
+                font-weight: bold;
+            }
+            QDoubleSpinBox {
+                background-color: #ffffff;
+                border: 2px solid #8e44ad;
+                border-radius: 7px;
+                color: #243447;
+                font-size: 15px;
+                font-weight: bold;
+                padding: 7px;
+            }
+            QDoubleSpinBox:focus {
+                border-color: #6c3483;
+                background-color: #fbf7fd;
+            }
+        """)
 
         avg_purity = self._weighted_source_purity()
-        header = QLabel(
-            f"Versements utilises: {self.weighted_amount:,.2f} DA | "
-            f"{self.weighted_weight:.3f} g"
-            + (f" | titre moyen {avg_purity:.0f}" if avg_purity > 0 else "")
+        header_frame = QFrame()
+        header_frame.setFixedHeight(104)
+        header_frame.setStyleSheet(
+            "background-color: #243447; border: none;"
         )
-        header.setStyleSheet("font-size:15px;font-weight:bold;color:#2c3e50;")
-        layout.addWidget(header)
+        header_layout = QHBoxLayout(header_frame)
+        header_layout.setContentsMargins(24, 14, 24, 14)
+        header_layout.setSpacing(18)
 
-        hint = QLabel(
-            "Verifier le poids comptabilise sur chaque produit. "
-            "La suggestion tient compte du titre, mais la valeur finale reste manuelle."
+        title_box = QVBoxLayout()
+        title_box.setSpacing(4)
+        title = QLabel("Conversion versement poids")
+        title.setStyleSheet(
+            "color: white; font-size: 20px; font-weight: 900;"
+            "border: none; background: transparent;"
         )
+        subtitle = QLabel("Poids comptabilise sur le produit")
+        subtitle.setStyleSheet(
+            "color: #c8d6e5; font-size: 12px;"
+            "border: none; background: transparent;"
+        )
+        title_box.addWidget(title)
+        title_box.addWidget(subtitle)
+
+        summary = QLabel(
+            f"{self.weighted_amount:,.2f} DA  |  {self.weighted_weight:.3f} g"
+            + (f"  |  titre moyen {avg_purity:.0f}" if avg_purity > 0 else "")
+        )
+        summary.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        summary.setStyleSheet(
+            "color: white; font-size: 18px; font-weight: 900;"
+            "border: none; background: transparent;"
+        )
+        header_layout.addLayout(title_box)
+        header_layout.addStretch()
+        header_layout.addWidget(summary)
+        layout.addWidget(header_frame)
+
+        content = QFrame()
+        content.setStyleSheet("background-color: white; border: none;")
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(18, 18, 18, 12)
+        content_layout.setSpacing(12)
+
+        hint = QLabel("Suggestion calculee selon le titre source et le titre produit.")
         hint.setWordWrap(True)
-        hint.setStyleSheet("font-size:12px;color:#7f8c8d;")
-        layout.addWidget(hint)
+        hint.setStyleSheet(
+            "font-size:12px;color:#596275;padding:8px 10px;"
+            "background-color:#f6f8fa;border:1px solid #dfe4ea;border-radius:7px;"
+        )
+        content_layout.addWidget(hint)
 
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels([
@@ -62,19 +137,53 @@ class WeightedVersementConversionDialog(QDialog):
         ])
         self.table.verticalHeader().setVisible(False)
         self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
+        self.table.setSelectionMode(QAbstractItemView.NoSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.verticalHeader().setDefaultSectionSize(58)
         header_view = self.table.horizontalHeader()
         header_view.setSectionResizeMode(0, QHeaderView.Stretch)
-        for col in range(1, 6):
+        for col in range(1, 5):
             header_view.setSectionResizeMode(col, QHeaderView.ResizeToContents)
-        layout.addWidget(self.table)
+        header_view.setSectionResizeMode(5, QHeaderView.Stretch)
+        content_layout.addWidget(self.table)
 
         self._populate_rows()
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.setStyleSheet("""
+            QDialogButtonBox {
+                border: none;
+                background: transparent;
+            }
+            QPushButton {
+                min-width: 92px;
+                min-height: 38px;
+                border-radius: 7px;
+                font-size: 13px;
+                font-weight: bold;
+                padding: 0 14px;
+            }
+            QPushButton:hover {
+                border-color: #8e44ad;
+            }
+        """)
+        ok_button = buttons.button(QDialogButtonBox.Ok)
+        cancel_button = buttons.button(QDialogButtonBox.Cancel)
+        if ok_button:
+            ok_button.setText("Valider")
+            ok_button.setStyleSheet(
+                "background-color: #27ae60; color: white; border: 1px solid #27ae60;"
+            )
+        if cancel_button:
+            cancel_button.setText("Annuler")
+            cancel_button.setStyleSheet(
+                "background-color: white; color: #596275; border: 1px solid #d0d7de;"
+            )
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        content_layout.addWidget(buttons, alignment=Qt.AlignRight)
+        layout.addWidget(content)
 
     def _populate_rows(self):
         eligible = [
@@ -128,11 +237,7 @@ class WeightedVersementConversionDialog(QDialog):
             spin.setValue(round(suggested, 3))
             spin.setSuffix(" g")
             spin.setAlignment(Qt.AlignCenter)
-            spin.setFixedWidth(150)
-            spin.setStyleSheet(
-                "font-size:15px;font-weight:bold;color:#2c3e50;"
-                "padding:6px;border:1px solid #bdc3c7;border-radius:6px;"
-            )
+            spin.setMinimumWidth(150)
             self.table.setCellWidget(row, 5, spin)
             self._spins[row] = spin
             self.rows.append({
