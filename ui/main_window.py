@@ -399,6 +399,8 @@ class MainWindow(QMainWindow):
             self.set_ui_customization_config(ui_config)
         self.refresh_ui_scaling()
         if hasattr(self, 'auto_permissions'):
+            self.setProperty("_auto_permission_dirty", True)
+            self.auto_permissions.scan_if_needed(self)
             for widget in list(getattr(self, 'loaded_pages', {}).values()):
                 if widget is not None:
                     widget.setProperty("_auto_permission_dirty", True)
@@ -498,6 +500,9 @@ class MainWindow(QMainWindow):
             btn.setIconSize(QSize(20, 20))
             btn.setCheckable(True)
             btn.setProperty("class", "nav_button") 
+            btn.setProperty("permission_key", required_perm)
+            btn.setProperty("permission_label", text)
+            btn.setProperty("ui_element_type", "navigation")
             btn.setCursor(Qt.PointingHandCursor)
             
             self.button_texts[btn] = text
@@ -521,6 +526,9 @@ class MainWindow(QMainWindow):
             self.btn_tools_toggle.setIcon(qta.icon("fa5s.toolbox", color="#0f8f83"))
             self.btn_tools_toggle.setIconSize(QSize(20, 20))
             self.btn_tools_toggle.setProperty("class", "nav_button")
+            self.btn_tools_toggle.setProperty("permission_key", "footer_tools")
+            self.btn_tools_toggle.setProperty("permission_label", "Outils")
+            self.btn_tools_toggle.setProperty("ui_element_type", "navigation")
             self.btn_tools_toggle.setCursor(Qt.PointingHandCursor)
             self.btn_tools_toggle.clicked.connect(self.open_tools_dialog)
             

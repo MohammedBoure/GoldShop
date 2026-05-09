@@ -733,6 +733,43 @@ class AutoPermissionController(QObject):
 
     def _build_record(self, control, root_widget, owner_widget=None):
         anchor = owner_widget or control
+        explicit_key = str(control.property(_KEY_PROP) or "").strip()
+        if explicit_key:
+            explicit_type = str(control.property(_UI_TYPE_PROP) or "").strip()
+            existing = self.registry.get(explicit_key)
+            if existing:
+                record = dict(existing)
+                label = self._control_label(control, anchor)
+                if label:
+                    record["label"] = label
+                if explicit_type:
+                    record["control_type"] = explicit_type
+                    record["record_type"] = explicit_type
+                return record
+
+            scope_widget, parent_key, parent_label = self._nearest_scope(anchor, root_widget)
+            label = self._control_label(control, anchor) or explicit_key
+            context_label, context_slug = self._context_for_control(anchor, scope_widget)
+            control_type = explicit_type or ("action" if isinstance(control, QAction) else "button")
+            return {
+                "key": explicit_key,
+                "label": label,
+                "parent_key": parent_key if parent_key and parent_key != explicit_key else "",
+                "parent_label": parent_label if parent_key and parent_key != explicit_key else "",
+                "context_label": context_label,
+                "context_slug": context_slug,
+                "record_type": control_type,
+                "button_class": type(control).__name__,
+                "control_type": control_type,
+                "scope_class": type(scope_widget).__name__ if scope_widget else "",
+                "scope_module": type(scope_widget).__module__ if scope_widget else "",
+                "object_name": control.objectName().strip(),
+                "auto_scope": False,
+                "permission_target": True,
+                "customizable": True,
+                "source": self._source_for_control(anchor),
+            }
+
         container_record = self._nearest_container_record(anchor, root_widget)
         if container_record:
             scope_widget = self._nearest_data_container(anchor, root_widget)
