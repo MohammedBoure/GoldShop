@@ -10,8 +10,10 @@ import unicodedata
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QTimer
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QDialog,
+    QMenu,
     QPushButton,
     QTabWidget,
     QTableWidget,
@@ -98,16 +100,20 @@ class AutoPermissionRegistry:
     def register(self, record):
         key = record.get("key")
         if not key:
-            return
+            return False
 
         data = self.load()
         permissions = data.setdefault("permissions", {})
         previous = permissions.get(key)
         if previous == record:
-            return
+            return True
 
         permissions[key] = record
         self.save()
+        return previous is not None
+
+    def contains(self, key):
+        return key in self.load().get("permissions", {})
 
 
 class AutoPermissionController(QObject):
@@ -137,20 +143,26 @@ class AutoPermissionController(QObject):
             return
         self._install_filter_tree(root_widget)
 
+        widgets = [root_widget]
+        widgets.extend(root_widget.findChildren(QWidget))
+
         buttons = []
         if isinstance(root_widget, BUTTON_TYPES):
             buttons.append(root_widget)
         buttons.extend(
             widget
-            for widget in root_widget.findChildren(QWidget)
+            for widget in widgets
             if isinstance(widget, BUTTON_TYPES)
         )
 
         for button in buttons:
             self._bind_button(button, root_widget)
 
+        for widget in widgets:
+            self._bind_widget_actions(widget, root_widget)
+
     def eventFilter(self, obj, event):
-        if event.type() == QEvent.ChildAdded and isinstance(obj, QWidget):
+        if event.type() in (QEvent.ChildAdded, QEvent.ActionAdded) and isinstance(obj, QWidget):
             QTimer.singleShot(0, lambda obj=obj: self._safe_scan(self._scan_root_for(obj)))
         return super().eventFilter(obj, event)
 
@@ -190,14 +202,36 @@ class AutoPermissionController(QObject):
         if self._should_ignore(button, root_widget):
             return
 
-        record = self._build_record(button, root_widget)
+        record = self._build_record(button, root_widget, owner_widget=button)
         if not record:
             return
 
-        button.setProperty(_KEY_PROP, record["key"])
-        self.registry.register(record)
-        self._apply_permission(button, record["key"])
-        button.setProperty(_BOUND_PROP, True)
+        self._bind_control(button, record)
+
+    def _bind_widget_actions(self, widget, root_widget):
+        actions = list(widget.actions())
+        for action in actions:
+            self._bind_action(action, widget, root_widget)
+
+    def _bind_action(self, action, owner_widget, root_widget):
+        if self._should_ignore_action(action, owner_widget):
+            return
+
+        record = self._build_record(action, root_widget, owner_widget=owner_widget)
+        if not record:
+            return
+
+        self._bind_control(action, record)
+
+    def _bind_control(self, control, record):
+        key = record["key"]
+        known = self.registry.contains(key)
+        control.setProperty(_KEY_PROP, key)
+        if self.is_admin() or known:
+            self.registry.register(record)
+        if self.is_admin() or known:
+            self._apply_permission(control, key)
+        control.setProperty(_BOUND_PROP, True)
 
     def _should_ignore(self, button, root_widget):
         if button.property(_IGNORE_PROP):
@@ -208,37 +242,45 @@ class AutoPermissionController(QObject):
             return True
         if self._has_internal_ancestor(button, root_widget):
             return True
-        if self._has_dialog_ancestor(button, root_widget):
-            return True
         text = _clean_label(button.text())
         tooltip = _clean_label(button.toolTip())
         object_name = button.objectName().strip()
         return not (text or tooltip or object_name or self._table_button_context(button))
 
+    def _should_ignore_action(self, action, owner_widget):
+        if action.property(_IGNORE_PROP):
+            return True
+        if action.isSeparator():
+            return True
+        if owner_widget and self._has_internal_ancestor(owner_widget, None):
+            return True
+        text = _clean_label(action.text())
+        tooltip = _clean_label(action.toolTip())
+        object_name = action.objectName().strip()
+        return not (text or tooltip or object_name)
+
     def _has_internal_ancestor(self, widget, root_widget):
         current = widget.parentWidget()
         while current is not None and current is not root_widget:
-            if type(current).__name__ in {"QTabBar", "QScrollBar"}:
+            if type(current).__name__ in {
+                "QTabBar",
+                "QScrollBar",
+                "VirtualKeyboardDialog",
+                "VirtualNumpad",
+            }:
                 return True
             current = current.parentWidget()
         return False
 
-    def _has_dialog_ancestor(self, widget, root_widget):
-        current = widget
-        while current is not None and current is not root_widget:
-            if isinstance(current, QDialog):
-                return True
-            current = current.parentWidget()
-        return False
-
-    def _build_record(self, button, root_widget):
-        scope_widget, parent_key, parent_label = self._nearest_scope(button, root_widget)
+    def _build_record(self, control, root_widget, owner_widget=None):
+        anchor = owner_widget or control
+        scope_widget, parent_key, parent_label = self._nearest_scope(anchor, root_widget)
         if not parent_key:
             return None
 
-        context_label, context_slug = self._context_for_button(button, scope_widget)
-        label = self._button_label(button)
-        identity = self._identity_for_button(button, label)
+        context_label, context_slug = self._context_for_control(anchor, scope_widget)
+        label = self._control_label(control, anchor)
+        identity = self._identity_for_control(control, label, anchor)
         identity_slug = _slugify(identity)
         digest = hashlib.sha1(
             "|".join(
@@ -246,10 +288,10 @@ class AutoPermissionController(QObject):
                     parent_key,
                     context_slug,
                     type(scope_widget).__name__ if scope_widget else "",
-                    type(button).__name__,
-                    button.objectName().strip(),
+                    type(control).__name__,
+                    control.objectName().strip(),
                     identity,
-                    self._table_button_context(button) or "",
+                    self._table_button_context(anchor) or "",
                 ]
             ).encode("utf-8")
         ).hexdigest()[:8]
@@ -266,14 +308,15 @@ class AutoPermissionController(QObject):
             "parent_label": parent_label,
             "context_label": context_label,
             "context_slug": context_slug,
-            "button_class": type(button).__name__,
+            "button_class": type(control).__name__,
+            "control_type": "action" if isinstance(control, QAction) else "button",
             "scope_class": type(scope_widget).__name__ if scope_widget else "",
-            "object_name": button.objectName().strip(),
-            "source": self._source_for_button(button),
+            "object_name": control.objectName().strip(),
+            "source": self._source_for_control(anchor),
         }
 
-    def _nearest_scope(self, button, root_widget):
-        current = button
+    def _nearest_scope(self, anchor, root_widget):
+        current = anchor
         fallback_key = root_widget.property(_SCOPE_KEY_PROP)
         fallback_label = root_widget.property(_SCOPE_LABEL_PROP)
         fallback_widget = root_widget
@@ -284,30 +327,30 @@ class AutoPermissionController(QObject):
                 return current, str(key), str(current.property(_SCOPE_LABEL_PROP) or key)
             if current is root_widget:
                 break
-            current = current.parentWidget()
+            current = current.parentWidget() if isinstance(current, QWidget) else None
 
         if fallback_key:
             return fallback_widget, str(fallback_key), str(fallback_label or fallback_key)
         return None, None, None
 
-    def _context_for_button(self, button, scope_widget):
+    def _context_for_control(self, anchor, scope_widget):
         labels = []
         if scope_widget is not None:
             for tab_widget in scope_widget.findChildren(QTabWidget):
-                tab_label = _tab_label_containing(tab_widget, button)
+                tab_label = _tab_label_containing(tab_widget, anchor)
                 if tab_label:
                     labels.append(tab_label)
 
         if not labels:
-            custom_class = self._nearest_custom_class(button, scope_widget)
+            custom_class = self._nearest_custom_class(anchor, scope_widget)
             if custom_class:
                 labels.append(_humanize_identifier(custom_class))
 
         context_label = " / ".join(labels)
         return context_label, _slugify(context_label) if context_label else ""
 
-    def _nearest_custom_class(self, button, scope_widget):
-        current = button.parentWidget()
+    def _nearest_custom_class(self, anchor, scope_widget):
+        current = anchor.parentWidget() if isinstance(anchor, QWidget) else None
         while current is not None and current is not scope_widget:
             module = type(current).__module__
             class_name = type(current).__name__
@@ -316,41 +359,41 @@ class AutoPermissionController(QObject):
             current = current.parentWidget()
         return ""
 
-    def _button_label(self, button):
-        explicit = button.property(_LABEL_PROP)
+    def _control_label(self, control, anchor=None):
+        explicit = control.property(_LABEL_PROP)
         if explicit:
             return _clean_label(str(explicit))
 
         for value in (
-            button.text(),
-            button.toolTip(),
-            button.accessibleName(),
-            button.objectName(),
+            control.text() if hasattr(control, "text") else "",
+            control.toolTip() if hasattr(control, "toolTip") else "",
+            control.accessibleName() if hasattr(control, "accessibleName") else "",
+            control.objectName(),
         ):
             cleaned = _clean_label(value)
             if cleaned:
                 return cleaned
 
-        table_context = self._table_button_context(button)
+        table_context = self._table_button_context(anchor) if anchor is not None else ""
         if table_context:
             return table_context
 
-        return f"{type(button).__name__} {self._sibling_index(button) + 1}"
+        return f"{type(control).__name__} {self._sibling_index(anchor) + 1}"
 
-    def _identity_for_button(self, button, label):
-        object_name = button.objectName().strip()
+    def _identity_for_control(self, control, label, anchor=None):
+        object_name = control.objectName().strip()
         if object_name and not object_name.startswith("qt_"):
             return object_name
 
-        table_context = self._table_button_context(button)
+        table_context = self._table_button_context(anchor) if anchor is not None else ""
         if table_context:
-            return f"{table_context} {self._sibling_index(button) + 1}"
+            return f"{table_context} {self._sibling_index(anchor) + 1}"
 
-        return label or f"{type(button).__name__} {self._sibling_index(button) + 1}"
+        return label or f"{type(control).__name__} {self._sibling_index(anchor) + 1}"
 
-    def _source_for_button(self, button):
+    def _source_for_control(self, anchor):
         names = []
-        current = button
+        current = anchor
         while current is not None:
             class_name = type(current).__name__
             object_name = current.objectName().strip()
@@ -376,6 +419,8 @@ class AutoPermissionController(QObject):
         return f"{header} action"
 
     def _sibling_index(self, widget):
+        if widget is None or not isinstance(widget, QWidget):
+            return 0
         parent = widget.parentWidget()
         if parent is None:
             return 0
@@ -385,17 +430,18 @@ class AutoPermissionController(QObject):
         except ValueError:
             return 0
 
-    def _apply_permission(self, button, key):
+    def _apply_permission(self, control, key):
         if self.is_admin():
             return
         if self.has_permission(key):
             return
 
         if self.denied_mode == "disable":
-            button.setEnabled(False)
-            button.setToolTip(_append_denied_tooltip(button.toolTip()))
+            control.setEnabled(False)
+            if hasattr(control, "setToolTip"):
+                control.setToolTip(_append_denied_tooltip(control.toolTip()))
         else:
-            button.setVisible(False)
+            control.setVisible(False)
 
 
 def _table_and_cell_container(button):

@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem, 
     QHeaderView, QPushButton, QLineEdit, QFormLayout, QGroupBox, 
     QMessageBox, QComboBox, QCheckBox, QTreeWidget, QTreeWidgetItem,
-    QSplitter
+    QSplitter, QLabel
 )
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QBrush
@@ -78,6 +78,26 @@ class UsersManagementView(QWidget):
         r_layout.addWidget(form_box)
         
         # شجرة الصلاحيات
+        filter_layout = QHBoxLayout()
+        self.inp_perm_search = QLineEdit()
+        self.inp_perm_search.setPlaceholderText("Rechercher une permission, un bouton, une action...")
+        self.inp_perm_search.textChanged.connect(self.filter_permissions_tree)
+
+        self.chk_auto_only = QCheckBox("Boutons/actions auto")
+        self.chk_auto_only.stateChanged.connect(self.filter_permissions_tree)
+
+        self.btn_expand_perms = QPushButton("Tout ouvrir")
+        self.btn_expand_perms.clicked.connect(lambda: self.tree_perms.expandAll())
+        self.btn_collapse_perms = QPushButton("Tout fermer")
+        self.btn_collapse_perms.clicked.connect(lambda: self.tree_perms.collapseAll())
+
+        filter_layout.addWidget(QLabel("Permissions:"))
+        filter_layout.addWidget(self.inp_perm_search, stretch=1)
+        filter_layout.addWidget(self.chk_auto_only)
+        filter_layout.addWidget(self.btn_expand_perms)
+        filter_layout.addWidget(self.btn_collapse_perms)
+        r_layout.addLayout(filter_layout)
+
         self.tree_perms = QTreeWidget()
         self.tree_perms.setHeaderLabel("Accès aux Interfaces (Cochez pour autoriser)")
         self.tree_perms.itemChanged.connect(self.handle_item_changed) # ربط المنطق اليدوي
@@ -118,12 +138,15 @@ class UsersManagementView(QWidget):
             self._add_permission_node(self.tree_perms, node, header_font, depth=0)
 
         self.tree_perms.expandAll()
+        if hasattr(self, "inp_perm_search"):
+            self.filter_permissions_tree()
         self.tree_perms.blockSignals(False)
 
     def _add_permission_node(self, parent, node, header_font, depth=0):
         item = QTreeWidgetItem(parent)
         item.setText(0, node.get("label", node.get("key", "")))
         item.setData(0, Qt.UserRole, node.get("key"))
+        item.setData(0, Qt.UserRole + 1, bool(node.get("auto")))
         item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
         item.setCheckState(0, Qt.Unchecked)
 
@@ -140,6 +163,33 @@ class UsersManagementView(QWidget):
         for child_node in node.get("children", []):
             self._add_permission_node(item, child_node, header_font, depth + 1)
         return item
+
+    def filter_permissions_tree(self):
+        query = self.inp_perm_search.text().strip().lower()
+        auto_only = self.chk_auto_only.isChecked()
+        for i in range(self.tree_perms.topLevelItemCount()):
+            item = self.tree_perms.topLevelItem(i)
+            visible = self._filter_permission_item(item, query, auto_only)
+            item.setHidden(not visible)
+
+    def _filter_permission_item(self, item, query, auto_only):
+        key = str(item.data(0, Qt.UserRole) or "").lower()
+        text = item.text(0).lower()
+        is_auto = bool(item.data(0, Qt.UserRole + 1))
+
+        child_visible = False
+        for i in range(item.childCount()):
+            child = item.child(i)
+            child_match = self._filter_permission_item(child, query, auto_only)
+            child.setHidden(not child_match)
+            child_visible = child_visible or child_match
+
+        query_match = not query or query in text or query in key
+        auto_match = not auto_only or is_auto or child_visible
+        visible = (query_match and auto_match) or child_visible
+        if visible and (query or auto_only):
+            item.setExpanded(True)
+        return visible
 
     @staticmethod
     def _fallback_permission_icon(key):

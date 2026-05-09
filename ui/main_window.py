@@ -213,6 +213,10 @@ class MainWindow(QMainWindow):
             tabs.addTab(widget, icon, label)
         return widget
 
+    def _bind_scoped_dialog(self, dialog, permission_key, label=None):
+        self.auto_permissions.bind(dialog, permission_key, label or permission_key)
+        return dialog
+
     def _page_permission_key(self, page_id):
         return {
             0: "nav_dashboard",
@@ -443,12 +447,14 @@ class MainWindow(QMainWindow):
 
     def open_tools_dialog(self):
         dlg = ToolsDialog(self, self)
+        self._bind_scoped_dialog(dlg, "footer_tools", "Outils")
         dlg.exec()
 
     def open_global_audit(self):
         if not hasattr(self, 'audit_dialog') or self.audit_dialog is None:
             from .tools.audit_tool import GlobalAuditDialog
             self.audit_dialog = GlobalAuditDialog(self.data_manager, self.current_user, self)
+        self._bind_scoped_dialog(self.audit_dialog, "tool_audit", "Controle caisse")
         self.audit_dialog.show()
         self.audit_dialog.raise_()
         self.audit_dialog.activateWindow()
@@ -472,6 +478,7 @@ class MainWindow(QMainWindow):
         if not hasattr(self, 'zakat_dialog') or self.zakat_dialog is None:
             from .tools.zakat_calculator import ZakatCalculatorDialog
             self.zakat_dialog = ZakatCalculatorDialog(self.data_manager, self)
+        self._bind_scoped_dialog(self.zakat_dialog, "tool_zakat", "Calculateur zakat")
         self.zakat_dialog.show()
         self.zakat_dialog.raise_()
         self.zakat_dialog.activateWindow()
@@ -481,6 +488,7 @@ class MainWindow(QMainWindow):
         if not hasattr(self, 'calc_dialog') or self.calc_dialog is None:
             from .tools.gold_calculator import GoldCalculatorDialog
             self.calc_dialog = GoldCalculatorDialog(self)
+        self._bind_scoped_dialog(self.calc_dialog, "tool_calculator", "Calculatrice or")
         self.calc_dialog.show()
         self.calc_dialog.raise_()
         self.calc_dialog.activateWindow()
