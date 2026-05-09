@@ -20,6 +20,8 @@ from PySide6.QtWidgets import (
     QLabel,
     QListWidget,
     QMenu,
+    QHBoxLayout,
+    QPlainTextEdit,
     QPushButton,
     QTabWidget,
     QTableView,
@@ -27,6 +29,7 @@ from PySide6.QtWidgets import (
     QToolButton,
     QToolTip,
     QTreeWidget,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -49,6 +52,9 @@ _SCOPE_KEY_PROP = "permission_scope_key"
 _SCOPE_LABEL_PROP = "permission_scope_label"
 _KEY_PROP = "permission_key"
 _LABEL_PROP = "permission_label"
+_UI_KEY_PROP = "ui_element_key"
+_UI_LABEL_PROP = "ui_element_label"
+_UI_TYPE_PROP = "ui_element_type"
 _AUTO_SCOPE_PREFIX = "auto_scope."
 _AUTO_CONTAINER_KEY_PROP = "auto_permission_container_key"
 _AUTO_CONTAINER_LABEL_PROP = "auto_permission_container_label"
@@ -56,6 +62,7 @@ _AUTO_DISPLAY_KEY_PROP = "auto_permission_display_key"
 _ORIGINAL_TOOLTIP_PROP = "auto_permission_original_tooltip"
 _COLUMN_KEYS_PROP = "auto_permission_column_keys"
 _COLUMN_TOOLTIPS_PROP = "auto_permission_column_tooltips"
+_COLUMN_METADATA_PROP = "auto_permission_column_metadata"
 _TECHNICAL_KEY_LABEL = "Cle technique"
 _SCAN_DELAY_MS = 80
 
@@ -144,6 +151,77 @@ class AutoPermissionRegistry:
     def contains(self, key):
         return key in self.load().get("permissions", {})
 
+    def get(self, key):
+        return self.load().get("permissions", {}).get(key)
+
+
+class TechnicalKeyDialog(QDialog):
+    """Small copy-friendly inspector for discovered UI technical keys."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._current_context = {}
+        self.setWindowTitle("Cle technique")
+        self.setMinimumWidth(620)
+        self.setWindowModality(Qt.NonModal)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
+
+        title = QLabel("Cle technique de l'element")
+        title.setStyleSheet("font-size: 15px; font-weight: 700; color: #1f2933;")
+        layout.addWidget(title)
+
+        self.txt_key = QPlainTextEdit()
+        self.txt_key.setReadOnly(True)
+        self.txt_key.setFixedHeight(64)
+        self.txt_key.setLineWrapMode(QPlainTextEdit.NoWrap)
+        self.txt_key.setStyleSheet(
+            "font-family: Consolas, monospace; font-size: 12px; "
+            "border: 1px solid #cfd8df; border-radius: 4px; padding: 6px;"
+        )
+        layout.addWidget(self.txt_key)
+
+        self.txt_details = QPlainTextEdit()
+        self.txt_details.setReadOnly(True)
+        self.txt_details.setMinimumHeight(150)
+        self.txt_details.setLineWrapMode(QPlainTextEdit.NoWrap)
+        self.txt_details.setStyleSheet(
+            "font-family: Consolas, monospace; font-size: 12px; "
+            "border: 1px solid #d9e1e8; border-radius: 4px; padding: 6px;"
+        )
+        layout.addWidget(self.txt_details)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        btn_copy_key = QPushButton("Copier la cle")
+        btn_copy_key.clicked.connect(self.copy_key)
+        btn_copy_details = QPushButton("Copier details")
+        btn_copy_details.clicked.connect(self.copy_details)
+        btn_close = QPushButton("Fermer")
+        btn_close.clicked.connect(self.close)
+        buttons.addWidget(btn_copy_key)
+        buttons.addWidget(btn_copy_details)
+        buttons.addWidget(btn_close)
+        layout.addLayout(buttons)
+
+    def set_context(self, context):
+        self._current_context = dict(context or {})
+        self.txt_key.setPlainText(str(self._current_context.get("key") or ""))
+        self.txt_details.setPlainText(_format_technical_key_details(self._current_context))
+        self.txt_key.selectAll()
+        self.txt_key.setFocus(Qt.OtherFocusReason)
+
+    def current_key(self):
+        return str(self._current_context.get("key") or "")
+
+    def copy_key(self):
+        QApplication.clipboard().setText(self.current_key())
+
+    def copy_details(self):
+        QApplication.clipboard().setText(self.txt_details.toPlainText())
+
 
 class AutoPermissionController(QObject):
     """Discover live Qt controls and enforce permissions."""
@@ -157,6 +235,7 @@ class AutoPermissionController(QObject):
         self._bound_roots = []
         self._global_app = None
         self._pending_scan_ids = set()
+        self._technical_key_dialog = None
 
     def install_global(self, app=None, root_widget=None):
         """Install application-wide discovery for widgets/actions created later."""
@@ -236,13 +315,9 @@ class AutoPermissionController(QObject):
 
     def eventFilter(self, obj, event):
         event_type = event.type()
-        if event_type == QEvent.ToolTip and isinstance(obj, QWidget):
-            if self._show_technical_tooltip_if_requested(obj, event):
-                return True
-        elif event_type == QEvent.Enter and isinstance(obj, QWidget):
-            self._show_technical_tooltip_if_requested(obj, event)
-        elif event_type == QEvent.KeyPress and _event_key(event) == Qt.Key_Alt:
-            self._show_technical_tooltip_under_cursor(force=True)
+        if event_type == QEvent.KeyPress and _event_key(event) == Qt.Key_Alt:
+            if not _event_is_auto_repeat(event):
+                self._open_technical_key_dialog_under_cursor(force=True)
         elif event_type == QEvent.KeyRelease and _event_key(event) == Qt.Key_Alt:
             QToolTip.hideText()
         elif event_type == QEvent.Leave and isinstance(obj, QWidget):
@@ -257,44 +332,77 @@ class AutoPermissionController(QObject):
             self._schedule_scan(self._scan_root_for(obj))
         return super().eventFilter(obj, event)
 
-    def _show_technical_tooltip_under_cursor(self, force=False):
+    def _open_technical_key_dialog_under_cursor(self, force=False):
         if not force and not self._alt_modifier_active():
             return False
         widget = QApplication.widgetAt(QCursor.pos())
         if widget is None:
             return False
-        return self._show_technical_tooltip_if_requested(widget, force=force)
+        return self._open_technical_key_dialog(widget, force=force)
 
-    def _show_technical_tooltip_if_requested(self, widget, event=None, force=False):
+    def _open_technical_key_dialog(self, widget, event=None, force=False):
         if not force and not self._alt_modifier_active():
             return False
 
-        context = self._technical_tooltip_context(widget, event)
+        context = self._technical_key_context(widget, event)
         if context is None:
             return False
 
-        target, key, original = context
-        global_pos = _event_global_pos(event) or QCursor.pos()
-        QToolTip.showText(global_pos, _technical_tooltip(original, key), target)
+        dialog = self._ensure_technical_key_dialog(context.get("target"))
+        if dialog.isVisible() and dialog.current_key() == context.get("key"):
+            dialog.raise_()
+            dialog.activateWindow()
+            return True
+
+        dialog.set_context(context)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
         if event is not None and hasattr(event, "accept"):
             event.accept()
         return True
 
-    def _technical_tooltip_context(self, widget, event=None):
+    def _technical_key_context(self, widget, event=None):
         current = widget if isinstance(widget, QWidget) else None
         while current is not None:
             if isinstance(current, QHeaderView):
                 section = _header_section_at(current, event)
                 key = _header_column_key(current, section)
                 if key:
-                    return current, key, _header_column_tooltip(current, section)
+                    record = self.registry.get(key) or _header_column_metadata(current, section)
+                    return _technical_key_context_payload(
+                        key=key,
+                        target=current,
+                        record=record,
+                        original_tooltip=_header_column_tooltip(current, section),
+                        fallback_label=f"Colonne {section + 1}",
+                    )
 
             key = current.property(_KEY_PROP)
             if key:
-                return current, str(key), _source_tooltip(current)
+                record = self.registry.get(str(key)) or {}
+                return _technical_key_context_payload(
+                    key=str(key),
+                    target=current,
+                    record=record,
+                    original_tooltip=_source_tooltip(current),
+                    fallback_label=current.property(_LABEL_PROP) or current.objectName(),
+                )
 
             current = current.parentWidget()
         return None
+
+    def _ensure_technical_key_dialog(self, target):
+        try:
+            if self._technical_key_dialog is not None:
+                self._technical_key_dialog.windowTitle()
+                return self._technical_key_dialog
+        except RuntimeError:
+            self._technical_key_dialog = None
+
+        parent = target.window() if isinstance(target, QWidget) else None
+        self._technical_key_dialog = TechnicalKeyDialog(parent)
+        return self._technical_key_dialog
 
     def _alt_modifier_active(self):
         return bool(QApplication.keyboardModifiers() & Qt.AltModifier)
@@ -419,9 +527,10 @@ class AutoPermissionController(QObject):
         self._bind_control(label, record)
 
     def _bind_table_column(self, table, column, record):
+        record = _with_ui_customization_metadata(record)
         key = record["key"]
         known = self.registry.contains(key)
-        self._install_table_column_hint(table, column, key)
+        self._install_table_column_hint(table, column, record)
         if self.is_admin() or known:
             self.registry.register(record)
         if self.is_admin() or not known:
@@ -433,9 +542,11 @@ class AutoPermissionController(QObject):
                 return
 
     def _bind_control(self, control, record):
+        record = _with_ui_customization_metadata(record)
         key = record["key"]
         known = self.registry.contains(key)
         control.setProperty(_KEY_PROP, key)
+        self._install_ui_element_metadata(control, record)
         self._install_technical_key_hint(control, key)
         if self.is_admin() or known:
             self.registry.register(record)
@@ -457,7 +568,8 @@ class AutoPermissionController(QObject):
         except RuntimeError:
             return
 
-    def _install_table_column_hint(self, table, column, key):
+    def _install_table_column_hint(self, table, column, record):
+        key = record.get("key")
         if not key:
             return
 
@@ -469,17 +581,29 @@ class AutoPermissionController(QObject):
             column_key = str(column)
             column_keys = dict(header.property(_COLUMN_KEYS_PROP) or {})
             column_tooltips = dict(header.property(_COLUMN_TOOLTIPS_PROP) or {})
+            column_metadata = dict(header.property(_COLUMN_METADATA_PROP) or {})
             original = _strip_technical_tooltip(_table_column_tooltip(table, column))
 
             column_keys[column_key] = key
             column_tooltips[column_key] = original
+            column_metadata[column_key] = _ui_element_metadata(record)
             header.setProperty(_COLUMN_KEYS_PROP, column_keys)
             header.setProperty(_COLUMN_TOOLTIPS_PROP, column_tooltips)
+            header.setProperty(_COLUMN_METADATA_PROP, column_metadata)
             _set_table_column_tooltip(table, column, original)
 
             if not header.property(_FILTER_PROP):
                 header.installEventFilter(self)
                 header.setProperty(_FILTER_PROP, True)
+        except RuntimeError:
+            return
+
+    def _install_ui_element_metadata(self, control, record):
+        try:
+            metadata = _ui_element_metadata(record)
+            control.setProperty(_UI_KEY_PROP, metadata.get("key"))
+            control.setProperty(_UI_LABEL_PROP, metadata.get("label"))
+            control.setProperty(_UI_TYPE_PROP, metadata.get("element_type"))
         except RuntimeError:
             return
 
@@ -1160,6 +1284,13 @@ def _header_column_tooltip(header, section):
     return str(column_tooltips.get(str(section)) or column_tooltips.get(section) or "")
 
 
+def _header_column_metadata(header, section):
+    if section < 0:
+        return {}
+    column_metadata = header.property(_COLUMN_METADATA_PROP) or {}
+    return dict(column_metadata.get(str(section)) or column_metadata.get(section) or {})
+
+
 def _widget_depth(widget):
     depth = 0
     current = widget.parentWidget() if isinstance(widget, QWidget) else None
@@ -1239,6 +1370,13 @@ def _event_key(event):
         return None
 
 
+def _event_is_auto_repeat(event):
+    try:
+        return bool(event.isAutoRepeat())
+    except AttributeError:
+        return False
+
+
 def _event_global_pos(event):
     if event is None:
         return None
@@ -1281,6 +1419,95 @@ def _technical_tooltip(original, key):
     if not original:
         return hint
     return f"{original}\n\n{hint}" if original else hint
+
+
+def _with_ui_customization_metadata(record):
+    if not isinstance(record, dict):
+        return record
+    enriched = dict(record)
+    metadata = _ui_element_metadata(enriched)
+    enriched["ui_element_key"] = metadata["key"]
+    enriched["ui_element_label"] = metadata["label"]
+    enriched["ui_element_type"] = metadata["element_type"]
+    enriched["ui_customization"] = metadata["customization"]
+    return enriched
+
+
+def _ui_element_metadata(record):
+    record = record or {}
+    element_type = str(record.get("control_type") or record.get("record_type") or "element")
+    can_style = element_type not in {"table_column"}
+    can_edit_text = element_type in {"button", "action", "data_container", "display_field"}
+    can_layout = element_type in {"button", "data_container", "display_field", "table_column"}
+    return {
+        "key": str(record.get("key") or ""),
+        "label": str(record.get("label") or record.get("key") or ""),
+        "element_type": element_type,
+        "record_type": str(record.get("record_type") or element_type),
+        "parent_key": str(record.get("parent_key") or ""),
+        "parent_label": str(record.get("parent_label") or ""),
+        "context_label": str(record.get("context_label") or ""),
+        "object_name": str(record.get("object_name") or ""),
+        "attribute_name": str(record.get("attribute_name") or ""),
+        "source": str(record.get("source") or ""),
+        "customization": {
+            "target": True,
+            "can_manage_permission": True,
+            "can_manage_visibility": True,
+            "can_manage_style": can_style,
+            "can_manage_text": can_edit_text,
+            "can_manage_layout": can_layout,
+            "can_manage_table_column": element_type == "table_column",
+        },
+    }
+
+
+def _technical_key_context_payload(key, target, record, original_tooltip="", fallback_label=""):
+    record = record or {}
+    metadata = _ui_element_metadata(record)
+    label = metadata.get("label") or _clean_label(fallback_label) or key
+    return {
+        "key": str(key or ""),
+        "label": label,
+        "target": target,
+        "tooltip": _strip_technical_tooltip(original_tooltip),
+        "metadata": metadata,
+        "record": record,
+    }
+
+
+def _format_technical_key_details(context):
+    context = context or {}
+    metadata = context.get("metadata") or {}
+    record = context.get("record") or {}
+    customization = metadata.get("customization") or {}
+    lines = [
+        f"{_TECHNICAL_KEY_LABEL}: {context.get('key') or ''}",
+        f"Libelle: {context.get('label') or ''}",
+        f"Type: {metadata.get('element_type') or ''}",
+        f"Parent: {metadata.get('parent_label') or metadata.get('parent_key') or ''}",
+        f"Contexte: {metadata.get('context_label') or ''}",
+        f"ObjectName: {metadata.get('object_name') or ''}",
+        f"Attribut: {metadata.get('attribute_name') or ''}",
+        f"Source: {metadata.get('source') or ''}",
+    ]
+    tooltip = context.get("tooltip")
+    if tooltip:
+        lines.append(f"Tooltip original: {tooltip}")
+    lines.extend(
+        [
+            "",
+            "Pret pour personnalisation UI:",
+            f"- permissions: {customization.get('can_manage_permission', False)}",
+            f"- visibilite: {customization.get('can_manage_visibility', False)}",
+            f"- style/theme: {customization.get('can_manage_style', False)}",
+            f"- texte: {customization.get('can_manage_text', False)}",
+            f"- layout: {customization.get('can_manage_layout', False)}",
+        ]
+    )
+    if record.get("header_label"):
+        lines.append(f"Colonne: {record.get('header_label')}")
+    return "\n".join(lines)
 
 
 def _append_denied_tooltip(tooltip):
