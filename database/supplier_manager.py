@@ -1,67 +1,184 @@
-# database/managers/supplier_manager.py
+# database/supplier_manager.py
 
 import logging
-from typing import List, Dict, Optional
-from .system_logger import log_methods 
+from typing import Dict, List, Optional, Tuple
+
+from .system_logger import log_methods
+
 
 @log_methods("SupplierManager")
 class SupplierManager:
     """
-    إدارة الموردين والحرفيين بنظام الأصول الموحد.
+    Supplier and artisan accounting manager.
+
+    The ledger supports both the old storage model:
+        amount + currency_id/metal_type_id + type
+    and the newer debit/credit model:
+        amount_debit/amount_credit + accounted_weight_debit/accounted_weight_credit
+
+    All public reads normalize both models into the same money/weight deltas so
+    legacy rows and new rows produce one consistent balance.
     """
+
+    MONEY_EPSILON = 0.000001
+    WEIGHT_EPSILON = 0.000001
 
     def __init__(self, db_instance):
         self.db = db_instance
 
     @staticmethod
+    def _to_float(value) -> float:
+        try:
+            return float(value or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    @staticmethod
     def _is_silver_asset(metal_id=None, asset_name: str = "", metal_category: str = "") -> bool:
         if str(metal_category or "").upper() == "SILVER":
             return True
-
         name = str(asset_name or "").upper()
-        return "ARG" in name or metal_id in (6, 7, 8, 9)
+        return "ARG" in name or "SILVER" in name or "ARGENT" in name or metal_id in (6, 7, 8, 9)
 
-    def add_supplier(self, name: str, phone: str = "", address: str = "", base_metal_id: int = None, bal_gold: float = 0.0, bal_money: float = 0.0, bal_silver: float = 0.0) -> Optional[int]:
+    @staticmethod
+    def _is_purchase_type(trans_type: str) -> bool:
+        return str(trans_type or "").upper().startswith("PURCHASE")
+
+    @staticmethod
+    def _is_debit_type(trans_type: str) -> bool:
+        t_type = str(trans_type or "").upper()
+        return t_type.startswith("PAYMENT") or t_type.startswith("RETURN")
+
+    def _legacy_sign(self, trans_type: str) -> int:
+        if self._is_purchase_type(trans_type):
+            return 1
+        if self._is_debit_type(trans_type):
+            return -1
+        return 0
+
+    def _normalize_transaction_row(self, row: Dict) -> Dict:
+        normalized = dict(row)
+        trans_type = str(row.get("type") or "").upper()
+        legacy_amount = self._to_float(row.get("amount"))
+        legacy_sign = self._legacy_sign(trans_type)
+
+        amount_debit = self._to_float(row.get("amount_debit"))
+        amount_credit = self._to_float(row.get("amount_credit"))
+        weight_debit = self._to_float(row.get("accounted_weight_debit"))
+        weight_credit = self._to_float(row.get("accounted_weight_credit"))
+
+        has_money_columns = abs(amount_debit) > self.MONEY_EPSILON or abs(amount_credit) > self.MONEY_EPSILON
+        has_weight_columns = abs(weight_debit) > self.WEIGHT_EPSILON or abs(weight_credit) > self.WEIGHT_EPSILON
+
+        money_delta = 0.0
+        weight_delta = 0.0
+
+        if has_money_columns:
+            money_delta = amount_credit - amount_debit
+        elif row.get("currency_id") is not None and legacy_sign:
+            money_delta = legacy_amount * legacy_sign
+
+        if has_weight_columns:
+            weight_delta = weight_credit - weight_debit
+        elif row.get("metal_type_id") is not None and legacy_sign:
+            weight_delta = legacy_amount * legacy_sign
+
+        metal_id = row.get("resolved_metal_type_id") or row.get("input_metal_type_id") or row.get("metal_type_id")
+        metal_name = row.get("metal_name") or row.get("asset_name") or ""
+        metal_category = row.get("metal_category") or ""
+        is_silver = self._is_silver_asset(metal_id, metal_name, metal_category)
+        metal_code = "ARG" if is_silver else "OR"
+
+        if abs(weight_delta) > self.WEIGHT_EPSILON and abs(money_delta) > self.MONEY_EPSILON:
+            asset_type = "MIXED"
+            asset_name = f"{metal_code}+DZD"
+        elif abs(weight_delta) > self.WEIGHT_EPSILON:
+            asset_type = "METAL"
+            asset_name = metal_code
+        else:
+            asset_type = "CURRENCY"
+            asset_name = row.get("currency_code") or row.get("asset_name") or "DZD"
+
+        normalized.update(
+            {
+                "money_delta": money_delta,
+                "weight_delta": weight_delta,
+                "money_amount": abs(money_delta),
+                "weight_amount": abs(weight_delta),
+                "asset_type": asset_type,
+                "asset_name": asset_name,
+                "asset_code": asset_name,
+                "is_silver": is_silver,
+                # Compatibility: old dialogs expect a positive amount field.
+                "amount": abs(weight_delta) if asset_type == "METAL" else abs(money_delta),
+            }
+        )
+        return normalized
+
+    def _get_base_currency(self, cursor) -> Tuple[int, float]:
+        cursor.execute("SELECT id, exchange_rate FROM Currencies WHERE is_base = TRUE LIMIT 1")
+        row = cursor.fetchone()
+        if not row:
+            return 1, 1.0
+        if isinstance(row, dict):
+            return int(row.get("id") or 1), self._to_float(row.get("exchange_rate")) or 1.0
+        return int(row[0] or 1), self._to_float(row[1]) or 1.0
+
+    def _get_supplier_base_metal_id(self, cursor, supplier_id: int, default_id: int = 1) -> int:
+        cursor.execute("SELECT base_metal_type_id FROM Suppliers WHERE id = %s", (supplier_id,))
+        row = cursor.fetchone()
+        if isinstance(row, dict):
+            return int(row.get("base_metal_type_id") or default_id)
+        return int(row[0] or default_id) if row else default_id
+
+    def _currency_code_to_metal_type_id(self, cursor, supplier_id: int, source_code: str) -> int:
+        source_code = str(source_code or "").upper()
+        if source_code == "ARG":
+            return 6
+        return self._get_supplier_base_metal_id(cursor, supplier_id, 1)
+
+    def add_supplier(
+        self,
+        name: str,
+        phone: str = "",
+        address: str = "",
+        base_metal_id: int = None,
+        bal_gold: float = 0.0,
+        bal_money: float = 0.0,
+        bal_silver: float = 0.0,
+    ) -> Optional[int]:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
-                
-                query_sup = """
+                cursor.execute(
+                    """
                     INSERT INTO Suppliers (name, phone, address, base_metal_type_id)
                     VALUES (%s, %s, %s, %s)
-                """
-                cursor.execute(query_sup, (name, phone, address, base_metal_id))
+                    """,
+                    (name, phone, address, base_metal_id),
+                )
                 supplier_id = cursor.lastrowid
-                
-                if float(bal_money) != 0:
-                    cursor.execute("""
-                        INSERT INTO PartnerInitialBalances (partner_type, partner_id, currency_id, initial_amount)
-                        VALUES ('SUPPLIER', %s, 1, %s)
-                    """, (supplier_id, float(bal_money)))
-                
-                if float(bal_gold) != 0 and base_metal_id:
-                    cursor.execute("""
-                        INSERT INTO PartnerInitialBalances (partner_type, partner_id, metal_type_id, initial_amount)
-                        VALUES ('SUPPLIER', %s, %s, %s)
-                    """, (supplier_id, base_metal_id, float(bal_gold)))
-
-                if float(bal_silver) != 0:
-                    cursor.execute("""
-                        INSERT INTO PartnerInitialBalances (partner_type, partner_id, metal_type_id, initial_amount)
-                        VALUES ('SUPPLIER', %s, 6, %s)
-                    """, (supplier_id, float(bal_silver)))
-
+                self._save_initial_balances(cursor, supplier_id, base_metal_id, bal_gold, bal_money, bal_silver)
                 conn.commit()
                 return supplier_id
-        except Exception as e:
-            logging.error(f"Error adding supplier: {e}")
+        except Exception as exc:
+            logging.error(f"Error adding supplier: {exc}")
             return None
 
-    def update_supplier(self, sid: int, name: str, phone: str = "", address: str = "", base_metal_id: int = None, bal_gold: float = 0.0, bal_money: float = 0.0, bal_silver: float = 0.0) -> bool:
+    def update_supplier(
+        self,
+        sid: int,
+        name: str,
+        phone: str = "",
+        address: str = "",
+        base_metal_id: int = None,
+        bal_gold: float = 0.0,
+        bal_money: float = 0.0,
+        bal_silver: float = 0.0,
+    ) -> bool:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
-                
                 cursor.execute(
                     """
                     UPDATE Suppliers
@@ -70,31 +187,50 @@ class SupplierManager:
                     """,
                     (name, phone, address, base_metal_id, sid),
                 )
-                cursor.execute("DELETE FROM PartnerInitialBalances WHERE partner_id=%s AND partner_type='SUPPLIER'", (sid,))
-                
-                if float(bal_money) != 0:
-                    cursor.execute("""
-                        INSERT INTO PartnerInitialBalances (partner_type, partner_id, currency_id, initial_amount)
-                        VALUES ('SUPPLIER', %s, 1, %s)
-                    """, (sid, float(bal_money)))
-                
-                if float(bal_gold) != 0 and base_metal_id:
-                    cursor.execute("""
-                        INSERT INTO PartnerInitialBalances (partner_type, partner_id, metal_type_id, initial_amount)
-                        VALUES ('SUPPLIER', %s, %s, %s)
-                    """, (sid, base_metal_id, float(bal_gold)))
-
-                if float(bal_silver) != 0:
-                    cursor.execute("""
-                        INSERT INTO PartnerInitialBalances (partner_type, partner_id, metal_type_id, initial_amount)
-                        VALUES ('SUPPLIER', %s, 6, %s)
-                    """, (sid, float(bal_silver)))
-
+                cursor.execute(
+                    "DELETE FROM PartnerInitialBalances WHERE partner_id=%s AND partner_type='SUPPLIER'",
+                    (sid,),
+                )
+                self._save_initial_balances(cursor, sid, base_metal_id, bal_gold, bal_money, bal_silver)
                 conn.commit()
                 return True
-        except Exception as e:
-            logging.error(f"Error updating supplier: {e}")
+        except Exception as exc:
+            logging.error(f"Error updating supplier: {exc}")
             return False
+
+    def _save_initial_balances(
+        self,
+        cursor,
+        supplier_id: int,
+        base_metal_id: int,
+        bal_gold: float,
+        bal_money: float,
+        bal_silver: float,
+    ) -> None:
+        if float(bal_money or 0) != 0:
+            cursor.execute(
+                """
+                INSERT INTO PartnerInitialBalances (partner_type, partner_id, currency_id, initial_amount)
+                VALUES ('SUPPLIER', %s, 1, %s)
+                """,
+                (supplier_id, float(bal_money)),
+            )
+        if float(bal_gold or 0) != 0 and base_metal_id:
+            cursor.execute(
+                """
+                INSERT INTO PartnerInitialBalances (partner_type, partner_id, metal_type_id, initial_amount)
+                VALUES ('SUPPLIER', %s, %s, %s)
+                """,
+                (supplier_id, base_metal_id, float(bal_gold)),
+            )
+        if float(bal_silver or 0) != 0:
+            cursor.execute(
+                """
+                INSERT INTO PartnerInitialBalances (partner_type, partner_id, metal_type_id, initial_amount)
+                VALUES ('SUPPLIER', %s, 6, %s)
+                """,
+                (supplier_id, float(bal_silver)),
+            )
 
     def delete_supplier(self, sid: int) -> bool:
         try:
@@ -103,20 +239,23 @@ class SupplierManager:
                 cursor.execute("SELECT COUNT(*) FROM SupplierTransactions WHERE supplier_id=%s", (sid,))
                 if cursor.fetchone()[0] > 0:
                     return False
-                
-                cursor.execute("DELETE FROM PartnerInitialBalances WHERE partner_id=%s AND partner_type='SUPPLIER'", (sid,))
+                cursor.execute(
+                    "DELETE FROM PartnerInitialBalances WHERE partner_id=%s AND partner_type='SUPPLIER'",
+                    (sid,),
+                )
                 cursor.execute("DELETE FROM Suppliers WHERE id=%s", (sid,))
                 conn.commit()
                 return True
-        except Exception as e:
-            logging.error(f"Error deleting supplier: {e}")
+        except Exception as exc:
+            logging.error(f"Error deleting supplier: {exc}")
             return False
 
     def get_all_suppliers(self) -> List[Dict]:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
-                query = """
+                cursor.execute(
+                    """
                     SELECT
                         s.*,
                         (
@@ -127,7 +266,13 @@ class SupplierManager:
                               AND metal_type_id IS NOT NULL
                             LIMIT 1
                         ) AS base_metal_type_id_from_initial,
-                        (SELECT COALESCE(SUM(initial_amount), 0) FROM PartnerInitialBalances WHERE partner_id = s.id AND partner_type = 'SUPPLIER' AND currency_id IS NOT NULL) AS initial_balance_money,
+                        (
+                            SELECT COALESCE(SUM(initial_amount), 0)
+                            FROM PartnerInitialBalances
+                            WHERE partner_id = s.id
+                              AND partner_type = 'SUPPLIER'
+                              AND currency_id IS NOT NULL
+                        ) AS initial_balance_money,
                         (
                             SELECT COALESCE(SUM(pib.initial_amount), 0)
                             FROM PartnerInitialBalances pib
@@ -159,23 +304,23 @@ class SupplierManager:
                         ) AS initial_balance_silver
                     FROM Suppliers s
                     ORDER BY s.name ASC
-                """
-                cursor.execute(query)
+                    """
+                )
                 suppliers = cursor.fetchall()
                 for supplier in suppliers:
-                    fallback_metal_id = supplier.pop('base_metal_type_id_from_initial', None)
-                    if not supplier.get('base_metal_type_id'):
-                        supplier['base_metal_type_id'] = fallback_metal_id
+                    fallback_metal_id = supplier.pop("base_metal_type_id_from_initial", None)
+                    if not supplier.get("base_metal_type_id"):
+                        supplier["base_metal_type_id"] = fallback_metal_id
                 return suppliers
-        except Exception as e:
-            logging.error(f"Error getting suppliers: {e}")
+        except Exception as exc:
+            logging.error(f"Error getting suppliers: {exc}")
             return []
 
     def get_supplier_current_balances(self, supplier_id: int) -> List[Dict]:
         money_bal = 0.0
         gold_bal = 0.0
         silver_bal = 0.0
-        
+
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
@@ -189,69 +334,65 @@ class SupplierManager:
                     (supplier_id,),
                 )
                 for row in cursor.fetchall():
-                    if row.get('currency_id'):
-                        money_bal += float(row.get('initial_amount') or 0)
-                    elif self._is_silver_asset(
-                        row.get('metal_type_id'),
-                        row.get('metal_name', ''),
-                        row.get('metal_category', ''),
-                    ):
-                        silver_bal += float(row.get('initial_amount') or 0)
+                    if row.get("currency_id"):
+                        money_bal += self._to_float(row.get("initial_amount"))
+                    elif self._is_silver_asset(row.get("metal_type_id"), row.get("metal_name", ""), row.get("metal_category", "")):
+                        silver_bal += self._to_float(row.get("initial_amount"))
                     else:
-                        gold_bal += float(row.get('initial_amount') or 0)
-        except Exception:
-            pass 
-            
-        try:
-            history = self.get_supplier_history(supplier_id)
-            for trans in history:
-                val = float(trans.get('amount') or 0)
-                is_purchase = (trans.get('type') == 'PURCHASE')
-                sign = 1 if is_purchase else -1
-                
-                asset_name = str(trans.get('asset_name', '')).upper()
-                metal_id = trans.get('metal_type_id')
+                        gold_bal += self._to_float(row.get("initial_amount"))
 
-                if self._is_silver_asset(metal_id, asset_name, trans.get('metal_category', '')):
-                    silver_bal += (val * sign)
-                elif 'OR' in asset_name or metal_id:
-                    gold_bal += (val * sign)
+            for trans in self.get_supplier_history(supplier_id):
+                money_bal += self._to_float(trans.get("money_delta"))
+                if abs(self._to_float(trans.get("weight_delta"))) <= self.WEIGHT_EPSILON:
+                    continue
+                if trans.get("is_silver"):
+                    silver_bal += self._to_float(trans.get("weight_delta"))
                 else:
-                    money_bal += (val * sign)
-        except Exception as e:
-            logging.error(f"Error calculating supplier balances: {e}")
-            
+                    gold_bal += self._to_float(trans.get("weight_delta"))
+        except Exception as exc:
+            logging.error(f"Error calculating supplier balances: {exc}")
+
         return [
-            {'type': 'CURRENCY', 'name': 'DZD', 'balance': money_bal},
-            {'type': 'METAL', 'name': 'OR', 'balance': gold_bal},
-            {'type': 'METAL', 'name': 'ARG', 'balance': silver_bal}
+            {"type": "CURRENCY", "name": "DZD", "code": "DZD", "balance": money_bal},
+            {"type": "METAL", "name": "OR", "code": "OR", "balance": gold_bal},
+            {"type": "METAL", "name": "ARG", "code": "ARG", "balance": silver_bal},
         ]
 
-    def get_supplier_history(self, supplier_id, start_date=None, end_date=None):
+    def get_supplier_history(self, supplier_id, start_date=None, end_date=None) -> List[Dict]:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
                 query = """
-                    SELECT t.*, 
-                           COALESCE(c.code, m.name, 'Or (Global)') as asset_name,
-                           m.metal_category,
-                           CASE WHEN t.currency_id IS NOT NULL THEN 'CURRENCY' ELSE 'METAL' END as asset_type
+                    SELECT
+                        t.*,
+                        c.code AS currency_code,
+                        c.name AS currency_name,
+                        c.symbol AS currency_symbol,
+                        mt.id AS resolved_metal_type_id,
+                        mt.name AS metal_name,
+                        mt.metal_category,
+                        mt.purity_value
                     FROM SupplierTransactions t
                     LEFT JOIN Currencies c ON t.currency_id = c.id
-                    LEFT JOIN MetalTypes m ON t.metal_type_id = m.id
+                    LEFT JOIN MetalTypes mt ON mt.id = COALESCE(t.input_metal_type_id, t.metal_type_id)
                     WHERE t.supplier_id = %s
                 """
                 params = [supplier_id]
-                
                 if start_date and end_date:
                     query += " AND DATE(t.transaction_date) BETWEEN %s AND %s"
                     params.extend([start_date, end_date])
-                
-                query += " ORDER BY t.transaction_date DESC"
+                query += " ORDER BY t.transaction_date DESC, t.id DESC"
                 cursor.execute(query, tuple(params))
-                return cursor.fetchall()
-        except Exception as e:
+                return [self._normalize_transaction_row(row) for row in cursor.fetchall()]
+        except Exception as exc:
+            logging.error(f"Error getting supplier history: {exc}")
             return []
+
+    def get_supplier_balance(self, supplier_id: int) -> Tuple[float, float]:
+        balances = self.get_supplier_current_balances(supplier_id)
+        gold = next((self._to_float(b["balance"]) for b in balances if b.get("code") == "OR"), 0.0)
+        money = next((self._to_float(b["balance"]) for b in balances if b.get("code") == "DZD"), 0.0)
+        return gold, money
 
     def delete_transaction(self, trans_id: int) -> bool:
         try:
@@ -261,132 +402,234 @@ class SupplierManager:
                 cursor.execute("DELETE FROM SupplierTransactions WHERE id = %s", (trans_id,))
                 conn.commit()
                 return True
-        except Exception as e:
-            logging.error(f"Error deleting transaction: {e}")
+        except Exception as exc:
+            logging.error(f"Error deleting transaction: {exc}")
             return False
-        
-    def update_transaction(self, trans_id: int, new_amount: float, new_notes: str) -> bool:
+
+    def update_transaction(
+        self,
+        trans_id: int,
+        new_amount: float = None,
+        new_notes: str = None,
+        new_weight: float = None,
+        new_money: float = None,
+    ) -> bool:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
-                
-                cursor.execute("SELECT type FROM SupplierTransactions WHERE id = %s", (trans_id,))
-                trans = cursor.fetchone()
-                if not trans: return False
-                
-                is_purchase = (trans['type'] == 'PURCHASE')
+                cursor.execute(
+                    """
+                    SELECT
+                        t.*,
+                        c.code AS currency_code,
+                        mt.id AS resolved_metal_type_id,
+                        mt.name AS metal_name,
+                        mt.metal_category
+                    FROM SupplierTransactions t
+                    LEFT JOIN Currencies c ON t.currency_id = c.id
+                    LEFT JOIN MetalTypes mt ON mt.id = COALESCE(t.input_metal_type_id, t.metal_type_id)
+                    WHERE t.id = %s
+                    """,
+                    (trans_id,),
+                )
+                current = cursor.fetchone()
+                if not current:
+                    return False
 
-                cursor.execute("""
-                    UPDATE SupplierTransactions 
-                    SET amount = %s, description = %s
-                    WHERE id = %s
-                """, (new_amount, new_notes, trans_id))
-                
-                coffre_amount = new_amount if is_purchase else -new_amount
-                cursor.execute("""
-                    UPDATE MoneyTransactions 
-                    SET amount = %s, description = %s
-                    WHERE related_supplier_transaction_id = %s
-                """, (coffre_amount, new_notes, trans_id))
-                
+                normalized = self._normalize_transaction_row(current)
+                if new_weight is None and new_money is None and new_amount is not None:
+                    if normalized.get("asset_type") == "METAL":
+                        new_weight = new_amount
+                    else:
+                        new_money = new_amount
+
+                money_abs = self._to_float(normalized.get("money_amount") if new_money is None else new_money)
+                weight_abs = self._to_float(normalized.get("weight_amount") if new_weight is None else new_weight)
+                notes = new_notes if new_notes is not None else current.get("description")
+
+                is_credit = normalized.get("money_delta", 0) > 0 or normalized.get("weight_delta", 0) > 0
+                if not is_credit and not self._is_debit_type(current.get("type")):
+                    is_credit = self._is_purchase_type(current.get("type"))
+
+                amount_debit = 0.0 if is_credit else money_abs
+                amount_credit = money_abs if is_credit else 0.0
+                weight_debit = 0.0 if is_credit else weight_abs
+                weight_credit = weight_abs if is_credit else 0.0
+
+                legacy_amount = money_abs if current.get("currency_id") is not None else weight_abs
+                if current.get("currency_id") is not None and weight_abs > 0 and money_abs <= self.MONEY_EPSILON:
+                    legacy_amount = weight_abs
+
+                cursor.execute(
+                    """
+                    UPDATE SupplierTransactions
+                    SET amount=%s,
+                        amount_debit=%s,
+                        amount_credit=%s,
+                        accounted_weight_debit=%s,
+                        accounted_weight_credit=%s,
+                        raw_weight=%s,
+                        description=%s
+                    WHERE id=%s
+                    """,
+                    (
+                        legacy_amount,
+                        amount_debit,
+                        amount_credit,
+                        weight_debit,
+                        weight_credit,
+                        weight_abs,
+                        notes,
+                        trans_id,
+                    ),
+                )
+
+                cash_flow_amount = money_abs
+                if "FIXING" in str(current.get("type") or "").upper():
+                    price = self._to_float(current.get("labor_price_per_gram"))
+                    cash_flow_amount = weight_abs * price if price > 0 else money_abs
+                elif current.get("currency_id") is None and weight_abs > self.WEIGHT_EPSILON:
+                    cash_flow_amount = self._to_float(current.get("raw_weight")) or weight_abs
+
+                signed_cash_flow = cash_flow_amount if is_credit else -cash_flow_amount
+                cursor.execute(
+                    """
+                    UPDATE MoneyTransactions
+                    SET amount=%s, description=%s
+                    WHERE related_supplier_transaction_id=%s
+                    """,
+                    (signed_cash_flow, notes, trans_id),
+                )
                 conn.commit()
                 return True
-        except Exception as e:
-            logging.error(f"Error updating transaction: {e}")
+        except Exception as exc:
+            logging.error(f"Error updating transaction: {exc}")
             return False
 
     def process_multi_mode_settlement(self, supplier_id: int, data: Dict, user_id: int) -> tuple:
-        """معالجة الدفعات وفصل الفضة، الذهب، والمال بشكل سليم ومحكم (مع دعم التسوية النقدية Fixage)"""
+        """Record supplier/artisan account movements and optional treasury movements."""
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
 
-                items = data.get('items', [])
-                coffre_id = data.get('coffre_id')
-                apply_to_coffre = data.get('apply_to_coffre', True) 
-                is_purchase = data.get('is_purchase', False)
+                items = data.get("items", [])
+                coffre_id = data.get("coffre_id")
+                apply_to_coffre = bool(data.get("apply_to_coffre", True))
+                is_purchase = bool(data.get("is_purchase", False))
 
-                cursor.execute("SELECT id, exchange_rate FROM Currencies WHERE is_base = TRUE LIMIT 1")
-                base_curr = cursor.fetchone()
-                base_curr_id = base_curr[0] if base_curr else 1
-                base_rate = float(base_curr[1]) if base_curr else 1.0
+                base_curr_id, base_rate = self._get_base_currency(cursor)
 
                 for item in items:
-                    # 🟢 val: الوزن أو المبلغ المعادل (يُسجل في ديون المورد)
-                    val = float(item['value'])
-                    
-                    # 🟢 paid_val: الوزن الحقيقي أو المبلغ النقدي الحقيقي (يُخصم/يُضاف للخزنة)
-                    paid_val = float(item.get('paid_value', val))
-                    
-                    source_id = item['source_id'] 
-                    source_name = str(item.get('source_name', '')).upper()
-                    mode = str(item.get('mode', '')).upper()
-                    custom_note = item.get('note', '')
-                    
-                    # 🟢 التقاط إشارة التسوية النقدية للذهب (Fixage)
-                    is_fixing = item.get('is_fixing', False)
-                    
-                    trans_type = "PURCHASE" if is_purchase else "PAYMENT"
-                    desc = custom_note if custom_note else f"Source: {source_name}"
-                    
-                    supplier_val = val
-                    supplier_curr_id = source_id 
+                    val = self._to_float(item.get("value"))
+                    paid_val = self._to_float(item.get("paid_value", val))
+                    source_id = item.get("source_id")
+                    source_name = str(item.get("source_name", "")).upper()
+                    mode = str(item.get("mode", "")).upper()
+                    custom_note = item.get("note", "")
+                    is_fixing = bool(item.get("is_fixing", False))
+                    fixing_price = self._to_float(item.get("fixing_price"))
+                    is_metal = mode == "METAL"
 
-                    is_metal = (mode == 'METAL')
-                    
+                    description = custom_note or f"Source: {source_name}"
+                    trans_type = "PURCHASE" if is_purchase else "PAYMENT"
+
+                    currency_id = None
+                    metal_type_id = None
+                    legacy_amount = val
+                    raw_weight = 0.0
+                    amount_debit = amount_credit = 0.0
+                    weight_debit = weight_credit = 0.0
+
                     if is_metal:
-                        if 'ARG' in source_name:
-                            metal_id = 6  # الفضة
+                        metal_type_id = self._currency_code_to_metal_type_id(cursor, supplier_id, source_name)
+                        legacy_amount = val
+                        raw_weight = val if is_fixing else paid_val
+                        if is_purchase:
+                            trans_type = "PURCHASE_GOODS"
+                            weight_credit = val
                         else:
-                            metal_id = 1  # الذهب
-                        supplier_curr_id = None 
+                            trans_type = "PAYMENT_FIXING" if is_fixing else "PAYMENT_METAL"
+                            weight_debit = val
                     else:
-                        metal_id = None
-                        if source_id != base_curr_id:
-                            cursor.execute("SELECT exchange_rate FROM Currencies WHERE id=%s", (source_id,))
+                        supplier_val = val
+                        currency_id = source_id or base_curr_id
+                        if currency_id != base_curr_id:
+                            cursor.execute("SELECT exchange_rate FROM Currencies WHERE id=%s", (currency_id,))
                             src_curr = cursor.fetchone()
-                            src_rate = float(src_curr[0]) if src_curr else 1.0
-                            
-                            converted_val = (val * src_rate) / base_rate
-                            supplier_val = round(converted_val, 2)
-                            supplier_curr_id = base_curr_id 
-                            if not custom_note: desc += f" (Équiv: {supplier_val} DA)" 
-                    
-                    # 1. تسجيل العملية في حساب المورد (ينقص دين الذهب بالوزن val)
-                    query_supplier = """
-                        INSERT INTO SupplierTransactions 
-                        (supplier_id, type, amount, currency_id, metal_type_id, description, transaction_date)
-                        VALUES (%s, %s, %s, %s, %s, %s, NOW())
-                    """
-                    cursor.execute(query_supplier, (
-                        supplier_id, trans_type, supplier_val,  
-                        supplier_curr_id, metal_id, desc
-                    ))
-                    trans_id = cursor.lastrowid
-                    
-                    # 2. تسجيل العملية في الخزنة / الصندوق
-                    if apply_to_coffre and coffre_id and paid_val > 0:
-                        coffre_amount = paid_val if is_purchase else -paid_val
-                        vault_trans_type = 'DEPOSIT' if is_purchase else 'WITHDRAWAL'
-                        
-                        # 🟢 التعديل الجوهري: تحديد العملة التي ستُسحب من الخزنة
-                        # إذا كانت العملية Fixage، فنسحب الدينار (base_curr_id) بدلاً من معدن الذهب
-                        vault_currency_id = base_curr_id if is_fixing else source_id
-                        
-                        query_vault = """
-                            INSERT INTO MoneyTransactions 
-                            (location_id, currency_id, amount, transaction_type, description, user_id, related_supplier_transaction_id, transaction_date)
-                            VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
+                            src_rate = self._to_float(src_curr[0] if src_curr else 1.0) or 1.0
+                            supplier_val = round((val * src_rate) / base_rate, 2)
+                            if not custom_note:
+                                description += f" (Equiv: {supplier_val:,.2f} DA)"
+                            currency_id = base_curr_id
+
+                        legacy_amount = supplier_val
+                        if is_purchase:
+                            trans_type = "PURCHASE_MONEY"
+                            amount_credit = supplier_val
+                        else:
+                            trans_type = "PAYMENT_CASH"
+                            amount_debit = supplier_val
+
+                    cursor.execute(
                         """
-                        cursor.execute(query_vault, (
-                            coffre_id, vault_currency_id, coffre_amount, vault_trans_type,
-                            f"Fournisseur ID: {supplier_id} | {desc}", user_id, trans_id
-                        ))
+                        INSERT INTO SupplierTransactions
+                        (
+                            supplier_id, type, amount, currency_id, metal_type_id, description,
+                            amount_debit, amount_credit,
+                            accounted_weight_debit, accounted_weight_credit,
+                            labor_price_per_gram, input_metal_type_id, raw_weight,
+                            transaction_date
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                        """,
+                        (
+                            supplier_id,
+                            trans_type,
+                            legacy_amount,
+                            currency_id,
+                            metal_type_id,
+                            description,
+                            amount_debit,
+                            amount_credit,
+                            weight_debit,
+                            weight_credit,
+                            fixing_price,
+                            metal_type_id,
+                            raw_weight,
+                        ),
+                    )
+                    trans_id = cursor.lastrowid
+
+                    if apply_to_coffre and coffre_id and paid_val > 0:
+                        vault_currency_id = base_curr_id if is_fixing else (source_id or base_curr_id)
+                        vault_amount = paid_val if is_purchase else -paid_val
+                        vault_type = "SUPPLIER_PURCHASE" if is_purchase else "SUPPLIER_PAYMENT"
+                        if is_fixing:
+                            vault_type = "SUPPLIER_FIXING"
+                        cursor.execute(
+                            """
+                            INSERT INTO MoneyTransactions
+                            (
+                                location_id, currency_id, amount, transaction_type,
+                                description, user_id, related_supplier_transaction_id, transaction_date
+                            )
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
+                            """,
+                            (
+                                coffre_id,
+                                vault_currency_id,
+                                vault_amount,
+                                vault_type,
+                                f"Fournisseur ID: {supplier_id} | {description}",
+                                user_id,
+                                trans_id,
+                            ),
+                        )
 
                 conn.commit()
-                return True, "L'opération a été enregistrée avec succès."
-
-        except Exception as e:
-            if 'conn' in locals() and conn: conn.rollback()
-            logging.error(f"Error in multi_mode settlement: {e}")
-            return False, f"Erreur de base de données : {str(e)}"
+                return True, "Operation fournisseur enregistree avec succes."
+        except Exception as exc:
+            if "conn" in locals() and conn:
+                conn.rollback()
+            logging.error(f"Error in supplier settlement: {exc}", exc_info=True)
+            return False, f"Erreur de base de donnees : {exc}"

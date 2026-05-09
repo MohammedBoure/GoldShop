@@ -83,21 +83,29 @@ class SupplierEditTransactionDialog(QDialog):
         lbl_style = "font-size: 15px; font-weight: bold; color: #34495e;"
 
         self.asset_type = self.trans_data.get('asset_type', 'CURRENCY')
+        money_amount = float(self.trans_data.get('money_amount') or 0)
+        weight_amount = float(self.trans_data.get('weight_amount') or 0)
+        self.show_money = self.asset_type in ('CURRENCY', 'MIXED') or money_amount > 0
+        self.show_weight = self.asset_type in ('METAL', 'MIXED') or weight_amount > 0
 
-        self.spin_amount = QDoubleSpinBox()
-        self.spin_amount.setRange(0, 1_000_000_000)
-        self.spin_amount.setButtonSymbols(QDoubleSpinBox.NoButtons)
-        self.spin_amount.setFixedHeight(45)
+        self.spin_money = QDoubleSpinBox()
+        self.spin_money.setRange(0, 1_000_000_000)
+        self.spin_money.setButtonSymbols(QDoubleSpinBox.NoButtons)
+        self.spin_money.setFixedHeight(45)
+        self.spin_money.setDecimals(2)
+        self.spin_money.setSuffix(" DA")
+        self.spin_money.setValue(money_amount)
+        self.spin_money.setStyleSheet(input_style + " font-weight: bold; color: #2980b9;")
 
-        if self.asset_type == 'METAL':
-            self.spin_amount.setSuffix(" g")
-            self.spin_amount.setDecimals(3)
-        else:
-            self.spin_amount.setSuffix(" DA")
-            self.spin_amount.setDecimals(2)
-
-        self.spin_amount.setValue(float(self.trans_data.get('amount', 0)))
-        self.spin_amount.setStyleSheet(input_style + " font-weight: bold; color: #c0392b;")
+        self.spin_weight = QDoubleSpinBox()
+        self.spin_weight.setRange(0, 1_000_000)
+        self.spin_weight.setButtonSymbols(QDoubleSpinBox.NoButtons)
+        self.spin_weight.setFixedHeight(45)
+        self.spin_weight.setDecimals(3)
+        self.spin_weight.setSuffix(" g")
+        self.spin_weight.setValue(weight_amount)
+        self.spin_weight.setStyleSheet(input_style + " font-weight: bold; color: #c0392b;")
+        self.spin_amount = self.spin_weight if self.show_weight and not self.show_money else self.spin_money
 
         self.inp_notes = QTextEdit()
         self.inp_notes.setPlainText(str(self.trans_data.get('description', "")))
@@ -154,6 +162,8 @@ class SupplierEditTransactionDialog(QDialog):
     def get_data(self):
         return {
             "amount": self.spin_amount.value(),
+            "money": self.spin_money.value() if self.show_money else None,
+            "weight": self.spin_weight.value() if self.show_weight else None,
             "notes": self.inp_notes.toPlainText()
         }
 
@@ -297,24 +307,22 @@ class SupplierHistoryDialog(QDialog):
             type_item.setTextAlignment(Qt.AlignCenter)
             self.table.setItem(row_idx, 2, type_item)
 
-            amount     = float(item.get('amount', 0))
-            asset_type = item.get('asset_type', 'CURRENCY')
+            weight_delta = float(item.get('weight_delta') or 0)
+            money_delta = float(item.get('money_delta') or 0)
             asset_name = item.get('asset_name', 'DA')
-
-            sign_amount = -amount if "PAYMENT" in t_type or "RETURN" in t_type else amount
 
             w_item = QTableWidgetItem("-")
             m_item = QTableWidgetItem("-")
             w_item.setFont(bold_font); w_item.setTextAlignment(Qt.AlignCenter)
             m_item.setFont(bold_font); m_item.setTextAlignment(Qt.AlignCenter)
 
-            if asset_type == 'METAL':
+            if abs(weight_delta) > 0.000001:
                 metal_code = f" ({asset_name})" if asset_name in ['ARG', 'OR'] else ""
-                w_item.setText(f"{sign_amount:+.3f} g{metal_code}")
-                w_item.setForeground(QColor("#d35400") if sign_amount > 0 else QColor("#27ae60"))
-            else:
-                m_item.setText(f"{sign_amount:+,.2f} {asset_name}".replace(",", " "))
-                m_item.setForeground(QColor("#d35400") if sign_amount > 0 else QColor("#27ae60"))
+                w_item.setText(f"{weight_delta:+.3f} g{metal_code}")
+                w_item.setForeground(QColor("#d35400") if weight_delta > 0 else QColor("#27ae60"))
+            if abs(money_delta) > 0.000001:
+                m_item.setText(f"{money_delta:+,.2f} DA".replace(",", " "))
+                m_item.setForeground(QColor("#d35400") if money_delta > 0 else QColor("#27ae60"))
 
             self.table.setItem(row_idx, 3, w_item)
             self.table.setItem(row_idx, 4, m_item)
@@ -350,7 +358,11 @@ class SupplierHistoryDialog(QDialog):
         if dlg.exec():
             new_data = dlg.get_data()
             success = self.manager.suppliers.update_transaction(
-                item_data['id'], new_data['amount'], new_data['notes']
+                item_data['id'],
+                new_amount=new_data.get('amount'),
+                new_notes=new_data.get('notes'),
+                new_weight=new_data.get('weight'),
+                new_money=new_data.get('money')
             )
             if success:
                 self.load_history()
@@ -751,6 +763,8 @@ class SupplierTransactionDialog(QDialog):
         is_metal = self._is_metal_currency(curr)
         is_purchase = self.btn_purchase.isChecked()
         is_payment = self.btn_payment.isChecked()
+
+        self.chk_real_move.setChecked(not is_purchase)
 
         self.selected_metal_ids = []
         self.selected_physical_weight = 0.0

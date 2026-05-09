@@ -103,37 +103,25 @@ class StatisticsManager:
 
                 # 7. ديون الموردين (DZD, GOLD, SILVER) - تم تصحيح أسماء الأعمدة لتطابق قاعدة البيانات!
                 query_supp_money = """
-                    SELECT SUM(bal) as total_debt FROM (
-                        SELECT 
-                            (COALESCE((SELECT SUM(initial_amount) FROM PartnerInitialBalances WHERE partner_id=s.id AND partner_type='SUPPLIER' AND currency_id = 1), 0) +
-                             COALESCE((SELECT SUM(amount) FROM SupplierTransactions WHERE supplier_id=s.id AND type='PURCHASE' AND currency_id=1), 0) -
-                             COALESCE((SELECT SUM(amount) FROM SupplierTransactions WHERE supplier_id=s.id AND type='PAYMENT' AND currency_id=1), 0)) as bal
-                        FROM Suppliers s
-                    ) as sub WHERE bal > 0
+                    SELECT COALESCE(SUM(money_balance_dzd), 0) as total_debt
+                    FROM SupplierBalanceView
+                    WHERE money_balance_dzd > 0
                 """
                 cursor.execute(query_supp_money)
                 metrics['supplier_debts'] = float(cursor.fetchone()['total_debt'] or 0)
 
                 query_supp_gold = """
-                    SELECT SUM(bal) as total_debt FROM (
-                        SELECT 
-                            (COALESCE((SELECT SUM(initial_amount) FROM PartnerInitialBalances WHERE partner_id=s.id AND partner_type='SUPPLIER' AND metal_type_id IN (SELECT id FROM MetalTypes WHERE metal_category='GOLD' AND LOWER(name) NOT LIKE '%argent%')), 0) +
-                             COALESCE((SELECT SUM(amount) FROM SupplierTransactions WHERE supplier_id=s.id AND type='PURCHASE' AND metal_type_id IN (SELECT id FROM MetalTypes WHERE metal_category='GOLD' AND LOWER(name) NOT LIKE '%argent%')), 0) -
-                             COALESCE((SELECT SUM(amount) FROM SupplierTransactions WHERE supplier_id=s.id AND type='PAYMENT' AND metal_type_id IN (SELECT id FROM MetalTypes WHERE metal_category='GOLD' AND LOWER(name) NOT LIKE '%argent%')), 0)) as bal
-                        FROM Suppliers s
-                    ) as sub WHERE bal > 0
+                    SELECT COALESCE(SUM(gold_balance_grams), 0) as total_debt
+                    FROM SupplierBalanceView
+                    WHERE gold_balance_grams > 0
                 """
                 cursor.execute(query_supp_gold)
                 metrics['supplier_debts_gold'] = float(cursor.fetchone()['total_debt'] or 0)
 
                 query_supp_silver = """
-                    SELECT SUM(bal) as total_debt FROM (
-                        SELECT 
-                            (COALESCE((SELECT SUM(initial_amount) FROM PartnerInitialBalances WHERE partner_id=s.id AND partner_type='SUPPLIER' AND metal_type_id IN (SELECT id FROM MetalTypes WHERE metal_category='SILVER' OR LOWER(name) LIKE '%argent%')), 0) +
-                             COALESCE((SELECT SUM(amount) FROM SupplierTransactions WHERE supplier_id=s.id AND type='PURCHASE' AND metal_type_id IN (SELECT id FROM MetalTypes WHERE metal_category='SILVER' OR LOWER(name) LIKE '%argent%')), 0) -
-                             COALESCE((SELECT SUM(amount) FROM SupplierTransactions WHERE supplier_id=s.id AND type='PAYMENT' AND metal_type_id IN (SELECT id FROM MetalTypes WHERE metal_category='SILVER' OR LOWER(name) LIKE '%argent%')), 0)) as bal
-                        FROM Suppliers s
-                    ) as sub WHERE bal > 0
+                    SELECT COALESCE(SUM(silver_balance_grams), 0) as total_debt
+                    FROM SupplierBalanceView
+                    WHERE silver_balance_grams > 0
                 """
                 cursor.execute(query_supp_silver)
                 metrics['supplier_debts_silver'] = float(cursor.fetchone()['total_debt'] or 0)
@@ -167,9 +155,20 @@ class StatisticsManager:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
                 query = """
-                    SELECT DATE(transaction_date) as date, SUM(amount) as daily_cost
+                    SELECT
+                        DATE(transaction_date) as date,
+                        SUM(
+                            CASE
+                                WHEN COALESCE(amount_credit, 0) <> 0 OR COALESCE(amount_debit, 0) <> 0
+                                    THEN COALESCE(amount_credit, 0)
+                                WHEN currency_id = 1
+                                    THEN amount
+                                ELSE 0
+                            END
+                        ) as daily_cost
                     FROM SupplierTransactions
-                    WHERE type = 'PURCHASE' AND transaction_date >= DATE_SUB(CURDATE(), INTERVAL %s DAY)
+                    WHERE UPPER(type) LIKE 'PURCHASE%'
+                      AND transaction_date >= DATE_SUB(CURDATE(), INTERVAL %s DAY)
                     GROUP BY DATE(transaction_date)
                     ORDER BY DATE(transaction_date) ASC
                 """

@@ -320,12 +320,12 @@ class ArtisansTab(QWidget):
             elif "PAYMENT" in t_type: type_item.setForeground(QColor("#27ae60"))
             self.table_history.setItem(row, 1, type_item)
 
-            amount = float(trans.get('amount', 0))
-            asset_type = trans.get('asset_type', 'CURRENCY')
+            weight_delta = float(trans.get('weight_delta') or 0)
+            money_delta = float(trans.get('money_delta') or 0)
             asset_name = str(trans.get('asset_name', 'DA')).upper()
-            metal_id = trans.get('metal_type_id')
-
-            sign_amount = -amount if "PAYMENT" in t_type or "RETURN" in t_type else amount
+            metal_id = trans.get('resolved_metal_type_id') or trans.get('metal_type_id')
+            asset_type = 'METAL' if abs(weight_delta) > 0.000001 else 'CURRENCY'
+            sign_amount = weight_delta if asset_type == 'METAL' else money_delta
 
             w_item = QTableWidgetItem("-")
             m_item = QTableWidgetItem("-")
