@@ -11,6 +11,7 @@ import qtawesome as qta
 from PySide6.QtCore import Qt, QRegularExpression
 from PySide6.QtGui import QBrush, QColor, QFont, QSyntaxHighlighter, QTextCharFormat
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -96,18 +97,56 @@ class QssSyntaxHighlighter(QSyntaxHighlighter):
 class StructureDesignerDialog(QDialog):
     def __init__(self, config, save_callback, parent=None):
         super().__init__(parent)
+        self.setObjectName("structureDesignerDialog")
         self.setWindowTitle("Structure du programme")
-        self.resize(1320, 820)
-        self.setMinimumSize(1120, 720)
+        self.setWindowFlag(Qt.WindowMaximizeButtonHint, True)
+        self.setWindowFlag(Qt.WindowMinimizeButtonHint, True)
+        self.setSizeGripEnabled(True)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.editor = InterfaceCustomizationTab(config, save_callback, structure_only=True)
         layout.addWidget(self.editor)
+        self._fit_to_available_screen(parent)
+        self.setWindowState(self.windowState() | Qt.WindowMaximized)
+
+    def showEvent(self, event):
+        self._fit_to_available_screen(self.parentWidget())
+        self.setWindowState(self.windowState() | Qt.WindowMaximized)
+        super().showEvent(event)
+
+    def _fit_to_available_screen(self, parent=None):
+        screen = self._resolve_screen(parent)
+        if screen is None:
+            return
+
+        geometry = screen.availableGeometry()
+        if not geometry.isValid():
+            return
+
+        min_width = min(max(900, int(geometry.width() * 0.70)), geometry.width())
+        min_height = min(max(620, int(geometry.height() * 0.70)), geometry.height())
+        self.setMinimumSize(min_width, min_height)
+        self.setGeometry(geometry)
+
+    def _resolve_screen(self, parent=None):
+        for widget in (parent, self):
+            if widget is None:
+                continue
+            window = widget.window()
+            handle = window.windowHandle() if window is not None else None
+            if handle is not None and handle.screen() is not None:
+                return handle.screen()
+            if window is not None and window.screen() is not None:
+                return window.screen()
+
+        app = QApplication.instance()
+        return app.primaryScreen() if app is not None else None
 
 
 class InterfaceCustomizationTab(QWidget):
     def __init__(self, config, save_callback, structure_only=False):
         super().__init__()
+        self.setObjectName("interfaceCustomizationTab")
         self.config = config
         self.save_callback = save_callback
         self.structure_only = structure_only

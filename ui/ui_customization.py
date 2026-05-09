@@ -332,8 +332,29 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
         color: {palette['text']};
         font-size: {font_size}px;
     }}
+    QDialog#structureDesignerDialog, QWidget#interfaceCustomizationTab {{
+        background: {palette['background']};
+    }}
     QWidget#main_widget, QStackedWidget {{
         background: {palette['background']};
+    }}
+    QLabel#pageTitle {{
+        color: {palette['text']};
+        font-size: {_px(22, scale)}px;
+        font-weight: 800;
+    }}
+    QLabel#sectionTitle {{
+        color: {palette['text']};
+        font-size: {_px(15, scale)}px;
+        font-weight: 700;
+    }}
+    QLabel#mutedLabel {{
+        color: {palette['muted']};
+    }}
+    QFrame#panel {{
+        background: {palette['surface']};
+        border: 1px solid {palette['border']};
+        border-radius: {radius}px;
     }}
     QFrame#sidebar_container, QWidget#header_container, QWidget#nav_content {{
         background: {palette['sidebar']};
