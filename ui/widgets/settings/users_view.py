@@ -11,112 +11,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QBrush
 import qtawesome as qta
-
-# ===========================================================
-# شجرة الصلاحيات الشاملة 
-# ===========================================================
-SYSTEM_PERMISSIONS = {
-    "1. MENU_SIDEBAR": {
-        "label": "Menu latéral (interfaces principales)",
-        "icon": "fa5s.bars",
-        "perms": {
-            "nav_dashboard": "Tableau de bord (Dashboard)",
-            "nav_inventory": "Stock et produits",
-            "nav_sales": "Point de vente (POS)",
-            "nav_versement": "Versements & Dettes",
-            "nav_partners": "Partenaires et clients",
-            "nav_services": "Atelier et services",
-            "nav_finance": "Finance et caisse",
-            "nav_reports": "Rapports",
-            "nav_history": "Historique et traçabilité",
-            "nav_data": "Données de base",
-            "nav_settings": "Paramètres et utilisateurs",
-        }
-    },
-    "1_2. TOOLS_ACCESS": {
-        "label": "Accès aux Outils Rapides",
-        "icon": "fa5s.tools",
-        "perms": {
-            "tool_calculator": "Calculatrice Or",
-            "tool_audit": "Contrôle Caisse",
-            "tool_zakat": "Calculateur Zakat",
-            "tool_market_prices": "Marché (Devises)"
-        }
-    },
-    "1_5. INVENTORY_TABS": {
-        "label": "Onglets du stock",
-        "icon": "fa5s.boxes",
-        "perms": {
-            "tab_inv_list": "Liste du stock (affichage et recherche)",
-            "tab_inv_form": "Ajouter des produits"
-        }
-    },
-    "2. PARTNERS_TABS": {
-        "label": "Onglets des partenaires",
-        "icon": "fa5s.users",
-        "perms": {
-            "tab_clients": "Gestion des clients",
-            "tab_suppliers": "Gestion des fournisseurs et artisans"
-        }
-    },
-    "3. SERVICES_TABS": {
-        "label": "Onglets de l’atelier",
-        "icon": "fa5s.tools",
-        "perms": {
-            "tab_repairs": "Gestion des réparations",
-            "tab_artisans": "Comptes des artisans"
-        }
-    },
-    "4. FINANCE_TABS": {
-        "label": "Onglets financiers",
-        "icon": "fa5s.wallet",
-        "perms": {
-            "finance_view": "Résumé financier général",
-            "tab_treasury_ops": "Opérations Rapides (Caisses/Coffres)",
-            "tab_cashbox": "Registre de caisse",
-            "tab_expenses": "Gestion des dépenses"
-        }
-    },
-    "5. DATA_TABS": {
-        "label": "Onglets des données de base",
-        "icon": "fa5s.database",
-        "perms": {
-            "tab_metals": "Types de métaux",
-            "tab_categories": "Catégories de produits",
-            "tab_product_names": "Désignations (Noms des produits)",
-            "tab_invoice_notes": "Notes de facture (الشروط والملاحظات)", 
-            "tab_locations": "Emplacements de stockage",
-            "tab_currencies": "Devises",
-            "tab_treasury_locs": "Coffres et caisses",
-            "tab_exp_cats": "Catégories de dépenses"
-        }
-    },
-    "6. HISTORY_TABS": {
-        "label": "Onglets d’historique",
-        "icon": "fa5s.history",
-        "perms": {
-            "tab_hist_sessions": "Historique des sessions",
-            "tab_hist_sales": "Historique des ventes",
-            "tab_hist_products": "Tableau des Réalisations (Événements)"
-        }
-    },
-    "7. SETTINGS_TABS": {
-        "label": "Onglets des paramètres",
-        "icon": "fa5s.cogs",
-        "perms": {
-            "tab_config": "Paramètres généraux du système",
-            "tab_users": "Gestion des permissions et des utilisateurs",
-            "tab_system_logs":"Logs"
-        }
-    },
-    "8. SENSITIVE_ACTIONS": {
-        "label": "Actions sensibles",
-        "icon": "fa5s.user-shield",
-        "perms": {
-            "act_sale_correction": "Correction avancÃ©e des ventes depuis Versement"
-        }
-    }
-}
+from permissions_catalog import PERMISSION_TREE
 
 class UsersManagementView(QWidget):
     def __init__(self, manager):
@@ -211,7 +106,7 @@ class UsersManagementView(QWidget):
         self.load_users()
 
     def build_permissions_tree(self):
-        """بناء الشجرة باستخدام منطق يدوي صارم لتجنب أخطاء PySide6"""
+        """Build the recursive tree from the central permission catalog."""
         self.tree_perms.blockSignals(True)
         self.tree_perms.clear()
         
@@ -219,75 +114,96 @@ class UsersManagementView(QWidget):
         header_font.setBold(True)
         header_font.setPointSize(10)
 
-        for group_id, content in sorted(SYSTEM_PERMISSIONS.items()):
-            group_item = QTreeWidgetItem(self.tree_perms)
-            group_item.setText(0, content["label"])
-            group_item.setIcon(0, qta.icon(content["icon"], color="#d4af37"))
-            
-            # إزالة AutoTristate تماماً
-            group_item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
-            group_item.setCheckState(0, Qt.Unchecked)
-            
-            group_item.setFont(0, header_font)
-            group_item.setForeground(0, QBrush(QColor("#2c3e50")))
-            group_item.setBackground(0, QBrush(QColor("#f4f7fa")))
-
-            if "perms" in content:
-                for key, label in content["perms"].items():
-                    child = QTreeWidgetItem(group_item)
-                    child.setText(0, label)
-                    child.setData(0, Qt.UserRole, key)
-                    child.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
-                    child.setCheckState(0, Qt.Unchecked)
-                    
-                    if key.startswith("nav_"): icon = "fa5s.th-large"
-                    elif key.startswith("tab_"): icon = "fa5s.folder"
-                    elif key == "finance_view": icon = "fa5s.chart-bar"
-                    else: icon = "fa5s.check-circle"
-                    child.setIcon(0, qta.icon(icon, color="#7f8c8d"))
+        for node in PERMISSION_TREE:
+            self._add_permission_node(self.tree_perms, node, header_font, depth=0)
 
         self.tree_perms.expandAll()
         self.tree_perms.blockSignals(False)
 
+    def _add_permission_node(self, parent, node, header_font, depth=0):
+        item = QTreeWidgetItem(parent)
+        item.setText(0, node.get("label", node.get("key", "")))
+        item.setData(0, Qt.UserRole, node.get("key"))
+        item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
+        item.setCheckState(0, Qt.Unchecked)
+
+        icon_name = node.get("icon") or self._fallback_permission_icon(node.get("key"))
+        icon_color = "#d4af37" if depth == 0 else "#7f8c8d"
+        if icon_name:
+            item.setIcon(0, qta.icon(icon_name, color=icon_color))
+
+        if depth == 0:
+            item.setFont(0, header_font)
+            item.setForeground(0, QBrush(QColor("#2c3e50")))
+            item.setBackground(0, QBrush(QColor("#f4f7fa")))
+
+        for child_node in node.get("children", []):
+            self._add_permission_node(item, child_node, header_font, depth + 1)
+        return item
+
+    @staticmethod
+    def _fallback_permission_icon(key):
+        if not key:
+            return "fa5s.folder"
+        if key.startswith("nav_"):
+            return "fa5s.th-large"
+        if key.startswith("tab_"):
+            return "fa5s.folder"
+        if key.startswith("act_"):
+            return "fa5s.check-circle"
+        if key.startswith("tool_"):
+            return "fa5s.tools"
+        return "fa5s.circle"
+
     def handle_item_changed(self, item, column):
-        """منطق يدوي قوي لربط الآباء بالأبناء لتفادي ثغرات الواجهة"""
+        """Keep every level synchronized without Qt AutoTristate."""
         self.tree_perms.blockSignals(True)
         
-        # إذا كان العنصر "أب" (مجموعة)
-        if item.childCount() > 0:
-            state = item.checkState(0)
-            for i in range(item.childCount()):
-                item.child(i).setCheckState(0, state)
+        state = item.checkState(0)
+        if item.childCount() > 0 and state != Qt.PartiallyChecked:
+            self._set_children_state(item, state)
         
-        # إذا كان العنصر "ابن" (تبويب)
-        else:
-            parent = item.parent()
-            if parent:
-                checked_count = sum(1 for i in range(parent.childCount()) if parent.child(i).checkState(0) == Qt.Checked)
-                if checked_count == 0:
-                    parent.setCheckState(0, Qt.Unchecked)
-                elif checked_count == parent.childCount():
-                    parent.setCheckState(0, Qt.Checked)
-                else:
-                    parent.setCheckState(0, Qt.PartiallyChecked)
+        self._refresh_parent_state(item.parent())
                     
         self.tree_perms.blockSignals(False)
 
+    def _set_children_state(self, item, state):
+        for i in range(item.childCount()):
+            child = item.child(i)
+            child.setCheckState(0, state)
+            self._set_children_state(child, state)
+
+    def _refresh_parent_state(self, parent):
+        while parent:
+            child_states = [
+                parent.child(i).checkState(0)
+                for i in range(parent.childCount())
+            ]
+            if all(state == Qt.Checked for state in child_states):
+                parent.setCheckState(0, Qt.Checked)
+            elif all(state == Qt.Unchecked for state in child_states):
+                parent.setCheckState(0, Qt.Unchecked)
+            else:
+                parent.setCheckState(0, Qt.PartiallyChecked)
+            parent = parent.parent()
+
     def get_selected_permissions(self):
-        """جلب المفاتيح من الأبناء فقط بدقة"""
+        """Return selected permission keys from all tree depths."""
         selected = []
         for i in range(self.tree_perms.topLevelItemCount()):
-            group = self.tree_perms.topLevelItem(i)
-            for j in range(group.childCount()):
-                child = group.child(j)
-                if child.checkState(0) == Qt.Checked:
-                    key = child.data(0, Qt.UserRole)
-                    if key: selected.append(key)
+            self._collect_checked_permissions(self.tree_perms.topLevelItem(i), selected)
         return json.dumps(selected)
 
+    def _collect_checked_permissions(self, item, selected):
+        key = item.data(0, Qt.UserRole)
+        if key and item.checkState(0) == Qt.Checked:
+            selected.append(key)
+        for i in range(item.childCount()):
+            self._collect_checked_permissions(item.child(i), selected)
+
     def set_permissions_from_json(self, json_str):
-        """إسقاط البيانات المحفوظة على الشجرة بأمان تام"""
-        self.tree_perms.blockSignals(True) # منع الإشارات أثناء التحميل لتفادي التداخل
+        """Apply a stored flat permission list to the recursive tree."""
+        self.tree_perms.blockSignals(True)
         try:
             perms_list = json.loads(json_str) if json_str else []
             if isinstance(perms_list, str): 
@@ -295,29 +211,31 @@ class UsersManagementView(QWidget):
         except:
             perms_list = []
 
+        perms_set = set(perms_list)
         for i in range(self.tree_perms.topLevelItemCount()):
-            group = self.tree_perms.topLevelItem(i)
-            checked_children = 0
-            
-            # تحديد الأبناء
-            for j in range(group.childCount()):
-                child = group.child(j)
-                key = child.data(0, Qt.UserRole)
-                if key and key in perms_list:
-                    child.setCheckState(0, Qt.Checked)
-                    checked_children += 1
-                else:
-                    child.setCheckState(0, Qt.Unchecked)
-            
-            # تحديد الأب بناءً على أبنائه
-            if checked_children == 0:
-                group.setCheckState(0, Qt.Unchecked)
-            elif checked_children == group.childCount():
-                group.setCheckState(0, Qt.Checked)
-            else:
-                group.setCheckState(0, Qt.PartiallyChecked)
+            self._apply_permissions_to_item(self.tree_perms.topLevelItem(i), perms_set)
 
         self.tree_perms.blockSignals(False)
+
+    def _apply_permissions_to_item(self, item, perms_set):
+        key = item.data(0, Qt.UserRole)
+        if item.childCount() == 0:
+            item.setCheckState(0, Qt.Checked if key in perms_set else Qt.Unchecked)
+            return item.checkState(0)
+
+        child_states = [
+            self._apply_permissions_to_item(item.child(i), perms_set)
+            for i in range(item.childCount())
+        ]
+        if key and key in perms_set:
+            item.setCheckState(0, Qt.Checked)
+        elif all(state == Qt.Checked for state in child_states):
+            item.setCheckState(0, Qt.Checked)
+        elif all(state == Qt.Unchecked for state in child_states):
+            item.setCheckState(0, Qt.Unchecked)
+        else:
+            item.setCheckState(0, Qt.PartiallyChecked)
+        return item.checkState(0)
 
     def load_users(self):
         self.table.setRowCount(0)
