@@ -1,5 +1,6 @@
 # ui/widgets/settings/settings_tab.py
 
+import copy
 import os
 import json
 import datetime
@@ -18,6 +19,8 @@ from .label_printer_tab import LabelPrinterSettingsTab
 from .thermal_printer_tab import ThermalPrinterTab
 from .system_logs_tab import SystemLogsTab
 from .pdf_printer_tab import PdfPrinterTab
+from .interface_customization_tab import InterfaceCustomizationTab
+from ui.ui_customization import DEFAULT_UI_CUSTOMIZATION, ensure_ui_customization
 
 CONFIG_FILE = "config.json"
 
@@ -38,6 +41,7 @@ class SettingsTab(QWidget):
             "theme": "Standard (Gold)",
             "zoom_level": 100,
             "animations": True,
+            "ui_customization": copy.deepcopy(DEFAULT_UI_CUSTOMIZATION),
             "default_gold_purity": 730.0,   
             "default_silver_purity": 925.0, 
             
@@ -137,6 +141,9 @@ class SettingsTab(QWidget):
         # 2. تبويبة العرض
         self.tab_graphics = self.create_graphics_tab()
         self.tabs.addTab(self.tab_graphics, qta.icon("fa5s.desktop"), "Affichage")
+
+        self.tab_interface_customization = InterfaceCustomizationTab(self.config, self.save_config)
+        self.tabs.addTab(self.tab_interface_customization, qta.icon("fa5s.palette"), "Interface")
         
         # 3. تبويبة الطابعة الحرارية
         self.tab_thermal_printer = ThermalPrinterTab(self.config, self.save_config)
@@ -377,6 +384,7 @@ class SettingsTab(QWidget):
                     data = json.load(f)
                     self._update_dict_recursive(self.config, data)
             except: pass
+        ensure_ui_customization(self.config)
 
     def _update_dict_recursive(self, d, u):
         for k, v in u.items():
@@ -414,17 +422,22 @@ class SettingsTab(QWidget):
         self.tab_thermal_printer.update_config_dict()
         self.tab_label_printer.update_config_dict()
         self.tab_pdf_printer.update_config_dict()
+        if hasattr(self, "tab_interface_customization"):
+            self.tab_interface_customization.update_config_dict()
 
         try:
             with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
                 json.dump(self.config, f, indent=4, ensure_ascii=False)
             self.apply_graphics_live()
-            QMessageBox.information(self, "Succès", "Les paramètres ont été enregistrés avec succès.")
-            
+
             # إرسال إشارة للنافذة الرئيسية لتحديث المؤقت فوراً دون الحاجة لإعادة التشغيل
             main_window = self.window()
+            if hasattr(main_window, 'apply_ui_customization_config'):
+                main_window.apply_ui_customization_config(self.config.get("ui_customization"))
             if hasattr(main_window, 'setup_auto_backup_timer'):
                 main_window.setup_auto_backup_timer()
+
+            QMessageBox.information(self, "Succès", "Les paramètres ont été enregistrés avec succès.")
                 
         except Exception as e:
             QMessageBox.critical(self, "Erreur", f"Erreur lors de la sauvegarde : {str(e)}")

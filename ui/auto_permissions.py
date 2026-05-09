@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from permissions_catalog import get_auto_permissions_registry_path
+from ui.ui_customization import apply_control_override, apply_table_column_override
 
 try:
     from PySide6.QtWidgets import QCommandLinkButton
@@ -238,6 +239,11 @@ class AutoPermissionController(QObject):
         self._global_app = None
         self._pending_scan_ids = set()
         self._technical_key_dialog = None
+        self._ui_customization_provider = lambda: {}
+        self._active_ui_customization = None
+
+    def set_ui_customization_provider(self, provider):
+        self._ui_customization_provider = provider if callable(provider) else (lambda: {})
 
     def install_global(self, app=None, root_widget=None):
         """Install application-wide discovery for widgets/actions created later."""
@@ -290,6 +296,8 @@ class AutoPermissionController(QObject):
         if root_widget is None or not _is_live_widget(root_widget):
             return
         completed = False
+        previous_ui_customization = self._active_ui_customization
+        self._active_ui_customization = self._load_ui_customization()
         try:
             self._install_filter_tree(root_widget)
 
@@ -323,6 +331,7 @@ class AutoPermissionController(QObject):
                 self._bind_widget_actions(widget, root_widget)
             completed = True
         finally:
+            self._active_ui_customization = previous_ui_customization
             self.registry.flush()
             if completed and _is_live_widget(root_widget):
                 root_widget.setProperty(_SCANNED_PROP, True)
@@ -560,6 +569,7 @@ class AutoPermissionController(QObject):
         key = record["key"]
         known = self.registry.contains(key)
         self._install_table_column_hint(table, column, record)
+        self._apply_ui_table_column_customization(table, column, key)
         if self.is_admin() or known:
             self.registry.register(record)
         if self.is_admin() or not known:
@@ -577,6 +587,7 @@ class AutoPermissionController(QObject):
         control.setProperty(_KEY_PROP, key)
         self._install_ui_element_metadata(control, record)
         self._install_technical_key_hint(control, key)
+        self._apply_ui_control_customization(control, key)
         if self.is_admin() or known:
             self.registry.register(record)
         if self.is_admin() or known:
@@ -635,6 +646,27 @@ class AutoPermissionController(QObject):
             control.setProperty(_UI_TYPE_PROP, metadata.get("element_type"))
         except RuntimeError:
             return
+
+    def _ui_override_for_key(self, key):
+        ui_config = self._active_ui_customization
+        if ui_config is None:
+            ui_config = self._load_ui_customization()
+        overrides = ui_config.get("element_overrides") or {}
+        return overrides.get(str(key)) or {}
+
+    def _load_ui_customization(self):
+        try:
+            return self._ui_customization_provider() or {}
+        except Exception:
+            return {}
+
+    def _apply_ui_control_customization(self, control, key):
+        override = self._ui_override_for_key(key)
+        apply_control_override(control, override)
+
+    def _apply_ui_table_column_customization(self, table, column, key):
+        override = self._ui_override_for_key(key)
+        apply_table_column_override(table, column, override)
 
     def _is_data_container(self, widget, root_widget):
         if not isinstance(widget, DATA_CONTAINER_TYPES):

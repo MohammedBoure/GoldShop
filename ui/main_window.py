@@ -5,6 +5,7 @@ import sys
 import re
 import json
 import logging
+import copy
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                                QStackedWidget, QLabel, QPushButton, QFrame, QButtonGroup, 
                                QTabWidget, QMessageBox, QScrollArea, QDialog, QGridLayout, QSizePolicy,
@@ -16,6 +17,7 @@ import qtawesome as qta
 from database import active_user_id
 from permissions_catalog import expand_permission_keys
 from ui.auto_permissions import AutoPermissionController, set_permission_scope
+from ui.ui_customization import active_theme, build_application_stylesheet, ensure_ui_customization
 
 def get_resource_path(relative_path):
     try:
@@ -102,6 +104,9 @@ class MainWindow(QMainWindow):
         )
 
         self.config_file = "config.json"
+        self._ui_customization_cache = None
+        self._ui_customization_cache_mtime = None
+        self.auto_permissions.set_ui_customization_provider(self.get_ui_customization_config)
         
         # إعدادات الزووم
         self.zoom_scale = 1.0 
@@ -124,6 +129,7 @@ class MainWindow(QMainWindow):
 
         # Widget Principal
         self.main_widget = QWidget()
+        self.main_widget.setObjectName("main_widget")
         self.setCentralWidget(self.main_widget)
         self.main_layout = QHBoxLayout(self.main_widget)
         self.main_layout.setContentsMargins(0, 0, 0, 0)
@@ -269,21 +275,57 @@ class MainWindow(QMainWindow):
                     self.zoom_scale = float(config.get("zoom_level", 100)) / 100.0
             except: self.zoom_scale = 1.0
 
+    def get_ui_customization_config(self):
+        mtime = self._config_mtime()
+        if self._ui_customization_cache is not None and self._ui_customization_cache_mtime == mtime:
+            return self._ui_customization_cache
+
+        config = {}
+        if os.path.exists(self.config_file):
+            try:
+                with open(self.config_file, 'r', encoding='utf-8') as f:
+                    config = json.load(f)
+            except Exception:
+                config = {}
+        self._ui_customization_cache = ensure_ui_customization(config)
+        self._ui_customization_cache_mtime = mtime
+        return self._ui_customization_cache
+
+    def _config_mtime(self):
+        try:
+            return os.path.getmtime(self.config_file)
+        except OSError:
+            return None
+
+    def set_ui_customization_config(self, ui_config):
+        config = {"ui_customization": copy.deepcopy(ui_config or {})}
+        self._ui_customization_cache = ensure_ui_customization(config)
+        self._ui_customization_cache_mtime = self._config_mtime()
+
+    def current_ui_theme(self):
+        return active_theme(self.get_ui_customization_config())
+
     def load_scaled_stylesheet(self):
         try:
             style_path = get_resource_path("ui/styles.qss")
+            content = ""
             if os.path.exists(style_path):
                 with open(style_path, "r", encoding="utf-8") as f:
                     content = f.read()
-                def scale_px(m):
-                    val = int(m.group(1))
-                    return f"{val}px" if val <= 1 else f"{int(val * self.zoom_scale)}px"
-                self.setStyleSheet(re.sub(r'(\d+)px', scale_px, content))
+            def scale_px(m):
+                val = int(m.group(1))
+                return f"{val}px" if val <= 1 else f"{int(val * self.zoom_scale)}px"
+            scaled = re.sub(r'(\d+)px', scale_px, content)
+            custom = build_application_stylesheet(self.get_ui_customization_config(), self.zoom_scale)
+            self.setStyleSheet(f"{scaled}\n{custom}")
         except: pass
 
     def refresh_ui_scaling(self):
-        self.sidebar_full_width = int(self.base_sidebar_full * self.zoom_scale)
-        self.sidebar_compact_width = int(self.base_sidebar_compact * self.zoom_scale)
+        layout = self.current_ui_theme().get("layout", {})
+        full_base = int(layout.get("sidebar_full_width", self.base_sidebar_full) or self.base_sidebar_full)
+        compact_base = int(layout.get("sidebar_compact_width", self.base_sidebar_compact) or self.base_sidebar_compact)
+        self.sidebar_full_width = int(full_base * self.zoom_scale)
+        self.sidebar_compact_width = int(compact_base * self.zoom_scale)
         current_width = self.sidebar_full_width if self.is_sidebar_expanded else self.sidebar_compact_width
         if hasattr(self, 'sidebar_container'): self.sidebar_container.setFixedWidth(current_width)
         icon_size = int(20 * self.zoom_scale)
@@ -294,6 +336,16 @@ class MainWindow(QMainWindow):
         if hasattr(self, 'btn_logout'): self.btn_logout.setIconSize(QSize(icon_size, icon_size))
 
         self.load_scaled_stylesheet()
+
+    def apply_ui_customization_config(self, ui_config=None):
+        if ui_config is not None:
+            self.set_ui_customization_config(ui_config)
+        self.refresh_ui_scaling()
+        if hasattr(self, 'auto_permissions'):
+            for widget in list(getattr(self, 'loaded_pages', {}).values()):
+                if widget is not None:
+                    widget.setProperty("_auto_permission_dirty", True)
+                    self.auto_permissions.scan_if_needed(widget)
 
     def save_zoom_setting(self):
         current_config = {}
