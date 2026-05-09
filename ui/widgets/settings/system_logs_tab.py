@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QDate
 from PySide6.QtGui import QFont, QColor
 import qtawesome as qta
+from ui.deferred_loading import defer_initial_load
 
 class LogDetailsDialog(QDialog):
     def __init__(self, action_name, details_json_str, parent=None):
@@ -44,8 +45,7 @@ class SystemLogsTab(QWidget):
         self.current_logs_data = []
         
         self.init_ui()
-        self.load_filters()
-        self.load_data()
+        defer_initial_load(self, self.refresh_data)
 
     def init_ui(self):
         main_layout = QVBoxLayout(self)
@@ -143,6 +143,10 @@ class SystemLogsTab(QWidget):
         modules = self.manager.system_log.get_available_modules()
         for mod in modules:
             self.combo_modules.addItem(mod, mod)
+
+    def refresh_data(self):
+        self.load_filters()
+        self.load_data()
 
     def get_filter_params(self):
         params = {

@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 import qtawesome as qta
+from ui.deferred_loading import defer_initial_load
 
 class ExpenseCategoriesTab(QWidget):
     def __init__(self, manager):
@@ -71,7 +72,7 @@ class ExpenseCategoriesTab(QWidget):
         layout.addWidget(form_frame)
 
         self.current_id = None
-        self.load_data()
+        defer_initial_load(self, self.load_data)
 
     def load_data(self):
         self.table.setRowCount(0)

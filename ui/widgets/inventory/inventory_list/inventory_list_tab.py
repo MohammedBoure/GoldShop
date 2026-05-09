@@ -15,6 +15,7 @@ from ui.dialogs.Product_edit import ProductEditDialog
 from ui.dialogs.printer_label import LabelPrintPreviewDialog
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 from ui.tools.virtual_numpad import VirtualNumpad
+from ui.deferred_loading import defer_initial_load
 from ._helpers import SortableTableWidgetItem, load_label_config
 
 
@@ -77,7 +78,7 @@ class InventoryListTab(QWidget):
         self.lbl_status.setStyleSheet("color: #7f8c8d; font-size: 12px; font-weight: bold;")
         layout.addWidget(self.lbl_status)
 
-        self.load_combos()
+        defer_initial_load(self, self.refresh_data)
 
     def _open_weight_filter_dialog(self):
         dialog = WeightFilterDialog(self.filter_min_weight, self.filter_max_weight, self)

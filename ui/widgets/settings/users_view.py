@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 
 from permissions_catalog import get_permission_tree
+from ui.deferred_loading import defer_initial_load
 from permission_profiles import (
     delete_permission_profile,
     load_permission_profiles,
@@ -388,7 +389,7 @@ class UsersManagementView(QWidget):
         splitter.setStretchFactor(1, 3)
         splitter.setSizes([360, 860])
 
-        self.load_users()
+        defer_initial_load(self, self.refresh_view_data)
 
     def _build_users_panel(self):
         panel = QFrame()

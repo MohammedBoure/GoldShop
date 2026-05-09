@@ -9,6 +9,8 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 
+from ui.deferred_loading import defer_initial_load
+
 # استيراد نافذة التفاصيل (تأكد من صحة المسار حسب مشروعك)
 from ui.dialogs.customer_detail_dialog import CustomerDetailDialog
 
@@ -130,7 +132,7 @@ class ClientsTab(QWidget):
         layout.addWidget(form_wrapper)
         
         # تحميل البيانات لأول مرة
-        self.load_data()
+        defer_initial_load(self, self.refresh_data)
 
     # ==========================================
     # منطق Lazy Loading والبحث

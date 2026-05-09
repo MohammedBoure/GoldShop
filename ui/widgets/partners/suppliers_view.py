@@ -13,6 +13,8 @@ import qtawesome as qta
 import datetime
 import logging
 
+from ui.deferred_loading import defer_initial_load
+
 # 🟢 استدعاء نافذة اختيار القطع من ملف التحويلات
 from ui.widgets.finance.transfer_dialog import MetalSelectionDialog
 from .supplier_dialogs import (
@@ -149,6 +151,9 @@ class SuppliersView(QWidget):
 
         self.current_edit_id    = None
         self.current_supplier   = None
+        defer_initial_load(self, self.refresh_data)
+
+    def refresh_data(self):
         self.load_metal_types()
         self.load_data()
 

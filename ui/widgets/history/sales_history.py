@@ -10,6 +10,8 @@ from PySide6.QtGui import QColor, QFont, QIcon
 import qtawesome as qta
 import datetime
 
+from ui.deferred_loading import defer_initial_load
+
 
 class SalesHistoryTab(QWidget):
     def __init__(self, manager):
@@ -136,6 +138,9 @@ class SalesHistoryTab(QWidget):
         layout.addWidget(splitter)
 
         # التحميل الأولي
+        defer_initial_load(self, self.refresh_data)
+
+    def refresh_data(self):
         self.load_sales()
 
     def open_specific_sale(self, sale_id):

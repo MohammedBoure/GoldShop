@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import QColor, QFont, QIcon
 import qtawesome as qta
+from ui.deferred_loading import defer_initial_load
 from .transfer_dialog import TransferDialog
 
 from .balance_details_dialog import BalanceDetailsDialog
@@ -250,7 +251,7 @@ class TreasuryDashboard(QWidget):
         scroll.setWidget(self.content_widget)
         layout.addWidget(scroll)
         
-        self.load_data()
+        defer_initial_load(self, self.load_data)
 
     def load_data(self):
         while self.main_content_layout.count():

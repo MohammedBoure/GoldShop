@@ -10,6 +10,8 @@ from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 import datetime
 
+from ui.deferred_loading import defer_initial_load
+
 # ==========================================
 # 🟢 نافذة عرض تفاصيل الفاتورة الشاملة
 # ==========================================
@@ -397,7 +399,7 @@ class AchievementsTab(QWidget):
         self.tabs.addTab(self.tab_versements, "💰 Versements & Dettes Récupérées")
 
         layout.addWidget(self.tabs)
-        self.load_data()
+        defer_initial_load(self, self.load_data)
 
     # ==========================================
     # 🟢 دوال قائمة الزر الأيمن

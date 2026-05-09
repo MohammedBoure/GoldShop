@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt, QTimer, QDate
 
 import qtawesome as qta
 from ui.dialogs.customer_detail_dialog import CustomerDetailDialog
+from ui.deferred_loading import defer_initial_load
 from .correction_dialog import SaleCorrectionDialog
 
 class ClientExcelTab(QWidget):
@@ -167,6 +168,9 @@ class ClientExcelTab(QWidget):
         
         root.addWidget(self.tbl, stretch=1)
         
+        defer_initial_load(self, self.refresh_data)
+
+    def refresh_data(self):
         self.load_excel_data(reset=True)
 
     def _show_context_menu(self, pos):

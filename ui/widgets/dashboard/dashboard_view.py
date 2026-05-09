@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                                QScrollArea, QPushButton, QSizePolicy)
 from PySide6.QtCore import Qt, QTimer
 import qtawesome as qta
+from ui.deferred_loading import defer_initial_load
 from .overview_tab import OverviewTab 
 
 class DashboardView(QWidget):
@@ -62,7 +63,7 @@ class DashboardView(QWidget):
         scroll.setWidget(content_widget)
         main_layout.addWidget(scroll)
 
-        QTimer.singleShot(100, self.refresh_dashboard)
+        defer_initial_load(self, self.refresh_dashboard, 100)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -118,3 +119,6 @@ class DashboardView(QWidget):
 
         except Exception as e:
             logging.error(f"Dashboard Refresh Error: {e}", exc_info=True)
+
+    def refresh_data(self):
+        self.refresh_dashboard()

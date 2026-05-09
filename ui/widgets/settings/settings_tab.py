@@ -20,6 +20,7 @@ from .thermal_printer_tab import ThermalPrinterTab
 from .system_logs_tab import SystemLogsTab
 from .pdf_printer_tab import PdfPrinterTab
 from .interface_customization_tab import InterfaceCustomizationTab
+from ui.deferred_loading import defer_initial_load
 from ui.ui_customization import DEFAULT_UI_CUSTOMIZATION, ensure_ui_customization
 
 CONFIG_FILE = "config.json"
@@ -210,27 +211,8 @@ class SettingsTab(QWidget):
         self.combo_default_gold = QComboBox()
         self.combo_default_silver = QComboBox()
         
-        self.combo_default_gold.addItem("Standard Or (730.0‰)", 730.0)
-        self.combo_default_silver.addItem("Standard Argent (925.0‰)", 925.0)
-        
-        try:
-            with self.manager.db.get_db_connection() as conn:
-                cursor = conn.cursor(dictionary=True)
-                cursor.execute("SELECT name, purity_value FROM MetalTypes ORDER BY purity_value DESC")
-                metals = cursor.fetchall()
-                for m in metals:
-                    val = float(m['purity_value'])
-                    text = f"{m['name']} ({val}‰)"
-                    self.combo_default_gold.addItem(text, val)
-                    self.combo_default_silver.addItem(text, val)
-        except Exception as e:
-            print(f"Erreur chargement métaux: {e}")
-            
-        idx_gold = self.combo_default_gold.findData(float(self.config.get("default_gold_purity", 730.0)))
-        if idx_gold >= 0: self.combo_default_gold.setCurrentIndex(idx_gold)
-        
-        idx_silver = self.combo_default_silver.findData(float(self.config.get("default_silver_purity", 925.0)))
-        if idx_silver >= 0: self.combo_default_silver.setCurrentIndex(idx_silver)
+        self.load_default_metal_options(include_database=False)
+        defer_initial_load(self, self.refresh_data)
         
         form_metals.addRow("Titre d'Or par défaut:", self.combo_default_gold)
         form_metals.addRow("Titre d'Argent par défaut:", self.combo_default_silver)
@@ -245,6 +227,48 @@ class SettingsTab(QWidget):
         
         layout.addStretch()
         return widget
+
+    def refresh_data(self):
+        self.load_default_metal_options(include_database=True)
+
+    def load_default_metal_options(self, include_database=True):
+        if not hasattr(self, "combo_default_gold") or not hasattr(self, "combo_default_silver"):
+            return
+
+        selected_gold = float(self.config.get("default_gold_purity", 730.0))
+        selected_silver = float(self.config.get("default_silver_purity", 925.0))
+
+        self.combo_default_gold.blockSignals(True)
+        self.combo_default_silver.blockSignals(True)
+        self.combo_default_gold.clear()
+        self.combo_default_silver.clear()
+        self.combo_default_gold.addItem("Standard Or (730.0‰)", 730.0)
+        self.combo_default_silver.addItem("Standard Argent (925.0‰)", 925.0)
+
+        if include_database:
+            try:
+                with self.manager.db.get_db_connection() as conn:
+                    cursor = conn.cursor(dictionary=True)
+                    cursor.execute("SELECT name, purity_value FROM MetalTypes ORDER BY purity_value DESC")
+                    metals = cursor.fetchall()
+                    for m in metals:
+                        val = float(m['purity_value'])
+                        text = f"{m['name']} ({val}‰)"
+                        self.combo_default_gold.addItem(text, val)
+                        self.combo_default_silver.addItem(text, val)
+            except Exception as e:
+                print(f"Erreur chargement métaux: {e}")
+
+        idx_gold = self.combo_default_gold.findData(selected_gold)
+        if idx_gold >= 0:
+            self.combo_default_gold.setCurrentIndex(idx_gold)
+
+        idx_silver = self.combo_default_silver.findData(selected_silver)
+        if idx_silver >= 0:
+            self.combo_default_silver.setCurrentIndex(idx_silver)
+
+        self.combo_default_gold.blockSignals(False)
+        self.combo_default_silver.blockSignals(False)
 
     def create_graphics_tab(self):
         widget = QWidget()

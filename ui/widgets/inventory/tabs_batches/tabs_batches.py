@@ -21,6 +21,7 @@ from ui.dialogs.price_update import PriceUpdateDialog
 from ui.dialogs.printer_label import LabelPrintPreviewDialog
 from ui.dialogs.Product_edit import ProductEditDialog
 from ui.dialogs.category_selection import CategorySelectionDialog
+from ui.deferred_loading import defer_initial_load
 
 from .state_manager import StateManager
 from .session_table_section import SessionTableSection
@@ -86,9 +87,9 @@ class InventoryFormTab(QWidget):
         self._splitter = splitter
 
         # تحميل البيانات الأولية
-        self.form.load_combos()
         self.form.restore_state(StateManager.load())
         self._on_type_changed()
+        defer_initial_load(self, self.refresh_data)
 
     def _build_action_buttons(self) -> QHBoxLayout:
         box = QHBoxLayout()

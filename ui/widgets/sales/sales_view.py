@@ -3,7 +3,7 @@
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QStackedWidget, QMessageBox
 )
-from PySide6.QtCore import QTimer
+from ui.deferred_loading import defer_initial_load
 from .POS.pos_interface_widget import POSInterfaceWidget
 from .session_startwidget import SessionStartWidget
 
@@ -23,7 +23,7 @@ class SalesView(QWidget):
         self.start_widget = SessionStartWidget(self.manager, self.current_user, self.on_start)
         self.stack.addWidget(self.start_widget)
         
-        QTimer.singleShot(100, self.check_session)
+        defer_initial_load(self, self.check_session, 100)
 
     def check_session(self):
         active_session = self.manager.sessions.get_active_session_by_user(self.current_user['id'])
@@ -35,6 +35,8 @@ class SalesView(QWidget):
             )
         else:
             self.stack.setCurrentIndex(0)
+            if hasattr(self.start_widget, 'refresh_data'):
+                self.start_widget.refresh_data()
 
     def on_start(self, sess_id, loc_id, loc_name):
         while self.stack.count() > 1:
@@ -78,3 +80,5 @@ class SalesView(QWidget):
             pos_widget = self.stack.widget(1)
             if hasattr(pos_widget, 'refresh_data'):
                 pos_widget.refresh_data()
+        else:
+            self.check_session()

@@ -10,6 +10,7 @@ from PySide6.QtGui import QFont, QColor
 import qtawesome as qta
 import datetime
 import calendar
+from ui.deferred_loading import defer_initial_load
 
 # ============================================================
 # 1. Dialog: Détails des Artisans
@@ -223,7 +224,7 @@ class ReportsView(QWidget):
         """)
         layout.addWidget(self.table)
 
-        self.generate_report()
+        defer_initial_load(self, self.refresh_data)
 
     def generate_report(self):
         # استخراج التاريخ من أدوات التحديد

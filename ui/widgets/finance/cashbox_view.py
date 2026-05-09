@@ -11,6 +11,7 @@ from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 import datetime
 
+from ui.deferred_loading import defer_initial_load
 from ui.widgets.finance.transaction_dialog import TransactionDialog
 from ui.widgets.finance.transfer_dialog import TransferDialog
 
@@ -178,7 +179,7 @@ class CashBoxView(QWidget):
         self.table.cellClicked.connect(self.on_row_clicked)
         
         layout.addWidget(self.table)
-        self.load_combos()
+        defer_initial_load(self, self.load_combos)
 
     def on_row_clicked(self, row, col):
         data = self.table.item(row, 0).data(Qt.UserRole)

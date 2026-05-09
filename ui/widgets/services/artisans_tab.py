@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt, QDate
 from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 import datetime
+from ui.deferred_loading import defer_initial_load
 from .repairs_dialog import TopTouchDialog
 # ============================================================
 # Dialog: Payer Artisan
@@ -232,7 +233,7 @@ class ArtisansTab(QWidget):
         splitter.setStretchFactor(1, 2)
 
         main_layout.addWidget(splitter)
-        self.load_artisans_list()
+        defer_initial_load(self, self.refresh_all_data)
 
     def refresh_all_data(self):
         self.load_artisans_list()

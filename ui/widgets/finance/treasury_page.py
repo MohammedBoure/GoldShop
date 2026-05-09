@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 
+from ui.deferred_loading import defer_initial_load
 from ui.widgets.finance.transfer_dialog import TransferDialog
 from ui.widgets.finance.transaction_dialog import TransactionDialog
 
@@ -62,7 +63,7 @@ class TreasuryPageView(QWidget):
         btn_refresh.clicked.connect(self.load_data)
         layout.addWidget(btn_refresh)
         
-        self.load_data()
+        defer_initial_load(self, self.load_data)
 
     def load_data(self):
         data = self.manager.cash_box.get_treasury_status()

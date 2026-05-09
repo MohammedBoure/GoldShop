@@ -16,6 +16,7 @@ from PySide6.QtCore import Qt, QDate
 from PySide6.QtGui import QColor
 import qtawesome as qta
 
+from ui.deferred_loading import defer_initial_load
 from .repairs_dialog import ReceiveFromArtisanDialog, EditRepairDialog, RepairDetailsDialog, SelectArtisanDialog, DeliverToClientDialog
 
 # ============================================================
@@ -222,7 +223,7 @@ class RepairsView(QWidget):
         layout.addLayout(table_layout, stretch=1)
         layout.addWidget(form_wrapper)
 
-        self.load_data()
+        defer_initial_load(self, self.refresh_data)
 
     # ==========================================
     # دوال التحكم في الصفحات (Pagination)

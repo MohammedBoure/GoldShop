@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 import datetime
 
+from ui.deferred_loading import defer_initial_load
 from ui.widgets.finance.transaction_dialog import TransactionDialog
 from ui.widgets.finance.transfer_dialog import TransferDialog
 
@@ -70,6 +71,9 @@ class TreasuryOperationsTab(QWidget):
         self.table.setStyleSheet("QTableWidget { font-size: 14px; background-color: white; }")
         layout.addWidget(self.table)
 
+        defer_initial_load(self, self.refresh_data)
+
+    def refresh_data(self):
         self.load_recent_history()
 
     def load_recent_history(self):

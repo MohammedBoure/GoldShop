@@ -10,6 +10,7 @@ from PySide6.QtGui import QFont
 import qtawesome as qta
 
 # 🟢 استدعاء لوحة المفاتيح الافتراضية
+from ui.deferred_loading import defer_initial_load
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 
 class SessionStartWidget(QWidget):
@@ -185,6 +186,9 @@ class SessionStartWidget(QWidget):
         self.v_layout.addLayout(btn_layout)
         self.main_layout.addWidget(self.container)
         
+        defer_initial_load(self, self.refresh_data)
+
+    def refresh_data(self):
         self.load_registers()
 
     # ============================================================

@@ -17,7 +17,14 @@ import qtawesome as qta
 from database import active_user_id
 from permissions_catalog import expand_permission_keys
 from ui.auto_permissions import AutoPermissionController, set_permission_scope
+from ui.deferred_loading import (
+    SCHEDULED_REFRESH_PROP,
+    has_deferred_initial_load,
+    is_live_widget,
+)
 from ui.ui_customization import active_theme, build_application_stylesheet, ensure_ui_customization
+
+PAGE_REFRESH_DELAY_MS = 70
 
 def get_resource_path(relative_path):
     try:
@@ -854,14 +861,7 @@ class MainWindow(QMainWindow):
             if widget:
                 self.content_area.setCurrentIndex(page_id)
                 self.trigger_refresh(widget)
-                
-                if page_id == 2:
-                    if hasattr(widget, 'pos_tab'):
-                        if hasattr(widget.pos_tab, 'refresh_data'):
-                            widget.pos_tab.refresh_data()
-                    elif hasattr(widget, 'refresh_data'):
-                         widget.refresh_data()
-                         
+
             else:
                 QMessageBox.warning(self, "Accès refusé", "Vous n'êtes pas autorisé à consulter les onglets internes de cette section.")
 
@@ -881,13 +881,59 @@ class MainWindow(QMainWindow):
                 widget._refresh_connected = True
             return
 
-        refresh_methods = ['refresh_data', 'refresh_all_data', 'load_data', 'reset_and_load', 'load_inventory_data']
+        method_name, _method = self._refresh_method_for(widget)
+        if method_name:
+            self._schedule_refresh(widget, method_name)
+
+    def _refresh_method_for(self, widget):
+        refresh_methods = [
+            'refresh_data',
+            'refresh_all_data',
+            'load_data',
+            'reset_and_load',
+            'load_inventory_data',
+            'refresh_dashboard',
+            'generate_report',
+        ]
         for method_name in refresh_methods:
             if hasattr(widget, method_name):
                 method = getattr(widget, method_name)
-                if method_name == 'reset_and_load' and hasattr(widget, 'load_combos'):
-                    widget.load_combos()
-                method()
-                if hasattr(self, 'auto_permissions'):
-                    QTimer.singleShot(0, lambda w=widget: self.auto_permissions.scan_if_needed(w))
-                return
+                if callable(method):
+                    return method_name, method
+        return None, None
+
+    def _schedule_refresh(self, widget, method_name):
+        if not is_live_widget(widget) or has_deferred_initial_load(widget):
+            return
+        if widget.property(SCHEDULED_REFRESH_PROP):
+            return
+
+        widget.setProperty(SCHEDULED_REFRESH_PROP, True)
+        QTimer.singleShot(
+            PAGE_REFRESH_DELAY_MS,
+            lambda w=widget, name=method_name: self._run_scheduled_refresh(w, name),
+        )
+
+    def _run_scheduled_refresh(self, widget, method_name):
+        if not is_live_widget(widget):
+            return
+
+        widget.setProperty(SCHEDULED_REFRESH_PROP, False)
+        if has_deferred_initial_load(widget):
+            return
+
+        method = getattr(widget, method_name, None)
+        if not callable(method):
+            return
+
+        try:
+            if method_name == 'reset_and_load' and hasattr(widget, 'load_combos'):
+                widget.load_combos()
+            method()
+        except RuntimeError:
+            return
+        except Exception as exc:
+            logging.error("Deferred page refresh failed for %s: %s", method_name, exc, exc_info=True)
+        finally:
+            if hasattr(self, 'auto_permissions') and is_live_widget(widget):
+                QTimer.singleShot(0, lambda w=widget: self.auto_permissions.scan_if_needed(w))

@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt, QDate
 from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 import datetime
+from ui.deferred_loading import defer_initial_load
 
 class SessionHistoryTab(QWidget):
     def __init__(self, manager):
@@ -38,7 +39,6 @@ class SessionHistoryTab(QWidget):
         filter_layout.addWidget(QLabel("Utilisateur:"))
         self.combo_user = QComboBox()
         self.combo_user.addItem("Tous", None)
-        self._load_users()
         filter_layout.addWidget(self.combo_user)
 
         btn_refresh = QPushButton(" Actualiser")
@@ -98,6 +98,19 @@ class SessionHistoryTab(QWidget):
 
         layout.addWidget(splitter)
         
+        defer_initial_load(self, self.refresh_data)
+
+    def refresh_data(self):
+        self.combo_user.blockSignals(True)
+        current_user = self.combo_user.currentData()
+        self.combo_user.clear()
+        self.combo_user.addItem("Tous", None)
+        self._load_users()
+        if current_user is not None:
+            idx = self.combo_user.findData(current_user)
+            if idx >= 0:
+                self.combo_user.setCurrentIndex(idx)
+        self.combo_user.blockSignals(False)
         self.load_sessions_list()
 
     def _load_users(self):

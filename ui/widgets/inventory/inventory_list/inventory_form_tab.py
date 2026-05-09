@@ -16,6 +16,7 @@ import qtawesome as qta
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 from ui.dialogs.printer_label import LabelPrintPreviewDialog
 from ui.dialogs.Product_edit import ProductEditDialog
+from ui.deferred_loading import defer_initial_load
 from ._helpers import SortableTableWidgetItem, ProductNameSelectionDialog, load_label_config
 
 
@@ -67,8 +68,8 @@ class InventoryFormTab(QWidget):
         self.splitter.setSizes([700, 300])
 
         main_layout.addWidget(self.splitter)
-        self.load_combos()
         self.toggle_type_fields()
+        defer_initial_load(self, self.refresh_data)
 
     def _build_form_group(self) -> QGroupBox:
         box = QGroupBox("📝 Ajouter un Nouvel Article (Saisie Rapide)")
