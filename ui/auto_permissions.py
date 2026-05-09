@@ -79,11 +79,122 @@ _COLUMN_TOOLTIPS_PROP = "auto_permission_column_tooltips"
 _COLUMN_METADATA_PROP = "auto_permission_column_metadata"
 _COLUMN_DENIED_PROP = "auto_permission_column_denied"
 _TECHNICAL_KEY_LABEL = "Cle technique"
+_FINGERPRINTS_FIELD = "identity_fingerprints"
+_ALIASES_FIELD = "key_aliases"
 _SCAN_DELAY_MS = 80
 
 DATA_CONTAINER_TYPES = (QGroupBox, QTableWidget, QTableView, QTreeWidget, QListWidget)
 TABLE_TYPES = (QTableWidget, QTableView, QTreeWidget)
 DISPLAY_LABEL_ATTR_PREFIXES = ("lbl_", "label_", "display_", "summary_")
+
+
+def _fingerprint_from_parts(*parts):
+    normalized = [
+        re.sub(r"\s+", " ", str(part or "").strip())
+        for part in parts
+    ]
+    if not any(normalized):
+        return ""
+    return "fp1:" + hashlib.sha1("|".join(normalized).encode("utf-8")).hexdigest()
+
+
+def _record_identity_fingerprints(record):
+    """Build ordered fingerprints used to keep auto-generated keys immutable."""
+    record = record or {}
+    record_type = str(record.get("record_type") or record.get("control_type") or "")
+    control_type = str(record.get("control_type") or record_type)
+    parent_key = str(record.get("parent_key") or "")
+    scope_module = str(record.get("scope_module") or "")
+    scope_class = str(record.get("scope_class") or "")
+    object_name = str(record.get("object_name") or "")
+    attribute_name = str(record.get("attribute_name") or "")
+    context_slug = str(record.get("context_slug") or "")
+    source = str(record.get("source") or "")
+    label = str(record.get("label") or "")
+    column_index = str(record.get("column_index") if record.get("column_index") is not None else "")
+    header_label = str(record.get("header_label") or "")
+
+    candidates = []
+    if object_name or attribute_name or column_index or header_label:
+        candidates.append(
+            ("strict", parent_key, record_type, control_type, scope_module, scope_class, object_name, attribute_name, column_index, header_label)
+        )
+
+    if object_name:
+        candidates.extend([
+            ("parent-context-object", parent_key, record_type, context_slug, scope_module, scope_class, object_name),
+            ("parent-source-object", parent_key, record_type, source, object_name),
+            ("object", record_type, control_type, scope_module, scope_class, object_name),
+            ("source-object", record_type, source, object_name),
+        ])
+    if attribute_name:
+        candidates.extend([
+            ("parent-context-attr", parent_key, record_type, context_slug, scope_module, scope_class, attribute_name),
+            ("parent-source-attr", parent_key, record_type, source, attribute_name),
+            ("attribute", record_type, control_type, scope_module, scope_class, attribute_name),
+            ("source-attribute", record_type, source, attribute_name),
+        ])
+    if column_index:
+        candidates.extend([
+            ("column-index", parent_key, scope_module, scope_class, object_name, attribute_name, column_index),
+            ("column-index-unparented", scope_module, scope_class, object_name, attribute_name, column_index),
+        ])
+    if header_label:
+        candidates.append(("column-label", parent_key, scope_module, scope_class, object_name, attribute_name, header_label))
+    if label:
+        candidates.extend([
+            ("parent-context-label", parent_key, record_type, context_slug, label),
+            ("source-label", parent_key, record_type, source, label),
+        ])
+
+    fingerprints = []
+    seen = set()
+    for parts in candidates:
+        fingerprint = _fingerprint_from_parts(*parts)
+        if fingerprint and fingerprint not in seen:
+            fingerprints.append(fingerprint)
+            seen.add(fingerprint)
+    return fingerprints
+
+
+def _record_with_identity_fingerprints(record):
+    record = dict(record or {})
+    existing = [
+        str(value)
+        for value in (record.get(_FINGERPRINTS_FIELD) or [])
+        if str(value or "").strip()
+    ]
+    merged = []
+    seen = set()
+    for fingerprint in existing + _record_identity_fingerprints(record):
+        if fingerprint and fingerprint not in seen:
+            merged.append(fingerprint)
+            seen.add(fingerprint)
+    record[_FINGERPRINTS_FIELD] = merged
+    return record
+
+
+def _merge_registry_record(previous, current, stable_key, alias_key=None):
+    merged = dict(previous or {})
+    merged.update(dict(current or {}))
+    merged["key"] = stable_key
+
+    aliases = [
+        str(value)
+        for value in (previous or {}).get(_ALIASES_FIELD, [])
+        if str(value or "").strip()
+    ]
+    for value in (current or {}).get(_ALIASES_FIELD, []):
+        value = str(value or "").strip()
+        if value:
+            aliases.append(value)
+    if alias_key and alias_key != stable_key:
+        aliases.append(str(alias_key))
+    aliases = sorted({value for value in aliases if value and value != stable_key})
+    if aliases:
+        merged[_ALIASES_FIELD] = aliases
+
+    return _record_with_identity_fingerprints(merged)
 
 
 def set_permission_scope(widget, key, label=None):
@@ -133,6 +244,11 @@ class AutoPermissionRegistry:
                 key = str(key or "").strip()
                 if not key or is_static_permission_key(key):
                     continue
+                if isinstance(item, dict):
+                    previous_item = item
+                    item = _record_with_identity_fingerprints(item)
+                    if item != previous_item:
+                        self._dirty = True
                 cleaned_permissions[key] = item
             if len(cleaned_permissions) != len(permissions):
                 self._dirty = True
@@ -165,15 +281,73 @@ class AutoPermissionRegistry:
         if is_static_permission_key(key):
             return False
 
+        record = _record_with_identity_fingerprints(record)
         data = self.load()
         permissions = data.setdefault("permissions", {})
         previous = permissions.get(key)
+        if previous is not None:
+            record = _merge_registry_record(previous, record, key)
+
         if previous == record:
             return True
 
         permissions[key] = record
         self._dirty = True
         return previous is not None
+
+    def stabilize(self, record):
+        """Return record with the first discovered key when identity matches an old record."""
+        if not record or is_static_permission_key(record.get("key")):
+            return record
+
+        current_key = str(record.get("key") or "").strip()
+        if not current_key:
+            return record
+
+        record = _record_with_identity_fingerprints(record)
+        data = self.load()
+        permissions = data.setdefault("permissions", {})
+
+        if current_key in permissions:
+            stable_record = _merge_registry_record(permissions.get(current_key), record, current_key)
+            if permissions.get(current_key) != stable_record:
+                permissions[current_key] = stable_record
+                self._dirty = True
+            return stable_record
+
+        matched_key = self._match_existing_key(record)
+        if matched_key:
+            stable_record = _merge_registry_record(
+                permissions.get(matched_key),
+                record,
+                matched_key,
+                alias_key=current_key,
+            )
+            permissions[matched_key] = stable_record
+            self._dirty = True
+            return stable_record
+
+        return record
+
+    def _match_existing_key(self, record):
+        fingerprints = list(record.get(_FINGERPRINTS_FIELD) or [])
+        if not fingerprints:
+            return ""
+
+        index = {}
+        permissions = self.load().get("permissions", {})
+        for key, item in permissions.items():
+            item_fingerprints = item.get(_FINGERPRINTS_FIELD) or []
+            if not item_fingerprints:
+                item_fingerprints = _record_identity_fingerprints(item)
+            for fingerprint in item_fingerprints:
+                index.setdefault(str(fingerprint), set()).add(str(key))
+
+        for fingerprint in fingerprints:
+            matches = index.get(str(fingerprint), set())
+            if len(matches) == 1:
+                return next(iter(matches))
+        return ""
 
     def contains(self, key):
         return key in self.load().get("permissions", {})
@@ -679,6 +853,7 @@ class AutoPermissionController(QObject):
         if not record:
             return
 
+        record = self.registry.stabilize(record)
         container.setProperty(_AUTO_CONTAINER_KEY_PROP, record["key"])
         container.setProperty(_AUTO_CONTAINER_LABEL_PROP, record["label"])
         self._bind_control(container, record)
@@ -708,6 +883,7 @@ class AutoPermissionController(QObject):
         self._bind_control(label, record)
 
     def _bind_table_column(self, table, column, record):
+        record = self.registry.stabilize(record)
         record = _with_ui_customization_metadata(record)
         key = record["key"]
         known = self.registry.contains(key)
@@ -739,6 +915,7 @@ class AutoPermissionController(QObject):
             return
 
     def _bind_control(self, control, record):
+        record = self.registry.stabilize(record)
         record = _with_ui_customization_metadata(record)
         key = record["key"]
         known = self.registry.contains(key)
@@ -1176,6 +1353,14 @@ class AutoPermissionController(QObject):
         container = self._nearest_data_container(anchor, root_widget)
         if container is None:
             return None
+        container_key = str(container.property(_AUTO_CONTAINER_KEY_PROP) or "").strip()
+        if container_key:
+            return {
+                "key": container_key,
+                "label": str(container.property(_AUTO_CONTAINER_LABEL_PROP) or container_key),
+                "record_type": "container",
+                "control_type": "data_container",
+            }
         return self._build_container_record(container, root_widget)
 
     def _nearest_data_container(self, anchor, root_widget):
@@ -1319,7 +1504,28 @@ class AutoPermissionController(QObject):
         basis = "|".join([module, class_name, object_name, title, tab_label])
         digest = hashlib.sha1(basis.encode("utf-8")).hexdigest()[:8]
         slug_base = ".".join(part for part in (module, class_name, object_name or title or tab_label) if part)
-        return f"{_AUTO_SCOPE_PREFIX}{_slugify(slug_base)}_{digest}", label
+        key = f"{_AUTO_SCOPE_PREFIX}{_slugify(slug_base)}_{digest}"
+        record = {
+            "key": key,
+            "label": label,
+            "parent_key": "",
+            "parent_label": "",
+            "context_label": "",
+            "context_slug": "",
+            "record_type": "scope",
+            "control_type": "scope",
+            "scope_class": class_name,
+            "scope_module": module,
+            "object_name": object_name,
+            "attribute_name": "",
+            "permission_target": False,
+            "customizable": False,
+            "source": self._source_for_control(widget),
+        }
+        stable_record = self.registry.stabilize(record)
+        if self.is_admin() or self.registry.contains(stable_record.get("key")):
+            self.registry.register(stable_record)
+        return stable_record.get("key", key), stable_record.get("label", label)
 
     def _context_for_control(self, anchor, scope_widget):
         labels = []
