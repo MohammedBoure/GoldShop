@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from collections import defaultdict
 from pathlib import Path
 
 import qtawesome as qta
@@ -112,11 +114,13 @@ class InterfaceCustomizationTab(QWidget):
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_qss_tab(), qta.icon("fa5s.code"), "QSS")
+        self.tabs.addTab(self._build_qss_reference_tab(), qta.icon("fa5s.book"), "Reference QSS")
         self.tabs.addTab(self._build_structure_tab(), qta.icon("fa5s.sitemap"), "Structure")
         main_layout.addWidget(self.tabs, 1)
 
         self.load_qss_to_widgets()
         self.refresh_structure()
+        self.refresh_qss_reference()
 
     def _build_qss_tab(self):
         page = QWidget()
@@ -194,6 +198,29 @@ class InterfaceCustomizationTab(QWidget):
         custom_layout.addLayout(custom_actions)
         splitter.addWidget(custom_panel)
         splitter.setSizes([560, 620])
+        return page
+
+    def _build_qss_reference_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+
+        toolbar = QHBoxLayout()
+        label = QLabel("Reference textuelle des selecteurs et proprietes QSS disponibles")
+        label.setObjectName("mutedLabel")
+        toolbar.addWidget(label)
+        toolbar.addStretch()
+        self.btn_refresh_qss_reference = self._make_button("Actualiser reference", "fa5s.sync")
+        self.btn_refresh_qss_reference.clicked.connect(self.refresh_qss_reference)
+        self.btn_copy_qss_reference = self._make_button("Copier reference", "fa5s.copy")
+        self.btn_copy_qss_reference.clicked.connect(self.copy_qss_reference)
+        toolbar.addWidget(self.btn_refresh_qss_reference)
+        toolbar.addWidget(self.btn_copy_qss_reference)
+        layout.addLayout(toolbar)
+
+        self.txt_qss_reference = self._make_code_editor(read_only=True)
+        layout.addWidget(self.txt_qss_reference, 1)
         return page
 
     def _build_structure_tab(self):
@@ -324,6 +351,195 @@ class InterfaceCustomizationTab(QWidget):
             parts.extend(["/* QSS personnalise actif */", custom_qss.strip()])
         self.txt_qss_current.setPlainText("\n\n".join(part for part in parts if part))
         self.update_qss_status()
+
+    def refresh_qss_reference(self):
+        if not hasattr(self, "txt_qss_reference"):
+            return
+        self.txt_qss_reference.setPlainText(self._build_qss_reference_text())
+
+    def copy_qss_reference(self):
+        if not hasattr(self, "txt_qss_reference"):
+            return
+        from PySide6.QtWidgets import QApplication
+
+        QApplication.clipboard().setText(self.txt_qss_reference.toPlainText())
+
+    def _build_qss_reference_text(self):
+        base_qss = self._read_base_qss()
+        generated_qss = build_application_stylesheet(self.ui_config, 1.0, include_custom=False)
+        custom_qss = self.txt_custom_qss.toPlainText() if hasattr(self, "txt_custom_qss") else ""
+        selectors = self._extract_qss_selectors("\n".join([base_qss, generated_qss, custom_qss]))
+        source_targets = self._collect_source_qss_targets()
+        registry_targets = self._collect_registry_qss_targets()
+
+        lines = [
+            "/* Reference QSS GoldShop",
+            "   Ce texte liste les selecteurs et proprietes que l'utilisateur peut copier dans le QSS personnalise.",
+            "   Le style visuel doit rester ici; la structure fonctionnelle reste dans l'onglet Structure.",
+            "*/",
+            "",
+            "/* 1) Exemples rapides */",
+            'QPushButton[primary="true"] { background: #0f766e; color: white; }',
+            'QPushButton[class="nav_button"]:checked { background: #e8f7f4; }',
+            "QWidget#sidebar_container { background: #ffffff; }",
+            'QLabel[ui_element_type="display_field"] { font-weight: 700; }',
+            '/* Exemple element precis: *[permission_key="COLLER_CLE_ICI"] { color: #b42318; } */',
+            "",
+            "/* 2) Selecteurs deja presents dans ui/styles.qss + theme genere */",
+        ]
+        lines.extend(f"{selector} {{ ... }}" for selector in selectors)
+
+        lines.extend(["", "/* 3) objectName disponibles (#objectName) trouves dans le code */"])
+        if source_targets["object_names"]:
+            for name, paths in sorted(source_targets["object_names"].items()):
+                lines.append(f"#{name} {{ ... }}    /* {', '.join(sorted(paths)[:3])} */")
+        else:
+            lines.append("/* Aucun objectName trouve. */")
+
+        lines.extend(["", "/* 4) Proprietes dynamiques utilisables avec [propriete=\"valeur\"] */"])
+        for prop, values in sorted(source_targets["properties"].items()):
+            for value in sorted(values):
+                if value == "<dynamic>":
+                    lines.append(f'*[{prop}="..."] {{ ... }}')
+                else:
+                    lines.append(f'*[{prop}="{value}"] {{ ... }}')
+
+        lines.extend(["", "/* 5) Types Qt utiles pour cibler largement */"])
+        for qt_class in registry_targets["classes"]:
+            lines.append(f"{qt_class} {{ ... }}")
+
+        lines.extend(["", "/* 6) Types d'elements auto-detectes */"])
+        for element_type in registry_targets["element_types"]:
+            lines.append(f'*[ui_element_type="{element_type}"] {{ ... }}')
+
+        lines.extend(["", "/* 7) Elements precis auto-detectes via permission_key / ui_element_key */"])
+        if registry_targets["selectors"]:
+            lines.extend(registry_targets["selectors"])
+        else:
+            lines.append("/* Aucun element auto-detecte. Ouvrez les pages puis actualisez cette reference. */")
+
+        lines.extend(["", "/* 8) Notes pratiques */"])
+        lines.append("/* Les colonnes de table ne sont pas des widgets QSS individuels: utilisez QHeaderView::section ou QTableWidget. */")
+        lines.append("/* Si un selecteur ne reagit pas, ouvrez d'abord la page concernee pour que ses widgets existent. */")
+        lines.append("/* Les valeurs permission_key sont longues mais tres precises; copiez-les depuis cette reference ou l'onglet Structure. */")
+        return "\n".join(lines)
+
+    def _extract_qss_selectors(self, qss_text):
+        clean = re.sub(r"/\*.*?\*/", "", qss_text or "", flags=re.S)
+        selectors = set()
+        for match in re.finditer(r"([^{}]+)\{", clean):
+            block = " ".join(match.group(1).split())
+            if not block or block.startswith("@"):
+                continue
+            for selector in block.split(","):
+                selector = selector.strip()
+                if selector and not selector.startswith("@"):
+                    selectors.add(selector)
+        return sorted(selectors)
+
+    def _collect_source_qss_targets(self):
+        object_names = defaultdict(set)
+        properties = defaultdict(set)
+        for path in Path("ui").rglob("*.py"):
+            try:
+                text = path.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            rel_path = str(path).replace("\\", "/")
+            for match in re.finditer(r"\.setObjectName\(\s*['\"]([^'\"]+)['\"]\s*\)", text):
+                object_names[match.group(1)].add(rel_path)
+            for match in re.finditer(r"\.setProperty\(\s*['\"]([^'\"]+)['\"]\s*,\s*([^)]+)\)", text):
+                prop = match.group(1)
+                value = self._literal_property_value(match.group(2))
+                if self._is_qss_relevant_property(prop):
+                    properties[prop].add(value)
+
+        for prop, values in self._known_runtime_qss_properties().items():
+            properties[prop].update(values)
+        return {"object_names": object_names, "properties": properties}
+
+    def _literal_property_value(self, raw_value):
+        value = (raw_value or "").strip().rstrip(",")
+        quoted = re.match(r"^['\"]([^'\"]+)['\"]", value)
+        if quoted:
+            return quoted.group(1)
+        if value in ("True", "False"):
+            return value.lower()
+        return "<dynamic>"
+
+    def _is_qss_relevant_property(self, prop):
+        if prop.startswith("_"):
+            return False
+        ignored = {
+            "row",
+            "curr_id",
+            "expected",
+            "permission_scope_key",
+            "permission_scope_label",
+            "auto_permission_original_tooltip",
+        }
+        return prop not in ignored
+
+    def _known_runtime_qss_properties(self):
+        return {
+            "primary": {"true"},
+            "danger": {"true"},
+            "class": {"nav_button", "btn_primary", "btn_danger", "desc"},
+            "ui_element_type": {"button", "action", "data_container", "display_field", "table_column"},
+            "is_vkb": {"true"},
+        }
+
+    def _collect_registry_qss_targets(self):
+        classes = set()
+        element_types = set()
+        selectors = []
+        records = load_auto_permission_items()
+        for record in records:
+            key = record.get("key")
+            if not key:
+                continue
+            element_type = str(record.get("control_type") or record.get("record_type") or "")
+            if element_type:
+                element_types.add(element_type)
+            widget_class = self._record_widget_class(record)
+            if widget_class:
+                classes.add(widget_class)
+
+            if element_type == "table_column":
+                continue
+
+            label = str(record.get("label") or "").replace("*/", "")
+            parent = str(record.get("parent_label") or record.get("parent_key") or "").replace("*/", "")
+            selector = f'{widget_class or "*"}[permission_key="{key}"]'
+            selectors.append(f"{selector} {{ ... }}    /* {label} | {parent} */")
+            selectors.append(f'*[ui_element_key="{key}"] {{ ... }}')
+
+            object_name = str(record.get("object_name") or "").strip()
+            if object_name:
+                selectors.append(f"{widget_class or '*'}#{object_name} {{ ... }}")
+
+        return {
+            "classes": sorted(classes),
+            "element_types": sorted(element_types),
+            "selectors": sorted(dict.fromkeys(selectors)),
+        }
+
+    def _record_widget_class(self, record):
+        source = str(record.get("source") or "")
+        match = re.search(r"\b(Q[A-Za-z0-9_]+)\b", source)
+        if match:
+            return match.group(1)
+
+        record_type = str(record.get("control_type") or record.get("record_type") or "").lower()
+        if "button" in record_type or "action" in record_type:
+            return "QPushButton"
+        if "display" in record_type or "label" in record_type:
+            return "QLabel"
+        if "container" in record_type:
+            return "QGroupBox"
+        if "table" in record_type or "column" in record_type:
+            return "QTableWidget"
+        return "QWidget"
 
     def copy_current_qss_to_custom(self):
         self.txt_custom_qss.setPlainText(self.txt_qss_current.toPlainText())
