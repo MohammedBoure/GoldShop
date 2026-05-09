@@ -9,12 +9,13 @@ from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFrame,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
+    QTextEdit,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -35,6 +37,35 @@ from permission_profiles import (
     resolve_profile_permissions,
     save_permission_profile,
 )
+
+
+class PermissionProfileDialog(QDialog):
+    def __init__(self, parent=None, name="", description=""):
+        super().__init__(parent)
+        self.setWindowTitle("Profil de permissions")
+        self.setMinimumWidth(460)
+
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+        self.inp_name = QLineEdit(name)
+        self.inp_name.setPlaceholderText("Ex: Responsable caisse")
+        self.inp_description = QTextEdit(description)
+        self.inp_description.setPlaceholderText("Role du profil, limites et contexte d'utilisation")
+        self.inp_description.setFixedHeight(90)
+        form.addRow("Nom", self.inp_name)
+        form.addRow("Description", self.inp_description)
+        layout.addLayout(form)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def get_data(self):
+        return (
+            self.inp_name.text().strip(),
+            self.inp_description.toPlainText().strip(),
+        )
 
 
 class UsersManagementView(QWidget):
@@ -198,6 +229,11 @@ class UsersManagementView(QWidget):
         profiles_layout.addWidget(self.btn_delete_profile)
         permissions_layout.addLayout(profiles_layout)
 
+        self.lbl_profile_description = QLabel("")
+        self.lbl_profile_description.setObjectName("profileDescription")
+        self.lbl_profile_description.setWordWrap(True)
+        permissions_layout.addWidget(self.lbl_profile_description)
+
         permission_toolbar = QHBoxLayout()
         self.inp_perm_search = QLineEdit()
         self.inp_perm_search.setPlaceholderText("Rechercher module, bouton, action, cle...")
@@ -271,6 +307,13 @@ class UsersManagementView(QWidget):
                 border-radius: 4px;
                 padding: 5px 9px;
                 font-weight: 600;
+            }
+            #profileDescription {
+                background: #f8fafc;
+                color: #566573;
+                border: 1px solid #d9e1e8;
+                border-radius: 4px;
+                padding: 7px 9px;
             }
             QFrame#panel, QGroupBox {
                 background: #ffffff;
@@ -403,6 +446,16 @@ class UsersManagementView(QWidget):
         self.btn_apply_profile.setEnabled(has_profile)
         self.btn_grant_profile.setEnabled(has_profile)
         self.btn_delete_profile.setEnabled(has_profile and not profile.get("system"))
+        if hasattr(self, "lbl_profile_description"):
+            if profile:
+                permissions_count = len(resolve_profile_permissions(profile))
+                profile_type = "Profil systeme" if profile.get("system") else "Profil personnalise"
+                description = profile.get("description") or "Aucune description."
+                self.lbl_profile_description.setText(
+                    f"{profile_type} - {permissions_count} permissions. {description}"
+                )
+            else:
+                self.lbl_profile_description.setText("Aucun profil selectionne.")
 
     def apply_selected_profile(self):
         profile = self.selected_profile()
@@ -452,28 +505,32 @@ class UsersManagementView(QWidget):
             QMessageBox.warning(self, "Erreur", "Selectionnez au moins une permission avant de creer un profil.")
             return
 
-        profile = self.selected_profile()
+        current_profile = self.selected_profile()
         default_name = ""
-        if profile and not profile.get("system"):
-            default_name = profile.get("name", "")
+        default_description = ""
+        if current_profile and not current_profile.get("system"):
+            default_name = current_profile.get("name", "")
+            default_description = current_profile.get("description", "")
 
-        name, ok = QInputDialog.getText(
+        dialog = PermissionProfileDialog(
             self,
-            "Enregistrer profil",
-            "Nom du profil de permissions:",
-            QLineEdit.Normal,
-            default_name,
+            name=default_name,
+            description=default_description,
         )
-        if not ok:
+        if dialog.exec() != QDialog.Accepted:
             return
-        name = name.strip()
+        name, description = dialog.get_data()
         if not name:
             QMessageBox.warning(self, "Erreur", "Le nom du profil est obligatoire.")
             return
 
-        profile_id = profile.get("id") if profile and not profile.get("system") and name == profile.get("name") else None
+        profile_id = (
+            current_profile.get("id")
+            if current_profile and not current_profile.get("system") and name == current_profile.get("name")
+            else None
+        )
         try:
-            saved = save_permission_profile(name, permissions, profile_id=profile_id)
+            saved = save_permission_profile(name, permissions, description=description, profile_id=profile_id)
             self.load_permission_profiles(saved.get("id"))
             QMessageBox.information(self, "Succes", "Le profil de permissions a ete enregistre.")
         except Exception as exc:
