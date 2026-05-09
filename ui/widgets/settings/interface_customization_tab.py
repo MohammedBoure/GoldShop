@@ -39,6 +39,7 @@ from ui.ui_customization import (
     DEFAULT_LAYOUT_STRUCTURE,
     DEFAULT_SIDEBAR_ITEMS,
     DEFAULT_TAB_LAYOUTS,
+    active_theme,
     build_application_stylesheet,
     ensure_ui_customization,
     layout_structure,
@@ -98,10 +99,13 @@ class StructureDesignerDialog(QDialog):
     def __init__(self, config, save_callback, parent=None):
         super().__init__(parent)
         self.setObjectName("structureDesignerDialog")
+        self.setAttribute(Qt.WA_StyledBackground, True)
         self.setWindowTitle("Structure du programme")
         self.setWindowFlag(Qt.WindowMaximizeButtonHint, True)
         self.setWindowFlag(Qt.WindowMinimizeButtonHint, True)
         self.setSizeGripEnabled(True)
+        self.ui_config = ensure_ui_customization(config)
+        self.setStyleSheet(self._dialog_stylesheet(parent))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.editor = InterfaceCustomizationTab(config, save_callback, structure_only=True)
@@ -142,11 +146,73 @@ class StructureDesignerDialog(QDialog):
         app = QApplication.instance()
         return app.primaryScreen() if app is not None else None
 
+    def _dialog_stylesheet(self, parent=None):
+        zoom_scale = 1.0
+        if parent is not None:
+            zoom_scale = getattr(parent.window(), "zoom_scale", 1.0)
+        theme = active_theme(self.ui_config)
+        palette = theme.get("palette", {})
+        background = palette.get("background", "#f5f7f9")
+        surface = palette.get("surface", "#ffffff")
+        surface_alt = palette.get("surface_alt", "#eef3f7")
+        border = palette.get("border", "#d9e1e8")
+        text = palette.get("text", "#1f2933")
+        muted = palette.get("muted", "#6b7280")
+        primary = palette.get("primary", "#007572")
+        radius = int(theme.get("layout", {}).get("radius", 5) or 5)
+        base_qss = build_application_stylesheet(self.ui_config, zoom_scale)
+        safeguard_qss = f"""
+        QDialog#structureDesignerDialog,
+        QDialog#structureDesignerDialog QWidget#interfaceCustomizationTab {{
+            background: {background};
+            color: {text};
+        }}
+        QDialog#structureDesignerDialog QFrame#structureToolbar {{
+            background: {surface};
+            border: 1px solid {border};
+            border-radius: {radius}px;
+        }}
+        QDialog#structureDesignerDialog QFrame#panel {{
+            background: {surface};
+            border: 1px solid {border};
+            border-radius: {radius}px;
+        }}
+        QDialog#structureDesignerDialog QLabel#pageTitle {{
+            color: {text};
+            font-size: 22px;
+            font-weight: 800;
+        }}
+        QDialog#structureDesignerDialog QLabel#sectionTitle {{
+            color: {text};
+            font-size: 15px;
+            font-weight: 700;
+        }}
+        QDialog#structureDesignerDialog QLabel#mutedLabel {{
+            color: {muted};
+        }}
+        QDialog#structureDesignerDialog QLabel#countPill {{
+            background: {surface_alt};
+            border: 1px solid {border};
+            border-radius: {radius}px;
+            color: {text};
+            padding: 4px 8px;
+            font-weight: 700;
+        }}
+        QDialog#structureDesignerDialog QSplitter::handle {{
+            background: {border};
+        }}
+        QDialog#structureDesignerDialog QSplitter::handle:hover {{
+            background: {primary};
+        }}
+        """
+        return f"{base_qss}\n{safeguard_qss}"
+
 
 class InterfaceCustomizationTab(QWidget):
     def __init__(self, config, save_callback, structure_only=False):
         super().__init__()
         self.setObjectName("interfaceCustomizationTab")
+        self.setAttribute(Qt.WA_StyledBackground, True)
         self.config = config
         self.save_callback = save_callback
         self.structure_only = structure_only
@@ -362,7 +428,11 @@ class InterfaceCustomizationTab(QWidget):
             layout.addWidget(panel, 1)
             return page
 
-        toolbar = QHBoxLayout()
+        toolbar_panel = QFrame()
+        toolbar_panel.setObjectName("structureToolbar")
+        toolbar = QHBoxLayout(toolbar_panel)
+        toolbar.setContentsMargins(10, 8, 10, 8)
+        toolbar.setSpacing(8)
         self.btn_refresh_structure = self._make_button("Actualiser", "fa5s.sync")
         self.btn_refresh_structure.clicked.connect(self.refresh_structure)
         self.inp_structure_search = QLineEdit()
@@ -394,16 +464,11 @@ class InterfaceCustomizationTab(QWidget):
         toolbar.addWidget(self.chk_structure_modified_only)
         toolbar.addWidget(self.btn_expand_structure)
         toolbar.addWidget(self.btn_collapse_structure)
-        layout.addLayout(toolbar)
+        layout.addWidget(toolbar_panel)
 
-        self.structure_designer_tabs = QTabWidget()
-        self.structure_designer_tabs.addTab(self._build_sidebar_designer_tab(), qta.icon("fa5s.th-large"), "Sidebar")
-        self.structure_designer_tabs.addTab(self._build_tabs_designer_tab(), qta.icon("fa5s.folder"), "Tabs")
-        self.structure_designer_tabs.addTab(self._build_button_zones_tab(), qta.icon("fa5s.mouse-pointer"), "Zones boutons")
-        layout.addWidget(self.structure_designer_tabs, 2)
-
-        splitter = QSplitter(Qt.Horizontal)
-        layout.addWidget(splitter, 1)
+        workspace_splitter = QSplitter(Qt.Horizontal)
+        workspace_splitter.setChildrenCollapsible(False)
+        layout.addWidget(workspace_splitter, 1)
 
         left = QFrame()
         left.setObjectName("panel")
@@ -411,43 +476,86 @@ class InterfaceCustomizationTab(QWidget):
         left_layout.setContentsMargins(12, 12, 12, 12)
         left_layout.setSpacing(8)
 
-        left_title = QLabel("Structure du programme")
+        left_header = QHBoxLayout()
+        left_title = QLabel("Catalogue complet")
         left_title.setObjectName("sectionTitle")
-        left_layout.addWidget(left_title)
+        self.lbl_structure_count_pill = QLabel("0 element")
+        self.lbl_structure_count_pill.setObjectName("countPill")
+        left_header.addWidget(left_title)
+        left_header.addStretch()
+        left_header.addWidget(self.lbl_structure_count_pill)
+        left_layout.addLayout(left_header)
 
         self.tree_structure = QTreeWidget()
         self.tree_structure.setColumnCount(3)
         self.tree_structure.setHeaderLabels(["Element", "Etat", "Cle technique"])
         self.tree_structure.setAlternatingRowColors(True)
         self.tree_structure.setUniformRowHeights(True)
+        self.tree_structure.setRootIsDecorated(True)
+        self.tree_structure.setMinimumWidth(420)
         self.tree_structure.itemSelectionChanged.connect(self.on_structure_tree_selected)
+        self.tree_structure.itemDoubleClicked.connect(self.copy_structure_key_from_item)
         self.tree_structure.header().setSectionResizeMode(0, QHeaderView.Stretch)
         self.tree_structure.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.tree_structure.header().setSectionResizeMode(2, QHeaderView.Stretch)
         left_layout.addWidget(self.tree_structure, 1)
-        splitter.addWidget(left)
+        workspace_splitter.addWidget(left)
+
+        right_splitter = QSplitter(Qt.Vertical)
+        right_splitter.setChildrenCollapsible(False)
+        workspace_splitter.addWidget(right_splitter)
+
+        planner = QFrame()
+        planner.setObjectName("panel")
+        planner_layout = QVBoxLayout(planner)
+        planner_layout.setContentsMargins(12, 12, 12, 12)
+        planner_layout.setSpacing(8)
+
+        planner_header = QHBoxLayout()
+        planner_title = QLabel("Plan de l'interface")
+        planner_title.setObjectName("sectionTitle")
+        self.lbl_structure_plan_summary = QLabel("Sidebar, tabs, zones")
+        self.lbl_structure_plan_summary.setObjectName("mutedLabel")
+        planner_header.addWidget(planner_title)
+        planner_header.addStretch()
+        planner_header.addWidget(self.lbl_structure_plan_summary)
+        planner_layout.addLayout(planner_header)
+
+        self.structure_designer_tabs = QTabWidget()
+        self.structure_designer_tabs.addTab(self._build_sidebar_designer_tab(), qta.icon("fa5s.th-large"), "Sidebar")
+        self.structure_designer_tabs.addTab(self._build_tabs_designer_tab(), qta.icon("fa5s.folder"), "Tabs")
+        self.structure_designer_tabs.addTab(self._build_button_zones_tab(), qta.icon("fa5s.mouse-pointer"), "Zones boutons")
+        planner_layout.addWidget(self.structure_designer_tabs, 1)
+        right_splitter.addWidget(planner)
 
         right = QFrame()
         right.setObjectName("panel")
+        right.setMinimumWidth(520)
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(12, 12, 12, 12)
         right_layout.setSpacing(10)
 
-        right_title = QLabel("Reglages de l'element")
+        right_header = QHBoxLayout()
+        right_title = QLabel("Element selectionne")
         right_title.setObjectName("sectionTitle")
-        right_layout.addWidget(right_title)
+        self.lbl_structure_scope_hint = QLabel("Selection synchronisee")
+        self.lbl_structure_scope_hint.setObjectName("mutedLabel")
+        right_header.addWidget(right_title)
+        right_header.addStretch()
+        right_header.addWidget(self.lbl_structure_scope_hint)
+        right_layout.addLayout(right_header)
 
-        info_box = QGroupBox("Element selectionne")
+        info_box = QGroupBox("Identite technique")
         info_form = QFormLayout(info_box)
         self.lbl_structure_label = QLabel("-")
         self.lbl_structure_type = QLabel("-")
         self.txt_structure_key = QTextEdit()
         self.txt_structure_key.setReadOnly(True)
-        self.txt_structure_key.setFixedHeight(58)
+        self.txt_structure_key.setFixedHeight(48)
         self.lbl_structure_context = QLabel("-")
         self.txt_structure_source = QTextEdit()
         self.txt_structure_source.setReadOnly(True)
-        self.txt_structure_source.setFixedHeight(72)
+        self.txt_structure_source.setFixedHeight(62)
         info_form.addRow("Libelle", self.lbl_structure_label)
         info_form.addRow("Type", self.lbl_structure_type)
         info_form.addRow("Contexte", self.lbl_structure_context)
@@ -490,8 +598,9 @@ class InterfaceCustomizationTab(QWidget):
         action_row.addWidget(self.btn_save_structure)
         right_layout.addLayout(action_row)
         right_layout.addStretch()
-        splitter.addWidget(right)
-        splitter.setSizes([780, 420])
+        right_splitter.addWidget(right)
+        right_splitter.setSizes([520, 310])
+        workspace_splitter.setSizes([520, 900])
 
         self._set_structure_editor_enabled(False)
         return page
@@ -501,6 +610,16 @@ class InterfaceCustomizationTab(QWidget):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(8)
+
+        header = QHBoxLayout()
+        title = QLabel("Menu lateral")
+        title.setObjectName("sectionTitle")
+        self.lbl_sidebar_layout_summary = QLabel("0 groupe")
+        self.lbl_sidebar_layout_summary.setObjectName("mutedLabel")
+        header.addWidget(title)
+        header.addStretch()
+        header.addWidget(self.lbl_sidebar_layout_summary)
+        layout.addLayout(header)
 
         actions = QHBoxLayout()
         self.btn_sidebar_add_group = self._make_button("Groupe +", "fa5s.plus")
@@ -531,6 +650,8 @@ class InterfaceCustomizationTab(QWidget):
         self.tree_sidebar_layout.setColumnCount(3)
         self.tree_sidebar_layout.setHeaderLabels(["Sidebar", "Etat", "Cle"])
         self.tree_sidebar_layout.setAlternatingRowColors(True)
+        self.tree_sidebar_layout.setUniformRowHeights(True)
+        self.tree_sidebar_layout.itemSelectionChanged.connect(self.on_sidebar_layout_selected)
         self.tree_sidebar_layout.header().setSectionResizeMode(0, QHeaderView.Stretch)
         self.tree_sidebar_layout.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.tree_sidebar_layout.header().setSectionResizeMode(2, QHeaderView.Stretch)
@@ -542,6 +663,16 @@ class InterfaceCustomizationTab(QWidget):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(8)
+
+        header = QHBoxLayout()
+        title = QLabel("Tabs par interface")
+        title.setObjectName("sectionTitle")
+        self.lbl_tabs_layout_summary = QLabel("0 tab")
+        self.lbl_tabs_layout_summary.setObjectName("mutedLabel")
+        header.addWidget(title)
+        header.addStretch()
+        header.addWidget(self.lbl_tabs_layout_summary)
+        layout.addLayout(header)
 
         toolbar = QHBoxLayout()
         self.cmb_tabs_page = QComboBox()
@@ -572,6 +703,8 @@ class InterfaceCustomizationTab(QWidget):
         self.tree_tabs_layout.setColumnCount(4)
         self.tree_tabs_layout.setHeaderLabels(["Tab", "Mode", "Etat", "Cle"])
         self.tree_tabs_layout.setAlternatingRowColors(True)
+        self.tree_tabs_layout.setUniformRowHeights(True)
+        self.tree_tabs_layout.itemSelectionChanged.connect(self.on_tabs_layout_selected)
         self.tree_tabs_layout.header().setSectionResizeMode(0, QHeaderView.Stretch)
         self.tree_tabs_layout.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.tree_tabs_layout.header().setSectionResizeMode(2, QHeaderView.ResizeToContents)
@@ -584,6 +717,16 @@ class InterfaceCustomizationTab(QWidget):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(8)
+
+        header = QHBoxLayout()
+        title = QLabel("Zones d'actions")
+        title.setObjectName("sectionTitle")
+        self.lbl_button_zones_summary = QLabel("0 action")
+        self.lbl_button_zones_summary.setObjectName("mutedLabel")
+        header.addWidget(title)
+        header.addStretch()
+        header.addWidget(self.lbl_button_zones_summary)
+        layout.addLayout(header)
 
         toolbar = QHBoxLayout()
         self.inp_button_zone_search = QLineEdit()
@@ -610,6 +753,7 @@ class InterfaceCustomizationTab(QWidget):
         self.tree_button_zones.setColumnCount(4)
         self.tree_button_zones.setHeaderLabels(["Bouton / action", "Zone", "Etat", "Cle"])
         self.tree_button_zones.setAlternatingRowColors(True)
+        self.tree_button_zones.setUniformRowHeights(True)
         self.tree_button_zones.itemSelectionChanged.connect(self.on_button_zone_selected)
         self.tree_button_zones.header().setSectionResizeMode(0, QHeaderView.Stretch)
         self.tree_button_zones.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
@@ -636,7 +780,10 @@ class InterfaceCustomizationTab(QWidget):
 
         self.tree_sidebar_layout.blockSignals(True)
         self.tree_sidebar_layout.clear()
+        group_count = 0
+        item_count = 0
         for group in sidebar.get("groups", []):
+            group_count += 1
             group_item = QTreeWidgetItem(self.tree_sidebar_layout)
             group_item.setText(0, group.get("label", group.get("id", "")))
             group_item.setText(1, "Groupe")
@@ -644,6 +791,7 @@ class InterfaceCustomizationTab(QWidget):
             group_item.setData(0, Qt.UserRole, {"type": "group", "group_id": group.get("id")})
             group_item.setIcon(0, qta.icon("fa5s.folder", color="#007572"))
             for key in group.get("items", []):
+                item_count += 1
                 item_data = catalog.get(key, {"key": key, "label": key, "icon": "fa5s.circle"})
                 child = QTreeWidgetItem(group_item)
                 child.setText(0, item_data.get("label", key))
@@ -656,6 +804,10 @@ class InterfaceCustomizationTab(QWidget):
                     child.setForeground(1, QBrush(QColor("#b45309")))
         self.tree_sidebar_layout.expandAll()
         self.tree_sidebar_layout.blockSignals(False)
+        if hasattr(self, "lbl_sidebar_layout_summary"):
+            self.lbl_sidebar_layout_summary.setText(
+                f"{group_count} groupe(s) - {item_count} bouton(s) - {len(hidden)} masque(s)"
+            )
 
     def add_sidebar_group(self):
         name, ok = QInputDialog.getText(self, "Sidebar", "Nom du groupe :")
@@ -738,6 +890,7 @@ class InterfaceCustomizationTab(QWidget):
         advanced = set(page_layout.get("advanced", []))
         hidden = set(page_layout.get("hidden", []))
 
+        self.tree_tabs_layout.blockSignals(True)
         self.tree_tabs_layout.clear()
         for key in order:
             tab = known_tabs[key]
@@ -751,6 +904,11 @@ class InterfaceCustomizationTab(QWidget):
             if key in hidden:
                 item.setForeground(0, QBrush(QColor("#9aa6b2")))
                 item.setForeground(2, QBrush(QColor("#b45309")))
+        self.tree_tabs_layout.blockSignals(False)
+        if hasattr(self, "lbl_tabs_layout_summary"):
+            self.lbl_tabs_layout_summary.setText(
+                f"{len(order)} tab(s) - {len(advanced)} avance - {len(hidden)} masque(s)"
+            )
 
     def move_tab_layout_selection(self, direction):
         key = self._current_tabs_key()
@@ -786,6 +944,17 @@ class InterfaceCustomizationTab(QWidget):
         self._layout_config()["tabs"][page_key] = copy.deepcopy(DEFAULT_LAYOUT_STRUCTURE["tabs"][page_key])
         self._save_layout_designer_change()
 
+    def on_sidebar_layout_selected(self):
+        data = self._current_sidebar_tree_data()
+        key = str(data.get("key") or "")
+        if key and key in self._records_by_key:
+            self._select_structure_key(key)
+
+    def on_tabs_layout_selected(self):
+        key = self._current_tabs_key()
+        if key and key in self._records_by_key:
+            self._select_structure_key(key)
+
     def refresh_button_zone_tree(self):
         if not hasattr(self, "tree_button_zones"):
             return
@@ -797,10 +966,13 @@ class InterfaceCustomizationTab(QWidget):
             record for record in load_auto_permission_items()
             if self._record_type(record) in {"button", "action"}
         ]
+        self.tree_button_zones.blockSignals(True)
         self.tree_button_zones.clear()
+        displayed_count = 0
         for record in sorted(records, key=lambda item: (self._record_parent(item), self._record_label(item))):
             if query and not self._record_matches_structure_query(record, query):
                 continue
+            displayed_count += 1
             key = record.get("key")
             item = QTreeWidgetItem(self.tree_button_zones)
             item.setText(0, self._record_label(record))
@@ -812,6 +984,12 @@ class InterfaceCustomizationTab(QWidget):
             if key in hidden:
                 item.setForeground(0, QBrush(QColor("#9aa6b2")))
                 item.setForeground(2, QBrush(QColor("#b45309")))
+        self.tree_button_zones.blockSignals(False)
+        if hasattr(self, "lbl_button_zones_summary"):
+            configured_count = sum(1 for value in zones.values() if value and value != "normal")
+            self.lbl_button_zones_summary.setText(
+                f"{displayed_count} action(s) - {configured_count} zone(s) - {len(hidden)} masque(s)"
+            )
 
     def on_button_zone_selected(self):
         key = self._current_button_zone_key()
@@ -820,6 +998,8 @@ class InterfaceCustomizationTab(QWidget):
         zone = self._layout_config().get("button_zones", {}).get(key, "normal")
         index = self.cmb_button_zone.findText(zone)
         self.cmb_button_zone.setCurrentIndex(index if index >= 0 else 0)
+        if key in self._records_by_key:
+            self._select_structure_key(key)
 
     def save_button_zone(self):
         key = self._current_button_zone_key()
@@ -1450,6 +1630,16 @@ class InterfaceCustomizationTab(QWidget):
         self.lbl_structure_summary.setText(
             f"{visible_count}/{total} element(s) affiches - {auto_count} auto - {modified} modifie(s)"
         )
+        if hasattr(self, "lbl_structure_count_pill"):
+            self.lbl_structure_count_pill.setText(f"{visible_count}/{total}")
+        if hasattr(self, "lbl_structure_plan_summary"):
+            layout = self._layout_config()
+            sidebar_hidden = len(layout.get("sidebar", {}).get("hidden", []))
+            tab_hidden = sum(len(page.get("hidden", [])) for page in layout.get("tabs", {}).values())
+            zones = len(layout.get("button_zones", {}))
+            self.lbl_structure_plan_summary.setText(
+                f"{sidebar_hidden} nav masque(s) - {tab_hidden} tab masque(s) - {zones} zone(s)"
+            )
 
     def _filter_structure_item(self, item, query, type_filter, modified_only):
         key = str(item.data(0, Qt.UserRole) or "")
@@ -1656,6 +1846,12 @@ class InterfaceCustomizationTab(QWidget):
         from PySide6.QtWidgets import QApplication
 
         QApplication.clipboard().setText(self._selected_structure_key)
+
+    def copy_structure_key_from_item(self, item, column=0):
+        key = str(item.data(0, Qt.UserRole) or "") if item is not None else ""
+        if not key:
+            return
+        QApplication.clipboard().setText(key)
 
     def _set_structure_editor_enabled(self, enabled):
         widgets = [
