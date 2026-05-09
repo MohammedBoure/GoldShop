@@ -336,64 +336,70 @@ def get_permission_tree(include_auto=True):
 
 
 def merge_auto_permissions(tree, auto_items):
-    """Attach discovered button permissions below their page/tab parent node."""
+    """Attach discovered runtime UI permissions below their owning UI node."""
     if not auto_items:
         return tree
 
     fallback_root = None
-    grouped = {}
-    for item in auto_items:
-        grouped.setdefault(item["parent_key"], []).append(item)
+    records_by_key = {
+        item["key"]: item
+        for item in auto_items
+        if item.get("key")
+    }
 
-    for parent_key, items in grouped.items():
+    def ensure_fallback_root():
+        nonlocal fallback_root
+        if fallback_root is None:
+            fallback_root = {
+                "id": "auto_permissions",
+                "label": "Interfaces detectees automatiquement",
+                "icon": "fa5s.window-maximize",
+                "children": [],
+            }
+            tree.append(fallback_root)
+        return fallback_root
+
+    def ensure_parent_node(parent_key, items=None):
         parent_node = find_permission_node(tree, parent_key)
+        if parent_node is not None:
+            return parent_node
+
+        parent_record = records_by_key.get(parent_key)
+        if parent_record is not None:
+            return insert_record_node(parent_record)
+
+        root = ensure_fallback_root()
+        parent_node = _find_auto_scope_node(root.setdefault("children", []), parent_key)
         if parent_node is None:
-            if fallback_root is None:
-                fallback_root = {
-                    "id": "auto_permissions",
-                    "label": "Interfaces detectees automatiquement",
-                    "icon": "fa5s.window-maximize",
-                    "children": [],
-                }
-                tree.append(fallback_root)
-            parent_node = _find_auto_scope_node(fallback_root.setdefault("children", []), parent_key)
-            if parent_node is None:
-                parent_node = {
-                    "key": parent_key,
-                    "label": _auto_scope_label(parent_key, items),
-                    "icon": "fa5s.window-maximize",
-                    "auto": True,
-                    "children": [],
-                }
-                fallback_root["children"].append(parent_node)
+            parent_node = {
+                "key": parent_key,
+                "label": _auto_scope_label(parent_key, items or []),
+                "icon": "fa5s.window-maximize",
+                "auto": True,
+                "children": [],
+            }
+            root["children"].append(parent_node)
+        return parent_node
 
-        parent_children = parent_node.setdefault("children", [])
-        groups = {}
-        for item in items:
-            context_slug = item.get("context_slug") or "actions"
-            context_label = item.get("context_label") or "Boutons automatiques"
-            group_id = f"auto_group_{parent_key}_{context_slug}"
-            group_node = groups.get(group_id)
-            if group_node is None:
-                group_node = _find_child_group(parent_children, group_id)
-                if group_node is None:
-                    group_node = {
-                        "id": group_id,
-                        "label": context_label,
-                        "icon": "fa5s.mouse-pointer",
-                        "children": [],
-                    }
-                    parent_children.append(group_node)
-                groups[group_id] = group_node
+    def insert_record_node(item):
+        existing = find_permission_node(tree, item["key"])
+        if existing is not None:
+            return existing
 
-            group_node.setdefault("children", []).append(
-                {
-                    "key": item["key"],
-                    "label": item.get("label") or item["key"],
-                    "icon": "fa5s.mouse-pointer",
-                    "auto": True,
-                }
-            )
+        parent_node = ensure_parent_node(item["parent_key"], [item])
+        node = _auto_node_from_record(item)
+        parent_node.setdefault("children", []).append(node)
+        return node
+
+    for item in auto_items:
+        if item.get("record_type") == "container":
+            insert_record_node(item)
+
+    for item in auto_items:
+        if item.get("record_type") == "container":
+            continue
+        parent_node = ensure_parent_node(item["parent_key"], [item])
+        _append_auto_leaf(parent_node, item)
     return tree
 
 
@@ -413,6 +419,84 @@ def _find_child_group(children, group_id):
         if child.get("id") == group_id:
             return child
     return None
+
+
+def _find_child_key(children, key):
+    for child in children:
+        if child.get("key") == key:
+            return child
+    return None
+
+
+def _append_auto_leaf(parent_node, item):
+    parent_children = parent_node.setdefault("children", [])
+    if _find_child_key(parent_children, item["key"]) is not None:
+        return
+
+    if item.get("record_type") in {"table_column", "display_field"}:
+        parent_children.append(_auto_leaf_from_record(item))
+        return
+
+    context_slug = item.get("context_slug") or "actions"
+    context_label = item.get("context_label") or "Boutons et actions"
+    group_id = f"auto_group_{item['parent_key']}_{context_slug}"
+    group_node = _find_child_group(parent_children, group_id)
+    if group_node is None:
+        group_node = {
+            "id": group_id,
+            "label": context_label,
+            "icon": _auto_group_icon(item),
+            "children": [],
+        }
+        parent_children.append(group_node)
+
+    group_children = group_node.setdefault("children", [])
+    if _find_child_key(group_children, item["key"]) is None:
+        group_children.append(_auto_leaf_from_record(item))
+
+
+def _auto_node_from_record(item):
+    return {
+        "key": item["key"],
+        "label": item.get("label") or item["key"],
+        "icon": _auto_record_icon(item),
+        "auto": True,
+        "record_type": item.get("record_type"),
+        "children": [],
+    }
+
+
+def _auto_leaf_from_record(item):
+    return {
+        "key": item["key"],
+        "label": item.get("label") or item["key"],
+        "icon": _auto_record_icon(item),
+        "auto": True,
+        "record_type": item.get("record_type"),
+    }
+
+
+def _auto_record_icon(item):
+    record_type = item.get("record_type") or item.get("control_type")
+    if record_type == "container":
+        if item.get("control_type") == "data_container" and "table" in str(item.get("container_class", "")).lower():
+            return "fa5s.table"
+        return "fa5s.layer-group"
+    if record_type == "table_column":
+        return "fa5s.columns"
+    if record_type == "display_field":
+        return "fa5s.info-circle"
+    if record_type == "action":
+        return "fa5s.bolt"
+    return "fa5s.mouse-pointer"
+
+
+def _auto_group_icon(item):
+    if item.get("context_slug") == "columns":
+        return "fa5s.columns"
+    if item.get("context_slug") == "display_fields":
+        return "fa5s.info-circle"
+    return "fa5s.mouse-pointer"
 
 
 def _find_auto_scope_node(children, key):

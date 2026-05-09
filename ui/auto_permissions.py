@@ -1,4 +1,4 @@
-"""Runtime discovery and enforcement for button-level permissions."""
+"""Runtime discovery and enforcement for UI-level permissions."""
 
 from __future__ import annotations
 
@@ -9,16 +9,22 @@ import re
 import unicodedata
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QTimer
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QApplication,
+    QAbstractItemView,
     QDialog,
+    QGroupBox,
+    QLabel,
+    QListWidget,
     QMenu,
     QPushButton,
     QTabWidget,
+    QTableView,
     QTableWidget,
     QToolButton,
+    QTreeWidget,
     QWidget,
 )
 
@@ -42,6 +48,13 @@ _SCOPE_LABEL_PROP = "permission_scope_label"
 _KEY_PROP = "permission_key"
 _LABEL_PROP = "permission_label"
 _AUTO_SCOPE_PREFIX = "auto_scope."
+_AUTO_CONTAINER_KEY_PROP = "auto_permission_container_key"
+_AUTO_CONTAINER_LABEL_PROP = "auto_permission_container_label"
+_AUTO_DISPLAY_KEY_PROP = "auto_permission_display_key"
+
+DATA_CONTAINER_TYPES = (QGroupBox, QTableWidget, QTableView, QTreeWidget, QListWidget)
+TABLE_TYPES = (QTableWidget, QTableView, QTreeWidget)
+DISPLAY_LABEL_ATTR_PREFIXES = ("lbl_", "label_", "display_", "summary_")
 
 
 def set_permission_scope(widget, key, label=None):
@@ -178,11 +191,25 @@ class AutoPermissionController(QObject):
         widgets = [root_widget]
         widgets.extend(root_widget.findChildren(QWidget))
 
-        buttons = [
+        containers = [
             widget
             for widget in widgets
-            if isinstance(widget, BUTTON_TYPES)
+            if self._is_data_container(widget, root_widget)
         ]
+        containers.sort(key=lambda widget: _widget_depth(widget))
+
+        for container in containers:
+            self._bind_data_container(container, root_widget)
+
+        for table in containers:
+            if isinstance(table, TABLE_TYPES):
+                self._bind_table_columns(table, root_widget)
+
+        for widget in widgets:
+            if self._is_display_label(widget, root_widget):
+                self._bind_display_label(widget, root_widget)
+
+        buttons = [widget for widget in widgets if isinstance(widget, BUTTON_TYPES)]
 
         for button in buttons:
             self._bind_button(button, root_widget)
@@ -285,6 +312,55 @@ class AutoPermissionController(QObject):
 
         self._bind_control(action, record)
 
+    def _bind_data_container(self, container, root_widget):
+        if container.property(_IGNORE_PROP):
+            return
+
+        record = self._build_container_record(container, root_widget)
+        if not record:
+            return
+
+        container.setProperty(_AUTO_CONTAINER_KEY_PROP, record["key"])
+        container.setProperty(_AUTO_CONTAINER_LABEL_PROP, record["label"])
+        self._bind_control(container, record)
+
+    def _bind_table_columns(self, table, root_widget):
+        container_key = table.property(_AUTO_CONTAINER_KEY_PROP)
+        if not container_key:
+            record = self._build_container_record(table, root_widget)
+            if not record:
+                return
+            container_key = record["key"]
+            table.setProperty(_AUTO_CONTAINER_KEY_PROP, container_key)
+            table.setProperty(_AUTO_CONTAINER_LABEL_PROP, record["label"])
+
+        for column in range(_column_count(table)):
+            record = self._build_table_column_record(table, int(column), root_widget)
+            if not record:
+                continue
+            self._bind_table_column(table, int(column), record)
+
+    def _bind_display_label(self, label, root_widget):
+        record = self._build_display_record(label, root_widget)
+        if not record:
+            return
+
+        label.setProperty(_AUTO_DISPLAY_KEY_PROP, record["key"])
+        self._bind_control(label, record)
+
+    def _bind_table_column(self, table, column, record):
+        key = record["key"]
+        known = self.registry.contains(key)
+        if self.is_admin() or known:
+            self.registry.register(record)
+        if self.is_admin() or not known:
+            return
+        if not self.has_permission(key):
+            try:
+                table.setColumnHidden(column, True)
+            except RuntimeError:
+                return
+
     def _bind_control(self, control, record):
         key = record["key"]
         known = self.registry.contains(key)
@@ -294,6 +370,30 @@ class AutoPermissionController(QObject):
         if self.is_admin() or known:
             self._apply_permission(control, key)
         control.setProperty(_BOUND_PROP, True)
+
+    def _is_data_container(self, widget, root_widget):
+        if not isinstance(widget, DATA_CONTAINER_TYPES):
+            return False
+        if widget.property(_IGNORE_PROP):
+            return False
+        if self._has_internal_ancestor(widget, root_widget):
+            return False
+        if isinstance(widget, (QTableWidget, QTableView, QTreeWidget, QListWidget)):
+            return True
+        return bool(_clean_label(widget.title()) if isinstance(widget, QGroupBox) else False)
+
+    def _is_display_label(self, widget, root_widget):
+        if not isinstance(widget, QLabel):
+            return False
+        if widget.property(_IGNORE_PROP) or self._has_internal_ancestor(widget, root_widget):
+            return False
+        if isinstance(widget.parentWidget(), QAbstractItemView):
+            return False
+        attr_name = self._attribute_name_for_widget(widget)
+        object_name = widget.objectName().strip()
+        if object_name and not object_name.startswith("qt_"):
+            return True
+        return bool(attr_name and attr_name.startswith(DISPLAY_LABEL_ATTR_PREFIXES))
 
     def _should_ignore(self, button, root_widget):
         if button.property(_IGNORE_PROP):
@@ -336,7 +436,13 @@ class AutoPermissionController(QObject):
 
     def _build_record(self, control, root_widget, owner_widget=None):
         anchor = owner_widget or control
-        scope_widget, parent_key, parent_label = self._nearest_scope(anchor, root_widget)
+        container_record = self._nearest_container_record(anchor, root_widget)
+        if container_record:
+            scope_widget = self._nearest_data_container(anchor, root_widget)
+            parent_key = container_record["key"]
+            parent_label = container_record["label"]
+        else:
+            scope_widget, parent_key, parent_label = self._nearest_scope(anchor, root_widget)
         if not parent_key:
             return None
 
@@ -370,6 +476,7 @@ class AutoPermissionController(QObject):
             "parent_label": parent_label,
             "context_label": context_label,
             "context_slug": context_slug,
+            "record_type": "action" if isinstance(control, QAction) else "button",
             "button_class": type(control).__name__,
             "control_type": "action" if isinstance(control, QAction) else "button",
             "scope_class": type(scope_widget).__name__ if scope_widget else "",
@@ -380,6 +487,228 @@ class AutoPermissionController(QObject):
             "customizable": True,
             "source": self._source_for_control(anchor),
         }
+
+    def _build_container_record(self, container, root_widget):
+        scope_widget, parent_key, parent_label = self._scope_for_container(container, root_widget)
+        if not parent_key:
+            return None
+
+        label = self._container_label(container, root_widget)
+        identity = self._identity_for_widget(container, label, root_widget)
+        identity_slug = _slugify(identity)
+        digest = hashlib.sha1(
+            "|".join(
+                [
+                    parent_key,
+                    type(container).__module__,
+                    type(container).__name__,
+                    container.objectName().strip(),
+                    self._attribute_name_for_widget(container),
+                    label,
+                    self._source_for_control(container),
+                ]
+            ).encode("utf-8")
+        ).hexdigest()[:8]
+        key = f"auto.{parent_key}.container.{identity_slug}_{digest}"
+        return {
+            "key": key,
+            "label": label,
+            "parent_key": parent_key,
+            "parent_label": parent_label,
+            "context_label": self._container_kind_label(container),
+            "context_slug": _slugify(self._container_kind_label(container)),
+            "record_type": "container",
+            "control_type": "data_container",
+            "container_class": type(container).__name__,
+            "scope_class": type(scope_widget).__name__ if scope_widget else "",
+            "scope_module": type(scope_widget).__module__ if scope_widget else "",
+            "object_name": container.objectName().strip(),
+            "attribute_name": self._attribute_name_for_widget(container),
+            "auto_scope": str(parent_key).startswith(_AUTO_SCOPE_PREFIX),
+            "permission_target": True,
+            "customizable": True,
+            "source": self._source_for_control(container),
+        }
+
+    def _build_table_column_record(self, table, column, root_widget):
+        parent_key = table.property(_AUTO_CONTAINER_KEY_PROP)
+        parent_label = table.property(_AUTO_CONTAINER_LABEL_PROP)
+        if not parent_key:
+            container_record = self._build_container_record(table, root_widget)
+            if not container_record:
+                return None
+            parent_key = container_record["key"]
+            parent_label = container_record["label"]
+
+        header_label = _table_header_label(table, column)
+        identity = f"{column + 1} {header_label}"
+        digest = hashlib.sha1(
+            "|".join(
+                [
+                    str(parent_key),
+                    type(table).__module__,
+                    type(table).__name__,
+                    table.objectName().strip(),
+                    self._attribute_name_for_widget(table),
+                    str(column),
+                    header_label,
+                ]
+            ).encode("utf-8")
+        ).hexdigest()[:8]
+        return {
+            "key": f"auto.{parent_key}.column.{_slugify(identity)}_{digest}",
+            "label": f"Colonne: {header_label}",
+            "parent_key": str(parent_key),
+            "parent_label": str(parent_label or parent_key),
+            "context_label": "Colonnes",
+            "context_slug": "columns",
+            "record_type": "table_column",
+            "control_type": "table_column",
+            "column_index": column,
+            "header_label": header_label,
+            "scope_class": type(table).__name__,
+            "scope_module": type(table).__module__,
+            "object_name": table.objectName().strip(),
+            "attribute_name": self._attribute_name_for_widget(table),
+            "permission_target": True,
+            "customizable": True,
+            "source": self._source_for_control(table),
+        }
+
+    def _build_display_record(self, label, root_widget):
+        container_record = self._nearest_container_record(label, root_widget)
+        if container_record:
+            parent_key = container_record["key"]
+            parent_label = container_record["label"]
+            scope_widget = self._nearest_data_container(label, root_widget)
+        else:
+            scope_widget, parent_key, parent_label = self._nearest_scope(label, root_widget)
+        if not parent_key:
+            return None
+
+        attr_name = self._attribute_name_for_widget(label)
+        label_text = attr_name and _humanize_ui_name(attr_name)
+        label_text = label_text or _clean_label(label.objectName()) or _clean_label(label.text())
+        identity = attr_name or label.objectName().strip() or label_text
+        digest = hashlib.sha1(
+            "|".join(
+                [
+                    parent_key,
+                    type(label).__module__,
+                    type(label).__name__,
+                    label.objectName().strip(),
+                    attr_name,
+                    _clean_label(label.text()),
+                    self._source_for_control(label),
+                ]
+            ).encode("utf-8")
+        ).hexdigest()[:8]
+        return {
+            "key": f"auto.{parent_key}.display.{_slugify(identity)}_{digest}",
+            "label": f"Information: {label_text}",
+            "parent_key": parent_key,
+            "parent_label": parent_label,
+            "context_label": "Informations affichees",
+            "context_slug": "display_fields",
+            "record_type": "display_field",
+            "control_type": "display_field",
+            "current_text": _clean_label(label.text()),
+            "scope_class": type(scope_widget).__name__ if scope_widget else "",
+            "scope_module": type(scope_widget).__module__ if scope_widget else "",
+            "object_name": label.objectName().strip(),
+            "attribute_name": attr_name,
+            "permission_target": True,
+            "customizable": True,
+            "source": self._source_for_control(label),
+        }
+
+    def _scope_for_container(self, container, root_widget):
+        current = container.parentWidget()
+        while current is not None:
+            key = current.property(_SCOPE_KEY_PROP)
+            if key:
+                return current, str(key), str(current.property(_SCOPE_LABEL_PROP) or key)
+            if current is root_widget:
+                break
+            current = current.parentWidget()
+
+        if isinstance(root_widget, QWidget):
+            fallback_key = root_widget.property(_SCOPE_KEY_PROP)
+            if fallback_key:
+                return root_widget, str(fallback_key), str(root_widget.property(_SCOPE_LABEL_PROP) or fallback_key)
+
+        return self._infer_scope(container.parentWidget() or container, root_widget)
+
+    def _nearest_container_record(self, anchor, root_widget):
+        container = self._nearest_data_container(anchor, root_widget)
+        if container is None:
+            return None
+        return self._build_container_record(container, root_widget)
+
+    def _nearest_data_container(self, anchor, root_widget):
+        if isinstance(anchor, QWidget):
+            table, _ = _table_and_cell_container(anchor)
+            if table is not None and self._is_data_container(table, root_widget):
+                return table
+
+        current = anchor if isinstance(anchor, QWidget) else None
+        while current is not None:
+            if current is not anchor and self._is_data_container(current, root_widget):
+                return current
+            if current is root_widget:
+                break
+            current = current.parentWidget()
+        return None
+
+    def _container_kind_label(self, container):
+        if isinstance(container, TABLE_TYPES):
+            return "Tableau de donnees"
+        if isinstance(container, QListWidget):
+            return "Liste de donnees"
+        return "Section de donnees"
+
+    def _container_label(self, container, root_widget):
+        if isinstance(container, QGroupBox):
+            title = _clean_label(container.title())
+            if title:
+                return title
+
+        attr_name = self._attribute_name_for_widget(container)
+        object_name = container.objectName().strip()
+        if attr_name:
+            return _humanize_ui_name(attr_name)
+        if object_name and not object_name.startswith("qt_"):
+            return _humanize_identifier(object_name)
+
+        parent_group = _nearest_parent_group(container, root_widget)
+        parent_label = _clean_label(parent_group.title()) if parent_group else ""
+        if parent_label:
+            return f"{parent_label} - {_humanize_identifier(type(container).__name__)}"
+        return _humanize_identifier(type(container).__name__)
+
+    def _identity_for_widget(self, widget, label, root_widget=None):
+        attr_name = self._attribute_name_for_widget(widget)
+        object_name = widget.objectName().strip()
+        if attr_name:
+            return attr_name
+        if object_name and not object_name.startswith("qt_"):
+            return object_name
+        return label or type(widget).__name__
+
+    def _attribute_name_for_widget(self, widget):
+        current = widget if isinstance(widget, QWidget) else None
+        checked = 0
+        while current is not None and checked < 12:
+            try:
+                attributes = vars(current)
+            except TypeError:
+                attributes = {}
+            for name, value in attributes.items():
+                if value is widget and not name.startswith("_"):
+                    return name
+            current = current.parentWidget()
+            checked += 1
+        return ""
 
     def _nearest_scope(self, anchor, root_widget):
         current = anchor if isinstance(anchor, QWidget) else None
@@ -494,11 +823,18 @@ class AutoPermissionController(QObject):
             control.text() if hasattr(control, "text") else "",
             control.toolTip() if hasattr(control, "toolTip") else "",
             control.accessibleName() if hasattr(control, "accessibleName") else "",
-            control.objectName(),
         ):
             cleaned = _clean_label(value)
             if cleaned:
                 return cleaned
+
+        attr_name = self._attribute_name_for_widget(anchor) if isinstance(anchor, QWidget) else ""
+        if attr_name:
+            return _humanize_ui_name(attr_name)
+
+        cleaned_object = _clean_label(control.objectName())
+        if cleaned_object:
+            return _humanize_ui_name(cleaned_object)
 
         table_context = self._table_button_context(anchor) if anchor is not None else ""
         if table_context:
@@ -510,6 +846,10 @@ class AutoPermissionController(QObject):
         object_name = control.objectName().strip()
         if object_name and not object_name.startswith("qt_"):
             return object_name
+
+        attr_name = self._attribute_name_for_widget(anchor) if isinstance(anchor, QWidget) else ""
+        if attr_name:
+            return attr_name
 
         table_context = self._table_button_context(anchor) if anchor is not None else ""
         if table_context:
@@ -591,6 +931,62 @@ def _nearest_parent_table(widget):
     return None
 
 
+def _nearest_parent_group(widget, root_widget=None):
+    current = widget.parentWidget() if isinstance(widget, QWidget) else None
+    while current is not None and current is not root_widget:
+        if isinstance(current, QGroupBox):
+            return current
+        current = current.parentWidget()
+    return None
+
+
+def _column_count(table):
+    if hasattr(table, "columnCount"):
+        try:
+            return int(table.columnCount())
+        except RuntimeError:
+            return 0
+
+    model = table.model() if hasattr(table, "model") else None
+    if model is None:
+        return 0
+    try:
+        return int(model.columnCount())
+    except RuntimeError:
+        return 0
+
+
+def _table_header_label(table, column):
+    if hasattr(table, "horizontalHeaderItem"):
+        try:
+            item = table.horizontalHeaderItem(column)
+            text = _clean_label(item.text() if item else "")
+            if text:
+                return text
+        except RuntimeError:
+            pass
+
+    model = table.model() if hasattr(table, "model") else None
+    if model is not None:
+        try:
+            text = _clean_label(model.headerData(column, Qt.Horizontal))
+            if text:
+                return text
+        except RuntimeError:
+            pass
+
+    return f"Colonne {column + 1}"
+
+
+def _widget_depth(widget):
+    depth = 0
+    current = widget.parentWidget() if isinstance(widget, QWidget) else None
+    while current is not None:
+        depth += 1
+        current = current.parentWidget()
+    return depth
+
+
 def _tab_label_containing(tab_widget, target):
     for index in range(tab_widget.count()):
         tab_page = tab_widget.widget(index)
@@ -630,6 +1026,28 @@ def _humanize_identifier(value):
     text = re.sub(r"(?<!^)(?=[A-Z])", " ", str(value or ""))
     text = text.replace("_", " ")
     return re.sub(r"\s+", " ", text).strip()
+
+
+def _humanize_ui_name(value):
+    text = str(value or "")
+    for prefix in (
+        "lbl_",
+        "label_",
+        "btn_",
+        "inp_",
+        "cmb_",
+        "combo_",
+        "chk_",
+        "tbl_",
+        "table_",
+        "tree_",
+        "list_",
+    ):
+        if text.lower().startswith(prefix):
+            text = text[len(prefix):]
+            break
+    humanized = _humanize_identifier(text)
+    return humanized.title() if humanized else ""
 
 
 def _append_denied_tooltip(tooltip):
