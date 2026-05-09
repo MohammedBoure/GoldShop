@@ -157,7 +157,12 @@ class POSCheckoutManager:
 
         discount_ratio   = (final_net / total_brut) if total_brut > 0 else 1.0
         is_full_payment  = total_paid >= (final_net - 0.1)
-        wallet_plan = self._build_wallet_usage_plan(wallet_used, avail_deps)
+        dialog_wallet_plan = getattr(dlg, 'weighted_wallet_plan', None)
+        wallet_plan = (
+            dialog_wallet_plan
+            if dialog_wallet_plan and abs(float(wallet_used or 0) - float(getattr(dlg, 'wallet_used', 0) or 0)) <= 0.01
+            else self._build_wallet_usage_plan(wallet_used, avail_deps)
+        )
 
         for item in self.cart_items:
             item['item_discount_ratio'] = discount_ratio
@@ -181,7 +186,14 @@ class POSCheckoutManager:
                     item['allocated_paid_weight'] = round(min(item_weight, item_weight * ratio), 3)
 
         if wallet_plan['weighted_amount'] > 0:
-            if not self._confirm_weighted_wallet_conversion(wallet_plan):
+            dialog_conversions = getattr(dlg, 'weighted_wallet_conversions', None)
+            if dialog_conversions:
+                self._apply_weighted_wallet_conversion_result(
+                    self.cart_items,
+                    wallet_plan,
+                    dialog_conversions,
+                )
+            elif not self._confirm_weighted_wallet_conversion(wallet_plan):
                 self.inp_barcode.setFocus()
                 return
 

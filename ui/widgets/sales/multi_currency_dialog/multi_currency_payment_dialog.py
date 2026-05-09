@@ -34,7 +34,7 @@ class MultiCurrencyPaymentDialog(QDialog):
     ):
         super().__init__(parent)
         self.setWindowTitle("Règlement de la Vente")
-        self.resize(850, 600)
+        self.resize(980, 720)
 
         # --- State ---
         self.net_to_pay_base   = round(float(net_to_pay_base), 2)
@@ -51,6 +51,9 @@ class MultiCurrencyPaymentDialog(QDialog):
         self.total_paid_dzd    = 0.0
         self.is_forced_paid    = False
         self.vkb               = None
+        self.weighted_wallet_plan = None
+        self.weighted_wallet_conversions = []
+        self._conversion_state_key = None
 
         self.total_weight = sum(
             float(item.get('cart_sold_weight') or 0.0) for item in self.cart_items
@@ -134,6 +137,7 @@ class MultiCurrencyPaymentDialog(QDialog):
         layout.setContentsMargins(0, 0, 0, 0)
 
         layout.addWidget(self._ui.build_header_frame())
+        layout.addWidget(self._ui.build_summary_strip())
 
         content = QWidget()
         content_layout = QVBoxLayout(content)
@@ -143,7 +147,7 @@ class MultiCurrencyPaymentDialog(QDialog):
         content_layout.addWidget(self.table)
 
         if self.wallet_balance > 0:
-            content_layout.addWidget(self._ui.build_wallet_section())
+            content_layout.addWidget(self._ui.build_wallet_section_v2())
 
         layout.addWidget(content)
         layout.addWidget(self._ui.build_bottom_bar())
@@ -180,6 +184,71 @@ class MultiCurrencyPaymentDialog(QDialog):
     def _current_wallet_used(self) -> float:
         return self.spin_wallet.value() if hasattr(self, 'spin_wallet') else 0.0
 
+    @staticmethod
+    def _deposit_remaining_amount(dep) -> float:
+        return float(dep.get('remaining_amount', float(dep['amount']) - float(dep.get('used_amount', 0))))
+
+    @staticmethod
+    def _deposit_weight_for_amount(dep, amount_to_use: float) -> float:
+        if amount_to_use <= 0:
+            return 0.0
+        rate = float(dep.get('metal_rate_at_payment') or 0)
+        if rate > 0:
+            return amount_to_use / rate
+
+        amount = float(dep.get('amount') or 0)
+        purchased_weight = float(dep.get('purchased_weight') or 0)
+        if amount > 0 and purchased_weight > 0:
+            return purchased_weight * (amount_to_use / amount)
+        return 0.0
+
+    def _build_wallet_usage_plan(self, wallet_used: float) -> Dict:
+        plan = {'weighted_amount': 0.0, 'weighted_weight': 0.0, 'entries': []}
+        remaining = float(wallet_used or 0)
+        for dep in self.available_deposits:
+            if remaining <= 0.001:
+                break
+
+            available = self._deposit_remaining_amount(dep)
+            if available <= 0:
+                continue
+
+            amount_to_use = min(available, remaining)
+            weight_to_use = self._deposit_weight_for_amount(dep, amount_to_use)
+            entry = {
+                'source_payment_id': dep.get('id'),
+                'amount': round(amount_to_use, 2),
+                'source_weight': round(weight_to_use, 3),
+                'source_rate': float(dep.get('metal_rate_at_payment') or 0),
+                'source_purity': float(dep.get('metal_purity_at_payment') or 0),
+                'is_weighted': weight_to_use > 0,
+            }
+            plan['entries'].append(entry)
+            if weight_to_use > 0:
+                plan['weighted_amount'] += amount_to_use
+                plan['weighted_weight'] += weight_to_use
+            remaining -= amount_to_use
+
+        plan['weighted_amount'] = round(plan['weighted_amount'], 2)
+        plan['weighted_weight'] = round(plan['weighted_weight'], 3)
+        return plan
+
+    def _current_conversion_key(self) -> tuple:
+        item_state = tuple(
+            (
+                item.get('id') or item.get('inventory_id'),
+                round(float(item.get('allocated_payment') or 0), 2),
+                round(float(item.get('cart_sold_weight') or 0), 3),
+                round(float(item.get('metal_purity') or item.get('purity_value') or 0), 2),
+            )
+            for item in self.cart_items
+        )
+        return (
+            round(float(self.wallet_used or 0), 2),
+            round(float(self.total_paid_dzd or 0), 2),
+            item_state,
+        )
+
     # ------------------------------------------------------------------
     # User actions
     # ------------------------------------------------------------------
@@ -191,6 +260,21 @@ class MultiCurrencyPaymentDialog(QDialog):
         rows = self._read_currency_rows()
         val = self.calculator.solder(row_index, rows, self._current_wallet_used())
         self.table.cellWidget(row_index, 2).setValue(val)
+        self.calculate_current_state()
+
+    def prepare_weight_conversion_from_ui(self):
+        self.is_forced_paid = False
+        self.calculate_current_state()
+
+        extra_discount = self.calculator.extra_discount_for_force_paid(
+            self.total_paid_dzd, self.wallet_used
+        ) if self.is_forced_paid else 0.0
+        total_value = self.total_paid_dzd + self.wallet_used
+        remaining = self.net_to_pay_base - (total_value + extra_discount)
+
+        if not self._prepare_cart_allocations(total_value, extra_discount, remaining):
+            return
+        self._ensure_weighted_wallet_conversion(force=True)
         self.calculate_current_state()
 
     # ------------------------------------------------------------------
@@ -206,6 +290,7 @@ class MultiCurrencyPaymentDialog(QDialog):
         self.wallet_used    = state.wallet_used
         self.total_paid_dzd = state.total_paid_dzd
         self.payments       = state.payments
+        self._last_state_is_full = state.is_fully_paid
 
         # Update equivalent labels
         for i, row in enumerate(rows):
@@ -220,11 +305,97 @@ class MultiCurrencyPaymentDialog(QDialog):
 
         # Weight info label
         self._update_weight_label(state)
+        self._update_summary_strip(state)
+        self._update_wallet_conversion_status()
 
         # Action button
         self._update_action_button(state)
 
         return state.total_collected
+
+    def _update_summary_strip(self, state: PaymentState):
+        if hasattr(self, 'lbl_summary_due'):
+            self.lbl_summary_due.setText(f"{self.net_to_pay_base:,.2f} DA")
+            self.lbl_summary_cash.setText(f"{state.total_paid_dzd:,.2f} DA")
+            self.lbl_summary_wallet.setText(f"{state.wallet_used:,.2f} DA")
+
+            if state.has_change:
+                self.lbl_summary_remaining.setText(f"+{state.change_amount:,.2f} DA")
+                self.lbl_summary_remaining.setStyleSheet(
+                    "color: #2980b9; font-size: 18px; font-weight: 900;"
+                )
+            elif state.remaining > 0:
+                self.lbl_summary_remaining.setText(f"{state.remaining:,.2f} DA")
+                self.lbl_summary_remaining.setStyleSheet(
+                    "color: #c0392b; font-size: 18px; font-weight: 900;"
+                )
+            else:
+                self.lbl_summary_remaining.setText("0.00 DA")
+                self.lbl_summary_remaining.setStyleSheet(
+                    "color: #27ae60; font-size: 18px; font-weight: 900;"
+                )
+
+            plan = self._build_wallet_usage_plan(state.wallet_used)
+            if plan['weighted_amount'] > 0:
+                self.lbl_summary_weight.setText(
+                    f"{plan['weighted_amount']:,.2f} DA / {plan['weighted_weight']:.3f} g"
+                )
+            else:
+                self.lbl_summary_weight.setText("0.000 g")
+
+    def _update_wallet_conversion_status(self):
+        if not hasattr(self, 'lbl_wallet_conversion_status'):
+            return
+
+        plan = self._build_wallet_usage_plan(self.wallet_used)
+        if plan['weighted_amount'] <= 0:
+            self.lbl_wallet_conversion_status.setText("Aucun versement poids utilise.")
+            self.btn_prepare_weight_conversion.hide()
+            self.weighted_wallet_conversions = []
+            self.weighted_wallet_plan = None
+            self._conversion_state_key = None
+            return
+
+        if not getattr(self, '_last_state_is_full', False):
+            self.btn_prepare_weight_conversion.hide()
+            self.lbl_wallet_conversion_status.setText(
+                f"Conversion poids prevue apres repartition: "
+                f"{plan['weighted_amount']:,.2f} DA / {plan['weighted_weight']:.3f} g source."
+            )
+            self.lbl_wallet_conversion_status.setStyleSheet(
+                "color: #8e44ad; font-size: 12px; font-weight: bold;"
+                "border: none; background: transparent;"
+            )
+            return
+
+        self.btn_prepare_weight_conversion.show()
+        current_key = self._current_conversion_key()
+        if self.weighted_wallet_conversions and self._conversion_state_key == current_key:
+            total_product_weight = sum(
+                float(conv.get('product_weight') or 0)
+                for conv in self.weighted_wallet_conversions
+            )
+            self.lbl_wallet_conversion_status.setText(
+                f"Conversion preparee: {plan['weighted_amount']:,.2f} DA -> "
+                f"{total_product_weight:.3f} g produit."
+            )
+            self.lbl_wallet_conversion_status.setStyleSheet(
+                "color: #1e8449; font-size: 12px; font-weight: bold;"
+                "border: none; background: transparent;"
+            )
+            return
+
+        self.weighted_wallet_conversions = []
+        self.weighted_wallet_plan = None
+        self._conversion_state_key = None
+        self.lbl_wallet_conversion_status.setText(
+            f"Conversion poids a preparer: {plan['weighted_amount']:,.2f} DA / "
+            f"{plan['weighted_weight']:.3f} g source."
+        )
+        self.lbl_wallet_conversion_status.setStyleSheet(
+            "color: #8e44ad; font-size: 12px; font-weight: bold;"
+            "border: none; background: transparent;"
+        )
 
     def _update_weight_label(self, state: PaymentState):
         if self.total_weight <= 0:
@@ -279,16 +450,132 @@ class MultiCurrencyPaymentDialog(QDialog):
             self.btn_main_action.setEnabled(True)
             self.btn_force_paid.hide()
 
-    def handle_finish(self):
+    def _prepare_cart_allocations(self, total_value: float, extra_discount: float, remaining: float) -> bool:
+        if self.is_forced_paid or remaining <= self.calculator.tolerance:
+            for item in self.cart_items:
+                price = float(item.get('cart_line_total', 0))
+                is_weight = item.get('item_type', 'WEIGHT') == 'WEIGHT'
+                item['allocated_payment'] = price
+                item['item_status'] = "LIVRÉ"
+                item['allocated_paid_weight'] = (
+                    float(item.get('cart_sold_weight', 0)) if is_weight else 0.0
+                )
+                item['remaining_weight'] = 0.0
+            return True
+
+        total_brut = self.net_to_pay_base + self.discount_base
+        discount_ratio = (self.net_to_pay_base / total_brut) if total_brut > 0 else 1.0
+
+        for item in self.cart_items:
+            if 'original_cart_line_total' not in item:
+                item['original_cart_line_total'] = float(item.get('cart_line_total', 0))
+            item['cart_line_total'] = float(item['original_cart_line_total']) * discount_ratio
+
+        try:
+            from ..payment_distribution_dialog import PaymentDistributionDialog
+        except ImportError:
+            from ui.widgets.sales.payment_distribution_dialog import PaymentDistributionDialog
+
+        dist = PaymentDistributionDialog(self.cart_items, total_value, self)
+        if dist.exec() != QDialog.Accepted:
+            for item in self.cart_items:
+                item['cart_line_total'] = item['original_cart_line_total']
+            return False
+
+        for item in self.cart_items:
+            item['cart_line_total'] = item['original_cart_line_total']
+        return True
+
+    def _ensure_weighted_wallet_conversion(self, force: bool = False) -> bool:
+        plan = self._build_wallet_usage_plan(self.wallet_used)
+        self.weighted_wallet_plan = plan
+
+        if plan['weighted_amount'] <= 0:
+            self.weighted_wallet_conversions = []
+            self._conversion_state_key = None
+            return True
+
+        eligible_items = [
+            item for item in self.cart_items
+            if item.get('item_type', 'WEIGHT') == 'WEIGHT'
+            and float(item.get('allocated_payment') or 0) > 0
+            and float(item.get('cart_sold_weight') or 0) > 0
+        ]
+        if not eligible_items:
+            QMessageBox.warning(
+                self,
+                "Conversion poids",
+                "Le solde choisi contient un poids, mais aucun produit au poids n'est affecte.",
+            )
+            return False
+
+        current_key = self._current_conversion_key()
+        if (
+            self.weighted_wallet_conversions
+            and self._conversion_state_key == current_key
+            and not force
+        ):
+            return True
+
+        from ui.widgets.sales.weighted_versement_conversion_dialog import (
+            WeightedVersementConversionDialog,
+        )
+
+        weighted_entries = [e for e in plan.get('entries', []) if e.get('is_weighted')]
+        dlg = WeightedVersementConversionDialog(
+            self.cart_items,
+            plan['weighted_amount'],
+            plan['weighted_weight'],
+            weighted_entries,
+            self,
+        )
+        if dlg.exec() != QDialog.Accepted:
+            return False
+
+        self.weighted_wallet_conversions = dlg.get_conversions()
+        self._conversion_state_key = current_key
+        return True
+
+    def _confirm_final_payment(self, extra_discount: float) -> bool:
+        total_value = self.total_paid_dzd + self.wallet_used
+        lines = [
+            f"Montant facture: {self.net_to_pay_base:,.2f} DA",
+            f"Caisse: {self.total_paid_dzd:,.2f} DA",
+            f"Solde client: {self.wallet_used:,.2f} DA",
+        ]
+        if extra_discount > 0:
+            lines.append(f"Remise supplementaire: {extra_discount:,.2f} DA")
+
+        if self.weighted_wallet_conversions:
+            product_weight = sum(
+                float(conv.get('product_weight') or 0)
+                for conv in self.weighted_wallet_conversions
+            )
+            weighted_amount = float((self.weighted_wallet_plan or {}).get('weighted_amount') or 0)
+            source_weight = float((self.weighted_wallet_plan or {}).get('weighted_weight') or 0)
+            lines.append(
+                f"Versement poids: {weighted_amount:,.2f} DA / "
+                f"{source_weight:.3f} g source -> {product_weight:.3f} g produit"
+            )
+
+        remaining = self.net_to_pay_base - (total_value + extra_discount)
+        if remaining > self.calculator.tolerance:
+            lines.append(f"Reste en dette: {remaining:,.2f} DA")
+        elif remaining < -self.calculator.tolerance:
+            lines.append(f"Rendu monnaie: {abs(remaining):,.2f} DA")
+
         reply = QMessageBox.question(
-            self, "Confirmation du Paiement",
-            "Voulez-vous vraiment valider et enregistrer ce paiement ?",
+            self,
+            "Confirmation du paiement",
+            "\n".join(lines) + "\n\nValider ce paiement ?",
             QMessageBox.Yes | QMessageBox.No,
         )
         if reply == QMessageBox.No:
             self.is_forced_paid = False
-            return
+            return False
+        return True
 
+    def handle_finish(self):
         self.calculate_current_state()
 
         extra_discount = self.calculator.extra_discount_for_force_paid(
@@ -338,6 +625,13 @@ class MultiCurrencyPaymentDialog(QDialog):
             for item in self.cart_items:
                 item['cart_line_total'] = item['original_cart_line_total']
             # ---------------------------------------------------------
+
+        if not self._ensure_weighted_wallet_conversion():
+            return
+
+        self.calculate_current_state()
+        if not self._confirm_final_payment(extra_discount):
+            return
 
         # Save updated exchange rates
         try:

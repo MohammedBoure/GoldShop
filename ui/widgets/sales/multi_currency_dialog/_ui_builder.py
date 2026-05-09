@@ -27,8 +27,8 @@ class PaymentUiBuilder:
     def build_header_frame(self) -> QFrame:
         d = self.dialog
         frame = QFrame()
-        frame.setFixedHeight(120)
-        frame.setStyleSheet("background-color: #2c3e50;")
+        frame.setFixedHeight(108)
+        frame.setStyleSheet("background-color: #243447;")
 
         h_layout = QHBoxLayout(frame)
         h_layout.setContentsMargins(30, 10, 30, 10)
@@ -57,6 +57,44 @@ class PaymentUiBuilder:
         h_layout.addWidget(lbl_title, alignment=Qt.AlignTop)
         h_layout.addStretch()
         h_layout.addLayout(right_vbox)
+        return frame
+
+    def build_summary_strip(self) -> QFrame:
+        d = self.dialog
+        frame = QFrame()
+        frame.setFixedHeight(84)
+        frame.setStyleSheet(
+            "QFrame { background-color: #f6f8fa; border-bottom: 1px solid #dfe4ea; }"
+            "QLabel { border: none; background: transparent; }"
+        )
+
+        layout = QHBoxLayout(frame)
+        layout.setContentsMargins(24, 10, 24, 10)
+        layout.setSpacing(18)
+
+        def add_metric(title, attr_name, color="#2c3e50"):
+            box = QWidget()
+            vbox = QVBoxLayout(box)
+            vbox.setContentsMargins(0, 0, 0, 0)
+            vbox.setSpacing(3)
+
+            title_lbl = QLabel(title)
+            title_lbl.setStyleSheet("color: #7f8c8d; font-size: 11px; font-weight: bold;")
+            value_lbl = QLabel("0.00 DA")
+            value_lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+            value_lbl.setStyleSheet(f"color: {color}; font-size: 18px; font-weight: 900;")
+
+            setattr(d, attr_name, value_lbl)
+            vbox.addWidget(title_lbl)
+            vbox.addWidget(value_lbl)
+            layout.addWidget(box, 1)
+
+        add_metric("A PAYER", "lbl_summary_due")
+        add_metric("CAISSE", "lbl_summary_cash", "#2980b9")
+        add_metric("SOLDE CLIENT", "lbl_summary_wallet", "#27ae60")
+        add_metric("RESTE / RENDU", "lbl_summary_remaining", "#c0392b")
+        add_metric("VERSEMENT POIDS", "lbl_summary_weight", "#8e44ad")
+
         return frame
 
     # ------------------------------------------------------------------
@@ -224,6 +262,93 @@ class PaymentUiBuilder:
         w_lay.addWidget(lbl_deduire)
         w_lay.addWidget(d.spin_wallet)
         w_lay.addWidget(btn_max)
+        return frame
+
+    def build_wallet_section_v2(self) -> QFrame:
+        d = self.dialog
+        frame = QFrame()
+        frame.setStyleSheet(
+            "background-color: #f2fbf6; border: 1px solid #2ecc71;"
+            "border-radius: 8px; margin-top: 10px;"
+        )
+        w_lay = QVBoxLayout(frame)
+        w_lay.setContentsMargins(15, 10, 15, 10)
+        w_lay.setSpacing(8)
+
+        top_row = QHBoxLayout()
+        top_row.setSpacing(10)
+
+        lbl_title = QLabel("Solde client")
+        lbl_title.setStyleSheet(
+            "color: #1e8449; font-size: 16px; font-weight: bold;"
+            "border: none; background: transparent;"
+        )
+
+        weight_text = (
+            f" | poids disponible: {d.wallet_weight_balance:.3f} g"
+            if getattr(d, 'wallet_weight_balance', 0.0) > 0.0005 else ""
+        )
+        lbl_text = QLabel(
+            f"Disponible: <b>{d.wallet_balance:,.2f} DA</b>{weight_text}"
+        )
+        lbl_text.setStyleSheet(
+            "color: #27ae60; font-size: 14px; border: none; background: transparent;"
+        )
+
+        d.spin_wallet = QDoubleSpinBox()
+        d.spin_wallet.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        d.spin_wallet.setRange(0, min(d.wallet_balance, d.net_to_pay_base))
+        d.spin_wallet.setDecimals(2)
+        d.spin_wallet.setAlignment(Qt.AlignCenter)
+        d.spin_wallet.setFixedWidth(150)
+        d.spin_wallet.setStyleSheet(
+            "font-size: 18px; font-weight: bold; color: #27ae60;"
+            "border: 2px solid #2ecc71; border-radius: 6px; padding: 5px; background-color: white;"
+        )
+        d.spin_wallet.valueChanged.connect(d.calculate_current_state)
+
+        btn_max = QPushButton("Utiliser max")
+        btn_max.setCursor(Qt.PointingHandCursor)
+        btn_max.setFixedWidth(120)
+        btn_max.setStyleSheet(
+            "background-color: #27ae60; color: white; font-weight: bold; border-radius: 6px; padding: 8px;"
+        )
+        btn_max.clicked.connect(d.use_max_wallet)
+
+        lbl_deduire = QLabel("A deduire:")
+        lbl_deduire.setStyleSheet(
+            "color: #2c3e50; font-weight: bold; font-size: 14px; border: none; background: transparent;"
+        )
+
+        top_row.addWidget(lbl_title)
+        top_row.addWidget(lbl_text)
+        top_row.addStretch()
+        top_row.addWidget(lbl_deduire)
+        top_row.addWidget(d.spin_wallet)
+        top_row.addWidget(btn_max)
+        w_lay.addLayout(top_row)
+
+        bottom_row = QHBoxLayout()
+        bottom_row.setSpacing(8)
+        d.lbl_wallet_conversion_status = QLabel("")
+        d.lbl_wallet_conversion_status.setStyleSheet(
+            "color: #596275; font-size: 12px; border: none; background: transparent;"
+        )
+
+        d.btn_prepare_weight_conversion = QPushButton("Preparer conversion poids")
+        d.btn_prepare_weight_conversion.setCursor(Qt.PointingHandCursor)
+        d.btn_prepare_weight_conversion.setFixedWidth(190)
+        d.btn_prepare_weight_conversion.setStyleSheet(
+            "background-color: #8e44ad; color: white; font-weight: bold;"
+            "border-radius: 6px; padding: 7px;"
+        )
+        d.btn_prepare_weight_conversion.clicked.connect(d.prepare_weight_conversion_from_ui)
+        d.btn_prepare_weight_conversion.hide()
+
+        bottom_row.addWidget(d.lbl_wallet_conversion_status)
+        bottom_row.addStretch()
+        bottom_row.addWidget(d.btn_prepare_weight_conversion)
+        w_lay.addLayout(bottom_row)
         return frame
 
     # ------------------------------------------------------------------
