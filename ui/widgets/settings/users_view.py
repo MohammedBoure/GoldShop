@@ -40,6 +40,15 @@ from permission_profiles import (
 )
 
 
+def _fold_search_text(value):
+    return (
+        unicodedata.normalize("NFKD", str(value or ""))
+        .encode("ascii", "ignore")
+        .decode("ascii")
+        .lower()
+    )
+
+
 class PermissionProfileDialog(QDialog):
     def __init__(self, parent=None, name="", description=""):
         super().__init__(parent)
@@ -67,6 +76,270 @@ class PermissionProfileDialog(QDialog):
             self.inp_name.text().strip(),
             self.inp_description.toPlainText().strip(),
         )
+
+
+class PermissionsTreeDialog(QDialog):
+    def __init__(self, parent=None, permissions_json="[]", search_text="", auto_only=False):
+        super().__init__(parent)
+        self.setWindowTitle("Vue large des permissions")
+        self.setMinimumSize(900, 600)
+        self.resize(1180, 760)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
+
+        title = QLabel("Permissions utilisateur")
+        title.setObjectName("sectionTitle")
+        layout.addWidget(title)
+
+        toolbar = QHBoxLayout()
+        self.inp_perm_search = QLineEdit()
+        self.inp_perm_search.setPlaceholderText("Rechercher permission ou Cle technique...")
+        self.inp_perm_search.setClearButtonEnabled(True)
+        self.inp_perm_search.textChanged.connect(self.filter_permissions_tree)
+        self.chk_auto_only = QCheckBox("Auto seulement")
+        self.chk_auto_only.stateChanged.connect(self.filter_permissions_tree)
+        self.lbl_perm_count = QLabel("0 selection")
+        self.lbl_perm_count.setObjectName("countPill")
+        toolbar.addWidget(self.inp_perm_search, 1)
+        toolbar.addWidget(self.chk_auto_only)
+        toolbar.addWidget(self.lbl_perm_count)
+        layout.addLayout(toolbar)
+
+        actions = QHBoxLayout()
+        self.btn_expand = self._make_button("Tout ouvrir", "fa5s.expand-alt")
+        self.btn_expand.clicked.connect(lambda: self.tree_perms.expandAll())
+        self.btn_collapse = self._make_button("Tout fermer", "fa5s.compress-alt")
+        self.btn_collapse.clicked.connect(lambda: self.tree_perms.collapseAll())
+        self.btn_check_all = self._make_button("Tout autoriser", "fa5s.check-double")
+        self.btn_check_all.clicked.connect(lambda: self.set_all_permissions_state(Qt.Checked))
+        self.btn_uncheck_all = self._make_button("Tout retirer", "fa5s.times")
+        self.btn_uncheck_all.clicked.connect(lambda: self.set_all_permissions_state(Qt.Unchecked))
+        actions.addWidget(self.btn_expand)
+        actions.addWidget(self.btn_collapse)
+        actions.addStretch()
+        actions.addWidget(self.btn_check_all)
+        actions.addWidget(self.btn_uncheck_all)
+        layout.addLayout(actions)
+
+        self.tree_perms = QTreeWidget()
+        self.tree_perms.setColumnCount(2)
+        self.tree_perms.setHeaderLabels(["Permission", "Cle technique"])
+        self.tree_perms.setAlternatingRowColors(True)
+        self.tree_perms.setUniformRowHeights(True)
+        self.tree_perms.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.tree_perms.header().setSectionResizeMode(1, QHeaderView.Interactive)
+        self.tree_perms.setColumnWidth(1, 420)
+        self.tree_perms.itemChanged.connect(self.handle_item_changed)
+        layout.addWidget(self.tree_perms, 1)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setText("Appliquer")
+        buttons.button(QDialogButtonBox.Cancel).setText("Annuler")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+        self.setStyleSheet(parent.styleSheet() if parent is not None else "")
+        self.build_permissions_tree()
+        self.set_permissions_from_json(permissions_json)
+        self.inp_perm_search.setText(search_text)
+        self.chk_auto_only.setChecked(auto_only)
+        self.filter_permissions_tree()
+
+    def _make_button(self, text, icon_name=None):
+        button = QPushButton(text)
+        if icon_name:
+            button.setIcon(qta.icon(icon_name, color="#34495e"))
+        return button
+
+    def build_permissions_tree(self):
+        self.tree_perms.blockSignals(True)
+        self.tree_perms.clear()
+        header_font = QFont()
+        header_font.setBold(True)
+        header_font.setPointSize(10)
+        for node in get_permission_tree():
+            self._add_permission_node(self.tree_perms, node, header_font, depth=0)
+        self.tree_perms.expandToDepth(2)
+        self.tree_perms.blockSignals(False)
+
+    def _add_permission_node(self, parent, node, header_font, depth=0):
+        item = QTreeWidgetItem(parent)
+        key = node.get("key")
+        label = node.get("label", key or node.get("id", ""))
+        item.setText(0, label)
+        item.setText(1, key or "")
+        item.setData(0, Qt.UserRole, key)
+        item.setData(0, Qt.UserRole + 1, bool(node.get("auto")))
+        item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
+        item.setCheckState(0, Qt.Unchecked)
+        if key:
+            item.setToolTip(0, f"{label}\n\nCle technique: {key}")
+            item.setToolTip(1, key)
+
+        icon_name = node.get("icon") or UsersManagementView._fallback_permission_icon(key)
+        icon_color = "#007572" if depth == 0 else "#6b7280"
+        if icon_name:
+            item.setIcon(0, qta.icon(icon_name, color=icon_color))
+
+        if depth == 0:
+            item.setFont(0, header_font)
+            item.setForeground(0, QBrush(QColor("#17202a")))
+            item.setBackground(0, QBrush(QColor("#eef3f7")))
+        if bool(node.get("auto")):
+            item.setForeground(0, QBrush(QColor("#275f8f")))
+            item.setForeground(1, QBrush(QColor("#6b7280")))
+        else:
+            item.setForeground(1, QBrush(QColor("#7b8794")))
+
+        for child_node in node.get("children", []):
+            self._add_permission_node(item, child_node, header_font, depth + 1)
+        return item
+
+    def handle_item_changed(self, item, column):
+        if column != 0:
+            return
+        self.tree_perms.blockSignals(True)
+        state = item.checkState(0)
+        if item.childCount() > 0 and state != Qt.PartiallyChecked:
+            self._set_children_state(item, state)
+        self._refresh_parent_state(item.parent())
+        self.tree_perms.blockSignals(False)
+        self.update_permission_count()
+
+    def _set_children_state(self, item, state):
+        for i in range(item.childCount()):
+            child = item.child(i)
+            child.setCheckState(0, state)
+            self._set_children_state(child, state)
+
+    def _refresh_parent_state(self, parent):
+        while parent:
+            child_states = [parent.child(i).checkState(0) for i in range(parent.childCount())]
+            if child_states and all(state == Qt.Checked for state in child_states):
+                parent.setCheckState(0, Qt.Checked)
+            elif child_states and all(state == Qt.Unchecked for state in child_states):
+                parent.setCheckState(0, Qt.Unchecked)
+            else:
+                parent.setCheckState(0, Qt.PartiallyChecked)
+            parent = parent.parent()
+
+    def set_all_permissions_state(self, state):
+        self.tree_perms.blockSignals(True)
+        for i in range(self.tree_perms.topLevelItemCount()):
+            item = self.tree_perms.topLevelItem(i)
+            item.setCheckState(0, state)
+            self._set_children_state(item, state)
+        self.tree_perms.blockSignals(False)
+        self.update_permission_count()
+
+    def get_selected_permissions(self):
+        selected = []
+        for i in range(self.tree_perms.topLevelItemCount()):
+            self._collect_checked_permissions(self.tree_perms.topLevelItem(i), selected)
+        return json.dumps(selected)
+
+    def _collect_checked_permissions(self, item, selected):
+        key = item.data(0, Qt.UserRole)
+        if key and item.checkState(0) != Qt.Unchecked:
+            selected.append(key)
+        for i in range(item.childCount()):
+            self._collect_checked_permissions(item.child(i), selected)
+
+    def set_permissions_from_json(self, json_str):
+        self.tree_perms.blockSignals(True)
+        try:
+            perms_list = json.loads(json_str) if json_str else []
+            if isinstance(perms_list, str):
+                perms_list = json.loads(perms_list)
+        except Exception:
+            perms_list = []
+        perms_set = set(perms_list if isinstance(perms_list, list) else [])
+        for i in range(self.tree_perms.topLevelItemCount()):
+            self._apply_permissions_to_item(self.tree_perms.topLevelItem(i), perms_set)
+        self.tree_perms.blockSignals(False)
+        self.update_permission_count()
+
+    def _apply_permissions_to_item(self, item, perms_set):
+        key = item.data(0, Qt.UserRole)
+        if item.childCount() == 0:
+            item.setCheckState(0, Qt.Checked if key in perms_set else Qt.Unchecked)
+            return item.checkState(0)
+
+        child_states = [
+            self._apply_permissions_to_item(item.child(i), perms_set)
+            for i in range(item.childCount())
+        ]
+        key_selected = key and key in perms_set
+        if child_states and all(state == Qt.Checked for state in child_states):
+            item.setCheckState(0, Qt.Checked)
+        elif key_selected or any(state != Qt.Unchecked for state in child_states):
+            item.setCheckState(0, Qt.PartiallyChecked)
+        else:
+            item.setCheckState(0, Qt.Unchecked)
+        return item.checkState(0)
+
+    def update_permission_count(self):
+        selected = len(json.loads(self.get_selected_permissions()))
+        total = self._count_permission_keys()
+        suffix = "selection" if selected == 1 else "selections"
+        self.lbl_perm_count.setText(f"{selected}/{total} {suffix}")
+
+    def _count_permission_keys(self):
+        count = 0
+        for i in range(self.tree_perms.topLevelItemCount()):
+            count += self._count_item_keys(self.tree_perms.topLevelItem(i))
+        return count
+
+    def _count_item_keys(self, item):
+        count = 1 if item.data(0, Qt.UserRole) else 0
+        for i in range(item.childCount()):
+            count += self._count_item_keys(item.child(i))
+        return count
+
+    def filter_permissions_tree(self):
+        query = self._normalise_permission_search(self.inp_perm_search.text())
+        auto_only = self.chk_auto_only.isChecked()
+        for i in range(self.tree_perms.topLevelItemCount()):
+            item = self.tree_perms.topLevelItem(i)
+            visible = self._filter_permission_item(item, query, auto_only)
+            item.setHidden(not visible)
+
+    def _normalise_permission_search(self, text):
+        raw = str(text or "").strip().lower()
+        folded = _fold_search_text(raw)
+        for prefix in ("cle technique:", "cle:", "key:", "permission_key:"):
+            if folded.startswith(prefix):
+                return raw[len(prefix):].strip()
+        return raw
+
+    def _filter_permission_item(self, item, query, auto_only):
+        key = str(item.data(0, Qt.UserRole) or "")
+        searchable_values = (item.text(0), item.text(1), key, item.toolTip(0), item.toolTip(1))
+        is_auto = bool(item.data(0, Qt.UserRole + 1))
+        child_visible = False
+        for i in range(item.childCount()):
+            child = item.child(i)
+            child_match = self._filter_permission_item(child, query, auto_only)
+            child.setHidden(not child_match)
+            child_visible = child_visible or child_match
+        query_match = not query or any(self._search_contains(value, query) for value in searchable_values)
+        auto_match = not auto_only or is_auto or child_visible
+        visible = (query_match and auto_match) or child_visible
+        if visible and (query or auto_only):
+            item.setExpanded(True)
+        return visible
+
+    @staticmethod
+    def _search_contains(value, query):
+        value = str(value or "").lower()
+        query = str(query or "").lower()
+        if query in value:
+            return True
+        folded_query = _fold_search_text(query)
+        return bool(folded_query and folded_query in _fold_search_text(value))
 
 
 class UsersManagementView(QWidget):
@@ -251,6 +524,8 @@ class UsersManagementView(QWidget):
         permissions_layout.addLayout(permission_toolbar)
 
         tree_actions = QHBoxLayout()
+        self.btn_large_perms = self._make_button("Vue large", "fa5s.external-link-alt")
+        self.btn_large_perms.clicked.connect(self.open_permissions_large_view)
         self.btn_expand_perms = self._make_button("Ouvrir", "fa5s.expand-alt")
         self.btn_expand_perms.clicked.connect(lambda: self.tree_perms.expandAll())
         self.btn_collapse_perms = self._make_button("Fermer", "fa5s.compress-alt")
@@ -259,6 +534,7 @@ class UsersManagementView(QWidget):
         self.btn_check_all.clicked.connect(lambda: self.set_all_permissions_state(Qt.Checked))
         self.btn_uncheck_all = self._make_button("Tout retirer", "fa5s.times")
         self.btn_uncheck_all.clicked.connect(lambda: self.set_all_permissions_state(Qt.Unchecked))
+        tree_actions.addWidget(self.btn_large_perms)
         tree_actions.addWidget(self.btn_expand_perms)
         tree_actions.addWidget(self.btn_collapse_perms)
         tree_actions.addStretch()
@@ -561,6 +837,21 @@ class UsersManagementView(QWidget):
         except Exception as exc:
             QMessageBox.critical(self, "Erreur", str(exc))
 
+    def open_permissions_large_view(self):
+        dialog = PermissionsTreeDialog(
+            self,
+            permissions_json=self.get_selected_permissions(),
+            search_text=self.inp_perm_search.text(),
+            auto_only=self.chk_auto_only.isChecked(),
+        )
+        if dialog.exec() != QDialog.Accepted:
+            return
+        self.set_permissions_from_json(dialog.get_selected_permissions())
+        self.inp_perm_search.setText(dialog.inp_perm_search.text())
+        self.chk_auto_only.setChecked(dialog.chk_auto_only.isChecked())
+        self.filter_permissions_tree()
+        self.update_permission_count()
+
     def _add_permission_node(self, parent, node, header_font, depth=0):
         item = QTreeWidgetItem(parent)
         key = node.get("key")
@@ -651,12 +942,7 @@ class UsersManagementView(QWidget):
 
     @staticmethod
     def _fold_search_text(value):
-        return (
-            unicodedata.normalize("NFKD", str(value or ""))
-            .encode("ascii", "ignore")
-            .decode("ascii")
-            .lower()
-        )
+        return _fold_search_text(value)
 
     @staticmethod
     def _fallback_permission_icon(key):

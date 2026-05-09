@@ -837,5 +837,5 @@ class MainWindow(QMainWindow):
                     widget.load_combos()
                 method()
                 if hasattr(self, 'auto_permissions'):
-                    QTimer.singleShot(0, lambda w=widget: self.auto_permissions.scan(w))
+                    QTimer.singleShot(0, lambda w=widget: self.auto_permissions.scan_if_needed(w))
                 return

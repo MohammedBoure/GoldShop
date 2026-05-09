@@ -48,6 +48,8 @@ LOGGER = logging.getLogger("JEWELLERY_SYS")
 _BOUND_PROP = "_auto_permission_bound"
 _FILTER_PROP = "_auto_permission_filter_installed"
 _IGNORE_PROP = "auto_permission_ignore"
+_SCANNED_PROP = "_auto_permission_scanned"
+_DIRTY_PROP = "_auto_permission_dirty"
 _SCOPE_KEY_PROP = "permission_scope_key"
 _SCOPE_LABEL_PROP = "permission_scope_label"
 _KEY_PROP = "permission_key"
@@ -263,7 +265,9 @@ class AutoPermissionController(QObject):
             widgets = []
 
         for widget in widgets:
-            self._schedule_scan(self._scan_root_for(widget))
+            root = self._scan_root_for(widget)
+            if self._root_needs_scan(root):
+                self._schedule_scan(root)
 
     def bind(self, root_widget, scope_key=None, scope_label=None):
         """Bind discovery/enforcement to a loaded page or tab tree."""
@@ -273,12 +277,19 @@ class AutoPermissionController(QObject):
             set_permission_scope(root_widget, scope_key, scope_label)
         self._remember_root(root_widget)
         self._install_filter_tree(root_widget)
+        root_widget.setProperty(_DIRTY_PROP, True)
         self.scan(root_widget)
+
+    def scan_if_needed(self, root_widget):
+        """Schedule a scan only when the subtree has not been scanned or became dirty."""
+        if self._root_needs_scan(root_widget):
+            self._schedule_scan(root_widget)
 
     def scan(self, root_widget):
         """Scan a widget subtree now. Safe to call repeatedly."""
         if root_widget is None or not _is_live_widget(root_widget):
             return
+        completed = False
         try:
             self._install_filter_tree(root_widget)
 
@@ -310,8 +321,12 @@ class AutoPermissionController(QObject):
 
             for widget in widgets:
                 self._bind_widget_actions(widget, root_widget)
+            completed = True
         finally:
             self.registry.flush()
+            if completed and _is_live_widget(root_widget):
+                root_widget.setProperty(_SCANNED_PROP, True)
+                root_widget.setProperty(_DIRTY_PROP, False)
 
     def eventFilter(self, obj, event):
         event_type = event.type()
@@ -323,14 +338,28 @@ class AutoPermissionController(QObject):
         elif event_type == QEvent.Leave and isinstance(obj, QWidget):
             QToolTip.hideText()
         elif isinstance(obj, QWidget) and event_type == QEvent.Show:
-            self._schedule_scan(self._scan_root_for(obj))
+            root = self._scan_root_for(obj)
+            if self._root_needs_scan(root):
+                self._schedule_scan(root)
         elif (
             isinstance(obj, QWidget)
             and obj.property(_FILTER_PROP)
             and event_type in (QEvent.ChildAdded, QEvent.ActionAdded)
         ):
-            self._schedule_scan(self._scan_root_for(obj))
+            self._mark_dirty_and_schedule(obj)
         return super().eventFilter(obj, event)
+
+    def _mark_dirty_and_schedule(self, widget):
+        root = self._scan_root_for(widget)
+        if root is None or not _is_live_widget(root):
+            return
+        root.setProperty(_DIRTY_PROP, True)
+        self._schedule_scan(root)
+
+    def _root_needs_scan(self, root_widget):
+        if root_widget is None or not _is_live_widget(root_widget):
+            return False
+        return not bool(root_widget.property(_SCANNED_PROP)) or bool(root_widget.property(_DIRTY_PROP))
 
     def _open_technical_key_dialog_under_cursor(self, force=False):
         if not force and not self._alt_modifier_active():
