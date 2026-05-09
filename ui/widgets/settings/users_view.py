@@ -39,6 +39,7 @@ from permission_profiles import (
     resolve_profile_permissions,
     save_permission_profile,
 )
+from ui.dialog_theme import apply_dialog_theme
 
 
 def _fold_search_text(value):
@@ -53,6 +54,7 @@ def _fold_search_text(value):
 class PermissionProfileDialog(QDialog):
     def __init__(self, parent=None, name="", description=""):
         super().__init__(parent)
+        apply_dialog_theme(self, parent, "permissionProfileDialog")
         self.setWindowTitle("Profil de permissions")
         self.setMinimumWidth(460)
 
@@ -82,6 +84,7 @@ class PermissionProfileDialog(QDialog):
 class PermissionsTreeDialog(QDialog):
     def __init__(self, parent=None, permissions_json="[]", search_text="", auto_only=False):
         super().__init__(parent)
+        apply_dialog_theme(self, parent, "permissionsTreeDialog")
         self.setWindowTitle("Vue large des permissions")
         self.setMinimumSize(900, 600)
         self.resize(1180, 760)
@@ -142,7 +145,6 @@ class PermissionsTreeDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
-        self.setStyleSheet(parent.styleSheet() if parent is not None else "")
         self.build_permissions_tree()
         self.set_permissions_from_json(permissions_json)
         self.inp_perm_search.setText(search_text)

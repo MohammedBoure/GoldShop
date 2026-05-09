@@ -40,6 +40,7 @@ from ui.ui_customization import (
     is_layout_hidden,
     layout_structure,
 )
+from ui.dialog_theme import apply_dialog_theme
 
 try:
     from PySide6.QtWidgets import QCommandLinkButton
@@ -180,6 +181,7 @@ class TechnicalKeyDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        apply_dialog_theme(self, parent, "technicalKeyDialog")
         self._current_context = {}
         self.setWindowTitle("Cle technique")
         self.setMinimumWidth(620)

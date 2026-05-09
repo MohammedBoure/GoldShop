@@ -328,9 +328,13 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
     spacing = _px(layout.get("spacing", 8), scale)
 
     stylesheet = f"""
-    QMainWindow, QWidget {{
+    QMainWindow, QDialog, QWidget {{
         color: {palette['text']};
         font-size: {font_size}px;
+    }}
+    QDialog {{
+        background: {palette['background']};
+        color: {palette['text']};
     }}
     QDialog#structureDesignerDialog, QWidget#interfaceCustomizationTab {{
         background: {palette['background']};
@@ -482,6 +486,18 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
         custom_qss = str((ui_config or {}).get("custom_qss") or "").strip()
         if custom_qss:
             stylesheet = f"{stylesheet}\n\n/* User custom QSS */\n{custom_qss}"
+    stylesheet = f"""
+    {stylesheet}
+
+    /* Dialog theme safeguard: keep top-level dialogs off the OS dark palette. */
+    QDialog, QMessageBox {{
+        background: {palette['background']};
+        color: {palette['text']};
+    }}
+    QDialog QLabel, QMessageBox QLabel {{
+        color: {palette['text']};
+    }}
+    """
     return stylesheet
 
 

@@ -442,7 +442,12 @@ class MainWindow(QMainWindow):
                 return f"{val}px" if val <= 1 else f"{int(val * self.zoom_scale)}px"
             scaled = re.sub(r'(\d+)px', scale_px, content)
             custom = build_application_stylesheet(self.get_ui_customization_config(), self.zoom_scale)
-            self.setStyleSheet(f"{scaled}\n{custom}")
+            stylesheet = f"{scaled}\n{custom}"
+            app = QApplication.instance()
+            if app is not None and app.styleSheet() != stylesheet:
+                app.setStyleSheet(stylesheet)
+            if self.styleSheet() != stylesheet:
+                self.setStyleSheet(stylesheet)
         except: pass
 
     def refresh_ui_scaling(self):
