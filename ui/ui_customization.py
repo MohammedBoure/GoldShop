@@ -267,22 +267,9 @@ def apply_control_override(control, override):
         elif hasattr(control, "setToolTip"):
             _restore_control_field(control, "tooltip")
 
-        width = int(override.get("width") or 0)
-        height = int(override.get("height") or 0)
-        if width > 0 and hasattr(control, "setMinimumWidth"):
-            control.setMinimumWidth(width)
-        else:
-            _restore_control_field(control, "minimum_width")
-        if height > 0 and hasattr(control, "setMinimumHeight"):
-            control.setMinimumHeight(height)
-        else:
-            _restore_control_field(control, "minimum_height")
-
-        style_sheet = str(override.get("style_sheet") or "").strip()
-        if style_sheet and hasattr(control, "setStyleSheet"):
-            control.setStyleSheet(style_sheet)
-        elif hasattr(control, "setStyleSheet"):
-            _restore_control_field(control, "style_sheet")
+        _restore_control_field(control, "minimum_width")
+        _restore_control_field(control, "minimum_height")
+        _restore_control_field(control, "style_sheet")
 
         control.setProperty(_CONTROL_APPLIED_PROP, True)
     except RuntimeError:
@@ -306,11 +293,7 @@ def apply_table_column_override(table, column, override):
         else:
             _restore_column_field(table, column, "hidden")
 
-        width = int(override.get("column_width") or override.get("width") or 0)
-        if width > 0 and hasattr(table, "setColumnWidth"):
-            table.setColumnWidth(column, width)
-        else:
-            _restore_column_field(table, column, "width")
+        _restore_column_field(table, column, "width")
 
         label = str(override.get("text") or "").strip()
         if label:

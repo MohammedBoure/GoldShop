@@ -25,6 +25,7 @@ from ui.deferred_loading import (
 from ui.ui_customization import active_theme, build_application_stylesheet, ensure_ui_customization
 
 PAGE_REFRESH_DELAY_MS = 70
+PAGE_BUILD_DELAY_MS = 15
 
 def get_resource_path(relative_path):
     try:
@@ -226,6 +227,55 @@ class MainWindow(QMainWindow):
         else:
             tabs.addTab(widget, icon, label)
         return widget
+
+    def _add_lazy_scoped_tab(self, tabs, factory, permission_key, label, icon=None):
+        placeholder = QWidget()
+        placeholder._lazy_tab_factory = factory
+        placeholder._lazy_tab_permission_key = permission_key
+        placeholder._lazy_tab_label = label
+        layout = QVBoxLayout(placeholder)
+        layout.setContentsMargins(20, 20, 20, 20)
+        loading = QLabel("Le contenu sera charge lors de l'ouverture de cet onglet.")
+        loading.setAlignment(Qt.AlignCenter)
+        layout.addWidget(loading, 1)
+        self._scope_widget(placeholder, permission_key, label)
+        if icon is None:
+            tabs.addTab(placeholder, label)
+        else:
+            tabs.addTab(placeholder, icon, label)
+        return placeholder
+
+    def _ensure_lazy_tab_loaded(self, tabs, index=None):
+        if not isinstance(tabs, QTabWidget):
+            return None
+        index = tabs.currentIndex() if index is None else index
+        if index < 0:
+            return None
+        widget = tabs.widget(index)
+        factory = getattr(widget, "_lazy_tab_factory", None)
+        if not callable(factory):
+            return widget
+
+        permission_key = getattr(widget, "_lazy_tab_permission_key", None)
+        label = getattr(widget, "_lazy_tab_label", tabs.tabText(index))
+        icon = tabs.tabIcon(index)
+        title = tabs.tabText(index)
+        tooltip = tabs.tabToolTip(index)
+
+        built = factory()
+        if permission_key:
+            self._scope_widget(built, permission_key, label)
+
+        tabs.blockSignals(True)
+        tabs.removeTab(index)
+        if icon.isNull():
+            tabs.insertTab(index, built, title)
+        else:
+            tabs.insertTab(index, built, icon, title)
+        tabs.setTabToolTip(index, tooltip)
+        tabs.setCurrentIndex(index)
+        tabs.blockSignals(False)
+        return built
 
     def _bind_scoped_dialog(self, dialog, permission_key, label=None):
         self.auto_permissions.bind(dialog, permission_key, label or permission_key)
@@ -657,19 +707,29 @@ class MainWindow(QMainWindow):
             tabs = QTabWidget()
             tabs.setStyleSheet("QTabBar::tab { height: 40px; width: 180px; font-weight: bold; font-size: 13px; }")
             
-            tab_list = None
-            tab_form = None
+            inventory_tabs = {}
             
             if self.has_permission('tab_inv_list'):
-                tab_list = InventoryListTab(self.data_manager)
-                self._add_scoped_tab(tabs, tab_list, 'tab_inv_list', "Stock", qta.icon("fa5s.box-open"))
+                def make_inventory_list():
+                    tab = InventoryListTab(self.data_manager)
+                    inventory_tabs["list"] = tab
+                    form = inventory_tabs.get("form")
+                    if form is not None:
+                        form.item_saved.connect(tab.reset_and_load)
+                    return tab
+
+                self._add_lazy_scoped_tab(tabs, make_inventory_list, 'tab_inv_list', "Stock", qta.icon("fa5s.box-open"))
                 
             if self.has_permission('tab_inv_form'):
-                tab_form = InventoryFormTab(self.data_manager)
-                self._add_scoped_tab(tabs, tab_form, 'tab_inv_form', "Ajouter Produit", qta.icon("fa5s.plus-circle"))
-                
-            if tab_list and tab_form:
-                tab_form.item_saved.connect(tab_list.reset_and_load)
+                def make_inventory_form():
+                    tab = InventoryFormTab(self.data_manager)
+                    inventory_tabs["form"] = tab
+                    list_tab = inventory_tabs.get("list")
+                    if list_tab is not None:
+                        tab.item_saved.connect(list_tab.reset_and_load)
+                    return tab
+
+                self._add_lazy_scoped_tab(tabs, make_inventory_form, 'tab_inv_form', "Ajouter Produit", qta.icon("fa5s.plus-circle"))
 
             widget = tabs if tabs.count() > 0 else None
             
@@ -684,9 +744,9 @@ class MainWindow(QMainWindow):
             from .widgets.partners.suppliers_view import SuppliersView
             tabs = QTabWidget()
             if self.has_permission('tab_clients'):
-                self._add_scoped_tab(tabs, ClientsTab(self.data_manager), 'tab_clients', "Clients")
+                self._add_lazy_scoped_tab(tabs, lambda: ClientsTab(self.data_manager), 'tab_clients', "Clients")
             if self.has_permission('tab_suppliers'):
-                self._add_scoped_tab(tabs, SuppliersView(self.data_manager), 'tab_suppliers', "Fournisseurs")
+                self._add_lazy_scoped_tab(tabs, lambda: SuppliersView(self.data_manager), 'tab_suppliers', "Fournisseurs")
             widget = tabs if tabs.count() > 0 else None
 
         # 4. Services
@@ -695,9 +755,9 @@ class MainWindow(QMainWindow):
             from .widgets.services.artisans_tab import ArtisansTab 
             tabs = QTabWidget()
             if self.has_permission('tab_repairs'):
-                self._add_scoped_tab(tabs, RepairsView(self.data_manager), 'tab_repairs', "Réparations")
+                self._add_lazy_scoped_tab(tabs, lambda: RepairsView(self.data_manager), 'tab_repairs', "Reparations")
             if self.has_permission('tab_artisans'):
-                self._add_scoped_tab(tabs, ArtisansTab(self.data_manager), 'tab_artisans', "Artisans")
+                self._add_lazy_scoped_tab(tabs, lambda: ArtisansTab(self.data_manager), 'tab_artisans', "Artisans")
             widget = tabs if tabs.count() > 0 else None
 
         # 5. Finance
@@ -709,16 +769,16 @@ class MainWindow(QMainWindow):
             
             tabs = QTabWidget()
             if self.has_permission('finance_view'):
-                self._add_scoped_tab(tabs, TreasuryDashboard(self.data_manager), 'finance_view', "Vue d'ensemble")
+                self._add_lazy_scoped_tab(tabs, lambda: TreasuryDashboard(self.data_manager), 'finance_view', "Vue d'ensemble")
             
             if self.has_permission('tab_treasury_ops'):
-                self._add_scoped_tab(tabs, TreasuryOperationsTab(self.data_manager), 'tab_treasury_ops', "Opérations Rapides")
+                self._add_lazy_scoped_tab(tabs, lambda: TreasuryOperationsTab(self.data_manager), 'tab_treasury_ops', "Operations Rapides")
                 
             if self.has_permission('tab_cashbox'):
-                self._add_scoped_tab(tabs, CashBoxView(self.data_manager), 'tab_cashbox', "Journal de Caisse")
+                self._add_lazy_scoped_tab(tabs, lambda: CashBoxView(self.data_manager), 'tab_cashbox', "Journal de Caisse")
                 
             if self.has_permission('tab_expenses'):
-                self._add_scoped_tab(tabs, ExpensesView(self.data_manager), 'tab_expenses', "Dépenses")
+                self._add_lazy_scoped_tab(tabs, lambda: ExpensesView(self.data_manager), 'tab_expenses', "Depenses")
                 
 
             widget = tabs if tabs.count() > 0 else None
@@ -737,28 +797,28 @@ class MainWindow(QMainWindow):
             tabs = QTabWidget()
             
             if self.has_permission('tab_metals'):
-                self._add_scoped_tab(tabs, MetalsTab(self.data_manager), 'tab_metals', "Types de Métaux")
+                self._add_lazy_scoped_tab(tabs, lambda: MetalsTab(self.data_manager), 'tab_metals', "Types de Metaux")
                 
             if self.has_permission('tab_categories'):
-                self._add_scoped_tab(tabs, CategoriesTab(self.data_manager), 'tab_categories', "Catégories (Produits)")
+                self._add_lazy_scoped_tab(tabs, lambda: CategoriesTab(self.data_manager), 'tab_categories', "Categories (Produits)")
                 
             if self.has_permission('tab_product_names'):
-                self._add_scoped_tab(tabs, ProductNamesTab(self.data_manager), 'tab_product_names', "Désignations (Noms)")
+                self._add_lazy_scoped_tab(tabs, lambda: ProductNamesTab(self.data_manager), 'tab_product_names', "Designations (Noms)")
                 
             if self.has_permission('tab_locations'):
-                self._add_scoped_tab(tabs, LocationsTab(self.data_manager), 'tab_locations', "Emplacements (Stock)")
+                self._add_lazy_scoped_tab(tabs, lambda: LocationsTab(self.data_manager), 'tab_locations', "Emplacements (Stock)")
                 
             if self.has_permission('tab_currencies'):
-                self._add_scoped_tab(tabs, CurrenciesTab(self.data_manager), 'tab_currencies', "Devises (Change)")
+                self._add_lazy_scoped_tab(tabs, lambda: CurrenciesTab(self.data_manager), 'tab_currencies', "Devises (Change)")
                 
             if self.has_permission('tab_treasury_locs'):
-                self._add_scoped_tab(tabs, TreasuryLocationsTab(self.data_manager), 'tab_treasury_locs', "Coffres & Caisses")
+                self._add_lazy_scoped_tab(tabs, lambda: TreasuryLocationsTab(self.data_manager), 'tab_treasury_locs', "Coffres & Caisses")
                 
             if self.has_permission('tab_exp_cats'):
-                self._add_scoped_tab(tabs, ExpenseCategoriesTab(self.data_manager), 'tab_exp_cats', "Catégories Dépenses")
+                self._add_lazy_scoped_tab(tabs, lambda: ExpenseCategoriesTab(self.data_manager), 'tab_exp_cats', "Categories Depenses")
                 
             if self.has_permission('tab_invoice_notes'):  # ou utilisez une autre permission existante si vous préférez
-                self._add_scoped_tab(tabs, InvoiceNotesTab(self.data_manager), 'tab_invoice_notes', "Notes Facture")
+                self._add_lazy_scoped_tab(tabs, lambda: InvoiceNotesTab(self.data_manager), 'tab_invoice_notes', "Notes Facture")
                 
             widget = tabs if tabs.count() > 0 else None
 
@@ -771,19 +831,16 @@ class MainWindow(QMainWindow):
             tabs.setStyleSheet("QTabBar::tab { height: 40px; width: 160px; font-weight: bold; }")
             
             if self.has_permission('tab_config'):
-                settings_widget = SettingsTab(self.data_manager)
-                self._add_scoped_tab(tabs, settings_widget, 'tab_config', "Configuration", qta.icon("fa5s.cogs"))
+                self._add_lazy_scoped_tab(tabs, lambda: SettingsTab(self.data_manager), 'tab_config', "Configuration", qta.icon("fa5s.cogs"))
             
             if self.has_permission('tab_users'):
-                users_widget = UsersManagementView(self.data_manager)
-                self._add_scoped_tab(tabs, users_widget, 'tab_users', "Utilisateurs", qta.icon("fa5s.users-cog"))
+                self._add_lazy_scoped_tab(tabs, lambda: UsersManagementView(self.data_manager), 'tab_users', "Utilisateurs", qta.icon("fa5s.users-cog"))
 
             # 🟢 إضافة تبويبة السجلات (System Logs) في نفس المستوى
             # نتحقق من صلاحية جديدة (tab_system_logs) أو نستخدم صلاحية الإعدادات كبديل
             if self.has_permission('tab_system_logs') or self.has_permission('tab_config'):
                 from .widgets.settings.system_logs_tab import SystemLogsTab
-                system_logs_widget = SystemLogsTab(self.data_manager)
-                self._add_scoped_tab(tabs, system_logs_widget, 'tab_system_logs', "Logs Système", qta.icon("fa5s.clipboard-list"))
+                self._add_lazy_scoped_tab(tabs, lambda: SystemLogsTab(self.data_manager), 'tab_system_logs', "Logs Systeme", qta.icon("fa5s.clipboard-list"))
             
             widget = tabs if tabs.count() > 0 else None
 
@@ -799,11 +856,11 @@ class MainWindow(QMainWindow):
             from .widgets.history.session_history import SessionHistoryTab
             tabs = QTabWidget()
             if self.has_permission('tab_hist_sessions'):
-                self._add_scoped_tab(tabs, SessionHistoryTab(self.data_manager), 'tab_hist_sessions', "Sessions & Caisse", qta.icon("fa5s.cash-register"))
+                self._add_lazy_scoped_tab(tabs, lambda: SessionHistoryTab(self.data_manager), 'tab_hist_sessions', "Sessions & Caisse", qta.icon("fa5s.cash-register"))
             if self.has_permission('tab_hist_sales'):
-                self._add_scoped_tab(tabs, SalesHistoryTab(self.data_manager), 'tab_hist_sales', "Historique Ventes", qta.icon("fa5s.shopping-cart"))
+                self._add_lazy_scoped_tab(tabs, lambda: SalesHistoryTab(self.data_manager), 'tab_hist_sales', "Historique Ventes", qta.icon("fa5s.shopping-cart"))
             if self.has_permission('tab_hist_products'):
-                self._add_scoped_tab(tabs, AchievementsTab(self.data_manager), 'tab_hist_products', "Tableau des Réalisations", qta.icon("fa5s.barcode"))
+                self._add_lazy_scoped_tab(tabs, lambda: AchievementsTab(self.data_manager), 'tab_hist_products', "Tableau des Realisations", qta.icon("fa5s.barcode"))
             widget = tabs if tabs.count() > 0 else None
             
         # 10. Market
@@ -856,16 +913,32 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Accès refusé", "Vos autorisations ne vous permettent pas d'accéder à cette page.")
             return
 
+        if page_id not in self.loaded_pages:
+            self._pending_page_id = page_id
+            self.content_area.setCurrentIndex(page_id)
+            QTimer.singleShot(PAGE_BUILD_DELAY_MS, lambda pid=page_id: self._finish_switch_page(pid))
+            return
+
+        self._finish_switch_page(page_id)
+
+    def _finish_switch_page(self, page_id):
+        pending_page = getattr(self, "_pending_page_id", page_id)
+        if page_id not in self.loaded_pages and pending_page != page_id:
+            return
+
         try:
             widget = self._load_page(page_id)
             if widget:
+                self._pending_page_id = None
                 self.content_area.setCurrentIndex(page_id)
                 self.trigger_refresh(widget)
 
             else:
+                self._pending_page_id = None
                 QMessageBox.warning(self, "Accès refusé", "Vous n'êtes pas autorisé à consulter les onglets internes de cette section.")
 
         except Exception as e:
+            self._pending_page_id = None
             QMessageBox.critical(self, "Erreur", f"Erreur lors du chargement de la page {page_id}:\n{e}")
             logging.error(f"Page Load Error: {e}", exc_info=True)
 
@@ -873,11 +946,14 @@ class MainWindow(QMainWindow):
         if not widget: return
 
         if isinstance(widget, QTabWidget):
+            self._ensure_lazy_tab_loaded(widget)
             current_tab = widget.currentWidget()
             self.trigger_refresh(current_tab) 
             
             if not getattr(widget, '_refresh_connected', False):
-                widget.currentChanged.connect(lambda index: self.trigger_refresh(widget.widget(index)))
+                widget.currentChanged.connect(
+                    lambda index, tabs=widget: self.trigger_refresh(self._ensure_lazy_tab_loaded(tabs, index))
+                )
                 widget._refresh_connected = True
             return
 

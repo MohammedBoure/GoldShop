@@ -143,25 +143,73 @@ class SettingsTab(QWidget):
         self.tab_graphics = self.create_graphics_tab()
         self.tabs.addTab(self.tab_graphics, qta.icon("fa5s.desktop"), "Affichage")
 
-        self.tab_interface_customization = InterfaceCustomizationTab(self.config, self.save_config)
-        self.tabs.addTab(self.tab_interface_customization, qta.icon("fa5s.palette"), "Interface")
+        self._add_lazy_tab(
+            "tab_interface_customization",
+            lambda: InterfaceCustomizationTab(self.config, self.save_config),
+            qta.icon("fa5s.palette"),
+            "Interface",
+        )
         
         # 3. تبويبة الطابعة الحرارية
-        self.tab_thermal_printer = ThermalPrinterTab(self.config, self.save_config)
-        self.tabs.addTab(self.tab_thermal_printer, qta.icon("fa5s.receipt"), "Imprimante Thermique")
+        self._add_lazy_tab(
+            "tab_thermal_printer",
+            lambda: ThermalPrinterTab(self.config, self.save_config),
+            qta.icon("fa5s.receipt"),
+            "Imprimante Thermique",
+        )
         
         # 4. تبويبة طابعة الملصقات
-        self.tab_label_printer = LabelPrinterSettingsTab(self.config["label_config"], self.save_config)
-        self.tabs.addTab(self.tab_label_printer, qta.icon("fa5s.tags"), "Imprimante Étiquettes")
+        self._add_lazy_tab(
+            "tab_label_printer",
+            lambda: LabelPrinterSettingsTab(self.config["label_config"], self.save_config),
+            qta.icon("fa5s.tags"),
+            "Imprimante Etiquettes",
+        )
 
-        self.tab_pdf_printer = PdfPrinterTab(self.config, self.save_config)
-        self.tabs.addTab(self.tab_pdf_printer, qta.icon("fa5s.file-pdf"), "Paramètres PDF")
+        self._add_lazy_tab(
+            "tab_pdf_printer",
+            lambda: PdfPrinterTab(self.config, self.save_config),
+            qta.icon("fa5s.file-pdf"),
+            "Parametres PDF",
+        )
 
         # 5. تبويبة قاعدة البيانات
         self.tab_db = self.create_db_tab()
         self.tabs.addTab(self.tab_db, qta.icon("fa5s.database"), "Base de Données")
 
         layout.addWidget(self.tabs)
+        self.tabs.currentChanged.connect(self._load_lazy_tab_at)
+
+    def _add_lazy_tab(self, attr_name, factory, icon, title):
+        placeholder = QWidget()
+        layout = QVBoxLayout(placeholder)
+        layout.setContentsMargins(20, 20, 20, 20)
+        label = QLabel("Le contenu sera charge lors de l'ouverture de cet onglet.")
+        label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(label, 1)
+        placeholder._lazy_attr_name = attr_name
+        placeholder._lazy_factory = factory
+        self.tabs.addTab(placeholder, icon, title)
+        return placeholder
+
+    def _load_lazy_tab_at(self, index):
+        widget = self.tabs.widget(index)
+        factory = getattr(widget, "_lazy_factory", None)
+        attr_name = getattr(widget, "_lazy_attr_name", None)
+        if not callable(factory) or not attr_name:
+            return widget
+
+        built = factory()
+        setattr(self, attr_name, built)
+
+        icon = self.tabs.tabIcon(index)
+        title = self.tabs.tabText(index)
+        self.tabs.blockSignals(True)
+        self.tabs.removeTab(index)
+        self.tabs.insertTab(index, built, icon, title)
+        self.tabs.setCurrentIndex(index)
+        self.tabs.blockSignals(False)
+        return built
 
     def get_system_printers(self):
         try: return QPrinterInfo.availablePrinterNames()
@@ -443,9 +491,12 @@ class SettingsTab(QWidget):
         self.config["auto_backup_password"] = self.inp_backup_password.text()
 
         # تحديث بيانات الطابعات من الكلاسات المستقلة
-        self.tab_thermal_printer.update_config_dict()
-        self.tab_label_printer.update_config_dict()
-        self.tab_pdf_printer.update_config_dict()
+        if hasattr(self, "tab_thermal_printer"):
+            self.tab_thermal_printer.update_config_dict()
+        if hasattr(self, "tab_label_printer"):
+            self.tab_label_printer.update_config_dict()
+        if hasattr(self, "tab_pdf_printer"):
+            self.tab_pdf_printer.update_config_dict()
         if hasattr(self, "tab_interface_customization"):
             self.tab_interface_customization.update_config_dict()
 

@@ -1145,9 +1145,6 @@ class UsersManagementView(QWidget):
         controller = getattr(window, "auto_permissions", None)
         if controller is not None:
             controller.scan(window)
-        prime = getattr(window, "_prime_auto_permission_discovery", None)
-        if callable(prime):
-            prime()
 
     def save_user(self):
         username = self.inp_username.text().strip()
