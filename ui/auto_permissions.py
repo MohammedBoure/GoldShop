@@ -192,17 +192,14 @@ class AutoPermissionController(QObject):
 
     def eventFilter(self, obj, event):
         event_type = event.type()
-        if isinstance(obj, QWidget) and event_type in (
-            QEvent.ChildAdded,
-            QEvent.ActionAdded,
-            QEvent.Show,
-            QEvent.Polish,
+        if isinstance(obj, QWidget) and event_type == QEvent.Show:
+            self._schedule_scan(self._scan_root_for(obj))
+        elif (
+            isinstance(obj, QWidget)
+            and obj.property(_FILTER_PROP)
+            and event_type in (QEvent.ChildAdded, QEvent.ActionAdded)
         ):
             self._schedule_scan(self._scan_root_for(obj))
-        elif event_type == QEvent.ChildAdded and hasattr(event, "child"):
-            child = event.child()
-            if isinstance(child, QWidget):
-                self._schedule_scan(self._scan_root_for(child))
         return super().eventFilter(obj, event)
 
     def _schedule_scan(self, widget):
