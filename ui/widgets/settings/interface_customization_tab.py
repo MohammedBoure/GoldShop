@@ -11,6 +11,8 @@ from PySide6.QtCore import Qt, QRegularExpression
 from PySide6.QtGui import QColor, QFont, QSyntaxHighlighter, QTextCharFormat
 from PySide6.QtWidgets import (
     QCheckBox,
+    QAbstractItemView,
+    QComboBox,
     QFormLayout,
     QFrame,
     QGroupBox,
@@ -21,6 +23,9 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSplitter,
     QTabWidget,
+    QHeaderView,
+    QTableWidget,
+    QTableWidgetItem,
     QTextEdit,
     QTreeWidget,
     QTreeWidgetItem,
@@ -86,6 +91,7 @@ class InterfaceCustomizationTab(QWidget):
         self.ui_config = ensure_ui_customization(self.config)
         self._records_by_key = {}
         self._selected_structure_key = None
+        self._structure_scope = (None, None)
         self.init_ui()
 
     def init_ui(self):
@@ -227,6 +233,11 @@ class InterfaceCustomizationTab(QWidget):
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+
+        self.lbl_structure_summary = QLabel("Aucun element charge.")
+        self.lbl_structure_summary.setObjectName("mutedLabel")
+        layout.addWidget(self.lbl_structure_summary)
 
         splitter = QSplitter(Qt.Horizontal)
         layout.addWidget(splitter, 1)
@@ -237,11 +248,9 @@ class InterfaceCustomizationTab(QWidget):
         left_layout.setContentsMargins(12, 12, 12, 12)
         left_layout.setSpacing(8)
 
-        self.inp_structure_search = QLineEdit()
-        self.inp_structure_search.setPlaceholderText("Rechercher interface, element, cle technique...")
-        self.inp_structure_search.setClearButtonEnabled(True)
-        self.inp_structure_search.textChanged.connect(self.filter_structure)
-        left_layout.addWidget(self.inp_structure_search)
+        left_title = QLabel("1. Interfaces")
+        left_title.setObjectName("sectionTitle")
+        left_layout.addWidget(left_title)
 
         refresh_row = QHBoxLayout()
         self.btn_refresh_structure = self._make_button("Actualiser", "fa5s.sync")
@@ -250,19 +259,68 @@ class InterfaceCustomizationTab(QWidget):
         refresh_row.addStretch()
         left_layout.addLayout(refresh_row)
 
-        self.tree_structure = QTreeWidget()
-        self.tree_structure.setColumnCount(3)
-        self.tree_structure.setHeaderLabels(["Element", "Type", "Cle"])
-        self.tree_structure.setAlternatingRowColors(True)
-        self.tree_structure.itemSelectionChanged.connect(self.on_structure_selected)
-        left_layout.addWidget(self.tree_structure, 1)
+        self.tree_structure_scope = QTreeWidget()
+        self.tree_structure_scope.setColumnCount(2)
+        self.tree_structure_scope.setHeaderLabels(["Interface / section", "Nb"])
+        self.tree_structure_scope.setAlternatingRowColors(True)
+        self.tree_structure_scope.itemSelectionChanged.connect(self.on_structure_scope_selected)
+        left_layout.addWidget(self.tree_structure_scope, 1)
         splitter.addWidget(left)
+
+        center = QFrame()
+        center.setObjectName("panel")
+        center_layout = QVBoxLayout(center)
+        center_layout.setContentsMargins(12, 12, 12, 12)
+        center_layout.setSpacing(8)
+
+        center_title = QLabel("2. Elements")
+        center_title.setObjectName("sectionTitle")
+        center_layout.addWidget(center_title)
+
+        filter_row = QHBoxLayout()
+        self.inp_structure_search = QLineEdit()
+        self.inp_structure_search.setPlaceholderText("Rechercher nom, cle, source...")
+        self.inp_structure_search.setClearButtonEnabled(True)
+        self.inp_structure_search.textChanged.connect(self.filter_structure)
+        self.cmb_structure_type = QComboBox()
+        self.cmb_structure_type.addItems(["Tous", "button", "action", "data_container", "display_field", "table_column"])
+        self.cmb_structure_type.currentTextChanged.connect(self.filter_structure)
+        self.chk_structure_modified_only = QCheckBox("Modifies seulement")
+        self.chk_structure_modified_only.toggled.connect(self.filter_structure)
+        filter_row.addWidget(self.inp_structure_search, 1)
+        filter_row.addWidget(self.cmb_structure_type)
+        filter_row.addWidget(self.chk_structure_modified_only)
+        center_layout.addLayout(filter_row)
+
+        self.lbl_structure_count = QLabel("0 element")
+        self.lbl_structure_count.setObjectName("mutedLabel")
+        center_layout.addWidget(self.lbl_structure_count)
+
+        self.table_structure = QTableWidget()
+        self.table_structure.setColumnCount(4)
+        self.table_structure.setHorizontalHeaderLabels(["Element", "Type", "Etat", "Cle technique"])
+        self.table_structure.setAlternatingRowColors(True)
+        self.table_structure.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table_structure.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table_structure.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table_structure.verticalHeader().setVisible(False)
+        self.table_structure.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.table_structure.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.table_structure.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.table_structure.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        self.table_structure.itemSelectionChanged.connect(self.on_structure_table_selected)
+        center_layout.addWidget(self.table_structure, 1)
+        splitter.addWidget(center)
 
         right = QFrame()
         right.setObjectName("panel")
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(12, 12, 12, 12)
         right_layout.setSpacing(10)
+
+        right_title = QLabel("3. Reglages")
+        right_title.setObjectName("sectionTitle")
+        right_layout.addWidget(right_title)
 
         info_box = QGroupBox("Element selectionne")
         info_form = QFormLayout(info_box)
@@ -310,7 +368,7 @@ class InterfaceCustomizationTab(QWidget):
         right_layout.addLayout(action_row)
         right_layout.addStretch()
         splitter.addWidget(right)
-        splitter.setSizes([680, 420])
+        splitter.setSizes([280, 620, 380])
 
         self._set_structure_editor_enabled(False)
         return page
@@ -578,11 +636,18 @@ class InterfaceCustomizationTab(QWidget):
             self.lbl_qss_status.setStyleSheet("color: #1f8f61; font-weight: 700;")
 
     def refresh_structure(self):
-        if not hasattr(self, "tree_structure"):
+        if not hasattr(self, "tree_structure_scope"):
             return
+        previous_scope = self._structure_scope
+        previous_key = self._selected_structure_key
         self._records_by_key = {item["key"]: item for item in load_auto_permission_items() if item.get("key")}
-        self.tree_structure.blockSignals(True)
-        self.tree_structure.clear()
+        overrides = self.ui_config.setdefault("element_overrides", {})
+        self.lbl_structure_summary.setText(
+            f"{len(self._records_by_key)} elements detectes - {len(overrides)} element(s) modifies"
+        )
+
+        self.tree_structure_scope.blockSignals(True)
+        self.tree_structure_scope.clear()
 
         groups = {}
         for record in self._records_by_key.values():
@@ -590,63 +655,94 @@ class InterfaceCustomizationTab(QWidget):
             context = record.get("context_label") or record.get("control_type") or "Elements"
             groups.setdefault(parent, {}).setdefault(context, []).append(record)
 
+        available_scopes = set()
         for parent in sorted(groups):
-            parent_item = QTreeWidgetItem(self.tree_structure)
+            total = sum(len(records) for records in groups[parent].values())
+            parent_scope = (parent, None)
+            available_scopes.add(parent_scope)
+            parent_item = QTreeWidgetItem(self.tree_structure_scope)
             parent_item.setText(0, parent)
-            parent_item.setText(1, "interface")
-            parent_item.setData(0, Qt.UserRole, None)
+            parent_item.setText(1, str(total))
+            parent_item.setData(0, Qt.UserRole, parent_scope)
             for context in sorted(groups[parent]):
+                context_scope = (parent, context)
+                available_scopes.add(context_scope)
                 context_item = QTreeWidgetItem(parent_item)
                 context_item.setText(0, context)
-                context_item.setText(1, "section")
-                context_item.setData(0, Qt.UserRole, None)
-                records = sorted(groups[parent][context], key=lambda item: (item.get("label") or "", item.get("key") or ""))
-                for record in records:
-                    key = record["key"]
-                    item = QTreeWidgetItem(context_item)
-                    item.setText(0, record.get("label") or key)
-                    item.setText(1, record.get("control_type") or record.get("record_type") or "")
-                    item.setText(2, key)
-                    item.setToolTip(0, key)
-                    item.setToolTip(2, key)
-                    item.setData(0, Qt.UserRole, key)
+                context_item.setText(1, str(len(groups[parent][context])))
+                context_item.setData(0, Qt.UserRole, context_scope)
 
-        self.tree_structure.expandToDepth(1)
-        self.tree_structure.resizeColumnToContents(0)
-        self.tree_structure.blockSignals(False)
+        self.tree_structure_scope.expandToDepth(0)
+        self.tree_structure_scope.resizeColumnToContents(0)
+        self.tree_structure_scope.blockSignals(False)
+
+        if previous_scope in available_scopes:
+            self._select_structure_scope(previous_scope)
+        elif self.tree_structure_scope.topLevelItemCount():
+            self.tree_structure_scope.setCurrentItem(self.tree_structure_scope.topLevelItem(0))
+        else:
+            self._structure_scope = (None, None)
+
         self.filter_structure()
+        if previous_key in self._records_by_key:
+            self._select_structure_key(previous_key)
 
     def filter_structure(self):
         query = self.inp_structure_search.text().strip().lower() if hasattr(self, "inp_structure_search") else ""
-        for index in range(self.tree_structure.topLevelItemCount()):
-            item = self.tree_structure.topLevelItem(index)
-            visible = self._filter_structure_item(item, query)
-            item.setHidden(not visible)
+        type_filter = self.cmb_structure_type.currentText() if hasattr(self, "cmb_structure_type") else "Tous"
+        modified_only = self.chk_structure_modified_only.isChecked() if hasattr(self, "chk_structure_modified_only") else False
+        records = [
+            record
+            for record in self._records_by_key.values()
+            if self._record_in_structure_scope(record)
+            and self._record_matches_structure_filters(record, query, type_filter, modified_only)
+        ]
+        records.sort(key=lambda item: (self._record_state_rank(item), self._record_label(item).lower(), item.get("key") or ""))
 
-    def _filter_structure_item(self, item, query):
-        key = item.data(0, Qt.UserRole)
-        child_visible = False
-        for index in range(item.childCount()):
-            child_match = self._filter_structure_item(item.child(index), query)
-            item.child(index).setHidden(not child_match)
-            child_visible = child_visible or child_match
-        if key:
-            record = self._records_by_key.get(key, {})
-            blob = " ".join(
-                str(record.get(field) or "")
-                for field in ("key", "label", "control_type", "record_type", "source", "parent_label", "context_label")
-            ).lower()
-            return not query or query in blob
-        if not query:
-            return True
-        return child_visible or query in item.text(0).lower()
+        selected_key = self._selected_structure_key
+        self.table_structure.blockSignals(True)
+        self.table_structure.setRowCount(len(records))
+        for row, record in enumerate(records):
+            key = record["key"]
+            values = [
+                self._record_label(record),
+                self._record_type(record),
+                self._structure_state_text(key),
+                key,
+            ]
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(str(value))
+                item.setToolTip(str(value))
+                item.setData(Qt.UserRole, key)
+                if column == 2 and value != "Standard":
+                    item.setForeground(QColor("#b45309"))
+                self.table_structure.setItem(row, column, item)
+        self.table_structure.blockSignals(False)
 
-    def on_structure_selected(self):
-        items = self.tree_structure.selectedItems()
-        key = items[0].data(0, Qt.UserRole) if items else None
+        total_scope = sum(1 for record in self._records_by_key.values() if self._record_in_structure_scope(record))
+        self.lbl_structure_count.setText(f"{len(records)} / {total_scope} element(s) affiches")
+        if selected_key:
+            self._select_structure_key(selected_key)
+
+    def on_structure_scope_selected(self):
+        items = self.tree_structure_scope.selectedItems()
+        scope = items[0].data(0, Qt.UserRole) if items else (None, None)
+        if not scope:
+            scope = (None, None)
+        self._structure_scope = tuple(scope)
+        self.filter_structure()
+
+    def on_structure_table_selected(self):
+        items = self.table_structure.selectedItems()
+        key = items[0].data(Qt.UserRole) if items else None
         if not key:
             self._selected_structure_key = None
             self._set_structure_editor_enabled(False)
+            return
+        self._select_structure_key(key)
+
+    def _select_structure_key(self, key):
+        if key not in self._records_by_key:
             return
         self._selected_structure_key = key
         record = self._records_by_key.get(key, {})
@@ -656,6 +752,7 @@ class InterfaceCustomizationTab(QWidget):
         self.txt_structure_source.setPlainText(record.get("source") or "")
         self._load_structure_override(key)
         self._set_structure_editor_enabled(True)
+        self._select_structure_table_key(key)
 
     def _load_structure_override(self, key):
         override = self.ui_config.setdefault("element_overrides", {}).get(key, {})
@@ -663,6 +760,84 @@ class InterfaceCustomizationTab(QWidget):
         self.chk_structure_enabled.setChecked(bool(override.get("enabled", True)))
         self.inp_structure_text.setText(str(override.get("text") or ""))
         self.inp_structure_tooltip.setText(str(override.get("tooltip") or ""))
+
+    def _record_in_structure_scope(self, record):
+        parent, context = self._structure_scope
+        if parent and self._record_parent(record) != parent:
+            return False
+        if context and self._record_context(record) != context:
+            return False
+        return True
+
+    def _record_matches_structure_filters(self, record, query, type_filter, modified_only):
+        key = record.get("key") or ""
+        if modified_only and key not in self.ui_config.setdefault("element_overrides", {}):
+            return False
+        record_type = self._record_type(record)
+        if type_filter != "Tous" and record_type != type_filter:
+            return False
+        if not query:
+            return True
+        blob = " ".join(
+            str(record.get(field) or "")
+            for field in ("key", "label", "control_type", "record_type", "source", "parent_label", "context_label")
+        ).lower()
+        return query in blob
+
+    def _record_state_rank(self, record):
+        state = self._structure_state_text(record.get("key") or "")
+        return 1 if state == "Standard" else 0
+
+    def _structure_state_text(self, key):
+        override = self.ui_config.setdefault("element_overrides", {}).get(key, {})
+        if not override:
+            return "Standard"
+        states = []
+        if override.get("visible") is False:
+            states.append("Masque")
+        if override.get("enabled") is False:
+            states.append("Desactive")
+        if str(override.get("text") or "").strip():
+            states.append("Texte")
+        if str(override.get("tooltip") or "").strip():
+            states.append("Tooltip")
+        return ", ".join(states) if states else "Modifie"
+
+    def _record_parent(self, record):
+        return record.get("parent_label") or record.get("parent_key") or "Interface"
+
+    def _record_context(self, record):
+        return record.get("context_label") or record.get("control_type") or "Elements"
+
+    def _record_type(self, record):
+        return str(record.get("control_type") or record.get("record_type") or "")
+
+    def _record_label(self, record):
+        return str(record.get("label") or record.get("key") or "Element")
+
+    def _select_structure_scope(self, scope):
+        for top_index in range(self.tree_structure_scope.topLevelItemCount()):
+            top = self.tree_structure_scope.topLevelItem(top_index)
+            if top.data(0, Qt.UserRole) == scope:
+                self.tree_structure_scope.setCurrentItem(top)
+                return True
+            for child_index in range(top.childCount()):
+                child = top.child(child_index)
+                if child.data(0, Qt.UserRole) == scope:
+                    self.tree_structure_scope.setCurrentItem(child)
+                    return True
+        return False
+
+    def _select_structure_table_key(self, key):
+        for row in range(self.table_structure.rowCount()):
+            item = self.table_structure.item(row, 0)
+            if item and item.data(Qt.UserRole) == key:
+                if self.table_structure.currentRow() != row:
+                    self.table_structure.blockSignals(True)
+                    self.table_structure.selectRow(row)
+                    self.table_structure.blockSignals(False)
+                return True
+        return False
 
     def save_structure_override(self):
         if not self._selected_structure_key:
@@ -678,6 +853,7 @@ class InterfaceCustomizationTab(QWidget):
         cleaned["enabled"] = override["enabled"]
         self.ui_config.setdefault("element_overrides", {})[self._selected_structure_key] = cleaned
         self.apply_now()
+        self.filter_structure()
 
     def reset_structure_override(self):
         if not self._selected_structure_key:
@@ -685,6 +861,7 @@ class InterfaceCustomizationTab(QWidget):
         self.ui_config.setdefault("element_overrides", {}).pop(self._selected_structure_key, None)
         self._load_structure_override(self._selected_structure_key)
         self.apply_now()
+        self.filter_structure()
 
     def copy_structure_key(self):
         if not self._selected_structure_key:
