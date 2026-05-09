@@ -14,6 +14,96 @@ _CONTROL_APPLIED_PROP = "_ui_customization_applied"
 _COLUMN_BASE_PROP = "_ui_customization_column_base_state"
 _COLUMN_APPLIED_PROP = "_ui_customization_column_applied"
 
+DEFAULT_SIDEBAR_ITEMS = [
+    {"page_id": 0, "key": "nav_dashboard", "label": "Tableau de Bord", "icon": "fa5s.chart-line"},
+    {"page_id": 1, "key": "nav_inventory", "label": "Stock", "icon": "fa5s.ring"},
+    {"page_id": 2, "key": "nav_sales", "label": "Point de Vente (POS)", "icon": "fa5s.cash-register"},
+    {"page_id": 11, "key": "nav_versement", "label": "Versements & Dettes", "icon": "fa5s.hand-holding-usd"},
+    {"page_id": 3, "key": "nav_partners", "label": "Partenaires", "icon": "fa5s.users"},
+    {"page_id": 4, "key": "nav_services", "label": "Atelier", "icon": "fa5s.tools"},
+    {"page_id": 5, "key": "nav_finance", "label": "Finance", "icon": "fa5s.wallet"},
+    {"page_id": 8, "key": "nav_reports", "label": "Rapports", "icon": "fa5s.chart-pie"},
+    {"page_id": 9, "key": "nav_history", "label": "Tracabilite", "icon": "fa5s.history"},
+    {"page_id": 6, "key": "nav_data", "label": "Donnees de Base", "icon": "fa5s.database"},
+    {"page_id": 7, "key": "nav_settings", "label": "Parametres", "icon": "fa5s.cog"},
+]
+
+DEFAULT_SIDEBAR_GROUPS = [
+    {
+        "id": "main",
+        "label": "Principal",
+        "items": ["nav_dashboard", "nav_sales", "nav_versement", "nav_inventory"],
+    },
+    {
+        "id": "management",
+        "label": "Gestion",
+        "items": ["nav_partners", "nav_services", "nav_finance", "nav_reports", "nav_history"],
+    },
+    {
+        "id": "system",
+        "label": "Systeme",
+        "items": ["nav_data", "nav_settings"],
+    },
+]
+
+DEFAULT_TAB_LAYOUTS = {
+    "nav_inventory": [
+        {"key": "tab_inv_list", "label": "Stock"},
+        {"key": "tab_inv_form", "label": "Ajouter Produit"},
+    ],
+    "nav_partners": [
+        {"key": "tab_clients", "label": "Clients"},
+        {"key": "tab_suppliers", "label": "Fournisseurs"},
+    ],
+    "nav_services": [
+        {"key": "tab_repairs", "label": "Reparations"},
+        {"key": "tab_artisans", "label": "Artisans"},
+    ],
+    "nav_finance": [
+        {"key": "finance_view", "label": "Vue d'ensemble"},
+        {"key": "tab_treasury_ops", "label": "Operations Rapides"},
+        {"key": "tab_cashbox", "label": "Journal de Caisse"},
+        {"key": "tab_expenses", "label": "Depenses"},
+    ],
+    "nav_data": [
+        {"key": "tab_metals", "label": "Types de Metaux"},
+        {"key": "tab_categories", "label": "Categories (Produits)"},
+        {"key": "tab_product_names", "label": "Designations (Noms)"},
+        {"key": "tab_locations", "label": "Emplacements (Stock)"},
+        {"key": "tab_currencies", "label": "Devises (Change)"},
+        {"key": "tab_treasury_locs", "label": "Coffres & Caisses"},
+        {"key": "tab_exp_cats", "label": "Categories Depenses"},
+        {"key": "tab_invoice_notes", "label": "Notes Facture"},
+    ],
+    "nav_settings": [
+        {"key": "tab_config", "label": "Configuration"},
+        {"key": "tab_users", "label": "Utilisateurs"},
+        {"key": "tab_system_logs", "label": "Logs Systeme"},
+    ],
+    "nav_history": [
+        {"key": "tab_hist_sessions", "label": "Sessions & Caisse"},
+        {"key": "tab_hist_sales", "label": "Historique Ventes"},
+        {"key": "tab_hist_products", "label": "Tableau des Realisations"},
+    ],
+}
+
+DEFAULT_LAYOUT_STRUCTURE = {
+    "sidebar": {
+        "groups": copy.deepcopy(DEFAULT_SIDEBAR_GROUPS),
+        "hidden": [],
+    },
+    "tabs": {
+        page_key: {
+            "order": [item["key"] for item in items],
+            "advanced": [],
+            "hidden": [],
+        }
+        for page_key, items in DEFAULT_TAB_LAYOUTS.items()
+    },
+    "button_zones": {},
+    "hidden_elements": [],
+}
+
 DEFAULT_UI_CUSTOMIZATION = {
     "active_theme": DEFAULT_THEME_NAME,
     "themes": {
@@ -51,6 +141,7 @@ DEFAULT_UI_CUSTOMIZATION = {
     "custom_qss": "",
     "active_qss_profile": "",
     "qss_profiles": {},
+    "layout_structure": copy.deepcopy(DEFAULT_LAYOUT_STRUCTURE),
 }
 
 
@@ -102,7 +193,110 @@ def ensure_ui_customization(config):
     if active_qss_profile and active_qss_profile not in profiles:
         active_qss_profile = ""
     ui_config["active_qss_profile"] = active_qss_profile
+    ensure_layout_structure(ui_config)
     return ui_config
+
+
+def ensure_layout_structure(ui_config):
+    layout = ui_config.setdefault("layout_structure", {})
+    if not isinstance(layout, dict):
+        layout = {}
+        ui_config["layout_structure"] = layout
+
+    sidebar = layout.setdefault("sidebar", {})
+    if not isinstance(sidebar, dict):
+        sidebar = {}
+        layout["sidebar"] = sidebar
+    sidebar["groups"] = _normalize_sidebar_groups(sidebar.get("groups"))
+    sidebar["hidden"] = _clean_string_list(sidebar.get("hidden"))
+
+    tabs = layout.setdefault("tabs", {})
+    if not isinstance(tabs, dict):
+        tabs = {}
+        layout["tabs"] = tabs
+    for page_key, items in DEFAULT_TAB_LAYOUTS.items():
+        default_order = [item["key"] for item in items]
+        page_config = tabs.setdefault(page_key, {})
+        if not isinstance(page_config, dict):
+            page_config = {}
+            tabs[page_key] = page_config
+        page_config["order"] = _merge_known_order(page_config.get("order"), default_order)
+        page_config["advanced"] = [
+            key for key in _clean_string_list(page_config.get("advanced")) if key in default_order
+        ]
+        page_config["hidden"] = [
+            key for key in _clean_string_list(page_config.get("hidden")) if key in default_order
+        ]
+
+    button_zones = layout.setdefault("button_zones", {})
+    if not isinstance(button_zones, dict):
+        button_zones = {}
+        layout["button_zones"] = button_zones
+    layout["button_zones"] = {
+        str(key): str(value)
+        for key, value in button_zones.items()
+        if str(key or "").strip() and str(value or "").strip()
+    }
+    layout["hidden_elements"] = _clean_string_list(layout.get("hidden_elements"))
+    return layout
+
+
+def _normalize_sidebar_groups(groups):
+    if not isinstance(groups, list):
+        groups = copy.deepcopy(DEFAULT_SIDEBAR_GROUPS)
+
+    known_keys = [item["key"] for item in DEFAULT_SIDEBAR_ITEMS]
+    used = set()
+    normalized = []
+    for index, group in enumerate(groups):
+        if not isinstance(group, dict):
+            continue
+        group_id = str(group.get("id") or f"group_{index + 1}").strip() or f"group_{index + 1}"
+        label = str(group.get("label") or group_id).strip() or group_id
+        items = []
+        for key in _clean_string_list(group.get("items")):
+            if key in known_keys and key not in used:
+                items.append(key)
+                used.add(key)
+        normalized.append({"id": group_id, "label": label, "items": items})
+
+    missing = [key for key in known_keys if key not in used]
+    if missing:
+        if normalized:
+            normalized[0]["items"].extend(missing)
+        else:
+            normalized.append({"id": "main", "label": "Principal", "items": missing})
+    return normalized
+
+
+def _clean_string_list(value):
+    if not isinstance(value, list):
+        return []
+    cleaned = []
+    for item in value:
+        text = str(item or "").strip()
+        if text and text not in cleaned:
+            cleaned.append(text)
+    return cleaned
+
+
+def _merge_known_order(current_order, default_order):
+    current = [key for key in _clean_string_list(current_order) if key in default_order]
+    return current + [key for key in default_order if key not in current]
+
+
+def layout_structure(ui_config):
+    return ensure_layout_structure(ui_config or {})
+
+
+def is_layout_hidden(ui_config, key):
+    key = str(key or "")
+    layout = layout_structure(ui_config)
+    if key in layout.get("hidden_elements", []):
+        return True
+    if key.startswith("nav_") and key in layout.get("sidebar", {}).get("hidden", []):
+        return True
+    return False
 
 
 def normalize_theme(theme):
@@ -163,6 +357,23 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
         border-color: {palette['primary']};
     }}
     QPushButton[danger="true"] {{
+        color: {palette['danger']};
+        border-color: {palette['danger']};
+    }}
+    QPushButton[ui_action_zone="primary"] {{
+        background: {palette['primary']};
+        color: #ffffff;
+        border-color: {palette['primary']};
+    }}
+    QPushButton[ui_action_zone="secondary"] {{
+        background: {palette['surface_alt']};
+        border-style: dashed;
+    }}
+    QPushButton[ui_action_zone="tools"] {{
+        color: {palette['accent']};
+        border-color: {palette['accent']};
+    }}
+    QPushButton[ui_action_zone="danger"] {{
         color: {palette['danger']};
         border-color: {palette['danger']};
     }}

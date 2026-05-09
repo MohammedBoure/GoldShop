@@ -34,7 +34,12 @@ from PySide6.QtWidgets import (
 )
 
 from permissions_catalog import get_auto_permissions_registry_path
-from ui.ui_customization import apply_control_override, apply_table_column_override
+from ui.ui_customization import (
+    apply_control_override,
+    apply_table_column_override,
+    is_layout_hidden,
+    layout_structure,
+)
 
 try:
     from PySide6.QtWidgets import QCommandLinkButton
@@ -661,12 +666,31 @@ class AutoPermissionController(QObject):
             return {}
 
     def _apply_ui_control_customization(self, control, key):
-        override = self._ui_override_for_key(key)
+        override = dict(self._ui_override_for_key(key))
+        ui_config = self._active_ui_customization or self._load_ui_customization()
+        if is_layout_hidden(ui_config, key):
+            override["visible"] = False
         apply_control_override(control, override)
+        self._apply_layout_zone(control, key, ui_config)
 
     def _apply_ui_table_column_customization(self, table, column, key):
-        override = self._ui_override_for_key(key)
+        override = dict(self._ui_override_for_key(key))
+        ui_config = self._active_ui_customization or self._load_ui_customization()
+        if is_layout_hidden(ui_config, key):
+            override["visible"] = False
         apply_table_column_override(table, column, override)
+
+    def _apply_layout_zone(self, control, key, ui_config):
+        try:
+            zone = layout_structure(ui_config).get("button_zones", {}).get(str(key), "")
+            control.setProperty("ui_action_zone", zone or "")
+            control.setProperty("primary", zone == "primary")
+            control.setProperty("danger", zone == "danger")
+            if hasattr(control, "style"):
+                control.style().unpolish(control)
+                control.style().polish(control)
+        except RuntimeError:
+            return
 
     def _is_data_container(self, widget, root_widget):
         if not isinstance(widget, DATA_CONTAINER_TYPES):

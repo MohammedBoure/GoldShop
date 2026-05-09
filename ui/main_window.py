@@ -22,7 +22,14 @@ from ui.deferred_loading import (
     has_deferred_initial_load,
     is_live_widget,
 )
-from ui.ui_customization import active_theme, build_application_stylesheet, ensure_ui_customization
+from ui.ui_customization import (
+    DEFAULT_SIDEBAR_ITEMS,
+    active_theme,
+    build_application_stylesheet,
+    ensure_ui_customization,
+    is_layout_hidden,
+    layout_structure,
+)
 
 PAGE_REFRESH_DELAY_MS = 70
 PAGE_BUILD_DELAY_MS = 15
@@ -223,9 +230,10 @@ class MainWindow(QMainWindow):
     def _add_scoped_tab(self, tabs, widget, permission_key, label, icon=None):
         self._scope_widget(widget, permission_key, label)
         if icon is None:
-            tabs.addTab(widget, label)
+            index = tabs.addTab(widget, label)
         else:
-            tabs.addTab(widget, icon, label)
+            index = tabs.addTab(widget, icon, label)
+        widget._layout_tab_permission_key = permission_key
         return widget
 
     def _add_lazy_scoped_tab(self, tabs, factory, permission_key, label, icon=None):
@@ -240,9 +248,10 @@ class MainWindow(QMainWindow):
         layout.addWidget(loading, 1)
         self._scope_widget(placeholder, permission_key, label)
         if icon is None:
-            tabs.addTab(placeholder, label)
+            index = tabs.addTab(placeholder, label)
         else:
-            tabs.addTab(placeholder, icon, label)
+            index = tabs.addTab(placeholder, icon, label)
+        placeholder._layout_tab_permission_key = permission_key
         return placeholder
 
     def _ensure_lazy_tab_loaded(self, tabs, index=None):
@@ -273,9 +282,68 @@ class MainWindow(QMainWindow):
         else:
             tabs.insertTab(index, built, icon, title)
         tabs.setTabToolTip(index, tooltip)
+        built._layout_tab_permission_key = permission_key
         tabs.setCurrentIndex(index)
         tabs.blockSignals(False)
         return built
+
+    def _apply_tab_layout(self, tabs, page_key):
+        if not isinstance(tabs, QTabWidget) or not page_key:
+            return tabs
+
+        page_layout = layout_structure(self.get_ui_customization_config()).get("tabs", {}).get(page_key, {})
+        order = page_layout.get("order") or []
+        advanced = set(page_layout.get("advanced") or [])
+        hidden = set(page_layout.get("hidden") or [])
+
+        tab_items = []
+        while tabs.count():
+            widget = tabs.widget(0)
+            title = tabs.tabText(0)
+            icon = tabs.tabIcon(0)
+            tooltip = tabs.tabToolTip(0)
+            key = getattr(widget, "_layout_tab_permission_key", "")
+            tabs.removeTab(0)
+            if key and (key in hidden or is_layout_hidden(self.get_ui_customization_config(), key)):
+                widget.setParent(None)
+                widget.deleteLater()
+                continue
+            tab_items.append({
+                "key": str(key or ""),
+                "widget": widget,
+                "title": title,
+                "icon": icon,
+                "tooltip": tooltip,
+            })
+
+        def order_index(item):
+            key = item.get("key")
+            return order.index(key) if key in order else len(order)
+
+        tab_items.sort(key=order_index)
+        normal_items = [item for item in tab_items if item["key"] not in advanced]
+        advanced_items = [item for item in tab_items if item["key"] in advanced]
+
+        for item in normal_items:
+            self._insert_prepared_tab(tabs, item)
+
+        if advanced_items:
+            advanced_tabs = QTabWidget()
+            advanced_tabs.setProperty("permission_scope_key", f"{page_key}.advanced")
+            advanced_tabs.setProperty("permission_scope_label", "Avance")
+            for item in advanced_items:
+                self._insert_prepared_tab(advanced_tabs, item)
+            tabs.addTab(advanced_tabs, qta.icon("fa5s.layer-group"), "Avance")
+        return tabs
+
+    def _insert_prepared_tab(self, tabs, item):
+        icon = item["icon"]
+        if icon.isNull():
+            index = tabs.addTab(item["widget"], item["title"])
+        else:
+            index = tabs.addTab(item["widget"], icon, item["title"])
+        tabs.setTabToolTip(index, item.get("tooltip", ""))
+        item["widget"]._layout_tab_permission_key = item.get("key", "")
 
     def _bind_scoped_dialog(self, dialog, permission_key, label=None):
         self.auto_permissions.bind(dialog, permission_key, label or permission_key)
@@ -397,6 +465,8 @@ class MainWindow(QMainWindow):
     def apply_ui_customization_config(self, ui_config=None):
         if ui_config is not None:
             self.set_ui_customization_config(ui_config)
+        if hasattr(self, "sidebar_container"):
+            self._rebuild_sidebar_from_layout()
         self.refresh_ui_scaling()
         if hasattr(self, 'auto_permissions'):
             self.setProperty("_auto_permission_dirty", True)
@@ -432,7 +502,91 @@ class MainWindow(QMainWindow):
             event.accept()
         else: super().wheelEvent(event)
 
-    def _setup_sidebar(self):
+    def _populate_sidebar_from_layout(self):
+        for group in self._sidebar_layout_groups():
+            group_label = self._make_sidebar_group_label(group.get("label", ""))
+            group_added = False
+            for item in group.get("items", []):
+                if not self._sidebar_item_allowed(item):
+                    continue
+                if not group_added and group_label is not None:
+                    self.nav_layout.addWidget(group_label)
+                    group_added = True
+                self._add_sidebar_button(item)
+
+    def _sidebar_layout_groups(self):
+        ui_config = self.get_ui_customization_config()
+        layout = layout_structure(ui_config)
+        catalog = {item["key"]: item for item in DEFAULT_SIDEBAR_ITEMS}
+        groups = []
+        for group in layout.get("sidebar", {}).get("groups", []):
+            items = [
+                catalog[key]
+                for key in group.get("items", [])
+                if key in catalog and not is_layout_hidden(ui_config, key)
+            ]
+            if items:
+                groups.append({"id": group.get("id"), "label": group.get("label", ""), "items": items})
+        return groups
+
+    def _make_sidebar_group_label(self, text):
+        text = str(text or "").strip()
+        if not text:
+            return None
+        label = QLabel(text.upper())
+        label.setObjectName("sidebar_group_label")
+        label.setStyleSheet(
+            "color: #7b8794; font-size: 11px; font-weight: 800; "
+            "padding: 12px 14px 4px 14px;"
+        )
+        if hasattr(self, "sidebar_group_labels"):
+            self.sidebar_group_labels.append(label)
+        return label
+
+    def _add_sidebar_button(self, item):
+        required_perm = item.get("key")
+        if not self._sidebar_item_allowed(item):
+            return False
+
+        text = item.get("label", required_perm)
+        btn = QPushButton(text)
+        btn.setIcon(qta.icon(item.get("icon", "fa5s.circle"), color="#546e7a"))
+        btn.setIconSize(QSize(20, 20))
+        btn.setCheckable(True)
+        btn.setProperty("class", "nav_button")
+        btn.setProperty("permission_key", required_perm)
+        btn.setProperty("permission_label", text)
+        btn.setProperty("ui_element_type", "navigation")
+        btn.setCursor(Qt.PointingHandCursor)
+
+        self.button_texts[btn] = text
+        self.nav_group.addButton(btn, int(item.get("page_id", -1)))
+        self.nav_layout.addWidget(btn)
+        return True
+
+    def _sidebar_item_allowed(self, item):
+        required_perm = item.get("key")
+        return bool(required_perm and self.has_permission(required_perm))
+
+    def _rebuild_sidebar_from_layout(self):
+        if not hasattr(self, "sidebar_container"):
+            return
+        old_sidebar = self.sidebar_container
+        current_page = self.content_area.currentIndex() if hasattr(self, "content_area") else None
+        try:
+            self.main_layout.removeWidget(old_sidebar)
+        except RuntimeError:
+            return
+        old_sidebar.setParent(None)
+        old_sidebar.deleteLater()
+        self.button_texts = {}
+        self._setup_sidebar(insert_index=0)
+        if current_page is not None:
+            button = self.nav_group.button(current_page)
+            if button is not None:
+                button.setChecked(True)
+
+    def _setup_sidebar(self, insert_index=None):
         self.sidebar_container = QFrame()
         self.sidebar_container.setObjectName("sidebar_container")
         self.sidebar_container.setFixedWidth(self.sidebar_full_width)
@@ -475,39 +629,9 @@ class MainWindow(QMainWindow):
 
         self.nav_group = QButtonGroup(self)
         self.nav_group.idClicked.connect(self.switch_page)
+        self.sidebar_group_labels = []
 
-        # تعريف الأزرار والمفاتيح المطابقة لشجرة الصلاحيات (تمت إضافة Versement هنا)
-        buttons_info = [
-            (0, "Tableau de Bord", "fa5s.chart-line", "nav_dashboard"),
-            (1, "Stock", "fa5s.ring", "nav_inventory"), 
-            (2, "Point de Vente (POS)", "fa5s.cash-register", "nav_sales"),
-            (11, "Versements & Dettes", "fa5s.hand-holding-usd", "nav_versement"), # 🟢 تمت الإضافة
-            (3, "Partenaires", "fa5s.users", "nav_partners"),
-            (4, "Atelier", "fa5s.tools", "nav_services"),
-            (5, "Finance", "fa5s.wallet", "nav_finance"),
-            (8, "Rapports", "fa5s.chart-pie", "nav_reports"),
-            (9, "Traçabilité", "fa5s.history", "nav_history"),
-            (6, "Données de Base", "fa5s.database", "nav_data"), 
-            (7, "Paramètres", "fa5s.cog", "nav_settings") 
-        ]
-
-        for btn_id, text, icon_name, required_perm in buttons_info:
-            if not self.has_permission(required_perm):
-                continue
-
-            btn = QPushButton(text)
-            btn.setIcon(qta.icon(icon_name, color="#546e7a"))
-            btn.setIconSize(QSize(20, 20))
-            btn.setCheckable(True)
-            btn.setProperty("class", "nav_button") 
-            btn.setProperty("permission_key", required_perm)
-            btn.setProperty("permission_label", text)
-            btn.setProperty("ui_element_type", "navigation")
-            btn.setCursor(Qt.PointingHandCursor)
-            
-            self.button_texts[btn] = text
-            self.nav_group.addButton(btn, btn_id)
-            self.nav_layout.addWidget(btn)
+        self._populate_sidebar_from_layout()
 
         self.nav_layout.addStretch()
         self.scroll_area.setWidget(self.nav_content)
@@ -558,7 +682,22 @@ class MainWindow(QMainWindow):
         footer_layout.addWidget(self.btn_toggle)
 
         sidebar_main_layout.addWidget(self.footer_container)
-        self.main_layout.addWidget(self.sidebar_container)
+        if insert_index is None:
+            self.main_layout.addWidget(self.sidebar_container)
+        else:
+            self.main_layout.insertWidget(insert_index, self.sidebar_container)
+        if not self.is_sidebar_expanded:
+            self.lbl_title.hide()
+            for label in getattr(self, "sidebar_group_labels", []):
+                label.hide()
+            for btn in self.nav_group.buttons():
+                btn.setText("")
+                if btn in self.button_texts:
+                    btn.setToolTip(self.button_texts[btn])
+            if hasattr(self, 'btn_tools_toggle') and self.btn_tools_toggle:
+                self.btn_tools_toggle.setText("")
+                self.btn_tools_toggle.setToolTip("Outils")
+            self.btn_logout.setText("")
     # ============================================================
     # وظائف الواجهة والأدوات
     # ============================================================
@@ -630,6 +769,8 @@ class MainWindow(QMainWindow):
 
         if self.is_sidebar_expanded:
             self.lbl_title.hide()
+            for label in getattr(self, "sidebar_group_labels", []):
+                label.hide()
             self.btn_toggle.setIcon(qta.icon("fa5s.chevron-right", color="#b0bec5"))
             self.btn_toggle.setText("")
             for btn in self.nav_group.buttons():
@@ -645,6 +786,8 @@ class MainWindow(QMainWindow):
 
         else:
             self.lbl_title.show()
+            for label in getattr(self, "sidebar_group_labels", []):
+                label.show()
             self.btn_toggle.setIcon(qta.icon("fa5s.chevron-left", color="#b0bec5"))
             self.btn_toggle.setText("Réduire")
             for btn in self.nav_group.buttons():
@@ -890,6 +1033,8 @@ class MainWindow(QMainWindow):
 
         if widget:
             page_scope = self._page_permission_key(page_id)
+            if isinstance(widget, QTabWidget):
+                self._apply_tab_layout(widget, page_scope)
             if page_scope:
                 self.auto_permissions.bind(widget, page_scope, self._page_permission_label(page_id))
             old_widget = self.content_area.widget(page_id)
