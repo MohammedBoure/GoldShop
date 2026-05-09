@@ -325,10 +325,28 @@ INVENTORY_SALES_TABLE_QUERIES = [
 # 5. جداول المدفوعات والمحفظة
 # ============================================================
 PAYMENT_TABLE_QUERIES = [
+    """CREATE TABLE IF NOT EXISTS VersementOperations (
+        id INT PRIMARY KEY AUTO_INCREMENT,
+        operation_number VARCHAR(30) UNIQUE,
+        client_id INT NOT NULL,
+        sale_id INT NULL,
+        source_payment_id INT NULL,
+        operation_type ENUM('PRODUCT', 'FREE', 'GENERAL') DEFAULT 'GENERAL',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        FOREIGN KEY (client_id) REFERENCES Clients(id) ON DELETE CASCADE,
+        FOREIGN KEY (sale_id) REFERENCES Sales(id) ON DELETE CASCADE,
+        UNIQUE KEY uq_versement_operation_client_sale (client_id, sale_id),
+        UNIQUE KEY uq_versement_operation_source_payment (source_payment_id),
+        INDEX idx_versement_operation_client (client_id),
+        INDEX idx_versement_operation_number (operation_number)
+    );""",
+
     """CREATE TABLE IF NOT EXISTS ClientPayments (
         id INT PRIMARY KEY AUTO_INCREMENT,
         client_id INT NOT NULL,
         sale_id INT NULL,
+        versement_operation_id INT NULL,
         inventory_id INT NULL,
         payment_date DATETIME DEFAULT CURRENT_TIMESTAMP,
         amount DECIMAL(15, 2) NOT NULL,
@@ -351,14 +369,17 @@ PAYMENT_TABLE_QUERIES = [
         currency_id INT DEFAULT 1,
         FOREIGN KEY (client_id) REFERENCES Clients(id) ON DELETE CASCADE,
         FOREIGN KEY (sale_id) REFERENCES Sales(id) ON DELETE CASCADE,
+        FOREIGN KEY (versement_operation_id) REFERENCES VersementOperations(id) ON DELETE SET NULL,
         FOREIGN KEY (inventory_id) REFERENCES Inventory(id) ON DELETE SET NULL,
         FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE SET NULL,
         INDEX (client_id),
+        INDEX (versement_operation_id),
         INDEX (payment_state),
         INDEX (payment_date)
     );""",
     """ALTER TABLE ClientPayments ADD COLUMN payment_type VARCHAR(50) DEFAULT 'VERSEMENT_LIBRE';""",
     """ALTER TABLE ClientPayments ADD COLUMN sale_id INT NULL AFTER client_id;""",
+    """ALTER TABLE ClientPayments ADD COLUMN versement_operation_id INT NULL AFTER sale_id;""",
     """ALTER TABLE ClientPayments ADD COLUMN inventory_id INT NULL AFTER sale_id;""",
     """ALTER TABLE ClientPayments ADD COLUMN user_id INT NULL AFTER notes;""",
     """ALTER TABLE ClientPayments ADD COLUMN used_amount DECIMAL(15, 2) DEFAULT 0 AFTER amount;""",
@@ -374,12 +395,48 @@ PAYMENT_TABLE_QUERIES = [
     """ALTER TABLE ClientPayments ADD COLUMN purchased_weight DECIMAL(10, 3) DEFAULT 0 AFTER metal_rate_at_payment;""",
     """ALTER TABLE ClientPayments ADD COLUMN metal_purity_at_payment DECIMAL(7, 2) DEFAULT 0 AFTER purchased_weight;""",
     """ALTER TABLE ClientPayments ADD COLUMN source_payment_id INT NULL AFTER metal_purity_at_payment;""",
+    """ALTER TABLE ClientPayments ADD CONSTRAINT fk_clientpayments_versement_operation FOREIGN KEY (versement_operation_id) REFERENCES VersementOperations(id) ON DELETE SET NULL;""",
     """ALTER TABLE ClientPayments ADD CONSTRAINT fk_clientpayments_sale FOREIGN KEY (sale_id) REFERENCES Sales(id) ON DELETE CASCADE;""",
     """ALTER TABLE ClientPayments ADD CONSTRAINT fk_clientpayments_inventory FOREIGN KEY (inventory_id) REFERENCES Inventory(id) ON DELETE SET NULL;""",
     """ALTER TABLE ClientPayments ADD CONSTRAINT fk_clientpayments_user FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE SET NULL;""",
     """ALTER TABLE ClientPayments ADD INDEX idx_client_payments_state (client_id, payment_state);""",
     """ALTER TABLE ClientPayments ADD INDEX idx_client_payments_source (source_payment_id);""",
+    """ALTER TABLE ClientPayments ADD INDEX idx_client_payments_versement_operation (versement_operation_id);""",
     """ALTER TABLE ClientPayments ADD INDEX idx_payment_date (payment_date);""",
+
+    """INSERT IGNORE INTO VersementOperations
+        (client_id, sale_id, operation_type, created_at, updated_at)
+       SELECT client_id, sale_id, 'PRODUCT', MIN(payment_date), MAX(payment_date)
+       FROM ClientPayments
+       WHERE sale_id IS NOT NULL
+       GROUP BY client_id, sale_id;""",
+
+    """INSERT IGNORE INTO VersementOperations
+        (client_id, source_payment_id, operation_type, created_at, updated_at)
+       SELECT client_id, id, 'FREE', payment_date, payment_date
+       FROM ClientPayments
+       WHERE sale_id IS NULL
+         AND (payment_type IS NULL OR payment_type = 'VERSEMENT_LIBRE');""",
+
+    """UPDATE VersementOperations
+       SET operation_number = CONCAT('VRS-', LPAD(id, 6, '0'))
+       WHERE operation_number IS NULL OR operation_number = '';""",
+
+    """UPDATE ClientPayments cp
+       JOIN VersementOperations vo
+         ON vo.client_id = cp.client_id
+        AND vo.sale_id = cp.sale_id
+       SET cp.versement_operation_id = vo.id
+       WHERE cp.versement_operation_id IS NULL
+         AND cp.sale_id IS NOT NULL;""",
+
+    """UPDATE ClientPayments cp
+       JOIN VersementOperations vo
+         ON vo.source_payment_id = cp.id
+       SET cp.versement_operation_id = vo.id
+       WHERE cp.versement_operation_id IS NULL
+         AND cp.sale_id IS NULL
+         AND (cp.payment_type IS NULL OR cp.payment_type = 'VERSEMENT_LIBRE');""",
 
     """CREATE TABLE IF NOT EXISTS ClientWalletTransactions (
         id INT PRIMARY KEY AUTO_INCREMENT,

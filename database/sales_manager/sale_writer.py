@@ -8,6 +8,7 @@ database\sales_manager\sale_writer.py
 """
 
 import logging
+from database.versement_operations import attach_source_payment_to_operation, ensure_versement_operation
 
 logger = logging.getLogger("JEWELLERY_SYS")
 
@@ -277,6 +278,14 @@ class SaleWriter:
                         SET used_amount = GREATEST(0, used_amount - %s)
                         WHERE id = %s
                     """, (float(source_use['amount'] or 0), source_use['source_payment_id']))
+
+                cursor.execute("""
+                    SELECT id
+                    FROM ClientPayments
+                    WHERE sale_id = %s
+                      AND (source_payment_id IS NULL OR source_payment_id <= 0)
+                """, (sale_id,))
+                converted_payments = cursor.fetchall()
                 
                 cursor.execute("""
                     UPDATE ClientPayments
@@ -293,6 +302,21 @@ class SaleWriter:
                     WHERE sale_id = %s
                       AND (source_payment_id IS NULL OR source_payment_id <= 0)
                 """, (f"Récupéré (Annulation Vente #{sale_id}) | ", sale_id))
+
+                if converted_payments:
+                    libre_operation_id = ensure_versement_operation(
+                        cursor,
+                        client_id=client_id,
+                        payment_type='VERSEMENT_LIBRE',
+                    )
+                    for payment in converted_payments:
+                        payment_id = payment.get('id') if isinstance(payment, dict) else payment[0]
+                        cursor.execute("""
+                            UPDATE ClientPayments
+                            SET versement_operation_id = %s
+                            WHERE id = %s
+                        """, (libre_operation_id, payment_id))
+                        attach_source_payment_to_operation(cursor, libre_operation_id, payment_id)
 
                 if payments:
                     loc_id = payments[0]['location_id']
@@ -362,11 +386,17 @@ class SaleWriter:
                     )
                 """, (money_difference, trans_type, f"Correction Admin (Ajustement Vente #{sale_id})", sale_id))
 
+                operation_id = ensure_versement_operation(
+                    cursor,
+                    client_id=client_id,
+                    sale_id=sale_id,
+                    payment_type='CORRECTION_ADMIN',
+                )
                 cursor.execute("""
                     INSERT INTO ClientPayments
-                    (client_id, sale_id, amount, used_amount, payment_type, notes, user_id)
-                    VALUES (%s, %s, %s, %s, 'CORRECTION_ADMIN', 'Ajustement force des paiements par l\'administrateur', 1)
-                """, (client_id, sale_id, money_difference, money_difference))
+                    (client_id, sale_id, versement_operation_id, amount, used_amount, payment_type, notes, user_id)
+                    VALUES (%s, %s, %s, %s, %s, 'CORRECTION_ADMIN', 'Ajustement force des paiements par l\'administrateur', 1)
+                """, (client_id, sale_id, operation_id, money_difference, money_difference))
 
             if new_data.get('new_inventory_id'):
                 new_inv_id = new_data['new_inventory_id']

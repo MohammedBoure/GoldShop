@@ -44,7 +44,7 @@ class DataSeeder:
         # ترتيب الحذف مهم بسبب العلاقات (Foreign Keys)
         tables = [
             "SessionReconciliations", "MoneyTransactions", "RegisterSessions", 
-            "Repairs", "Expenses", "SupplierTransactions", "ClientPayments", 
+            "Repairs", "Expenses", "SupplierTransactions", "ClientPayments", "VersementOperations",
             "PartnerInitialBalances", "SaleItems", "Sales", "ProductHistory", 
             "Inventory", "Suppliers", "Clients", "Users", "MetalTypes", 
             "Categories", "StorageLocations", "Currencies", "TreasuryLocations", 

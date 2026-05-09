@@ -67,17 +67,28 @@ class SaleReader:
 
                 # 🟢 التعديل هنا: جلب المعرف (id) والوزن المكتسب (purchased_weight)
                 cursor.execute("""
-                    SELECT id, payment_date, amount, notes as note, purchased_weight as weight
-                    FROM ClientPayments
-                    WHERE sale_id = %s
-                    ORDER BY payment_date ASC
+                    SELECT cp.id, cp.versement_operation_id, vo.operation_number,
+                           cp.payment_date, cp.amount, cp.notes as note,
+                           cp.purchased_weight as weight
+                    FROM ClientPayments cp
+                    LEFT JOIN VersementOperations vo ON cp.versement_operation_id = vo.id
+                    WHERE cp.sale_id = %s
+                    ORDER BY cp.payment_date ASC
                 """, (sale_id,))
-                sale['payments_history'] = cursor.fetchall()
+                sale['payments_history'] = self._normalize_operation_numbers(cursor.fetchall())
 
                 return sale
         except Exception as e:
             logger.error(f"Erreur get_sale_details: {e}")
             return None
+
+    @staticmethod
+    def _normalize_operation_numbers(rows):
+        for row in rows or []:
+            operation_id = row.get('versement_operation_id')
+            if operation_id and not row.get('operation_number'):
+                row['operation_number'] = f"VRS-{int(operation_id):06d}"
+        return rows
 
     def get_unpaid_items_for_client(self, client_id: int) -> list:
         try:

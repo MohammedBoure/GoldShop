@@ -190,6 +190,8 @@ def generate_invoice_pdf(sale_id, client_name, items, total_brut, discount, net,
 
     qr_html = PdfHelper.build_qr_html(pdf_cfg)
     header_extras = PdfHelper.build_document_code_html(pdf_cfg, sale_id, f_norm)
+    operation_number = _versement_operation_number({'payments_history': payments_history})
+    operation_html = _versement_operation_html(operation_number, f_norm)
 
     show_code = pdf_cfg["display"].get("show_item_code_column", True)
     code_format = pdf_cfg["display"].get("item_code_format", "Code-Barres")
@@ -264,7 +266,8 @@ def generate_invoice_pdf(sale_id, client_name, items, total_brut, discount, net,
         history_html += f"<h4 style='margin:0 0 8px 0; font-size:{f_th}px;'>Historique des Paiements</h4><table width='80%' style='border-collapse: collapse; font-size:{int(f_norm*0.9)}px; margin-bottom:15px;'>"
         for p in payments_history:
             d_str = p['payment_date'].strftime('%Y-%m-%d %H:%M') if hasattr(p['payment_date'], 'strftime') else str(p['payment_date'])
-            history_html += f"<tr><td style='border-bottom:1px dashed #ccc; padding:4px;'>{d_str}</td><td style='text-align:right; border-bottom:1px dashed #ccc; padding:4px; color:{c_grn}; font-weight:bold;'>{float(p['amount']):,.2f}</td></tr>"
+            operation_prefix = _payment_operation_prefix(p, f_norm)
+            history_html += f"<tr><td style='border-bottom:1px dashed #ccc; padding:4px;'>{operation_prefix}{d_str}</td><td style='text-align:right; border-bottom:1px dashed #ccc; padding:4px; color:{c_grn}; font-weight:bold;'>{float(p['amount']):,.2f}</td></tr>"
         history_html += "</table>"
 
     weight_html = ""
@@ -303,6 +306,7 @@ def generate_invoice_pdf(sale_id, client_name, items, total_brut, discount, net,
                 <td width="40%" style="text-align:right; border:none; padding:0; vertical-align:top;">
                     <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_grn if is_fully_paid else c_txt};">{title}</div>
                     {header_extras}
+                    {operation_html}
                     <div style="margin-top:5px; font-size:{f_norm}px;">Date: {datetime.now().strftime('%Y-%m-%d %H:%M')}</div>
                     <div style="margin-top:5px; font-weight:bold; font-size:{f_norm}px;">Client: {client_name}</div>
                 </td>
@@ -356,6 +360,36 @@ def generate_invoice_pdf(sale_id, client_name, items, total_brut, discount, net,
     QDesktopServices.openUrl(QUrl.fromLocalFile(pdf_path))
 
 
+def _versement_operation_number(data):
+    number = str(data.get('versement_operation_number') or data.get('operation_number') or '').strip()
+    if number:
+        return number
+    for payment in data.get('versements') or data.get('payments_history') or []:
+        number = str(payment.get('operation_number') or payment.get('versement_operation_number') or '').strip()
+        if number:
+            return number
+    return ""
+
+
+def _versement_operation_html(operation_number, f_norm):
+    if not operation_number:
+        return ""
+    return (
+        f"<div style='margin-top:5px; font-size:{f_norm}px; font-weight:bold;'>"
+        f"Versement N°: {operation_number}</div>"
+    )
+
+
+def _payment_operation_prefix(payment, f_norm):
+    operation_number = str(payment.get('operation_number') or payment.get('versement_operation_number') or '').strip()
+    if not operation_number:
+        return ""
+    return (
+        f"<span style='color:#0f8f83; font-size:{int(f_norm*0.9)}px; "
+        f"font-weight:bold;'>[{operation_number}]</span> "
+    )
+
+
 # ==========================================
 # 2. RECEIPT GENERATOR CLASS (Dettes & Versements Globaux)
 # ==========================================
@@ -390,10 +424,12 @@ class ReceiptGenerator:
 
         qr_html = PdfHelper.build_qr_html(pdf_cfg)
 
-        receipt_number = data.get('receipt_id') or data.get('sale_id')
+        operation_number = _versement_operation_number(data)
+        receipt_number = operation_number or data.get('receipt_id') or data.get('sale_id')
         if not receipt_number and data.get('versements'):
             receipt_number = data['versements'][0].get('id', '')
         header_extras = PdfHelper.build_document_code_html(pdf_cfg, receipt_number, f_norm)
+        operation_html = _versement_operation_html(operation_number, f_norm)
 
         versements_html = ""
         total_remaining = 0.0
@@ -425,9 +461,10 @@ class ReceiptGenerator:
                 used_str += weight_str
                 raw_id = v.get('id', '')
                 v_id = abs(int(raw_id)) if str(raw_id).lstrip('-').isdigit() else ''
+                operation_prefix = _payment_operation_prefix(v, f_norm)
                 id_str = f"<span style='color:#7f8c8d; font-size:{int(f_norm*0.9)}px;'>[N° {v_id}]</span> " if v_id else ""
                 
-                versements_html += f"<tr><td style='vertical-align:middle;'>{id_str}{date_str}</td><td style='text-align:center; vertical-align:middle; font-weight:bold;'>{amount:,.2f} {currency} {used_str}</td><td style='text-align:right; color:{c_grn}; font-weight:bold; vertical-align:middle;'>{remaining:,.2f} {currency}</td></tr>"
+                versements_html += f"<tr><td style='vertical-align:middle;'>{operation_prefix}{id_str}{date_str}</td><td style='text-align:center; vertical-align:middle; font-weight:bold;'>{amount:,.2f} {currency} {used_str}</td><td style='text-align:right; color:{c_grn}; font-weight:bold; vertical-align:middle;'>{remaining:,.2f} {currency}</td></tr>"
         else:
             versements_html = f"<tr><td colspan='3' style='text-align:center; font-style:italic;'>Aucun versement disponible</td></tr>"
 
@@ -453,6 +490,7 @@ class ReceiptGenerator:
                     <td width="40%" style="text-align:right; border:none; padding:0; vertical-align:top;">
                         <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_txt};">{title}</div>
                         {header_extras}
+                        {operation_html}
                         <div style="margin-top:5px; font-size:{f_norm}px;">Date: {datetime.now().strftime('%Y-%m-%d %H:%M')}</div>
                         <div style="margin-top:5px; font-weight:bold; font-size:{f_norm}px;">Client: {customer_name}</div>
                         <div style="margin-top:5px; font-size:{f_norm}px;">Tél: {customer_phone}</div>
@@ -514,6 +552,7 @@ class ReceiptGenerator:
         
         customer_name = data.get('customer_name', 'Client')
         sale_id = data.get('sale_id', 0)
+        operation_number = _versement_operation_number(data)
         items = data.get('items', [])
         
         total_price = float(data.get('total_price', 0))
@@ -537,6 +576,7 @@ class ReceiptGenerator:
                 amount = float(v['amount']); weight = float(v.get('weight', v.get('purchased_weight', 0)))
                 total_paid += amount; total_paid_weight += weight
                 pay_id = v.get('id', '')
+                operation_prefix = _payment_operation_prefix(v, f_norm)
                 id_str = f"<span style='color:#7f8c8d; font-weight:bold;'>N°{pay_id}</span> - " if pay_id and pay_id != 'N/A' else ""
                 
                 v_name = str(v.get('product_name') or v.get('item_name') or default_names).strip()
@@ -553,7 +593,7 @@ class ReceiptGenerator:
                 
                 versements_html += f"""
                 <tr>
-                    <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:#333333;">{id_str}{date_str}</td>
+                    <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:#333333;">{operation_prefix}{id_str}{date_str}</td>
                     <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:#2c3e50; font-weight:bold;">{v_name}</td>
                     {code_td_v}
                     <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:{c_grn}; text-align:center; font-weight:bold;">{amount:,.2f} {currency}</td>
@@ -578,6 +618,7 @@ class ReceiptGenerator:
             rc_nif_txt = f"{rc_nif_txt}{qr_html}"
 
         header_extras = PdfHelper.build_document_code_html(pdf_cfg, sale_id, f_norm)
+        operation_html = _versement_operation_html(operation_number, f_norm)
 
         th_code = f'<th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Code Produit</th>' if show_code else ""
 
@@ -600,6 +641,7 @@ class ReceiptGenerator:
                     <td width="40%" style="text-align:right; border:none; padding:0; vertical-align:top;">
                         <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_txt};">{title}</div>
                         {header_extras}
+                        {operation_html}
                         <div style="margin-top:5px; font-size:{f_norm}px;">Date: {datetime.now().strftime('%Y-%m-%d %H:%M')}</div>
                         <div style="margin-top:5px; font-weight:bold; font-size:{f_norm}px;">Client: {customer_name}</div>
                     </td>

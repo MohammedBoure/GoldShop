@@ -50,6 +50,9 @@ class DataLoader:
                 p_name = v.get('product_name')
                 if p_name:
                     date_str += f"\n({p_name})"
+                operation_number = str(v.get('operation_number') or '').strip()
+                if operation_number:
+                    date_str = f"{operation_number}\n{date_str}"
 
                 amt  = float(v['amount'])
                 used = float(v['used_amount'])
@@ -161,7 +164,11 @@ class DataLoader:
                 
                 d.tbl_ongoing.setItem(idx, 1, QTableWidgetItem(display_name))
 
-                it_fac = QTableWidgetItem(f"#{sale_id:05d}")
+                op_number = str(v.get('operation_number') or '').strip()
+                facture_text = f"#{sale_id:05d}"
+                if op_number:
+                    facture_text += f"\n{op_number}"
+                it_fac = QTableWidgetItem(facture_text)
                 it_fac.setTextAlignment(Qt.AlignCenter)
                 it_fac.setForeground(QColor("#7f8c8d"))
                 d.tbl_ongoing.setItem(idx, 2, it_fac)
@@ -309,7 +316,13 @@ class DataLoader:
             parent  = QTreeWidgetItem(d.tree_history)
             parent.setData(0, Qt.UserRole, sale_id)
             parent.setSizeHint(0, QSize(0, 46))
-            parent.setText(0, f"📁  Vente #{sale_id:05d} — {grp['product_name']}")
+            op_numbers = sorted({
+                str(p.get('operation_number') or '').strip()
+                for p in grp['payments']
+                if str(p.get('operation_number') or '').strip()
+            })
+            op_suffix = f" | Versement {op_numbers[0]}" if op_numbers else ""
+            parent.setText(0, f"📁  Vente #{sale_id:05d}{op_suffix} — {grp['product_name']}")
             parent.setFont(0, font_bold)
             parent.setForeground(0, QColor("#2c3e50"))
             for col in range(5):
@@ -370,7 +383,9 @@ class DataLoader:
             if isinstance(date_val, datetime.datetime)
             else str(date_val)
         )
-        child.setText(0, f"       ↳  {ds}")
+        op_number = str(t.get('operation_number') or '').strip()
+        op_prefix = f"{op_number} | " if op_number else ""
+        child.setText(0, f"       ↳  {op_prefix}{ds}")
         child.setForeground(0, QColor("#555"))
 
         ptype = t.get('payment_type', '')
@@ -420,7 +435,8 @@ class DataLoader:
                 if isinstance(date_val, datetime.datetime)
                 else str(date_val)
             )
-            item.setText(0, ds)
+            op_number = str(t.get('operation_number') or '').strip()
+            item.setText(0, f"{op_number}\n{ds}" if op_number else ds)
 
             ptype = t.get('payment_type', '')
             if ptype == 'WALLET_USE':

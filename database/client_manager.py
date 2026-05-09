@@ -4,6 +4,7 @@ import mysql.connector
 import logging
 from typing import List, Dict, Optional
 from .system_logger import log_methods 
+from .versement_operations import attach_source_payment_to_operation, ensure_versement_operation
 
 @log_methods("ClientManager")
 class ClientManager:
@@ -152,10 +153,17 @@ class ClientManager:
                     is_gold = True
 
                 # 1. تسجيل الدفعة في السجل العام
+                operation_id = ensure_versement_operation(
+                    cursor,
+                    client_id=client_id,
+                    payment_type='VERSEMENT_LIBRE',
+                )
                 cursor.execute("""
-                    INSERT INTO ClientPayments (client_id, amount, notes, payment_date)
-                    VALUES (%s, %s, %s, NOW())
-                """, (client_id, amount, notes))
+                    INSERT INTO ClientPayments
+                        (client_id, versement_operation_id, amount, notes, payment_date)
+                    VALUES (%s, %s, %s, %s, NOW())
+                """, (client_id, operation_id, amount, notes))
+                attach_source_payment_to_operation(cursor, operation_id, cursor.lastrowid)
 
                 remaining_payment = amount
 

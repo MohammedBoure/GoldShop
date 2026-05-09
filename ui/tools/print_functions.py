@@ -49,6 +49,17 @@ def get_thermal_config():
         except: pass
     return tc
 
+
+def _thermal_versement_operation_number(data):
+    number = str(data.get('versement_operation_number') or data.get('operation_number') or '').strip()
+    if number:
+        return number
+    for payment in data.get('versements') or data.get('payments_history') or []:
+        number = str(payment.get('operation_number') or payment.get('versement_operation_number') or '').strip()
+        if number:
+            return number
+    return ""
+
 # =========================================================================
 # 🟢 محرك الرسم المركزي 🟢
 # =========================================================================
@@ -185,7 +196,14 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
     y += f_small + 15
 
     # --- 3. BARCODE (التصحيح هنا) ---
-    inv_num = data.get('sale_id', data.get('id', '0'))
+    versement_number = _thermal_versement_operation_number(data)
+    has_sale_number = bool(data.get('sale_id'))
+    if doc_type == "Versement" and not has_sale_number:
+        inv_num = versement_number or data.get('id', '0')
+    else:
+        inv_num = data.get('sale_id', data.get('id', '0'))
+    if doc_type == "Versement" and (not inv_num or str(inv_num) in {"0", "000"}):
+        inv_num = versement_number or inv_num
     # أخذ الرقم الفعلي وتنسيقه كـ 00000 بدون دمج التاريخ
     inv_str = f"{int(inv_num):05d}" if str(inv_num).isdigit() else str(inv_num)
     
@@ -202,7 +220,16 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
     draw_text_center(doc_title, f_norm, bold=True); y += 15
 
     # --- 4. DOC INFO ---
-    draw_text_absolute(f"Facture N° : {inv_str}", m, y, f_small, bold=True)
+    if doc_type == "Versement":
+        if has_sale_number:
+            draw_text_absolute(f"Facture N° : {inv_str}", m, y, f_small, bold=True)
+            y += f_small + 5
+        if versement_number:
+            draw_text_absolute(f"Versement N° : {versement_number}", m, y, f_small, bold=True)
+        elif not has_sale_number:
+            draw_text_absolute(f"Versement N° : {inv_str}", m, y, f_small, bold=True)
+    else:
+        draw_text_absolute(f"Facture N° : {inv_str}", m, y, f_small, bold=True)
     date_val = data.get('date', datetime.datetime.now().strftime('%Y-%m-%d %H:%M'))
     date_only = str(date_val).split(' ')[0] if ' ' in str(date_val) else str(date_val)
     time_only = str(date_val).split(' ')[1][:5] if ' ' in str(date_val) else ""
@@ -280,7 +307,8 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
         rows = []
         for v in data.get('versements', []):
             d_str = str(v.get('payment_date', ''))[:10]
-            op = "Versement"
+            op_num = str(v.get('operation_number') or v.get('versement_operation_number') or '').strip()
+            op = f"Versement {op_num}" if op_num else "Versement"
             w = float(v.get('weight', v.get('purchased_weight', 0)))
             w_str = f"+{w:.2f} Gr" if w > 0 else "-"
             amt = f"{float(v.get('amount', 0)):,.2f} {currency}"
@@ -340,7 +368,6 @@ def print_thermal_facture(data, calculate_only=False, hDC=None, theme='default',
 
 def print_thermal_bon_versement(data, calculate_only=False, hDC=None, theme='default', language='ar'):
     if calculate_only: return 0
-    data['sale_id'] = data.get('id', '000')
     return _execute_qpainter_print(data, "Versement")
 
 def print_jewelry_transaction(data, calculate_only=False, hDC=None, theme='default', language='ar'):

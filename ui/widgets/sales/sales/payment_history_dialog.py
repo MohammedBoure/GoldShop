@@ -74,7 +74,9 @@ class PaymentHistoryDialog(QDialog):
         for row, p in enumerate(self.payments):
             # المعرف (ID)
             pay_id = p.get('id', 'N/A')
-            it_id = QTableWidgetItem(f"#{pay_id}")
+            operation_number = str(p.get('operation_number') or '').strip()
+            id_text = f"{operation_number}\nPaiement #{pay_id}" if operation_number else f"#{pay_id}"
+            it_id = QTableWidgetItem(id_text)
             it_id.setTextAlignment(Qt.AlignCenter)
             it_id.setFont(QFont("", 11, QFont.Bold))
             it_id.setForeground(QColor("#7f8c8d"))
@@ -109,7 +111,7 @@ class PaymentHistoryDialog(QDialog):
             self.table.setItem(row, 2, it_amt)
             self.table.setItem(row, 3, it_w)
             self.table.setItem(row, 4, it_note)
-            self.table.setRowHeight(row, 45)
+            self.table.setRowHeight(row, 58 if operation_number else 45)
 
         layout.addWidget(self.table)
 

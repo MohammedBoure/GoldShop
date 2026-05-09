@@ -57,7 +57,7 @@ TABLE_IMPORT_ORDER = [
     'Currencies', 'TreasuryLocations', 'ExpenseCategories', 'InvoiceNotes',
     'Suppliers', 'Clients', 'PartnerInitialBalances', 'TreasuryMetals',
     'RegisterSessions', 'SessionAudits', 'SessionAuditDetails', 'SessionReconciliations',
-    'Inventory', 'Sales', 'SaleItems', 'ClientPayments', 'ClientWalletTransactions',
+    'Inventory', 'Sales', 'SaleItems', 'VersementOperations', 'ClientPayments', 'ClientWalletTransactions',
     'Repairs', 'SupplierTransactions', 'Expenses', 'MoneyTransactions',
     'ClientGoldDeposits', 'ProductHistory', 'SystemLogs', 'BlackMarketRates'
 ]

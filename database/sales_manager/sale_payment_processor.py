@@ -10,6 +10,7 @@ database\sales_manager\sale_payment_processor.py
 
 import logging
 from decimal import Decimal, ROUND_HALF_UP
+from database.versement_operations import ensure_versement_operation
 
 logger = logging.getLogger("JEWELLERY_SYS")
 
@@ -68,12 +69,18 @@ class SalePaymentProcessor:
             rate_note = f" | Taux: {current_gold_rate} DA/g" if current_gold_rate else ""
             purchased_weight = max(0.0, round(new_paid_weight - current_paid_w, 3))
             payment_type = 'PAIEMENT_FACTURE' if new_status == 'Paid' else 'ACOMPTE_PRODUIT'
+            operation_id = ensure_versement_operation(
+                cursor,
+                client_id=sale['client_id'],
+                sale_id=sale_id,
+                payment_type=payment_type,
+            )
             cursor.execute("""
                 INSERT INTO ClientPayments
-                (client_id, sale_id, payment_date, amount, used_amount, payment_type,
+                (client_id, sale_id, versement_operation_id, payment_date, amount, used_amount, payment_type,
                  notes, metal_rate_at_payment, purchased_weight)
-                VALUES (%s, %s, NOW(), %s, %s, %s, %s, %s, %s)
-            """, (sale['client_id'], sale_id, amount, amount, payment_type,
+                VALUES (%s, %s, %s, NOW(), %s, %s, %s, %s, %s, %s)
+            """, (sale['client_id'], sale_id, operation_id, amount, amount, payment_type,
                   f"Reglement Vente #{sale_id}{rate_note}. {notes}",
                   current_gold_rate or 0, purchased_weight))
 
@@ -203,12 +210,18 @@ class SalePaymentProcessor:
                     )
                     p_type  = 'PAIEMENT_FACTURE' if is_paid else 'ACOMPTE_PRODUIT'
                     note_txt = "Règlement final de la facture" if is_paid else "Versement sur produit (Acompte)"
+                    operation_id = ensure_versement_operation(
+                        cursor,
+                        client_id=client_id,
+                        sale_id=sale_id,
+                        payment_type=p_type,
+                    )
 
                     cursor.execute("""
                         INSERT INTO ClientPayments
-                        (client_id, sale_id, inventory_id, amount, used_amount, payment_type, user_id, notes, metal_rate_at_payment, purchased_weight)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                    """, (client_id, sale_id, first_inv_id, float(amount_allocated), float(amount_allocated),
+                        (client_id, sale_id, versement_operation_id, inventory_id, amount, used_amount, payment_type, user_id, notes, metal_rate_at_payment, purchased_weight)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    """, (client_id, sale_id, operation_id, first_inv_id, float(amount_allocated), float(amount_allocated),
                           p_type, user_id, note_txt, float(current_gold_rate_dec), float(purchased_w)))
                     sale_ids_to_recalculate.append(sale_id)
 
@@ -250,14 +263,21 @@ class SalePaymentProcessor:
             conn = self.db.get_raw_connection()
             conn.start_transaction()
             cursor = conn.cursor(dictionary=True)
+            operation_id = ensure_versement_operation(
+                cursor,
+                client_id=client_id,
+                sale_id=old_sale_id,
+                payment_type='ACOMPTE_PRODUIT',
+                source_payment_id=source_payment_id,
+            )
 
             cursor.execute("""
                 INSERT INTO ClientPayments
-                (client_id, sale_id, inventory_id, amount, used_amount, payment_type,
+                (client_id, sale_id, versement_operation_id, inventory_id, amount, used_amount, payment_type,
                  user_id, notes, metal_rate_at_payment, purchased_weight,
                  metal_purity_at_payment, source_payment_id)
-                VALUES (%s, %s, %s, %s, %s, 'ACOMPTE_PRODUIT', %s, %s, %s, %s, %s, %s)
-            """, (client_id, old_sale_id, inventory_id, amount_paid, amount_paid,
+                VALUES (%s, %s, %s, %s, %s, %s, 'ACOMPTE_PRODUIT', %s, %s, %s, %s, %s, %s)
+            """, (client_id, old_sale_id, operation_id, inventory_id, amount_paid, amount_paid,
                   user_id, f"Complément acompte sur: {item_name}", metal_rate, paid_weight,
                   metal_purity_at_payment, source_payment_id))
 

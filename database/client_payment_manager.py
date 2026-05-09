@@ -6,6 +6,11 @@ from typing import List, Dict, Optional
 from decimal import Decimal
 from datetime import datetime
 from .system_logger import log_methods 
+from .versement_operations import (
+    attach_source_payment_to_operation,
+    ensure_versement_operation,
+    format_versement_operation_number,
+)
 
 @log_methods("ClientPaymentManager")
 class ClientPaymentManager:
@@ -21,7 +26,8 @@ class ClientPaymentManager:
                     user_id: Optional[int] = None, notes: str = "",
                     metal_rate_at_payment: float = 0.0, purchased_weight: float = 0.0,
                     metal_purity_at_payment: float = 0.0,
-                    source_payment_id: Optional[int] = None) -> Optional[int]:
+                    source_payment_id: Optional[int] = None,
+                    versement_operation_id: Optional[int] = None) -> Optional[int]:
         try:
             amount = float(amount or 0)
             if amount <= 0:
@@ -30,20 +36,29 @@ class ClientPaymentManager:
 
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
+                operation_id = ensure_versement_operation(
+                    cursor,
+                    client_id=client_id,
+                    sale_id=sale_id,
+                    payment_type=payment_type,
+                    source_payment_id=source_payment_id,
+                    versement_operation_id=versement_operation_id,
+                )
                 query = """
                     INSERT INTO ClientPayments 
-                    (client_id, sale_id, inventory_id, amount, payment_type, user_id, notes,
+                    (client_id, sale_id, versement_operation_id, inventory_id, amount, payment_type, user_id, notes,
                      metal_rate_at_payment, purchased_weight, metal_purity_at_payment, source_payment_id)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """
                 cursor.execute(query, (
-                    client_id, sale_id, inventory_id, amount, payment_type, 
+                    client_id, sale_id, operation_id, inventory_id, amount, payment_type,
                     user_id, notes, metal_rate_at_payment, purchased_weight,
                     metal_purity_at_payment, source_payment_id
                 ))
+                new_id = cursor.lastrowid
+                attach_source_payment_to_operation(cursor, operation_id, new_id)
                 conn.commit()
                 
-                new_id = cursor.lastrowid
                 logging.info(f"Payment of {amount} ({payment_type}) added for client {client_id} (ID: {new_id}).")
                 return new_id
         except mysql.connector.Error as e:
@@ -119,9 +134,11 @@ class ClientPaymentManager:
                 cursor = conn.cursor(dictionary=True)
                 
                 query_cp = """
-                    SELECT cp.*, i.name as product_name 
+                    SELECT cp.*, i.name as product_name,
+                           vo.operation_number, vo.id as versement_operation_id
                     FROM ClientPayments cp
                     LEFT JOIN Inventory i ON cp.inventory_id = i.id
+                    LEFT JOIN VersementOperations vo ON cp.versement_operation_id = vo.id
                     WHERE cp.client_id = %s 
                     AND cp.payment_state IN ('UNUSED', 'PARTIALLY_USED')
                     AND cp.payment_type = 'VERSEMENT_LIBRE'
@@ -153,13 +170,15 @@ class ClientPaymentManager:
                         'purchased_weight': 0.0,
                         'metal_purity_at_payment': 0.0,
                         'source_payment_id': None,
+                        'versement_operation_id': None,
+                        'operation_number': '',
                         'payment_type': 'VERSEMENT_LIBRE',
                         'payment_date': datetime.now(),
                         'product_name': 'Solde Portefeuille (Amanat)',
                         'notes': 'Cumul Automatique'
                     })
 
-                return deposits
+                return self._normalize_operation_numbers(deposits)
         except Exception as e:
             logging.error(f"Error retrieving available deposits: {e}")
             return []
@@ -174,6 +193,8 @@ class ClientPaymentManager:
                         i.name as product_name,
                         i.barcode,
                         s.id as sale_id,
+                        vo.operation_number,
+                        vo.id as versement_operation_id,
                         si.item_paid_weight as purchased_weight,
                         si.sold_price,
                         si.sold_weight,
@@ -188,6 +209,7 @@ class ClientPaymentManager:
                     FROM SaleItems si
                     JOIN Sales s ON si.sale_id = s.id
                     JOIN Inventory i ON si.inventory_id = i.id
+                    LEFT JOIN VersementOperations vo ON vo.client_id = s.client_id AND vo.sale_id = s.id
                     WHERE s.client_id = %s 
                     AND (si.is_delivered = FALSE OR si.is_delivered IS NULL)
                     AND s.payment_status != 'Paid'
@@ -213,7 +235,7 @@ class ClientPaymentManager:
                         r['amount'] = paid_w * rate
                         
                     r['payment_type'] = 'ACOMPTE_PRODUIT'
-                return results
+                return self._normalize_operation_numbers(results)
         except Exception as e:
             import logging
             logging.error(f"Error ongoing acomptes: {e}")
@@ -224,13 +246,15 @@ class ClientPaymentManager:
                 cursor = conn.cursor(dictionary=True)
                 query = """
                     SELECT 
-                        cp.id, cp.sale_id, cp.inventory_id, cp.amount, cp.payment_type, cp.notes, 
+                        cp.id, cp.sale_id, cp.versement_operation_id, vo.operation_number,
+                        cp.inventory_id, cp.amount, cp.payment_type, cp.notes,
                         cp.payment_date, cp.used_amount, cp.remaining_amount,
                         cp.metal_rate_at_payment, cp.purchased_weight,
                         cp.metal_purity_at_payment, cp.source_payment_id,
                         i.name as product_name, i.barcode
                     FROM ClientPayments cp
                     LEFT JOIN Inventory i ON cp.inventory_id = i.id
+                    LEFT JOIN VersementOperations vo ON cp.versement_operation_id = vo.id
                     WHERE cp.client_id = %s 
 
                     UNION ALL
@@ -238,6 +262,8 @@ class ClientPaymentManager:
                     SELECT 
                         -cwt.id as id, 
                         NULL as sale_id, 
+                        NULL as versement_operation_id,
+                        '' as operation_number,
                         NULL as inventory_id,
                         cwt.amount, 
                         CASE 
@@ -262,7 +288,7 @@ class ClientPaymentManager:
                     ORDER BY payment_date DESC
                 """
                 cursor.execute(query, (client_id, client_id))
-                return cursor.fetchall()
+                return self._normalize_operation_numbers(cursor.fetchall())
         except Exception as e:
             logging.error(f"Error retrieving client payments {client_id}: {e}")
             return []
@@ -272,10 +298,12 @@ class ClientPaymentManager:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
                 query = """
-                    SELECT cp.*, c.name as client_name, i.name as product_name
+                    SELECT cp.*, c.name as client_name, i.name as product_name,
+                           vo.operation_number
                     FROM ClientPayments cp
                     JOIN Clients c ON cp.client_id = c.id
                     LEFT JOIN Inventory i ON cp.inventory_id = i.id
+                    LEFT JOIN VersementOperations vo ON cp.versement_operation_id = vo.id
                     WHERE 1=1
                 """
                 params = []
@@ -284,9 +312,19 @@ class ClientPaymentManager:
                     params.extend([start_date, end_date])
                 query += " ORDER BY cp.payment_date DESC"
                 cursor.execute(query, tuple(params))
-                return cursor.fetchall()
+                return self._normalize_operation_numbers(cursor.fetchall())
         except Exception as e:
             return []
+
+    @staticmethod
+    def _normalize_operation_numbers(rows):
+        for row in rows or []:
+            operation_id = row.get('versement_operation_id')
+            row['operation_number'] = format_versement_operation_number(
+                operation_id,
+                row.get('operation_number', ''),
+            )
+        return rows
 
     def delete_payment(self, payment_id: int) -> bool:
         conn = None
