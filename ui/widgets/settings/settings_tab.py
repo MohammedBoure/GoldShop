@@ -15,6 +15,7 @@ from PySide6.QtPrintSupport import QPrinterInfo
 import qtawesome as qta
 import sys 
 
+from config import get_config_path
 from .label_printer_tab import LabelPrinterSettingsTab 
 from .thermal_printer_tab import ThermalPrinterTab
 from .system_logs_tab import SystemLogsTab
@@ -23,7 +24,7 @@ from .interface_customization_tab import InterfaceCustomizationTab
 from ui.deferred_loading import defer_initial_load
 from ui.ui_customization import DEFAULT_UI_CUSTOMIZATION, ensure_ui_customization
 
-CONFIG_FILE = "config.json"
+CONFIG_FILE = str(get_config_path())
 
 class SettingsTab(QWidget):
     def __init__(self, manager):
