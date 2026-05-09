@@ -119,6 +119,7 @@ class AutoPermissionController(QObject):
         self.is_admin = is_admin or (lambda: False)
         self.denied_mode = denied_mode
         self.registry = AutoPermissionRegistry()
+        self._bound_roots = []
 
     def bind(self, root_widget, scope_key=None, scope_label=None):
         """Bind discovery/enforcement to a loaded page or tab tree."""
@@ -126,6 +127,7 @@ class AutoPermissionController(QObject):
             return
         if scope_key:
             set_permission_scope(root_widget, scope_key, scope_label)
+        self._remember_root(root_widget)
         self._install_filter_tree(root_widget)
         self.scan(root_widget)
 
@@ -149,7 +151,7 @@ class AutoPermissionController(QObject):
 
     def eventFilter(self, obj, event):
         if event.type() == QEvent.ChildAdded and isinstance(obj, QWidget):
-            QTimer.singleShot(0, lambda obj=obj: self._safe_scan(obj))
+            QTimer.singleShot(0, lambda obj=obj: self._safe_scan(self._scan_root_for(obj)))
         return super().eventFilter(obj, event)
 
     def _safe_scan(self, widget):
@@ -166,6 +168,23 @@ class AutoPermissionController(QObject):
                 continue
             widget.installEventFilter(self)
             widget.setProperty(_FILTER_PROP, True)
+
+    def _remember_root(self, root_widget):
+        self._bound_roots = [
+            root
+            for root in self._bound_roots
+            if root is not root_widget and _is_live_widget(root)
+        ]
+        self._bound_roots.append(root_widget)
+
+    def _scan_root_for(self, widget):
+        for root in list(self._bound_roots):
+            if not _is_live_widget(root):
+                self._bound_roots.remove(root)
+                continue
+            if root is widget or root.isAncestorOf(widget):
+                return root
+        return widget
 
     def _bind_button(self, button, root_widget):
         if self._should_ignore(button, root_widget):
@@ -434,3 +453,11 @@ def _append_denied_tooltip(tooltip):
     tooltip = _clean_label(tooltip)
     denied = "Acces refuse par les permissions."
     return f"{tooltip}\n{denied}" if tooltip else denied
+
+
+def _is_live_widget(widget):
+    try:
+        widget.objectName()
+        return True
+    except RuntimeError:
+        return False
