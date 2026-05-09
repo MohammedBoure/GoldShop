@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -28,6 +29,12 @@ from PySide6.QtWidgets import (
 )
 
 from permissions_catalog import get_permission_tree
+from permission_profiles import (
+    delete_permission_profile,
+    load_permission_profiles,
+    resolve_profile_permissions,
+    save_permission_profile,
+)
 
 
 class UsersManagementView(QWidget):
@@ -36,6 +43,7 @@ class UsersManagementView(QWidget):
         self.manager = manager
         self.current_edit_id = None
         self._users_cache = []
+        self._permission_profiles = []
         self.init_ui()
 
     def init_ui(self):
@@ -170,6 +178,26 @@ class UsersManagementView(QWidget):
         permissions_layout = QVBoxLayout(permissions_box)
         permissions_layout.setSpacing(8)
 
+        profiles_layout = QHBoxLayout()
+        self.cmb_permission_profile = QComboBox()
+        self.cmb_permission_profile.setMinimumWidth(260)
+        self.cmb_permission_profile.currentIndexChanged.connect(self.sync_profile_buttons)
+        self.btn_apply_profile = self._make_button("Appliquer", "fa5s.magic")
+        self.btn_apply_profile.clicked.connect(self.apply_selected_profile)
+        self.btn_grant_profile = self._make_button("Attribuer au compte", "fa5s.user-check", primary=True)
+        self.btn_grant_profile.clicked.connect(self.grant_selected_profile_to_user)
+        self.btn_save_profile = self._make_button("Enregistrer comme profil", "fa5s.bookmark")
+        self.btn_save_profile.clicked.connect(self.save_current_profile)
+        self.btn_delete_profile = self._make_button("Supprimer profil", "fa5s.trash", danger=True)
+        self.btn_delete_profile.clicked.connect(self.delete_selected_profile)
+        profiles_layout.addWidget(QLabel("Profil:"))
+        profiles_layout.addWidget(self.cmb_permission_profile, 1)
+        profiles_layout.addWidget(self.btn_apply_profile)
+        profiles_layout.addWidget(self.btn_grant_profile)
+        profiles_layout.addWidget(self.btn_save_profile)
+        profiles_layout.addWidget(self.btn_delete_profile)
+        permissions_layout.addLayout(profiles_layout)
+
         permission_toolbar = QHBoxLayout()
         self.inp_perm_search = QLineEdit()
         self.inp_perm_search.setPlaceholderText("Rechercher module, bouton, action, cle...")
@@ -210,6 +238,7 @@ class UsersManagementView(QWidget):
         self.tree_perms.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.tree_perms.itemChanged.connect(self.handle_item_changed)
         self.build_permissions_tree()
+        self.load_permission_profiles()
         permissions_layout.addWidget(self.tree_perms, 1)
         layout.addWidget(permissions_box, 1)
         return panel
@@ -338,6 +367,141 @@ class UsersManagementView(QWidget):
         self.tree_perms.blockSignals(False)
         self.filter_permissions_tree()
         self.update_permission_count()
+
+    def load_permission_profiles(self, selected_id=None):
+        self._permission_profiles = load_permission_profiles()
+        current_id = selected_id or self.cmb_permission_profile.currentData()
+
+        self.cmb_permission_profile.blockSignals(True)
+        self.cmb_permission_profile.clear()
+        for profile in self._permission_profiles:
+            permissions = resolve_profile_permissions(profile)
+            marker = "systeme" if profile.get("system") else "personnalise"
+            label = f"{profile.get('name')} ({len(permissions)})"
+            self.cmb_permission_profile.addItem(label, profile.get("id"))
+            index = self.cmb_permission_profile.count() - 1
+            tooltip = f"{profile.get('description') or ''}\nType: {marker}".strip()
+            self.cmb_permission_profile.setItemData(index, tooltip, Qt.ToolTipRole)
+
+        if current_id:
+            index = self.cmb_permission_profile.findData(current_id)
+            if index >= 0:
+                self.cmb_permission_profile.setCurrentIndex(index)
+        self.cmb_permission_profile.blockSignals(False)
+        self.sync_profile_buttons()
+
+    def selected_profile(self):
+        profile_id = self.cmb_permission_profile.currentData()
+        for profile in self._permission_profiles:
+            if profile.get("id") == profile_id:
+                return profile
+        return None
+
+    def sync_profile_buttons(self):
+        profile = self.selected_profile()
+        has_profile = profile is not None
+        self.btn_apply_profile.setEnabled(has_profile)
+        self.btn_grant_profile.setEnabled(has_profile)
+        self.btn_delete_profile.setEnabled(has_profile and not profile.get("system"))
+
+    def apply_selected_profile(self):
+        profile = self.selected_profile()
+        if not profile:
+            return
+        permissions = resolve_profile_permissions(profile)
+        self.set_permissions_from_json(json.dumps(permissions))
+        self.inp_perm_search.clear()
+        self.tree_perms.expandToDepth(1)
+
+    def grant_selected_profile_to_user(self):
+        profile = self.selected_profile()
+        if not profile:
+            return
+
+        permissions = resolve_profile_permissions(profile)
+        self.set_permissions_from_json(json.dumps(permissions))
+
+        if not self.current_edit_id:
+            QMessageBox.information(
+                self,
+                "Profil applique",
+                "Le profil a ete applique au formulaire. Enregistrez l'utilisateur pour le conserver.",
+            )
+            return
+
+        reply = QMessageBox.question(
+            self,
+            "Attribuer le profil",
+            f"Attribuer le profil '{profile.get('name')}' a cet utilisateur maintenant ?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+
+        try:
+            self.manager.users.update_permissions(self.current_edit_id, json.dumps(permissions))
+            self.load_users()
+            QMessageBox.information(self, "Succes", "Le profil a ete attribue a l'utilisateur.")
+        except Exception as exc:
+            QMessageBox.critical(self, "Erreur", str(exc))
+
+    def save_current_profile(self):
+        permissions = json.loads(self.get_selected_permissions())
+        if not permissions:
+            QMessageBox.warning(self, "Erreur", "Selectionnez au moins une permission avant de creer un profil.")
+            return
+
+        profile = self.selected_profile()
+        default_name = ""
+        if profile and not profile.get("system"):
+            default_name = profile.get("name", "")
+
+        name, ok = QInputDialog.getText(
+            self,
+            "Enregistrer profil",
+            "Nom du profil de permissions:",
+            QLineEdit.Normal,
+            default_name,
+        )
+        if not ok:
+            return
+        name = name.strip()
+        if not name:
+            QMessageBox.warning(self, "Erreur", "Le nom du profil est obligatoire.")
+            return
+
+        profile_id = profile.get("id") if profile and not profile.get("system") and name == profile.get("name") else None
+        try:
+            saved = save_permission_profile(name, permissions, profile_id=profile_id)
+            self.load_permission_profiles(saved.get("id"))
+            QMessageBox.information(self, "Succes", "Le profil de permissions a ete enregistre.")
+        except Exception as exc:
+            QMessageBox.critical(self, "Erreur", str(exc))
+
+    def delete_selected_profile(self):
+        profile = self.selected_profile()
+        if not profile:
+            return
+        if profile.get("system"):
+            QMessageBox.information(self, "Information", "Les profils systeme ne peuvent pas etre supprimes.")
+            return
+
+        reply = QMessageBox.question(
+            self,
+            "Supprimer profil",
+            f"Supprimer le profil '{profile.get('name')}' ?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+
+        try:
+            delete_permission_profile(profile.get("id"))
+            self.load_permission_profiles()
+        except Exception as exc:
+            QMessageBox.critical(self, "Erreur", str(exc))
 
     def _add_permission_node(self, parent, node, header_font, depth=0):
         item = QTreeWidgetItem(parent)
@@ -588,6 +752,7 @@ class UsersManagementView(QWidget):
 
         self._scan_loaded_permission_surfaces()
         self.build_permissions_tree()
+        self.load_permission_profiles()
         self.set_permissions_from_json(current_permissions)
         self.load_users()
 
