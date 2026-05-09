@@ -1,24 +1,79 @@
-"""QSS-only interface customization panel."""
+"""Interface customization panel: QSS styling plus functional structure controls."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import qtawesome as qta
+from PySide6.QtCore import Qt, QRegularExpression
+from PySide6.QtGui import QColor, QFont, QSyntaxHighlighter, QTextCharFormat
 from PySide6.QtWidgets import (
+    QCheckBox,
+    QFormLayout,
     QFrame,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPushButton,
     QSplitter,
+    QTabWidget,
     QTextEdit,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
-from PySide6.QtCore import Qt
 
+from permissions_catalog import load_auto_permission_items
 from ui.ui_customization import build_application_stylesheet, ensure_ui_customization
+
+
+class QssSyntaxHighlighter(QSyntaxHighlighter):
+    def __init__(self, document):
+        super().__init__(document)
+        self.rules = [
+            (QRegularExpression(r"\bQ[A-Za-z0-9_]+\b"), self._fmt("#2563eb", bold=True)),
+            (QRegularExpression(r"#[A-Za-z_][A-Za-z0-9_-]*"), self._fmt("#7c3aed")),
+            (QRegularExpression(r"\.[A-Za-z_][A-Za-z0-9_-]*"), self._fmt("#0891b2")),
+            (QRegularExpression(r":[A-Za-z_-]+"), self._fmt("#d97706")),
+            (QRegularExpression(r"\[[^\]]+\]"), self._fmt("#be123c")),
+            (QRegularExpression(r"\b[a-zA-Z-]+(?=\s*:)"), self._fmt("#0f766e", bold=True)),
+            (QRegularExpression(r"#[0-9a-fA-F]{3,8}\b"), self._fmt("#b91c1c")),
+            (QRegularExpression(r"\b\d+(\.\d+)?(px|pt|em|rem|%)?\b"), self._fmt("#9333ea")),
+            (QRegularExpression(r'"[^"]*"'), self._fmt("#4d7c0f")),
+            (QRegularExpression(r"'[^']*'"), self._fmt("#4d7c0f")),
+            (QRegularExpression(r"[{};:]"), self._fmt("#111827", bold=True)),
+        ]
+        self.comment_format = self._fmt("#64748b", italic=True)
+
+    def highlightBlock(self, text):
+        for expression, text_format in self.rules:
+            matches = expression.globalMatch(text)
+            while matches.hasNext():
+                match = matches.next()
+                self.setFormat(match.capturedStart(), match.capturedLength(), text_format)
+
+        self.setCurrentBlockState(0)
+        start = 0 if self.previousBlockState() == 1 else text.find("/*")
+        while start >= 0:
+            end = text.find("*/", start + 2)
+            if end == -1:
+                self.setCurrentBlockState(1)
+                length = len(text) - start
+            else:
+                length = end - start + 2
+            self.setFormat(start, length, self.comment_format)
+            start = text.find("/*", start + max(length, 2))
+
+    def _fmt(self, color, bold=False, italic=False):
+        text_format = QTextCharFormat()
+        text_format.setForeground(QColor(color))
+        if bold:
+            text_format.setFontWeight(QFont.Bold)
+        text_format.setFontItalic(italic)
+        return text_format
 
 
 class InterfaceCustomizationTab(QWidget):
@@ -27,6 +82,8 @@ class InterfaceCustomizationTab(QWidget):
         self.config = config
         self.save_callback = save_callback
         self.ui_config = ensure_ui_customization(self.config)
+        self._records_by_key = {}
+        self._selected_structure_key = None
         self.init_ui()
 
     def init_ui(self):
@@ -36,9 +93,9 @@ class InterfaceCustomizationTab(QWidget):
 
         header = QHBoxLayout()
         title_box = QVBoxLayout()
-        title = QLabel("Interface QSS")
+        title = QLabel("Interface")
         title.setObjectName("pageTitle")
-        subtitle = QLabel("Le style visuel du programme est gere par QSS uniquement.")
+        subtitle = QLabel("QSS pour le style, structure pour les controles fonctionnels.")
         subtitle.setObjectName("mutedLabel")
         title_box.addWidget(title)
         title_box.addWidget(subtitle)
@@ -53,8 +110,38 @@ class InterfaceCustomizationTab(QWidget):
         header.addWidget(self.btn_save)
         main_layout.addLayout(header)
 
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self._build_qss_tab(), qta.icon("fa5s.code"), "QSS")
+        self.tabs.addTab(self._build_structure_tab(), qta.icon("fa5s.sitemap"), "Structure")
+        main_layout.addWidget(self.tabs, 1)
+
+        self.load_qss_to_widgets()
+        self.refresh_structure()
+
+    def _build_qss_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+
+        toolbar = QHBoxLayout()
+        self.inp_qss_search = QLineEdit()
+        self.inp_qss_search.setPlaceholderText("Rechercher dans le QSS...")
+        self.inp_qss_search.setClearButtonEnabled(True)
+        self.btn_find_current = self._make_button("Chercher actif", "fa5s.search")
+        self.btn_find_current.clicked.connect(lambda: self.find_qss(self.txt_qss_current))
+        self.btn_find_custom = self._make_button("Chercher perso.", "fa5s.search")
+        self.btn_find_custom.clicked.connect(lambda: self.find_qss(self.txt_custom_qss))
+        self.lbl_qss_status = QLabel("QSS pret")
+        self.lbl_qss_status.setObjectName("mutedLabel")
+        toolbar.addWidget(self.inp_qss_search, 1)
+        toolbar.addWidget(self.btn_find_current)
+        toolbar.addWidget(self.btn_find_custom)
+        toolbar.addWidget(self.lbl_qss_status)
+        layout.addLayout(toolbar)
+
         splitter = QSplitter(Qt.Horizontal)
-        main_layout.addWidget(splitter, 1)
+        layout.addWidget(splitter, 1)
 
         current_panel = QFrame()
         current_panel.setObjectName("panel")
@@ -63,14 +150,13 @@ class InterfaceCustomizationTab(QWidget):
         current_layout.setSpacing(8)
         current_layout.addWidget(QLabel("QSS actif du programme"))
 
-        self.txt_qss_current = QTextEdit()
-        self.txt_qss_current.setLineWrapMode(QTextEdit.NoWrap)
+        self.txt_qss_current = self._make_code_editor(read_only=True)
         current_layout.addWidget(self.txt_qss_current, 1)
 
         current_actions = QHBoxLayout()
         self.btn_refresh = self._make_button("Actualiser", "fa5s.sync")
         self.btn_refresh.clicked.connect(self.refresh_qss_preview)
-        self.btn_use_current = self._make_button("Utiliser comme QSS perso.", "fa5s.copy")
+        self.btn_use_current = self._make_button("Utiliser comme base", "fa5s.copy")
         self.btn_use_current.clicked.connect(self.copy_current_qss_to_custom)
         current_actions.addWidget(self.btn_refresh)
         current_actions.addWidget(self.btn_use_current)
@@ -84,14 +170,14 @@ class InterfaceCustomizationTab(QWidget):
         custom_layout.setSpacing(8)
         custom_layout.addWidget(QLabel("QSS personnalise"))
 
-        self.txt_custom_qss = QTextEdit()
-        self.txt_custom_qss.setLineWrapMode(QTextEdit.NoWrap)
+        self.txt_custom_qss = self._make_code_editor(read_only=False)
         self.txt_custom_qss.setPlaceholderText(
             "QPushButton[primary=\"true\"] {\n"
             "    background: #0f766e;\n"
             "    color: white;\n"
             "}"
         )
+        self.txt_custom_qss.textChanged.connect(self.update_qss_status)
         custom_layout.addWidget(self.txt_custom_qss, 1)
 
         custom_actions = QHBoxLayout()
@@ -108,8 +194,99 @@ class InterfaceCustomizationTab(QWidget):
         custom_layout.addLayout(custom_actions)
         splitter.addWidget(custom_panel)
         splitter.setSizes([560, 620])
+        return page
 
-        self.load_qss_to_widgets()
+    def _build_structure_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        splitter = QSplitter(Qt.Horizontal)
+        layout.addWidget(splitter, 1)
+
+        left = QFrame()
+        left.setObjectName("panel")
+        left_layout = QVBoxLayout(left)
+        left_layout.setContentsMargins(12, 12, 12, 12)
+        left_layout.setSpacing(8)
+
+        self.inp_structure_search = QLineEdit()
+        self.inp_structure_search.setPlaceholderText("Rechercher interface, element, cle technique...")
+        self.inp_structure_search.setClearButtonEnabled(True)
+        self.inp_structure_search.textChanged.connect(self.filter_structure)
+        left_layout.addWidget(self.inp_structure_search)
+
+        refresh_row = QHBoxLayout()
+        self.btn_refresh_structure = self._make_button("Actualiser", "fa5s.sync")
+        self.btn_refresh_structure.clicked.connect(self.refresh_structure)
+        refresh_row.addWidget(self.btn_refresh_structure)
+        refresh_row.addStretch()
+        left_layout.addLayout(refresh_row)
+
+        self.tree_structure = QTreeWidget()
+        self.tree_structure.setColumnCount(3)
+        self.tree_structure.setHeaderLabels(["Element", "Type", "Cle"])
+        self.tree_structure.setAlternatingRowColors(True)
+        self.tree_structure.itemSelectionChanged.connect(self.on_structure_selected)
+        left_layout.addWidget(self.tree_structure, 1)
+        splitter.addWidget(left)
+
+        right = QFrame()
+        right.setObjectName("panel")
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(12, 12, 12, 12)
+        right_layout.setSpacing(10)
+
+        info_box = QGroupBox("Element selectionne")
+        info_form = QFormLayout(info_box)
+        self.lbl_structure_label = QLabel("-")
+        self.lbl_structure_type = QLabel("-")
+        self.txt_structure_key = QTextEdit()
+        self.txt_structure_key.setReadOnly(True)
+        self.txt_structure_key.setFixedHeight(58)
+        self.txt_structure_source = QTextEdit()
+        self.txt_structure_source.setReadOnly(True)
+        self.txt_structure_source.setFixedHeight(72)
+        info_form.addRow("Libelle", self.lbl_structure_label)
+        info_form.addRow("Type", self.lbl_structure_type)
+        info_form.addRow("Cle", self.txt_structure_key)
+        info_form.addRow("Source", self.txt_structure_source)
+        right_layout.addWidget(info_box)
+
+        edit_box = QGroupBox("Structure fonctionnelle")
+        edit_form = QFormLayout(edit_box)
+        self.chk_structure_visible = QCheckBox("Visible")
+        self.chk_structure_visible.setChecked(True)
+        self.chk_structure_enabled = QCheckBox("Actif")
+        self.chk_structure_enabled.setChecked(True)
+        self.inp_structure_text = QLineEdit()
+        self.inp_structure_text.setPlaceholderText("Texte alternatif")
+        self.inp_structure_tooltip = QLineEdit()
+        self.inp_structure_tooltip.setPlaceholderText("Tooltip alternatif")
+        edit_form.addRow(self.chk_structure_visible)
+        edit_form.addRow(self.chk_structure_enabled)
+        edit_form.addRow("Texte", self.inp_structure_text)
+        edit_form.addRow("Tooltip", self.inp_structure_tooltip)
+        right_layout.addWidget(edit_box)
+
+        action_row = QHBoxLayout()
+        self.btn_copy_structure_key = self._make_button("Copier cle", "fa5s.copy")
+        self.btn_copy_structure_key.clicked.connect(self.copy_structure_key)
+        self.btn_reset_structure = self._make_button("Reinitialiser", "fa5s.undo")
+        self.btn_reset_structure.clicked.connect(self.reset_structure_override)
+        self.btn_save_structure = self._make_button("Enregistrer structure", "fa5s.save", primary=True)
+        self.btn_save_structure.clicked.connect(self.save_structure_override)
+        action_row.addStretch()
+        action_row.addWidget(self.btn_copy_structure_key)
+        action_row.addWidget(self.btn_reset_structure)
+        action_row.addWidget(self.btn_save_structure)
+        right_layout.addLayout(action_row)
+        right_layout.addStretch()
+        splitter.addWidget(right)
+        splitter.setSizes([680, 420])
+
+        self._set_structure_editor_enabled(False)
+        return page
 
     def update_config_dict(self):
         ensure_ui_customization(self.config)
@@ -131,6 +308,7 @@ class InterfaceCustomizationTab(QWidget):
     def load_qss_to_widgets(self):
         self.txt_custom_qss.setPlainText(str(self.ui_config.get("custom_qss") or ""))
         self.refresh_qss_preview()
+        self.update_qss_status()
 
     def refresh_qss_preview(self):
         base_qss = self._read_base_qss()
@@ -145,9 +323,11 @@ class InterfaceCustomizationTab(QWidget):
         if custom_qss.strip():
             parts.extend(["/* QSS personnalise actif */", custom_qss.strip()])
         self.txt_qss_current.setPlainText("\n\n".join(part for part in parts if part))
+        self.update_qss_status()
 
     def copy_current_qss_to_custom(self):
         self.txt_custom_qss.setPlainText(self.txt_qss_current.toPlainText())
+        self.update_qss_status()
 
     def clear_custom_qss(self):
         if not self.txt_custom_qss.toPlainText().strip():
@@ -157,12 +337,178 @@ class InterfaceCustomizationTab(QWidget):
         self.txt_custom_qss.clear()
         self.apply_now()
 
+    def find_qss(self, editor):
+        query = self.inp_qss_search.text().strip()
+        if not query:
+            return
+        if not editor.find(query):
+            cursor = editor.textCursor()
+            cursor.movePosition(cursor.Start)
+            editor.setTextCursor(cursor)
+            editor.find(query)
+
+    def update_qss_status(self):
+        if not hasattr(self, "lbl_qss_status"):
+            return
+        text = self.txt_custom_qss.toPlainText() if hasattr(self, "txt_custom_qss") else ""
+        opened = text.count("{")
+        closed = text.count("}")
+        rules = min(opened, closed)
+        if opened != closed:
+            self.lbl_qss_status.setText(f"Attention: accolades {opened}/{closed}")
+            self.lbl_qss_status.setStyleSheet("color: #b42318; font-weight: 700;")
+        else:
+            self.lbl_qss_status.setText(f"OK - {rules} regle(s)")
+            self.lbl_qss_status.setStyleSheet("color: #1f8f61; font-weight: 700;")
+
+    def refresh_structure(self):
+        if not hasattr(self, "tree_structure"):
+            return
+        self._records_by_key = {item["key"]: item for item in load_auto_permission_items() if item.get("key")}
+        self.tree_structure.blockSignals(True)
+        self.tree_structure.clear()
+
+        groups = {}
+        for record in self._records_by_key.values():
+            parent = record.get("parent_label") or record.get("parent_key") or "Interface"
+            context = record.get("context_label") or record.get("control_type") or "Elements"
+            groups.setdefault(parent, {}).setdefault(context, []).append(record)
+
+        for parent in sorted(groups):
+            parent_item = QTreeWidgetItem(self.tree_structure)
+            parent_item.setText(0, parent)
+            parent_item.setText(1, "interface")
+            parent_item.setData(0, Qt.UserRole, None)
+            for context in sorted(groups[parent]):
+                context_item = QTreeWidgetItem(parent_item)
+                context_item.setText(0, context)
+                context_item.setText(1, "section")
+                context_item.setData(0, Qt.UserRole, None)
+                records = sorted(groups[parent][context], key=lambda item: (item.get("label") or "", item.get("key") or ""))
+                for record in records:
+                    key = record["key"]
+                    item = QTreeWidgetItem(context_item)
+                    item.setText(0, record.get("label") or key)
+                    item.setText(1, record.get("control_type") or record.get("record_type") or "")
+                    item.setText(2, key)
+                    item.setToolTip(0, key)
+                    item.setToolTip(2, key)
+                    item.setData(0, Qt.UserRole, key)
+
+        self.tree_structure.expandToDepth(1)
+        self.tree_structure.resizeColumnToContents(0)
+        self.tree_structure.blockSignals(False)
+        self.filter_structure()
+
+    def filter_structure(self):
+        query = self.inp_structure_search.text().strip().lower() if hasattr(self, "inp_structure_search") else ""
+        for index in range(self.tree_structure.topLevelItemCount()):
+            item = self.tree_structure.topLevelItem(index)
+            visible = self._filter_structure_item(item, query)
+            item.setHidden(not visible)
+
+    def _filter_structure_item(self, item, query):
+        key = item.data(0, Qt.UserRole)
+        child_visible = False
+        for index in range(item.childCount()):
+            child_match = self._filter_structure_item(item.child(index), query)
+            item.child(index).setHidden(not child_match)
+            child_visible = child_visible or child_match
+        if key:
+            record = self._records_by_key.get(key, {})
+            blob = " ".join(
+                str(record.get(field) or "")
+                for field in ("key", "label", "control_type", "record_type", "source", "parent_label", "context_label")
+            ).lower()
+            return not query or query in blob
+        if not query:
+            return True
+        return child_visible or query in item.text(0).lower()
+
+    def on_structure_selected(self):
+        items = self.tree_structure.selectedItems()
+        key = items[0].data(0, Qt.UserRole) if items else None
+        if not key:
+            self._selected_structure_key = None
+            self._set_structure_editor_enabled(False)
+            return
+        self._selected_structure_key = key
+        record = self._records_by_key.get(key, {})
+        self.lbl_structure_label.setText(record.get("label") or key)
+        self.lbl_structure_type.setText(record.get("control_type") or record.get("record_type") or "")
+        self.txt_structure_key.setPlainText(key)
+        self.txt_structure_source.setPlainText(record.get("source") or "")
+        self._load_structure_override(key)
+        self._set_structure_editor_enabled(True)
+
+    def _load_structure_override(self, key):
+        override = self.ui_config.setdefault("element_overrides", {}).get(key, {})
+        self.chk_structure_visible.setChecked(bool(override.get("visible", True)))
+        self.chk_structure_enabled.setChecked(bool(override.get("enabled", True)))
+        self.inp_structure_text.setText(str(override.get("text") or ""))
+        self.inp_structure_tooltip.setText(str(override.get("tooltip") or ""))
+
+    def save_structure_override(self):
+        if not self._selected_structure_key:
+            return
+        override = {
+            "visible": self.chk_structure_visible.isChecked(),
+            "enabled": self.chk_structure_enabled.isChecked(),
+            "text": self.inp_structure_text.text().strip(),
+            "tooltip": self.inp_structure_tooltip.text().strip(),
+        }
+        cleaned = {key: value for key, value in override.items() if value not in ("", 0)}
+        cleaned["visible"] = override["visible"]
+        cleaned["enabled"] = override["enabled"]
+        self.ui_config.setdefault("element_overrides", {})[self._selected_structure_key] = cleaned
+        self.apply_now()
+
+    def reset_structure_override(self):
+        if not self._selected_structure_key:
+            return
+        self.ui_config.setdefault("element_overrides", {}).pop(self._selected_structure_key, None)
+        self._load_structure_override(self._selected_structure_key)
+        self.apply_now()
+
+    def copy_structure_key(self):
+        if not self._selected_structure_key:
+            return
+        from PySide6.QtWidgets import QApplication
+
+        QApplication.clipboard().setText(self._selected_structure_key)
+
+    def _set_structure_editor_enabled(self, enabled):
+        widgets = [
+            self.chk_structure_visible,
+            self.chk_structure_enabled,
+            self.inp_structure_text,
+            self.inp_structure_tooltip,
+            self.btn_copy_structure_key,
+            self.btn_reset_structure,
+            self.btn_save_structure,
+        ]
+        for widget in widgets:
+            widget.setEnabled(enabled)
+
     def _read_base_qss(self):
         path = Path("ui") / "styles.qss"
         try:
             return path.read_text(encoding="utf-8")
         except OSError:
             return ""
+
+    def _make_code_editor(self, read_only=False):
+        editor = QTextEdit()
+        editor.setAcceptRichText(False)
+        editor.setReadOnly(read_only)
+        editor.setLineWrapMode(QTextEdit.NoWrap)
+        editor.setFont(QFont("Consolas", 10))
+        editor.setTabStopDistance(editor.fontMetrics().horizontalAdvance(" ") * 4)
+        editor.setStyleSheet(
+            "QTextEdit { background: #fbfdff; color: #111827; border: 1px solid #cfd8df; }"
+        )
+        editor._qss_highlighter = QssSyntaxHighlighter(editor.document())
+        return editor
 
     def _make_button(self, text, icon_name=None, primary=False):
         button = QPushButton(text)
