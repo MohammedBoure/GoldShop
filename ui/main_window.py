@@ -6,6 +6,7 @@ import re
 import json
 import logging
 import copy
+import hashlib
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
                                QStackedWidget, QLabel, QPushButton, QFrame, QButtonGroup, 
                                QTabWidget, QMessageBox, QScrollArea, QDialog, QGridLayout, QSizePolicy,
@@ -112,9 +113,13 @@ class MainWindow(QMainWindow):
 
         # --- 1. تهيئة الصلاحيات ---
         self.user_permissions = self._parse_permissions()
+        self.user_permissions_set = set(self.user_permissions)
+        self._permission_source_token = self._current_permission_source_token()
+        self._permission_signature_cache = None
         self.auto_permissions = AutoPermissionController(
             self.has_permission,
             is_admin=self._is_admin_user,
+            permission_signature_provider=self._permission_signature,
             parent=self,
         )
 
@@ -219,7 +224,33 @@ class MainWindow(QMainWindow):
         """التحقق من الصلاحية بعد توسيع صلاحيات الأب في الشجرة."""
         if self._is_admin_user():
             return True
-        return perm_key in self.user_permissions
+        self._ensure_permission_cache_current()
+        return perm_key in self.user_permissions_set
+
+    def _permission_signature(self):
+        if self._is_admin_user():
+            return f"admin:{self.current_user.get('id', '')}"
+        self._ensure_permission_cache_current()
+        return self._permission_signature_cache
+
+    def _ensure_permission_cache_current(self):
+        source_token = self._current_permission_source_token()
+        if source_token != self._permission_source_token or self._permission_signature_cache is None:
+            fresh_permissions = self._parse_permissions()
+            fresh_permissions_set = set(fresh_permissions)
+            self._permission_source_token = source_token
+            self.user_permissions = fresh_permissions
+            self.user_permissions_set = fresh_permissions_set
+            payload = "\n".join(sorted(str(key) for key in self.user_permissions_set))
+            digest = hashlib.sha1(payload.encode("utf-8")).hexdigest()
+            self._permission_signature_cache = f"user:{self.current_user.get('id', '')}:{digest}"
+
+    def _current_permission_source_token(self):
+        raw_permissions = self.current_user.get('permissions', '[]')
+        try:
+            return json.dumps(raw_permissions, ensure_ascii=False, sort_keys=True)
+        except TypeError:
+            return str(raw_permissions)
 
     def _is_admin_user(self):
         return self.current_user.get('role') == 'Admin'
@@ -475,10 +506,12 @@ class MainWindow(QMainWindow):
         self.refresh_ui_scaling()
         if hasattr(self, 'auto_permissions'):
             self.setProperty("_auto_permission_dirty", True)
+            self.setProperty("_auto_permission_fast_reuse_ready", False)
             self.auto_permissions.scan_if_needed(self)
             for widget in list(getattr(self, 'loaded_pages', {}).values()):
                 if widget is not None:
                     widget.setProperty("_auto_permission_dirty", True)
+                    widget.setProperty("_auto_permission_fast_reuse_ready", False)
                     self.auto_permissions.scan_if_needed(widget)
 
     def save_zoom_setting(self):

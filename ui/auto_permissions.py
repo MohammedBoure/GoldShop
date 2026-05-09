@@ -57,6 +57,11 @@ _FILTER_PROP = "_auto_permission_filter_installed"
 _IGNORE_PROP = "auto_permission_ignore"
 _SCANNED_PROP = "_auto_permission_scanned"
 _DIRTY_PROP = "_auto_permission_dirty"
+_PERMISSION_SIGNATURE_PROP = "_auto_permission_signature"
+_FAST_REUSE_READY_PROP = "_auto_permission_fast_reuse_ready"
+_DENIED_STATE_PROP = "_auto_permission_denied_state"
+_ORIGINAL_VISIBLE_PROP = "_auto_permission_original_visible"
+_ORIGINAL_ENABLED_PROP = "_auto_permission_original_enabled"
 _SCOPE_KEY_PROP = "permission_scope_key"
 _SCOPE_LABEL_PROP = "permission_scope_label"
 _KEY_PROP = "permission_key"
@@ -72,6 +77,7 @@ _ORIGINAL_TOOLTIP_PROP = "auto_permission_original_tooltip"
 _COLUMN_KEYS_PROP = "auto_permission_column_keys"
 _COLUMN_TOOLTIPS_PROP = "auto_permission_column_tooltips"
 _COLUMN_METADATA_PROP = "auto_permission_column_metadata"
+_COLUMN_DENIED_PROP = "auto_permission_column_denied"
 _TECHNICAL_KEY_LABEL = "Cle technique"
 _SCAN_DELAY_MS = 80
 
@@ -248,11 +254,21 @@ class TechnicalKeyDialog(QDialog):
 class AutoPermissionController(QObject):
     """Discover live Qt controls and enforce permissions."""
 
-    def __init__(self, has_permission, is_admin=None, denied_mode="hide", parent=None):
+    def __init__(
+        self,
+        has_permission,
+        is_admin=None,
+        denied_mode="hide",
+        parent=None,
+        permission_signature_provider=None,
+    ):
         super().__init__(parent)
         self.has_permission = has_permission
         self.is_admin = is_admin or (lambda: False)
         self.denied_mode = denied_mode
+        self.permission_signature_provider = (
+            permission_signature_provider if callable(permission_signature_provider) else None
+        )
         self.registry = AutoPermissionRegistry()
         self._bound_roots = []
         self._global_app = None
@@ -291,7 +307,7 @@ class AutoPermissionController(QObject):
 
         for widget in widgets:
             root = self._scan_root_for(widget)
-            if self._root_needs_scan(root):
+            if self._root_needs_permission_work(root):
                 self._schedule_scan(root)
 
     def bind(self, root_widget, scope_key=None, scope_label=None):
@@ -304,10 +320,11 @@ class AutoPermissionController(QObject):
         self._install_filter_tree(root_widget)
         root_widget.setProperty(_DIRTY_PROP, True)
         self.scan(root_widget)
+        root_widget.setProperty(_FAST_REUSE_READY_PROP, False)
 
     def scan_if_needed(self, root_widget):
-        """Schedule a scan only when the subtree has not been scanned or became dirty."""
-        if self._root_needs_scan(root_widget):
+        """Schedule permission work only when discovery or application state changed."""
+        if self._root_needs_permission_work(root_widget):
             self._schedule_scan(root_widget)
 
     def scan(self, root_widget):
@@ -355,6 +372,11 @@ class AutoPermissionController(QObject):
             if completed and _is_live_widget(root_widget):
                 root_widget.setProperty(_SCANNED_PROP, True)
                 root_widget.setProperty(_DIRTY_PROP, False)
+                root_widget.setProperty(
+                    _PERMISSION_SIGNATURE_PROP,
+                    self._current_permission_signature(),
+                )
+                root_widget.setProperty(_FAST_REUSE_READY_PROP, True)
 
     def eventFilter(self, obj, event):
         event_type = event.type()
@@ -367,7 +389,7 @@ class AutoPermissionController(QObject):
             QToolTip.hideText()
         elif isinstance(obj, QWidget) and event_type == QEvent.Show:
             root = self._scan_root_for(obj)
-            if self._root_needs_scan(root):
+            if self._root_needs_permission_work(root):
                 self._schedule_scan(root)
         elif (
             isinstance(obj, QWidget)
@@ -388,6 +410,35 @@ class AutoPermissionController(QObject):
         if root_widget is None or not _is_live_widget(root_widget):
             return False
         return not bool(root_widget.property(_SCANNED_PROP)) or bool(root_widget.property(_DIRTY_PROP))
+
+    def _root_needs_permission_work(self, root_widget):
+        if root_widget is None or not _is_live_widget(root_widget):
+            return False
+        if self._root_needs_scan(root_widget):
+            return True
+        return self._permission_signature_changed(root_widget)
+
+    def _permission_signature_changed(self, root_widget):
+        if root_widget is None or not _is_live_widget(root_widget):
+            return False
+        if not bool(root_widget.property(_SCANNED_PROP)):
+            return False
+        return str(root_widget.property(_PERMISSION_SIGNATURE_PROP) or "") != (
+            self._current_permission_signature()
+        )
+
+    def _current_permission_signature(self):
+        if self.permission_signature_provider is not None:
+            try:
+                signature = self.permission_signature_provider()
+                if signature is not None:
+                    return str(signature)
+            except Exception:
+                LOGGER.debug("Unable to build permission signature", exc_info=True)
+        try:
+            return "admin" if self.is_admin() else "runtime-user"
+        except Exception:
+            return "runtime-user"
 
     def _open_technical_key_dialog_under_cursor(self, force=False):
         if not force and not self._alt_modifier_active():
@@ -484,9 +535,82 @@ class AutoPermissionController(QObject):
 
     def _safe_scan(self, widget):
         try:
-            self.scan(widget)
+            if self._can_apply_cached_permissions(widget):
+                self._apply_cached_permissions(widget)
+            else:
+                self.scan(widget)
         except RuntimeError:
             return
+
+    def _can_apply_cached_permissions(self, root_widget):
+        if root_widget is None or not _is_live_widget(root_widget):
+            return False
+        if self.is_admin():
+            return False
+        if not bool(root_widget.property(_SCANNED_PROP)):
+            return False
+
+        current_signature = self._current_permission_signature()
+        previous_signature = str(root_widget.property(_PERMISSION_SIGNATURE_PROP) or "")
+        if bool(root_widget.property(_DIRTY_PROP)):
+            return (
+                bool(root_widget.property(_FAST_REUSE_READY_PROP))
+                and previous_signature == current_signature
+            )
+        return previous_signature != current_signature
+
+    def _apply_cached_permissions(self, root_widget):
+        if root_widget is None or not _is_live_widget(root_widget):
+            return
+
+        completed = False
+        previous_ui_customization = self._active_ui_customization
+        self._active_ui_customization = self._load_ui_customization()
+        try:
+            widgets = [root_widget]
+            widgets.extend(root_widget.findChildren(QWidget))
+            for widget in widgets:
+                self._apply_cached_widget_permissions(widget)
+            completed = True
+        finally:
+            self._active_ui_customization = previous_ui_customization
+            if completed and _is_live_widget(root_widget):
+                root_widget.setProperty(_DIRTY_PROP, False)
+                root_widget.setProperty(
+                    _PERMISSION_SIGNATURE_PROP,
+                    self._current_permission_signature(),
+                )
+
+    def _apply_cached_widget_permissions(self, widget):
+        if widget is None or not _is_live_widget(widget):
+            return
+
+        key = str(widget.property(_KEY_PROP) or "").strip()
+        if key:
+            self._apply_permission(widget, key)
+
+        if isinstance(widget, TABLE_TYPES):
+            self._apply_cached_table_column_permissions(widget)
+
+        try:
+            actions = list(widget.actions())
+        except RuntimeError:
+            actions = []
+        for action in actions:
+            key = str(action.property(_KEY_PROP) or "").strip()
+            if key:
+                self._apply_permission(action, key)
+
+    def _apply_cached_table_column_permissions(self, table):
+        header = _table_header_widget(table)
+        if header is None:
+            return
+        column_keys = dict(header.property(_COLUMN_KEYS_PROP) or {})
+        for column, key in column_keys.items():
+            try:
+                self._apply_table_column_permission(table, int(column), str(key))
+            except (TypeError, ValueError):
+                continue
 
     def _install_filter_tree(self, root_widget):
         widgets = [root_widget]
@@ -593,11 +717,26 @@ class AutoPermissionController(QObject):
             self.registry.register(record)
         if self.is_admin() or not known:
             return
-        if not self.has_permission(key):
-            try:
-                table.setColumnHidden(column, True)
-            except RuntimeError:
+        self._apply_table_column_permission(table, column, key)
+
+    def _apply_table_column_permission(self, table, column, key):
+        try:
+            denied_columns = dict(table.property(_COLUMN_DENIED_PROP) or {})
+            column_key = str(column)
+            allowed = self.is_admin() or self.has_permission(key)
+            ui_config = self._active_ui_customization or self._load_ui_customization()
+            if allowed:
+                if denied_columns.pop(column_key, None):
+                    if not is_layout_hidden(ui_config, key):
+                        table.setColumnHidden(column, False)
+                    table.setProperty(_COLUMN_DENIED_PROP, denied_columns)
                 return
+
+            table.setColumnHidden(column, True)
+            denied_columns[column_key] = True
+            table.setProperty(_COLUMN_DENIED_PROP, denied_columns)
+        except RuntimeError:
+            return
 
     def _bind_control(self, control, record):
         record = _with_ui_customization_metadata(record)
@@ -1291,17 +1430,52 @@ class AutoPermissionController(QObject):
             return 0
 
     def _apply_permission(self, control, key):
-        if self.is_admin():
-            return
-        if self.has_permission(key):
+        allowed = self.is_admin() or self.has_permission(key)
+        if allowed:
+            self._restore_permission_denial(control, key)
             return
 
         if self.denied_mode == "disable":
+            self._remember_permission_state(control, "disable")
             control.setEnabled(False)
             if hasattr(control, "setToolTip"):
                 control.setToolTip(_append_denied_tooltip(control.toolTip()))
         else:
+            self._remember_permission_state(control, "hide")
             control.setVisible(False)
+
+    def _remember_permission_state(self, control, state):
+        try:
+            if control.property(_DENIED_STATE_PROP):
+                return
+            if isinstance(control, QWidget):
+                control.setProperty(_ORIGINAL_VISIBLE_PROP, not control.isHidden())
+            elif hasattr(control, "isVisible"):
+                control.setProperty(_ORIGINAL_VISIBLE_PROP, bool(control.isVisible()))
+            if hasattr(control, "isEnabled"):
+                control.setProperty(_ORIGINAL_ENABLED_PROP, bool(control.isEnabled()))
+            control.setProperty(_DENIED_STATE_PROP, state)
+        except RuntimeError:
+            return
+
+    def _restore_permission_denial(self, control, key):
+        try:
+            state = control.property(_DENIED_STATE_PROP)
+            if not state:
+                return
+            original_visible = control.property(_ORIGINAL_VISIBLE_PROP)
+            original_enabled = control.property(_ORIGINAL_ENABLED_PROP)
+            ui_config = self._active_ui_customization or self._load_ui_customization()
+            if state == "hide" and hasattr(control, "setVisible"):
+                if not is_layout_hidden(ui_config, key):
+                    control.setVisible(bool(original_visible))
+            elif state == "disable" and hasattr(control, "setEnabled"):
+                control.setEnabled(bool(original_enabled))
+                if hasattr(control, "setToolTip"):
+                    control.setToolTip(_strip_denied_tooltip(control.toolTip()))
+            control.setProperty(_DENIED_STATE_PROP, "")
+        except RuntimeError:
+            return
 
 
 def _table_and_cell_container(button):
@@ -1676,6 +1850,16 @@ def _append_denied_tooltip(tooltip):
     if denied in tooltip:
         return tooltip
     return f"{tooltip}\n{denied}" if tooltip else denied
+
+
+def _strip_denied_tooltip(tooltip):
+    denied = "Acces refuse par les permissions."
+    lines = [
+        line
+        for line in str(tooltip or "").splitlines()
+        if line.strip() != denied
+    ]
+    return "\n".join(lines).strip()
 
 
 def _is_live_widget(widget):
