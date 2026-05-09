@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QInputDialog,
     QMessageBox,
     QPushButton,
     QSplitter,
@@ -35,6 +36,9 @@ from PySide6.QtWidgets import (
 
 from permissions_catalog import load_auto_permission_items
 from ui.ui_customization import build_application_stylesheet, ensure_ui_customization
+
+
+QSS_PROFILE_NONE_LABEL = "QSS actuel / non enregistre"
 
 
 class QssSyntaxHighlighter(QSyntaxHighlighter):
@@ -149,6 +153,35 @@ class InterfaceCustomizationTab(QWidget):
         toolbar.addWidget(self.btn_find_custom)
         toolbar.addWidget(self.lbl_qss_status)
         layout.addLayout(toolbar)
+
+        profile_bar = QFrame()
+        profile_bar.setObjectName("panel")
+        profile_layout = QHBoxLayout(profile_bar)
+        profile_layout.setContentsMargins(10, 8, 10, 8)
+        profile_layout.setSpacing(8)
+        profile_title = QLabel("Profils QSS")
+        profile_title.setObjectName("sectionTitle")
+        self.cmb_qss_profile = QComboBox()
+        self.cmb_qss_profile.setMinimumWidth(260)
+        self.cmb_qss_profile.currentIndexChanged.connect(self._update_qss_profile_actions)
+        self.btn_load_qss_profile = self._make_button("Charger", "fa5s.folder-open")
+        self.btn_load_qss_profile.clicked.connect(self.load_selected_qss_profile)
+        self.btn_save_qss_profile = self._make_button("Enregistrer profil", "fa5s.save", primary=True)
+        self.btn_save_qss_profile.clicked.connect(self.save_current_qss_profile)
+        self.btn_save_qss_profile_as = self._make_button("Enregistrer sous", "fa5s.plus")
+        self.btn_save_qss_profile_as.clicked.connect(self.save_qss_profile_as)
+        self.btn_rename_qss_profile = self._make_button("Renommer", "fa5s.pen")
+        self.btn_rename_qss_profile.clicked.connect(self.rename_selected_qss_profile)
+        self.btn_delete_qss_profile = self._make_button("Supprimer", "fa5s.trash")
+        self.btn_delete_qss_profile.clicked.connect(self.delete_selected_qss_profile)
+        profile_layout.addWidget(profile_title)
+        profile_layout.addWidget(self.cmb_qss_profile, 1)
+        profile_layout.addWidget(self.btn_load_qss_profile)
+        profile_layout.addWidget(self.btn_save_qss_profile)
+        profile_layout.addWidget(self.btn_save_qss_profile_as)
+        profile_layout.addWidget(self.btn_rename_qss_profile)
+        profile_layout.addWidget(self.btn_delete_qss_profile)
+        layout.addWidget(profile_bar)
 
         splitter = QSplitter(Qt.Horizontal)
         layout.addWidget(splitter, 1)
@@ -377,6 +410,7 @@ class InterfaceCustomizationTab(QWidget):
         ensure_ui_customization(self.config)
         self.ui_config = self.config["ui_customization"]
         self.ui_config["custom_qss"] = self.txt_custom_qss.toPlainText()
+        self.ui_config["active_qss_profile"] = self._selected_qss_profile_name()
 
     def apply_now(self):
         self.update_config_dict()
@@ -391,9 +425,135 @@ class InterfaceCustomizationTab(QWidget):
         self.refresh_qss_preview()
 
     def load_qss_to_widgets(self):
+        self._refresh_qss_profile_combo(str(self.ui_config.get("active_qss_profile") or ""))
         self.txt_custom_qss.setPlainText(str(self.ui_config.get("custom_qss") or ""))
         self.refresh_qss_preview()
         self.update_qss_status()
+
+    def _qss_profiles(self):
+        profiles = self.ui_config.setdefault("qss_profiles", {})
+        if not isinstance(profiles, dict):
+            profiles = {}
+            self.ui_config["qss_profiles"] = profiles
+        return profiles
+
+    def _selected_qss_profile_name(self):
+        if not hasattr(self, "cmb_qss_profile"):
+            return ""
+        data = self.cmb_qss_profile.currentData()
+        return str(data or "").strip()
+
+    def _refresh_qss_profile_combo(self, selected_name=None):
+        if not hasattr(self, "cmb_qss_profile"):
+            return
+
+        profiles = self._qss_profiles()
+        selected_name = str(selected_name if selected_name is not None else self._selected_qss_profile_name() or "").strip()
+        if selected_name and selected_name not in profiles:
+            selected_name = ""
+
+        self.cmb_qss_profile.blockSignals(True)
+        self.cmb_qss_profile.clear()
+        self.cmb_qss_profile.addItem(QSS_PROFILE_NONE_LABEL, "")
+        for name in sorted(profiles.keys(), key=str.lower):
+            self.cmb_qss_profile.addItem(name, name)
+        index = self.cmb_qss_profile.findData(selected_name)
+        self.cmb_qss_profile.setCurrentIndex(index if index >= 0 else 0)
+        self.cmb_qss_profile.blockSignals(False)
+        self._update_qss_profile_actions()
+
+    def _update_qss_profile_actions(self):
+        name = self._selected_qss_profile_name()
+        has_profile = bool(name)
+        if hasattr(self, "btn_load_qss_profile"):
+            self.btn_load_qss_profile.setEnabled(has_profile)
+            self.btn_rename_qss_profile.setEnabled(has_profile)
+            self.btn_delete_qss_profile.setEnabled(has_profile)
+            self.btn_save_qss_profile.setText("Enregistrer profil" if has_profile else "Enregistrer sous")
+        self.update_qss_status()
+
+    def _store_qss_profile(self, name, qss_text):
+        name = " ".join(str(name or "").strip().split())
+        if not name:
+            return False
+        profiles = self._qss_profiles()
+        profiles[name] = str(qss_text or "")
+        self.ui_config["active_qss_profile"] = name
+        self.ui_config["custom_qss"] = profiles[name]
+        self._refresh_qss_profile_combo(name)
+        return True
+
+    def _ask_qss_profile_name(self, title, default_name=""):
+        while True:
+            name, ok = QInputDialog.getText(self, title, "Nom du profil QSS :", text=str(default_name or ""))
+            if not ok:
+                return ""
+            name = " ".join(str(name or "").strip().split())
+            if name:
+                return name
+            QMessageBox.warning(self, "Profil QSS", "Le nom du profil est obligatoire.")
+
+    def save_current_qss_profile(self):
+        name = self._selected_qss_profile_name()
+        if not name:
+            self.save_qss_profile_as()
+            return
+        self._store_qss_profile(name, self.txt_custom_qss.toPlainText())
+        self.save_now()
+
+    def save_qss_profile_as(self):
+        current_name = self._selected_qss_profile_name()
+        name = self._ask_qss_profile_name("Enregistrer un profil QSS", current_name)
+        if not name:
+            return
+        profiles = self._qss_profiles()
+        if name in profiles:
+            answer = QMessageBox.question(self, "Profil QSS", f"Remplacer le profil '{name}' ?")
+            if answer != QMessageBox.Yes:
+                return
+        self._store_qss_profile(name, self.txt_custom_qss.toPlainText())
+        self.save_now()
+
+    def load_selected_qss_profile(self):
+        name = self._selected_qss_profile_name()
+        if not name:
+            return
+        profiles = self._qss_profiles()
+        if name not in profiles:
+            self._refresh_qss_profile_combo("")
+            return
+        self.txt_custom_qss.setPlainText(str(profiles.get(name) or ""))
+        self.ui_config["active_qss_profile"] = name
+        self.apply_now()
+
+    def rename_selected_qss_profile(self):
+        old_name = self._selected_qss_profile_name()
+        if not old_name:
+            return
+        new_name = self._ask_qss_profile_name("Renommer le profil QSS", old_name)
+        if not new_name or new_name == old_name:
+            return
+        profiles = self._qss_profiles()
+        if new_name in profiles:
+            answer = QMessageBox.question(self, "Profil QSS", f"Remplacer le profil '{new_name}' ?")
+            if answer != QMessageBox.Yes:
+                return
+        profiles[new_name] = profiles.pop(old_name, "")
+        self.ui_config["active_qss_profile"] = new_name
+        self._refresh_qss_profile_combo(new_name)
+        self.save_now()
+
+    def delete_selected_qss_profile(self):
+        name = self._selected_qss_profile_name()
+        if not name:
+            return
+        answer = QMessageBox.question(self, "Profil QSS", f"Supprimer le profil '{name}' ?")
+        if answer != QMessageBox.Yes:
+            return
+        self._qss_profiles().pop(name, None)
+        self.ui_config["active_qss_profile"] = ""
+        self._refresh_qss_profile_combo("")
+        self.save_now()
 
     def refresh_qss_preview(self):
         base_qss = self._read_base_qss()
@@ -601,6 +761,8 @@ class InterfaceCustomizationTab(QWidget):
 
     def copy_current_qss_to_custom(self):
         self.txt_custom_qss.setPlainText(self.txt_qss_current.toPlainText())
+        self.ui_config["active_qss_profile"] = ""
+        self._refresh_qss_profile_combo("")
         self.update_qss_status()
 
     def clear_custom_qss(self):
@@ -609,6 +771,8 @@ class InterfaceCustomizationTab(QWidget):
         if QMessageBox.question(self, "QSS", "Vider le QSS personnalise ?") != QMessageBox.Yes:
             return
         self.txt_custom_qss.clear()
+        self.ui_config["active_qss_profile"] = ""
+        self._refresh_qss_profile_combo("")
         self.apply_now()
 
     def find_qss(self, editor):
@@ -628,11 +792,17 @@ class InterfaceCustomizationTab(QWidget):
         opened = text.count("{")
         closed = text.count("}")
         rules = min(opened, closed)
+        profile_name = self._selected_qss_profile_name()
+        if profile_name:
+            saved_qss = self._qss_profiles().get(profile_name, "")
+            suffix = f" - Profil: {profile_name}{' *' if saved_qss != text else ''}"
+        else:
+            suffix = " - Sans profil"
         if opened != closed:
-            self.lbl_qss_status.setText(f"Attention: accolades {opened}/{closed}")
+            self.lbl_qss_status.setText(f"Attention: accolades {opened}/{closed}{suffix}")
             self.lbl_qss_status.setStyleSheet("color: #b42318; font-weight: 700;")
         else:
-            self.lbl_qss_status.setText(f"OK - {rules} regle(s)")
+            self.lbl_qss_status.setText(f"OK - {rules} regle(s){suffix}")
             self.lbl_qss_status.setStyleSheet("color: #1f8f61; font-weight: 700;")
 
     def refresh_structure(self):

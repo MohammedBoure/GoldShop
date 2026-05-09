@@ -49,6 +49,8 @@ DEFAULT_UI_CUSTOMIZATION = {
     },
     "element_overrides": {},
     "custom_qss": "",
+    "active_qss_profile": "",
+    "qss_profiles": {},
 }
 
 
@@ -81,6 +83,25 @@ def ensure_ui_customization(config):
     ui_config.setdefault("custom_qss", "")
     if not isinstance(ui_config.get("custom_qss", ""), str):
         ui_config["custom_qss"] = ""
+
+    profiles = ui_config.setdefault("qss_profiles", {})
+    if not isinstance(profiles, dict):
+        profiles = {}
+        ui_config["qss_profiles"] = profiles
+    else:
+        cleaned_profiles = {}
+        for name, qss_text in profiles.items():
+            clean_name = str(name or "").strip()
+            if not clean_name:
+                continue
+            cleaned_profiles[clean_name] = qss_text if isinstance(qss_text, str) else str(qss_text or "")
+        profiles = cleaned_profiles
+        ui_config["qss_profiles"] = profiles
+
+    active_qss_profile = str(ui_config.get("active_qss_profile") or "").strip()
+    if active_qss_profile and active_qss_profile not in profiles:
+        active_qss_profile = ""
+    ui_config["active_qss_profile"] = active_qss_profile
     return ui_config
 
 
