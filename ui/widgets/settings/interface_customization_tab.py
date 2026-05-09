@@ -13,6 +13,7 @@ from PySide6.QtGui import QBrush, QColor, QFont, QSyntaxHighlighter, QTextCharFo
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDialog,
     QFormLayout,
     QFrame,
     QGroupBox,
@@ -92,11 +93,24 @@ class QssSyntaxHighlighter(QSyntaxHighlighter):
         return text_format
 
 
+class StructureDesignerDialog(QDialog):
+    def __init__(self, config, save_callback, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Structure du programme")
+        self.resize(1320, 820)
+        self.setMinimumSize(1120, 720)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.editor = InterfaceCustomizationTab(config, save_callback, structure_only=True)
+        layout.addWidget(self.editor)
+
+
 class InterfaceCustomizationTab(QWidget):
-    def __init__(self, config, save_callback):
+    def __init__(self, config, save_callback, structure_only=False):
         super().__init__()
         self.config = config
         self.save_callback = save_callback
+        self.structure_only = structure_only
         self.ui_config = ensure_ui_customization(self.config)
         self._records_by_key = {}
         self._selected_structure_key = None
@@ -110,9 +124,14 @@ class InterfaceCustomizationTab(QWidget):
 
         header = QHBoxLayout()
         title_box = QVBoxLayout()
-        title = QLabel("Interface")
+        title = QLabel("Structure" if self.structure_only else "Interface")
         title.setObjectName("pageTitle")
-        subtitle = QLabel("QSS pour le style, structure pour les controles fonctionnels.")
+        subtitle_text = (
+            "Designer large pour sidebar, tabs et zones de boutons."
+            if self.structure_only
+            else "QSS pour le style, structure pour les controles fonctionnels."
+        )
+        subtitle = QLabel(subtitle_text)
         subtitle.setObjectName("mutedLabel")
         title_box.addWidget(title)
         title_box.addWidget(subtitle)
@@ -126,6 +145,11 @@ class InterfaceCustomizationTab(QWidget):
         header.addWidget(self.btn_apply)
         header.addWidget(self.btn_save)
         main_layout.addLayout(header)
+
+        if self.structure_only:
+            main_layout.addWidget(self._build_structure_tab(), 1)
+            self.refresh_structure()
+            return
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_qss_tab(), qta.icon("fa5s.code"), "QSS")
@@ -276,6 +300,28 @@ class InterfaceCustomizationTab(QWidget):
         self.lbl_structure_summary = QLabel("Aucun element charge.")
         self.lbl_structure_summary.setObjectName("mutedLabel")
         layout.addWidget(self.lbl_structure_summary)
+
+        if not self.structure_only:
+            self.lbl_structure_summary.setText("Designer structure disponible en vue large.")
+            panel = QFrame()
+            panel.setObjectName("panel")
+            panel_layout = QVBoxLayout(panel)
+            panel_layout.setContentsMargins(18, 18, 18, 18)
+            panel_layout.setSpacing(12)
+
+            title = QLabel("Designer structure")
+            title.setObjectName("sectionTitle")
+            self.lbl_structure_launcher_summary = QLabel("Sidebar, tabs et zones de boutons")
+            self.lbl_structure_launcher_summary.setObjectName("mutedLabel")
+            self.btn_open_structure_designer = self._make_button("Ouvrir en grand", "fa5s.external-link-alt", primary=True)
+            self.btn_open_structure_designer.clicked.connect(self.open_structure_designer_dialog)
+
+            panel_layout.addWidget(title)
+            panel_layout.addWidget(self.lbl_structure_launcher_summary)
+            panel_layout.addWidget(self.btn_open_structure_designer)
+            panel_layout.addStretch()
+            layout.addWidget(panel, 1)
+            return page
 
         toolbar = QHBoxLayout()
         self.btn_refresh_structure = self._make_button("Actualiser", "fa5s.sync")
@@ -827,24 +873,41 @@ class InterfaceCustomizationTab(QWidget):
                 return item.get("label", key)
         return key
 
+    def open_structure_designer_dialog(self):
+        dialog = StructureDesignerDialog(self.config, self.save_callback, self)
+        dialog.exec()
+        self.ui_config = ensure_ui_customization(self.config)
+
     def update_config_dict(self):
         ensure_ui_customization(self.config)
         self.ui_config = self.config["ui_customization"]
-        self.ui_config["custom_qss"] = self.txt_custom_qss.toPlainText()
-        self.ui_config["active_qss_profile"] = self._selected_qss_profile_name()
+        if hasattr(self, "txt_custom_qss"):
+            self.ui_config["custom_qss"] = self.txt_custom_qss.toPlainText()
+        if hasattr(self, "cmb_qss_profile"):
+            self.ui_config["active_qss_profile"] = self._selected_qss_profile_name()
         layout_structure(self.ui_config)
 
     def apply_now(self):
         self.update_config_dict()
-        main_window = self.window()
+        main_window = self._customization_host_window()
         if hasattr(main_window, "apply_ui_customization_config"):
             main_window.apply_ui_customization_config(self.ui_config)
-        self.refresh_qss_preview()
+        if hasattr(self, "txt_qss_current"):
+            self.refresh_qss_preview()
 
     def save_now(self):
         self.update_config_dict()
         self.save_callback()
-        self.refresh_qss_preview()
+        if hasattr(self, "txt_qss_current"):
+            self.refresh_qss_preview()
+
+    def _customization_host_window(self):
+        current = self
+        while current is not None:
+            if hasattr(current, "apply_ui_customization_config"):
+                return current
+            current = current.parentWidget()
+        return self.window()
 
     def load_qss_to_widgets(self):
         self._refresh_qss_profile_combo(str(self.ui_config.get("active_qss_profile") or ""))
