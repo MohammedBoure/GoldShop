@@ -286,11 +286,6 @@ def _connect_model_signals(table: QTableView) -> None:
         return
 
     table.setProperty(_MODEL_ID_PROP, model_id)
-    for signal_name in ("dataChanged", "rowsInserted"):
-        signal = getattr(model, signal_name, None)
-        if signal is not None:
-            signal.connect(lambda *_, table=table: schedule_table_resize(table))
-
     for signal_name in ("columnsInserted", "columnsRemoved", "headerDataChanged", "modelReset", "layoutChanged"):
         signal = getattr(model, signal_name, None)
         if signal is not None:

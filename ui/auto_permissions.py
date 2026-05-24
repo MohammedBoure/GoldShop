@@ -792,7 +792,8 @@ class AutoPermissionController(QObject):
         for widget in widgets:
             if widget.property(_FILTER_PROP):
                 continue
-            widget.installEventFilter(self)
+            if self._global_app is None:
+                widget.installEventFilter(self)
             widget.setProperty(_FILTER_PROP, True)
 
     def _remember_root(self, root_widget):
@@ -969,7 +970,8 @@ class AutoPermissionController(QObject):
             _set_table_column_tooltip(table, column, original)
 
             if not header.property(_FILTER_PROP):
-                header.installEventFilter(self)
+                if self._global_app is None:
+                    header.installEventFilter(self)
                 header.setProperty(_FILTER_PROP, True)
         except RuntimeError:
             return

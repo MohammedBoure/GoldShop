@@ -878,33 +878,6 @@ class MainWindow(QMainWindow):
             label.setAlignment(Qt.AlignCenter)
             self.content_area.addWidget(label)
 
-    def _prime_auto_permission_discovery(self):
-        """Warm-load admin pages so runtime button permissions become available."""
-        if not self._is_admin_user():
-            return
-        if getattr(self, "_auto_permission_priming", False):
-            return
-
-        self._auto_permission_priming = True
-        self._auto_permission_prime_queue = list(range(self.content_area.count()))
-        self._prime_next_auto_permission_page()
-
-    def _prime_next_auto_permission_page(self):
-        if not getattr(self, "_auto_permission_prime_queue", None):
-            self._auto_permission_priming = False
-            self.auto_permissions.scan(self)
-            return
-
-        page_id = self._auto_permission_prime_queue.pop(0)
-        try:
-            widget = self._load_page(page_id)
-            if widget is not None:
-                self.auto_permissions.scan(widget)
-        except Exception as exc:
-            logging.warning("Auto permission discovery skipped page %s: %s", page_id, exc)
-
-        QTimer.singleShot(120, self._prime_next_auto_permission_page)
-
     # ============================================================
     # تحميل الصفحات والتبويبات المسموحة فقط
     # ============================================================
