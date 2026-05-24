@@ -1,7 +1,7 @@
 {
   "app": {
     "title": "Gestion de bijouterie",
-    "subtitle": "Consultation et mise à jour du cours de l'or sous contrôle administrateur",
+    "subtitle": "Consultation et mise à jour du cours de l'or",
     "back_to_sales": "Retour aux ventes"
   },
   "language": {
@@ -113,7 +113,7 @@
   "inventory": {
     "title": "Produits en stock",
     "page_title": "Stock - Gestion de bijouterie",
-    "subtitle": "Détails des pièces disponibles et réservées, avec mise à jour administrateur du cours de l'or.",
+    "subtitle": "Détails des pièces disponibles et réservées, avec mise à jour du cours de l'or.",
     "filters_aria": "Filtres du stock",
     "summary_aria": "Résumé du stock",
     "table_aria": "Tableau du stock",
@@ -160,9 +160,7 @@
     "new_price": "Nouveau prix par gramme (DZD)",
     "target_metals": "Titres d'or à recalculer",
     "update_or_currency": "Mettre à jour la devise système OR",
-    "warning": "Seuls les articles au poids disponibles ou partiellement vendus avec un solde restant seront recalculés. Les marges sont conservées. Un compte Admin est requis.",
-    "admin_username": "Utilisateur Admin",
-    "admin_password": "Mot de passe Admin",
+    "warning": "Seuls les articles au poids disponibles ou partiellement vendus avec un solde restant seront recalculés. Les marges sont conservées.",
     "cancel": "Annuler",
     "apply": "Confirmer la mise à jour",
     "select_metal": "Sélectionnez au moins un titre d'or.",
@@ -210,14 +208,13 @@
   "api": {
     "mode": {
       "read_only": "lecture seule",
-      "protected_price_update": "lecture publique avec mise à jour protégée du cours"
+      "price_update": "lecture publique avec mise à jour du cours"
     },
     "errors": {
       "read_only": "Cette API est en lecture seule. Utilisez des requêtes GET pour afficher les données.",
       "internal": "Erreur interne de l'API de lecture.",
       "not_found": "{resource} introuvable.",
       "invalid_payload": "Les données de la requête sont invalides.",
-      "admin_required": "Un compte Admin valide est requis pour mettre à jour le cours.",
       "invalid_price_update": "Vérifiez le nouveau prix et les titres d'or sélectionnés.",
       "gold_metals_only": "Seuls les titres d'or peuvent être mis à jour depuis cette interface.",
       "price_update_failed": "La mise à jour du cours a échoué dans la base de données."
@@ -229,7 +226,7 @@
       "sale_details": "Détails d'une facture de vente.",
       "inventory": "Liste paginée du stock.",
       "inventory_details": "Détails d'un article du stock.",
-      "gold_price_update": "Mise à jour du cours de l'or après authentification Admin.",
+      "gold_price_update": "Mise à jour du cours de l'or.",
       "inventory_page": "Vue web du stock adaptée au mobile.",
       "finance_page": "Vue web des coffres et caisses.",
       "clients": "Liste paginée des clients.",

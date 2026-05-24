@@ -216,16 +216,6 @@
             <span>{{ t("price_update.update_or_currency") }}</span>
         </label>
         <div class="market-warning">{{ t("price_update.warning") }}</div>
-        <div class="market-price-grid">
-            <div class="field">
-                <label for="market-admin-user">{{ t("price_update.admin_username") }}</label>
-                <input class="input" id="market-admin-user" name="username" type="text" autocomplete="username" required>
-            </div>
-            <div class="field">
-                <label for="market-admin-password">{{ t("price_update.admin_password") }}</label>
-                <input class="input" id="market-admin-password" name="password" type="password" autocomplete="current-password" required>
-            </div>
-        </div>
         <div class="market-result" id="market-price-result" role="status" aria-live="polite"></div>
         <div class="market-actions">
             <button class="btn btn-ghost" id="market-price-close" type="button">{{ t("price_update.cancel") }}</button>
@@ -688,12 +678,9 @@
                     reference_metal_id: Number.parseInt(priceForm.reference_metal_id.value, 10),
                     new_price: newPrice,
                     target_metal_ids: selectedMetals,
-                    update_currency: priceForm.update_currency.checked,
-                    username: priceForm.username.value.trim(),
-                    password: priceForm.password.value
+                    update_currency: priceForm.update_currency.checked
                 });
                 const affected = payload.data ? payload.data.affected : 0;
-                priceForm.password.value = "";
                 priceResult.className = "market-result is-success";
                 priceResult.textContent = t("price_update.success").replace("{count}", affected);
                 await loadInventory({ reset: true });

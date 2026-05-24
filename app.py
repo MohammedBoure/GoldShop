@@ -19,7 +19,6 @@ from database.sales_manager.sale_reader import SaleReader
 from database.statistics_manager import StatisticsManager
 from database.supplier_manager import SupplierManager
 from database.treasury_manager import TreasuryManager
-from database.user_manager import UserManager
 
 
 logger = logging.getLogger("JEWELLERY_SYS")
@@ -37,10 +36,9 @@ stats_manager = StatisticsManager(db)
 repair_manager = RepairManager(db)
 treasury_manager = TreasuryManager(db)
 reports_manager = ReportsManager(db)
-user_manager = UserManager(db)
 
 READ_ONLY_METHODS = {"GET", "HEAD", "OPTIONS"}
-PROTECTED_POST_PATHS = {"/api/v1/market-price/gold"}
+WRITE_POST_PATHS = {"/api/v1/market-price/gold"}
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 200
 DEFAULT_LANGUAGE = "ar"
@@ -355,11 +353,11 @@ def _catalog_payload():
         ("/api/v1/search", "search"),
     ]
     return {
-        "mode": "read-only-with-protected-price-update",
-        "mode_label": _translate_key("api.mode.protected_price_update"),
+        "mode": "read-only-with-price-update",
+        "mode_label": _translate_key("api.mode.price_update"),
         "write_methods_blocked": ["PUT", "PATCH", "DELETE"],
         "other_post_requests_blocked": True,
-        "protected_write_endpoints": sorted(PROTECTED_POST_PATHS),
+        "write_endpoints": sorted(WRITE_POST_PATHS),
         "version": "v1",
         "endpoints": [
             {
@@ -397,7 +395,7 @@ def enforce_read_only_api():
         return None
     if request.method == "OPTIONS":
         return _json_response({}, status=204)
-    if request.method == "POST" and request.path.rstrip("/") in PROTECTED_POST_PATHS:
+    if request.method == "POST" and request.path.rstrip("/") in WRITE_POST_PATHS:
         return None
     if request.method not in READ_ONLY_METHODS:
         return _json_error(
@@ -419,8 +417,8 @@ def add_api_headers(response):
         )
 
     if request.path.startswith("/api"):
-        if request.path.rstrip("/") in PROTECTED_POST_PATHS:
-            response.headers["X-API-Mode"] = "authenticated-write"
+        if request.path.rstrip("/") in WRITE_POST_PATHS:
+            response.headers["X-API-Mode"] = "write-enabled"
             response.headers["Allow"] = "POST, OPTIONS"
         else:
             response.headers["X-API-Mode"] = "read-only"
@@ -495,7 +493,7 @@ def api_health():
     return _ok(
         {
             "status": "ok",
-            "api_mode": "read-only-with-protected-price-update",
+            "api_mode": "read-only-with-price-update",
             "database": "connected",
         }
     )
@@ -613,13 +611,6 @@ def api_v1_gold_price_update():
     if not isinstance(payload, dict):
         return _json_error(_translate_key("api.errors.invalid_payload"), status=400)
 
-    username = str(payload.get("username") or "").strip()
-    password = str(payload.get("password") or "")
-    user = user_manager.authenticate(username, password) if username and password else None
-    if not user or user.get("role") != "Admin":
-        logger.warning("Rejected web gold price update for username=%r", username)
-        return _json_error(_translate_key("api.errors.admin_required"), status=403)
-
     try:
         reference_metal_id = int(payload.get("reference_metal_id"))
         new_price = float(payload.get("new_price"))
@@ -670,8 +661,7 @@ def api_v1_gold_price_update():
         return _json_error(_translate_key("api.errors.price_update_failed"), status=500)
 
     logger.info(
-        "Web gold price update completed by user_id=%s: reference_metal_id=%s new_price=%s affected=%s",
-        user.get("id"),
+        "Web gold price update completed: reference_metal_id=%s new_price=%s affected=%s",
         reference_metal_id,
         new_price,
         affected,
