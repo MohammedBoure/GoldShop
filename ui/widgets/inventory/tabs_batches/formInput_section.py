@@ -11,12 +11,6 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, Signal
 import qtawesome as qta
 
-from ui.dialogs.supplier_selection import SupplierSelectionDialog
-from ui.dialogs.product_name_selection import ProductNameSelectionDialog
-from ui.dialogs.category_selection import CategorySelectionDialog
-
-
-
 # ============================================================
 # 3. FormInputSection — قسم حقول الإدخال
 # ============================================================
@@ -235,6 +229,8 @@ class FormInputSection(QWidget):
     # Slots — نوافذ الاختيار
     # ----------------------------------------------------------
     def _open_name_dialog(self):
+        from ui.dialogs.product_name_selection import ProductNameSelectionDialog
+
         dialog = ProductNameSelectionDialog(self.manager, self)
         if dialog.exec() == QDialog.Accepted:
             name = dialog.get_selected_name()
@@ -243,6 +239,8 @@ class FormInputSection(QWidget):
                 self.combo_item_type.setFocus()
 
     def _open_category_dialog(self):
+        from ui.dialogs.category_selection import CategorySelectionDialog
+
         dialog = CategorySelectionDialog(self.manager, self)
         if dialog.exec() == QDialog.Accepted:
             cid = dialog.get_selected_category_id()
@@ -253,6 +251,8 @@ class FormInputSection(QWidget):
                     self.combo_metal.setFocus()
 
     def _open_supplier_dialog(self):
+        from ui.dialogs.supplier_selection import SupplierSelectionDialog
+
         dialog = SupplierSelectionDialog(self.manager, self)
         if dialog.exec() == QDialog.Accepted:
             sid = dialog.get_selected_supplier_id()

@@ -9,12 +9,6 @@ from PySide6.QtCore import Qt, Signal, QTimer
 from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 
-from ui.dialogs.price_update import PriceUpdateDialog
-from ui.dialogs.margin_update import MarginUpdateDialog
-from ui.dialogs.Product_edit import ProductEditDialog
-from ui.dialogs.printer_label import LabelPrintPreviewDialog
-from ui.tools.virtual_keyboard import VirtualKeyboardDialog
-from ui.tools.virtual_numpad import VirtualNumpad
 from ui.deferred_loading import defer_initial_load
 from ._helpers import SortableTableWidgetItem, load_label_config
 
@@ -52,12 +46,15 @@ class InventoryListTab(QWidget):
     def __init__(self, manager):
         super().__init__()
         self.manager = manager
-        self.limit       = 50
+        self.limit       = 30
         self.offset      = 0
         self.is_loading  = False
         self.all_loaded  = False
         self.sort_col    = 0
         self.sort_dir    = "DESC"
+        self._total_count = 0
+        self._total_weight = 0.0
+        self._print_icon = qta.icon("fa5s.print", color="#34495e")
         self.filter_min_weight = None  # تمت الإضافة لحفظ الحد الأدنى
         self.filter_max_weight = None  # تمت الإضافة لحفظ الحد الأقصى
         self.init_ui()
@@ -181,10 +178,24 @@ class InventoryListTab(QWidget):
         self.table.setHorizontalHeaderLabels(self.COLUMNS)
 
         h = self.table.horizontalHeader()
-        h.setSectionResizeMode(QHeaderView.Stretch)
-        for col in (self.COL_ID, self.COL_WEIGHT, self.COL_REM_W,
-                    self.COL_LABOR, self.COL_MTYPE, self.COL_MARGIN):
-            h.setSectionResizeMode(col, QHeaderView.ResizeToContents)
+        h.setSectionResizeMode(QHeaderView.Interactive)
+        widths = {
+            self.COL_ID: 65,
+            self.COL_BARCODE: 130,
+            self.COL_CATEGORY: 135,
+            self.COL_METAL: 110,
+            self.COL_WEIGHT: 90,
+            self.COL_REM_W: 100,
+            self.COL_LABOR: 110,
+            self.COL_MTYPE: 95,
+            self.COL_MARGIN: 105,
+            self.COL_PRICE: 125,
+            self.COL_RESERVED: 130,
+            self.COL_STATUS: 120,
+        }
+        for col, width in widths.items():
+            self.table.setColumnWidth(col, width)
+        h.setSectionResizeMode(self.COL_NAME, QHeaderView.Stretch)
         h.setSectionResizeMode(self.COL_ACTIONS, QHeaderView.Fixed)
         self.table.setColumnWidth(self.COL_ACTIONS, 60)
 
@@ -225,6 +236,8 @@ class InventoryListTab(QWidget):
         self.table.setRowCount(0)
         self.offset     = 0
         self.all_loaded = False
+        self._total_count = 0
+        self._total_weight = 0.0
         self.load_batch()
 
     def load_batch(self):
@@ -234,6 +247,7 @@ class InventoryListTab(QWidget):
         self.lbl_status.setText("Chargement en cours...")
 
         try:
+            include_totals = self.offset == 0
             items, total_count, total_weight = self.manager.inventory.get_inventory_paginated(
                 limit=self.limit,
                 offset=self.offset,
@@ -244,12 +258,25 @@ class InventoryListTab(QWidget):
                 sort_dir=self.sort_dir,
                 status_filter=self.combo_status_filter.currentData(),
                 min_weight=self.filter_min_weight, # 🟢 تمرير الحد الأدنى للوزن
-                max_weight=self.filter_max_weight  # 🟢 تمرير الحد الأقصى للوزن
+                max_weight=self.filter_max_weight, # 🟢 تمرير الحد الأقصى للوزن
+                include_totals=include_totals,
             )
+            if include_totals:
+                self._total_count = total_count
+                self._total_weight = total_weight
+            else:
+                total_count = self._total_count
+                total_weight = self._total_weight
 
             if items:
-                self._append_to_table(items)
+                self.table.setUpdatesEnabled(False)
+                try:
+                    self._append_to_table(items)
+                finally:
+                    self.table.setUpdatesEnabled(True)
+                    self.table.viewport().update()
                 self.offset += len(items)
+                self.all_loaded = self.offset >= total_count
                 self.lbl_status.setText(
                     f"Affichage: {self.table.rowCount()} / {total_count} articles"
                     f"   |   ⚖️ Poids Total : {total_weight:,.2f} g"
@@ -267,6 +294,8 @@ class InventoryListTab(QWidget):
 
     def _show_virtual_keyboard(self):
         if not hasattr(self, 'vkb') or self.vkb is None:
+            from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+
             self.vkb = VirtualKeyboardDialog(self.window())
         
         self.vkb.show()
@@ -370,7 +399,7 @@ class InventoryListTab(QWidget):
 
             # زر طباعة
             btn_print = QPushButton()
-            btn_print.setIcon(qta.icon("fa5s.print", color="#34495e"))
+            btn_print.setIcon(self._print_icon)
             btn_print.setCursor(Qt.PointingHandCursor)
             btn_print.setFixedSize(28, 28)
             btn_print.setStyleSheet(
@@ -386,8 +415,6 @@ class InventoryListTab(QWidget):
             cl.setAlignment(Qt.AlignCenter)
             cl.addWidget(btn_print)
             self.table.setCellWidget(row, self.COL_ACTIONS, container)
-
-        self.table.setSortingEnabled(True)
 
     # ------------------------------------------------------------------
     # Interactions
@@ -418,6 +445,8 @@ class InventoryListTab(QWidget):
             return
         item = self.table.item(row, self.COL_NAME)
         if item and item.data(Qt.UserRole):
+            from ui.dialogs.Product_edit import ProductEditDialog
+
             dialog = ProductEditDialog(self.manager, item.data(Qt.UserRole), self)
             if dialog.exec():
                 self.reset_and_load()
@@ -429,13 +458,19 @@ class InventoryListTab(QWidget):
         if not label_config.get("printer_name"):
             QMessageBox.warning(self, "Erreur", "Aucune imprimante d'étiquettes n'est sélectionnée.")
             return
+        from ui.dialogs.printer_label import LabelPrintPreviewDialog
+
         LabelPrintPreviewDialog(label_config, item_data, self).exec()
 
     def _open_price_update_dialog(self):
+        from ui.dialogs.price_update import PriceUpdateDialog
+
         if PriceUpdateDialog(self.manager, self).exec():
             self.reset_and_load()
 
     def _open_margin_update_dialog(self):
+        from ui.dialogs.margin_update import MarginUpdateDialog
+
         if MarginUpdateDialog(self.manager, self).exec():
             self.reset_and_load()
 
@@ -517,6 +552,8 @@ class WeightFilterDialog(QDialog):
 
     def _open_numpad(self, target_widget, title):
         """يفتح لوحة الأرقام ويربطها مباشرة بالحقل المستهدف"""
+        from ui.tools.virtual_numpad import VirtualNumpad
+
         numpad = VirtualNumpad(
             title=title,
             mode="direct",              # التحديث المباشر للرقم

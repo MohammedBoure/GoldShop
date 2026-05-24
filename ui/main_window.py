@@ -902,8 +902,6 @@ class MainWindow(QMainWindow):
 
         # 1. Inventory
         elif page_id == 1:
-            from .widgets.inventory.inventory_list import InventoryListTab
-            from .widgets.inventory.tabs_batches.tabs_batches import InventoryFormTab
             
             tabs = QTabWidget()
             tabs.setStyleSheet("QTabBar::tab { height: 40px; width: 180px; font-weight: bold; font-size: 13px; }")
@@ -912,6 +910,7 @@ class MainWindow(QMainWindow):
             
             if self.has_permission('tab_inv_list'):
                 def make_inventory_list():
+                    from .widgets.inventory.inventory_list import InventoryListTab
                     tab = InventoryListTab(self.data_manager)
                     inventory_tabs["list"] = tab
                     form = inventory_tabs.get("form")
@@ -923,6 +922,7 @@ class MainWindow(QMainWindow):
                 
             if self.has_permission('tab_inv_form'):
                 def make_inventory_form():
+                    from .widgets.inventory.tabs_batches.tabs_batches import InventoryFormTab
                     tab = InventoryFormTab(self.data_manager)
                     inventory_tabs["form"] = tab
                     list_tab = inventory_tabs.get("list")

@@ -10,8 +10,6 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 
-from ui.dialogs.printer_label import LabelPrintPreviewDialog
-from ui.dialogs.Product_edit import ProductEditDialog
 
 
 
@@ -261,9 +259,13 @@ class SessionTableSection(QGroupBox):
         if not lc.get("printer_name"):
             QMessageBox.warning(self, "Erreur", "Aucune imprimante sélectionnée.")
             return
+        from ui.dialogs.printer_label import LabelPrintPreviewDialog
+
         LabelPrintPreviewDialog(lc, item, self).exec()
 
     def _edit(self, item: dict):
+        from ui.dialogs.Product_edit import ProductEditDialog
+
         dialog = ProductEditDialog(self.manager, item, self)
         if dialog.exec():
             updated = self.manager.inventory.get_item_by_id(item["id"])

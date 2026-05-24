@@ -1,26 +1,10 @@
-import os
-import json
-import random
-import datetime
-
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem,
-    QHeaderView, QPushButton, QLineEdit, QGroupBox, QDialog,
-    QMessageBox, QComboBox, QDoubleSpinBox, QLabel, QSpinBox,
-    QScrollArea, QSplitter, QGridLayout, QSizePolicy, QAbstractSpinBox,
-    QApplication
+    QWidget, QVBoxLayout, QHBoxLayout, QPushButton, QGroupBox,
+    QMessageBox, QSplitter, QSizePolicy, QApplication
 )
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 
-from ui.tools.virtual_keyboard import VirtualKeyboardDialog
-from ui.dialogs.supplier_selection import SupplierSelectionDialog
-from ui.dialogs.product_name_selection import ProductNameSelectionDialog
-from ui.dialogs.price_update import PriceUpdateDialog
-from ui.dialogs.printer_label import LabelPrintPreviewDialog
-from ui.dialogs.Product_edit import ProductEditDialog
-from ui.dialogs.category_selection import CategorySelectionDialog
 from ui.deferred_loading import defer_initial_load
 
 from .state_manager import StateManager
@@ -185,6 +169,8 @@ class InventoryFormTab(QWidget):
         self.form.inp_barcode.setFocus()
 
     def _open_price_dialog(self):
+        from ui.dialogs.price_update import PriceUpdateDialog
+
         dialog = PriceUpdateDialog(self.manager, self)
         if dialog.exec():
             self.refresh_data()
@@ -192,6 +178,8 @@ class InventoryFormTab(QWidget):
 
     def _show_virtual_keyboard(self):
         if not self._vkb:
+            from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+
             self._vkb = VirtualKeyboardDialog(self.window())
             self._vkb.finished.connect(self._restore_layout)
 

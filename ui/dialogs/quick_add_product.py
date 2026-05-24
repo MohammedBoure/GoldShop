@@ -15,7 +15,8 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 import qtawesome as qta
 
-from ui.widgets.inventory.tabs_batches.tabs_batches import ProductNameSelectionDialog, CategorySelectionDialog
+from .product_name_selection import ProductNameSelectionDialog
+from .category_selection import CategorySelectionDialog
 
 RUNTIME_DIR = "runtime"
 INVENTORY_STATE_FILE = os.path.join(RUNTIME_DIR, "inventory_last_state.json")
