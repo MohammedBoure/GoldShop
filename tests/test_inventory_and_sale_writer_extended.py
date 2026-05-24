@@ -126,6 +126,67 @@ class InventoryWorkflowTests(unittest.TestCase):
         self.assertEqual(cursor.executed[0][1], (12,))
         self.assertIn("reserved_for_client_id = NULL", cursor.executed[0][0])
 
+    def test_item_readers_use_identifiers_and_include_supplier_on_barcode_lookup(self):
+        by_id_cursor = ScriptedCursor(responses=[{"id": 3, "name": "Ring"}])
+        barcode_cursor = ScriptedCursor(responses=[{"id": 4, "supplier_name": "Gold Source"}])
+        manager = InventoryManager(FakeDB(FakeConnection(by_id_cursor), FakeConnection(barcode_cursor)))
+        self.assertEqual(manager.get_item_by_id(3)["name"], "Ring")
+        self.assertEqual(manager.get_item_by_barcode("B-4")["supplier_name"], "Gold Source")
+        self.assertEqual(by_id_cursor.executed[0][1], (3,))
+        self.assertEqual(barcode_cursor.executed[0][1], ("B-4",))
+        self.assertIn("LEFT JOIN Suppliers", barcode_cursor.executed[0][0])
+
+    def test_inventory_status_filter_for_sold_rows_does_not_require_remaining_stock(self):
+        cursor = ScriptedCursor(responses=[[{"id": 2, "status": "Sold"}]])
+        manager = InventoryManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.get_inventory_items("Sold"), [{"id": 2, "status": "Sold"}])
+        query, params = cursor.executed[0]
+        self.assertIn("i.status = %s", query)
+        self.assertNotIn("remaining_weight", query)
+        self.assertEqual(params, ("Sold",))
+
+    def test_fixed_margin_bulk_update_can_be_scoped_to_selected_metal(self):
+        cursor = ScriptedCursor(rowcount=4)
+        manager = InventoryManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.bulk_update_prices("METAL", 6, 1, 250), 4)
+        query, params = cursor.executed[0]
+        self.assertIn("metal_type_id = %s", query)
+        self.assertIn("margin_type = 'FIXED'", query)
+        self.assertEqual(params, (6, 250))
+
+    def test_legacy_reference_update_applies_adjustment_to_requested_margin_type(self):
+        cursor = ScriptedCursor(rowcount=5)
+        manager = InventoryManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.update_prices_by_reference(750, 15000, [2, 3], "FIXED", 100), 5)
+        self.assertEqual(cursor.executed[0][1], ("FIXED", 100, "FIXED", 100, 15000, 750, 2, 3))
+        self.assertIn("mt.id IN (%s,%s)", cursor.executed[0][0])
+
+    def test_extended_item_update_persists_remaining_stock_and_reservation(self):
+        cursor = ScriptedCursor()
+        conn = FakeConnection(cursor)
+        manager = InventoryManager(FakeDB(conn))
+        self.assertTrue(manager.update_item_extended(
+            9, "B9", "Ring", "WEIGHT", 1, 2, 4.0, 1, 100, 20,
+            10, "FIXED", 480, 520, 3, 4, 1.5, 1, "Reserved", 7,
+        ))
+        params = cursor.executed[0][1]
+        self.assertEqual(params[-5:], (1.5, 1, "Reserved", 7, 9))
+        self.assertEqual(conn.commits, 1)
+
+    def test_delete_item_commits_requested_inventory_identifier(self):
+        cursor = ScriptedCursor()
+        conn = FakeConnection(cursor)
+        manager = InventoryManager(FakeDB(conn))
+        self.assertTrue(manager.delete_item(22))
+        self.assertEqual(cursor.executed[0][1], (22,))
+        self.assertEqual(conn.commits, 1)
+
+    def test_legacy_reference_update_rejects_invalid_price_or_empty_selection(self):
+        manager = InventoryManager(FakeDB())
+        self.assertEqual(manager.update_prices_by_reference(0, 100, [1]), 0)
+        self.assertEqual(manager.update_prices_by_reference(750, 0, [1]), 0)
+        self.assertEqual(manager.update_prices_by_reference(750, 100, []), 0)
+
 
 class SaleWriterTransactionTests(unittest.TestCase):
     def test_paid_weight_sale_updates_inventory_and_records_customer_acompte(self):
