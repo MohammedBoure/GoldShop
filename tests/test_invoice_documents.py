@@ -160,6 +160,35 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         )
 
 
+class PdfHelperTests(unittest.TestCase):
+    def test_normalize_config_merges_defaults_and_repairs_legacy_alignment(self):
+        config = invoice_generator.PdfHelper.normalize_pdf_config({
+            "page_size": "A4",
+            "logo": {"align": "Ã€ droite du nom"},
+            "display": {"show_history": False},
+        })
+        self.assertEqual(config["page_size"], "A4")
+        self.assertEqual(config["logo"]["align"], "À droite du nom")
+        self.assertFalse(config["display"]["show_history"])
+        self.assertIn("normal", config["fonts"])
+
+    def test_document_text_code_pads_numeric_facture_identifier(self):
+        config = invoice_generator.PdfHelper.default_pdf_config()
+        config["codes"]["invoice_barcode_mode"] = "Texte"
+        with patch.object(invoice_generator.PdfHelper, "get_base64_barcode", return_value=""):
+            html = invoice_generator.PdfHelper.build_document_code_html(config, 7, 12)
+        self.assertIn("N° 00007", html)
+        self.assertEqual(invoice_generator.PdfHelper.build_document_code_html(config, "", 12), "")
+
+    def test_document_barcode_only_mode_does_not_duplicate_visible_number(self):
+        config = invoice_generator.PdfHelper.default_pdf_config()
+        config["codes"]["invoice_barcode_mode"] = "Code-Barres uniquement"
+        with patch.object(invoice_generator.PdfHelper, "get_base64_barcode", return_value="data:image/png;base64,X"):
+            html = invoice_generator.PdfHelper.build_document_code_html(config, "VRS-000010", 12)
+        self.assertIn("<img", html)
+        self.assertNotIn("VRS-000010", html)
+
+
 class VersementDocumentNumberTests(unittest.TestCase):
     def test_each_free_versement_receives_its_own_number(self):
         first = ScriptedCursor(lastrowid=1)
@@ -201,6 +230,23 @@ class VersementDocumentNumberTests(unittest.TestCase):
         self.assertEqual(
             print_functions._thermal_document_numbers({"sale_id": 25}, "Facture")[0],
             "00025",
+        )
+
+    def test_versement_number_helpers_fall_back_to_nested_history_and_sale_number(self):
+        self.assertEqual(
+            invoice_generator._versement_operation_number(
+                {"payments_history": [{"operation_number": "VRS-000009"}]}
+            ),
+            "VRS-000009",
+        )
+        self.assertEqual(invoice_generator._formatted_sale_number("9"), "00009")
+        self.assertEqual(invoice_generator._formatted_sale_number("LEGACY"), "LEGACY")
+        self.assertEqual(print_functions._thermal_display_number("9"), "00009")
+
+    def test_thermal_free_receipt_falls_back_to_receipt_id_when_no_vrs_exists(self):
+        self.assertEqual(
+            print_functions._thermal_document_numbers({"id": 12}, "Versement"),
+            ("00012", "", ""),
         )
 
 

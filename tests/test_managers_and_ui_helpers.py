@@ -59,6 +59,31 @@ class UserManagerTests(unittest.TestCase):
 
 
 class CashBoxManagerTests(unittest.TestCase):
+    def test_add_transaction_keeps_client_and_related_document_links(self):
+        cursor = ScriptedCursor(lastrowid=22)
+        conn = FakeConnection(cursor)
+        manager = CashBoxManager(FakeDB(conn))
+
+        trans_id = manager.add_transaction(
+            2, 1, 150, "DEBT_PAYMENT", "Aya",
+            session_id=3, related_sale_id=5, related_payment_id=6,
+            related_expense_id=7, related_supplier_transaction_id=8,
+            transfer_related_id=9, client_id=10,
+        )
+
+        self.assertEqual(trans_id, 22)
+        self.assertEqual(
+            cursor.executed[0][1],
+            (2, 1, 150, "DEBT_PAYMENT", "Aya", 3, 5, 6, 7, 8, 9, 10),
+        )
+        self.assertEqual(conn.commits, 1)
+
+    def test_balance_wrapper_reads_selected_location_and_currency(self):
+        cursor = ScriptedCursor(responses=[(415.5,)])
+        manager = CashBoxManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.get_current_balance(7, 4), 415.5)
+        self.assertEqual(cursor.executed[0][1], (7, 4))
+
     def test_daily_summary_returns_in_out_and_net(self):
         cursor = ScriptedCursor(responses=[{"total_in": 500, "total_out": -125}])
         manager = CashBoxManager(FakeDB(FakeConnection(cursor)))
@@ -92,6 +117,49 @@ class CashBoxManagerTests(unittest.TestCase):
         self.assertEqual(cursor.executed[2][1], (30, 30))
         self.assertEqual(conn.commits, 1)
 
+    def test_history_filters_dates_and_location_and_marks_direction(self):
+        cursor = ScriptedCursor(responses=[[{"amount": 10}, {"amount": -3}]])
+        manager = CashBoxManager(FakeDB(FakeConnection(cursor)))
+        rows = manager.get_transactions("2026-05-01", "2026-05-31", limit=25, location_id=2)
+
+        self.assertEqual([row["type"] for row in rows], ["IN", "OUT"])
+        self.assertEqual(cursor.executed[0][1], (2, "2026-05-01", "2026-05-31", 25))
+
+    def test_treasury_status_aggregates_each_currency_for_each_location(self):
+        cursor = ScriptedCursor(responses=[
+            [{"id": 1, "name": "Safe", "type": "SAFE"}],
+            [{"id": 1, "code": "DZD", "symbol": "DA"}, {"id": 4, "code": "OR", "symbol": "g"}],
+            {"balance": 120},
+            {"balance": 3.25},
+        ])
+        manager = CashBoxManager(FakeDB(FakeConnection(cursor)))
+
+        rows = manager.get_treasury_status()
+
+        self.assertEqual(rows[0]["balances"], {"DZD": 120.0, "OR": 3.25})
+        self.assertEqual(cursor.executed[2][1], (1, 1))
+        self.assertEqual(cursor.executed[3][1], (1, 4))
+
+    def test_batch_transfer_commits_all_balanced_movements(self):
+        cursor = ScriptedCursor(lastrowid=40)
+        conn = FakeConnection(cursor)
+        manager = CashBoxManager(FakeDB(conn))
+
+        ok, message = manager.process_batch_transfer(
+            [{"from_id": 1, "to_id": 2, "currency_id": 4, "amount": 6}],
+            user_id=3,
+            notes="stock",
+        )
+
+        self.assertTrue(ok)
+        self.assertIn("succès", message)
+        self.assertEqual(cursor.executed[0][1][2], -6.0)
+        self.assertEqual(cursor.executed[1][1][2], 6.0)
+        self.assertEqual(cursor.executed[2][1], (40, 40))
+        self.assertEqual(conn.transactions, 1)
+        self.assertEqual(conn.commits, 1)
+        self.assertTrue(conn.closed)
+
 
 class TreasuryMetalsManagerTests(unittest.TestCase):
     def test_add_metal_inserts_available_piece(self):
@@ -121,6 +189,24 @@ class TreasuryMetalsManagerTests(unittest.TestCase):
         assay_cursor = ScriptedCursor(rowcount=0)
         manager = TreasuryMetalsManager(FakeDB(FakeConnection(assay_cursor)))
         self.assertFalse(manager.update_assay_status(5, 875, 9.8, 0.2)[0])
+
+    def test_available_metals_can_be_filtered_by_location_and_currency(self):
+        cursor = ScriptedCursor(responses=[[{"id": 7, "currency_code": "OR"}]])
+        manager = TreasuryMetalsManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.get_available_metals(2, 4)[0]["id"], 7)
+        self.assertEqual(cursor.executed[0][1], (2, 4))
+
+    def test_transfer_and_assay_success_commit_available_piece_updates(self):
+        transfer_conn = FakeConnection(ScriptedCursor(rowcount=1))
+        assay_conn = FakeConnection(ScriptedCursor(rowcount=1))
+        manager = TreasuryMetalsManager(FakeDB(transfer_conn, assay_conn))
+
+        self.assertTrue(manager.transfer_metal(5, 2)[0])
+        self.assertTrue(manager.update_assay_status(5, 875, 9.8, 0.2)[0])
+        self.assertEqual(transfer_conn.cursor_instance.executed[0][1], (2, 5))
+        self.assertEqual(assay_conn.cursor_instance.executed[0][1], (875, 9.8, 0.2, 5))
+        self.assertEqual(transfer_conn.commits, 1)
+        self.assertEqual(assay_conn.commits, 1)
 
 
 @unittest.skipIf(deferred_loading is None, "PySide6 is not installed.")

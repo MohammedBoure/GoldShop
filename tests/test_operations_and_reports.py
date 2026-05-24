@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import Mock
 
 from database.expense_manager import ExpenseManager
 from database.reconciliation_manager import ReconciliationManager
@@ -171,8 +172,32 @@ class ReconciliationManagerTests(unittest.TestCase):
         self.assertEqual(manager.get_session_details(31), [{"difference": 0}])
         self.assertEqual(cursor.executed[0][1], (31,))
 
+    def test_discrepancy_listing_can_include_balanced_sessions_without_dates(self):
+        cursor = ScriptedCursor(responses=[[{"difference": 0}]])
+        manager = ReconciliationManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.get_discrepancies(only_problems=False), [{"difference": 0}])
+        query, params = cursor.executed[0]
+        self.assertNotIn("sr.difference != 0", query)
+        self.assertEqual(params, ())
+
 
 class SessionManagerTests(unittest.TestCase):
+    def test_active_session_and_open_state_use_selected_register(self):
+        first = ScriptedCursor(responses=[{"id": 8, "status": "OPEN"}])
+        second = ScriptedCursor(responses=[None])
+        manager = SessionManager(FakeDB(FakeConnection(first), FakeConnection(second)))
+
+        self.assertEqual(manager.get_active_session(3)["id"], 8)
+        self.assertFalse(manager.is_register_open(4))
+        self.assertEqual(first.executed[0][1], (3,))
+        self.assertEqual(second.executed[0][1], (4,))
+
+    def test_last_closed_session_balance_reads_counted_dzd_value(self):
+        cursor = ScriptedCursor(responses=[{"id": 12}, {"counted_amount": 325}])
+        manager = SessionManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.get_last_closed_session_balance(2), 325.0)
+        self.assertEqual(cursor.executed[1][1], (12,))
+
     def test_expected_balance_includes_opening_amount_and_transactions(self):
         cursor = ScriptedCursor(responses=[(100,), (55.5,)])
         manager = SessionManager(FakeDB(FakeConnection(cursor)))
@@ -205,6 +230,53 @@ class SessionManagerTests(unittest.TestCase):
         cursor = ScriptedCursor(responses=[(100,), [(1, 25), (4, 2.5)]])
         manager = SessionManager(FakeDB(FakeConnection(cursor)))
         self.assertEqual(manager.get_session_expected_totals_all_currencies(3), {1: 125.0, 4: 2.5})
+
+    def test_session_history_and_reconciliation_details_apply_identifiers(self):
+        history_cursor = ScriptedCursor(responses=[[{"id": 1}]])
+        details_cursor = ScriptedCursor(responses=[[{"currency_code": "DZD"}]])
+        manager = SessionManager(FakeDB(FakeConnection(history_cursor), FakeConnection(details_cursor)))
+
+        self.assertEqual(manager.get_session_history(2, 9, 15), [{"id": 1}])
+        self.assertEqual(manager.get_last_reconciliation_details(1), [{"currency_code": "DZD"}])
+        self.assertEqual(history_cursor.executed[0][1], (2, 9, 15))
+        self.assertEqual(details_cursor.executed[0][1], (1,))
+
+    def test_single_currency_audit_records_calculated_expected_amount(self):
+        cursor = ScriptedCursor()
+        conn = FakeConnection(cursor)
+        manager = SessionManager(FakeDB(conn))
+        manager.calculate_expected_balance = Mock(return_value=155.5)
+
+        self.assertTrue(manager.perform_audit(4, 7, 150, "checked"))
+        self.assertEqual(cursor.executed[0][1], (4, 7, 155.5, 150, "checked"))
+        self.assertEqual(conn.commits, 1)
+
+    def test_multi_currency_audit_records_expected_and_unexpected_counts(self):
+        cursor = ScriptedCursor(lastrowid=31)
+        conn = FakeConnection(cursor)
+        manager = SessionManager(FakeDB(conn))
+        manager.get_session_expected_totals_all_currencies = Mock(return_value={1: 100, 4: 2})
+
+        self.assertTrue(manager.perform_multi_currency_audit(6, 8, {1: 90, 5: 3}, "audit"))
+        self.assertEqual(cursor.executed[0][1], (6, 8, "audit"))
+        detail_params = {entry[1] for entry in cursor.executed[1:]}
+        self.assertEqual(detail_params, {(31, 1, 100, 90), (31, 4, 2, 0.0), (31, 5, 0.0, 3)})
+        self.assertEqual(conn.commits, 1)
+
+    def test_multi_currency_close_records_union_of_expected_and_counted_assets(self):
+        cursor = ScriptedCursor()
+        conn = FakeConnection(cursor)
+        manager = SessionManager(FakeDB(conn))
+        manager.get_session_expected_totals_all_currencies = Mock(return_value={1: 250, 4: 5})
+
+        self.assertTrue(manager.close_session_multi_currency(9, 2, {1: 240, 5: 1}, "close"))
+        self.assertEqual(cursor.executed[0][1], ("close", 9))
+        reconciliation_params = {entry[1] for entry in cursor.executed[1:]}
+        self.assertEqual(
+            reconciliation_params,
+            {(9, 1, 250, 240), (9, 4, 5, 0.0), (9, 5, 0.0, 1)},
+        )
+        self.assertEqual(conn.commits, 1)
 
 
 if __name__ == "__main__":

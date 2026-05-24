@@ -245,6 +245,55 @@ class CustomerWalletTests(unittest.TestCase):
         self.assertIn("ClientWalletTransactions", cursor.executed[1][0])
         self.assertEqual(len(cursor.executed), 2)
 
+    def test_cash_debt_payment_consumes_debt_and_saves_surplus_as_amanat(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {"code": "DZD", "symbol": "DA"},
+                [{"id": 7, "final_amount": 50, "paid_amount": 20, "total_facon": 50}],
+                [],
+                [],
+                [],
+                [],
+            ],
+            lastrowid=93,
+        )
+        conn = FakeConnection(cursor)
+        manager = CustomerManager(FakeDB(conn))
+
+        trans_id = manager.add_transaction(4, "DEPOSIT", 50, 1, "Règlement de dette caisse")
+
+        self.assertEqual(trans_id, 93)
+        self.assertEqual(cursor.executed[2][1], (30.0, 7))
+        self.assertEqual(cursor.executed[4][1], (4, 1, 30.0, "REGLEMENT_DETTE|Règlement de dette caisse (Règlement Dette)", 1))
+        self.assertEqual(cursor.executed[5][1], (4, 1, 20.0, "Règlement de dette caisse (Amanat)", 1))
+        self.assertEqual(conn.commits, 1)
+
+    def test_gold_debt_payment_reduces_sale_remaining_weight(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {"code": "OR", "symbol": "g"},
+                [{"id": 17, "remaining_weight": 3, "paid_weight": 1}],
+                [],
+                [],
+                [],
+            ],
+            lastrowid=94,
+        )
+        manager = CustomerManager(FakeDB(FakeConnection(cursor)))
+
+        self.assertEqual(manager.add_transaction(4, "DEPOSIT", 2.5, 4, "Règlement de dette or"), 94)
+        self.assertEqual(cursor.executed[2][1], (2.5, 2.5, 17))
+        self.assertEqual(cursor.executed[4][1], (4, 4, 2.5, "REGLEMENT_DETTE|Règlement de dette or (Règlement Dette)", 1))
+
+    def test_history_exposes_hidden_debt_payment_marker_to_the_ui(self):
+        rows = [{"id": 3, "description": "REGLEMENT_DETTE|Versement", "transaction_type": "DEBT_PAYMENT"}]
+        cursor = ScriptedCursor(responses=[rows])
+        manager = CustomerManager(FakeDB(FakeConnection(cursor)))
+
+        self.assertEqual(manager.get_customer_history(8), rows)
+        self.assertIn("THEN 'DEBT_PAYMENT'", cursor.executed[0][0])
+        self.assertEqual(cursor.executed[0][1], (8,))
+
     def test_cancel_versement_removes_wallet_and_matching_cash_entry(self):
         cursor = ScriptedCursor(
             responses=[
@@ -258,6 +307,15 @@ class CustomerWalletTests(unittest.TestCase):
         self.assertTrue(manager.cancel_versement(6))
         self.assertEqual(cursor.executed[2][1], (4, 50, "2026-05-24"))
         self.assertEqual(conn.commits, 1)
+
+    def test_cancel_versement_does_not_delete_anything_when_number_is_missing(self):
+        cursor = ScriptedCursor(responses=[None])
+        conn = FakeConnection(cursor)
+        manager = CustomerManager(FakeDB(conn))
+
+        self.assertFalse(manager.cancel_versement(404))
+        self.assertEqual(len(cursor.executed), 1)
+        self.assertEqual(conn.commits, 0)
 
 
 if __name__ == "__main__":

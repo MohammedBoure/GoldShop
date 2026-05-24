@@ -51,6 +51,21 @@ class DailySalesActivityTests(unittest.TestCase):
         self.assertTrue(rows[0]["is_payment_activity"])
         self.assertEqual(rows[0]["display_paid_amount"], 15)
 
+    def test_activity_query_clamps_excessive_page_size_and_negative_offset(self):
+        cursor = ScriptedCursor(responses=[[]])
+        actions = DailySalesActions()
+        actions.manager = SimpleNamespace(sales=SimpleNamespace(db=FakeDB(FakeConnection(cursor))))
+
+        actions._fetch_sales_activity(
+            "2026-05-01 00:00:00",
+            "2026-05-24 23:59:59",
+            limit=5000,
+            offset=-10,
+        )
+
+        _query, params = cursor.executed[0]
+        self.assertEqual(params[-2:], (501, 0))
+
     def test_fallback_activity_rows_are_filtered_and_paginated(self):
         sales = SimpleNamespace(
             db=None,
@@ -76,6 +91,29 @@ class DailySalesActivityTests(unittest.TestCase):
             end_date="2026-05-24",
         )
         self.assertEqual(rows, [{"id": 2, "client_name": "Aya Ben"}])
+
+    def test_database_failure_uses_the_bounded_fallback_path(self):
+        cursor = ScriptedCursor(responses=[RuntimeError("offline")])
+        sales = SimpleNamespace(
+            db=FakeDB(FakeConnection(cursor)),
+            get_all_sales=Mock(return_value=[
+                {"id": 1, "client_name": "Aya"},
+                {"id": 2, "client_name": "Aya"},
+            ]),
+        )
+        actions = DailySalesActions()
+        actions.manager = SimpleNamespace(sales=sales)
+
+        with self.assertLogs("JEWELLERY_SYS", level="ERROR"):
+            rows = actions._fetch_sales_activity(
+                "2026-05-01 00:00:00",
+                "2026-05-24 23:59:59",
+                client_filter="Aya",
+                limit=1,
+                offset=1,
+            )
+
+        self.assertEqual(rows, [{"id": 2, "client_name": "Aya"}])
 
     def test_next_page_replaces_rows_and_uses_new_offset(self):
         class Value:
@@ -145,6 +183,18 @@ class DailySalesActivityTests(unittest.TestCase):
         self.assertEqual(actions.calls[1]["offset"], 2)
         self.assertEqual(actions.table.rows, 1)
         self.assertEqual(actions.lbl_results.value, "Page 2 - 1 opération(s) affichée(s)")
+
+    def test_previous_page_does_nothing_at_start_and_loads_after_advancing(self):
+        actions = Mock()
+        actions.current_page = 0
+        actions.load_sales = Mock()
+        DailySalesActions.load_previous_sales_page(actions)
+        actions.load_sales.assert_not_called()
+
+        actions.current_page = 2
+        DailySalesActions.load_previous_sales_page(actions)
+        self.assertEqual(actions.current_page, 1)
+        actions.load_sales.assert_called_once_with(reset=False)
 
 
 if __name__ == "__main__":

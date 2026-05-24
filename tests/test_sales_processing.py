@@ -187,6 +187,27 @@ class SaleReaderTests(unittest.TestCase):
         self.assertIn("document_type = 'FACTURE'", query)
         self.assertIn("document_type = 'FACTURE' AND (Reste_g > 0.005 OR Reste_DA > 0.05)", query)
 
+    def test_transaction_listing_supports_used_free_versements_and_linked_versements(self):
+        consumed_cursor = ScriptedCursor(responses=[[]])
+        reader = SaleReader(FakeDB(FakeConnection(consumed_cursor)))
+        reader.get_excel_style_transactions_paginated(debt_status="CONSUMED", payment_type="FREE")
+        consumed_query, _params = consumed_cursor.executed[0]
+        self.assertIn("Disponible <= 0.05", consumed_query)
+        self.assertIn("versement_type = 'LIBRE'", consumed_query)
+
+        product_cursor = ScriptedCursor(responses=[[]])
+        reader = SaleReader(FakeDB(FakeConnection(product_cursor)))
+        reader.get_excel_style_transactions_paginated(payment_type="PRODUCT")
+        product_query, _params = product_cursor.executed[0]
+        self.assertIn("document_type = 'VERSEMENT' AND versement_type = 'FACTURE'", product_query)
+
+    def test_transaction_listing_bounds_untrusted_page_values(self):
+        cursor = ScriptedCursor(responses=[[]])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+        reader.get_excel_style_transactions_paginated(limit=10000, offset=-5)
+        query, _params = cursor.executed[0]
+        self.assertIn("LIMIT 500 OFFSET 0", query)
+
 
 class SaleWriterSynchronizationTests(unittest.TestCase):
     def test_partial_single_item_correction_updates_paid_and_remaining_weight(self):
