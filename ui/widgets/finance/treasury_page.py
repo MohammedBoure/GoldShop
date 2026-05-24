@@ -120,6 +120,13 @@ class TreasuryPageView(QWidget):
         except: pass
         return None
 
+    def _consume_assayed_metals(self, metal_ids):
+        for metal_id in metal_ids:
+            success, message = self.manager.treasury_metals.consume_metal(metal_id)
+            if not success:
+                return False, message
+        return True, ""
+
     def open_direct_op(self, op_type):
         dlg = TransactionDialog(self.manager, t_type=op_type, parent=self)
         if dlg.exec():
@@ -146,8 +153,10 @@ class TreasuryPageView(QWidget):
                     elif op_type == 'OUT':
                         if data.get('is_assayed'):
                             selected_ids = data.get('selected_metal_ids', [])
-                            for metal_id in selected_ids:
-                                self.manager.treasury.consume_metal(metal_id)
+                            success, msg = self._consume_assayed_metals(selected_ids)
+                            if not success:
+                                QMessageBox.warning(self, "Erreur", msg)
+                                return
                         else:
                             weight_to_withdraw = data['amount']
                             success, msg = self.manager.treasury.withdraw_unassayed_metal(
