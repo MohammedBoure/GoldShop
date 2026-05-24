@@ -3,7 +3,7 @@ from PySide6.QtWidgets import (
     QPushButton, QLineEdit, QGroupBox, QLabel, QFrame,
     QGridLayout, QWidget, QAbstractItemView, QSizePolicy, QCompleter
 )
-from PySide6.QtCore import Qt, QTimer, QStringListModel, QSize
+from PySide6.QtCore import Qt, QStringListModel, QSize
 from PySide6.QtGui import QFont
 import qtawesome as qta
 from PySide6.QtWidgets import QScroller
@@ -371,4 +371,3 @@ class POSUIBuilder:
         main_layout.addLayout(bottom_layout)
 
         self.inp_barcode.setFocus()
-        QTimer.singleShot(100, self.load_data)

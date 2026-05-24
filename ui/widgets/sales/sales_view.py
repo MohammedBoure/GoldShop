@@ -1,11 +1,10 @@
 # ui/widgets/sales/sales_view.py
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QStackedWidget, QMessageBox
+    QWidget, QVBoxLayout, QStackedWidget, QMessageBox, QLabel
 )
 from ui.deferred_loading import defer_initial_load
-from .POS.pos_interface_widget import POSInterfaceWidget
-from .session_startwidget import SessionStartWidget
 
 class SalesView(QWidget):
     def __init__(self, manager, current_user):
@@ -20,10 +19,24 @@ class SalesView(QWidget):
         self.stack = QStackedWidget()
         layout.addWidget(self.stack)
         
-        self.start_widget = SessionStartWidget(self.manager, self.current_user, self.on_start)
-        self.stack.addWidget(self.start_widget)
+        self.start_widget = None
+        self.pos_widget = None
+        self.loading_widget = QLabel("Chargement du point de vente...")
+        self.loading_widget.setStyleSheet("font-size: 18px; color: #7f8c8d;")
+        self.loading_widget.setAlignment(Qt.AlignCenter)
+        self.stack.addWidget(self.loading_widget)
         
         defer_initial_load(self, self.check_session, 100)
+
+    def _ensure_start_widget(self):
+        if self.start_widget is not None:
+            return self.start_widget, False
+
+        from .session_startwidget import SessionStartWidget
+
+        self.start_widget = SessionStartWidget(self.manager, self.current_user, self.on_start)
+        self.stack.addWidget(self.start_widget)
+        return self.start_widget, True
 
     def check_session(self):
         active_session = self.manager.sessions.get_active_session_by_user(self.current_user['id'])
@@ -34,15 +47,15 @@ class SalesView(QWidget):
                 active_session['location_name']
             )
         else:
-            self.stack.setCurrentIndex(0)
-            if hasattr(self.start_widget, 'refresh_data'):
+            self.start_widget, created = self._ensure_start_widget()
+            self.stack.setCurrentWidget(self.start_widget)
+            if not created and hasattr(self.start_widget, 'refresh_data'):
                 self.start_widget.refresh_data()
 
     def on_start(self, sess_id, loc_id, loc_name):
-        while self.stack.count() > 1:
-            widget = self.stack.widget(1)
-            self.stack.removeWidget(widget)
-            widget.deleteLater()
+        if self.pos_widget is not None:
+            self.stack.removeWidget(self.pos_widget)
+            self.pos_widget.deleteLater()
 
         info = {
             'id': sess_id, 
@@ -51,9 +64,11 @@ class SalesView(QWidget):
             'user_id': self.current_user['id']
         }
 
-        pos_widget = POSInterfaceWidget(self.manager, info, self.on_close)
-        self.stack.addWidget(pos_widget)
-        self.stack.setCurrentIndex(1)
+        from .POS.pos_interface_widget import POSInterfaceWidget
+
+        self.pos_widget = POSInterfaceWidget(self.manager, info, self.on_close)
+        self.stack.addWidget(self.pos_widget)
+        self.stack.setCurrentWidget(self.pos_widget)
 
     def on_close(self, sess_id, counts_dict=None, notes=""):
         if counts_dict is None:
@@ -67,18 +82,19 @@ class SalesView(QWidget):
         )
         
         if success:
-            self.stack.setCurrentIndex(0)
-            if self.stack.count() > 1:
-                widget = self.stack.widget(1)
-                self.stack.removeWidget(widget)
-                widget.deleteLater()
+            self.start_widget, created = self._ensure_start_widget()
+            self.stack.setCurrentWidget(self.start_widget)
+            if self.pos_widget is not None:
+                self.stack.removeWidget(self.pos_widget)
+                self.pos_widget.deleteLater()
+                self.pos_widget = None
+            if not created:
+                self.start_widget.refresh_data()
         else:
             QMessageBox.warning(self, "Error", "Failed to close session (Database Error).")
 
     def refresh_data(self):
-        if self.stack.currentIndex() == 1:
-            pos_widget = self.stack.widget(1)
-            if hasattr(pos_widget, 'refresh_data'):
-                pos_widget.refresh_data()
+        if self.pos_widget is not None and self.stack.currentWidget() is self.pos_widget:
+            self.pos_widget.inp_barcode.setFocus()
         else:
             self.check_session()

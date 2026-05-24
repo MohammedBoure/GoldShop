@@ -11,7 +11,6 @@ import qtawesome as qta
 
 # 🟢 استدعاء لوحة المفاتيح الافتراضية
 from ui.deferred_loading import defer_initial_load
-from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 
 class SessionStartWidget(QWidget):
     def __init__(self, manager, current_user, on_session_started_callback):
@@ -200,6 +199,8 @@ class SessionStartWidget(QWidget):
         self.v_layout.setContentsMargins(30, 20, 30, 20)
         
         if not self.vkb:
+            from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+
             self.vkb = VirtualKeyboardDialog(self.window())
             self.vkb.finished.connect(self.restore_layout)
         

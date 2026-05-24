@@ -5,8 +5,6 @@ ui/widgets/sales/pos_interface_widget.py
 """
 
 from PySide6.QtWidgets import QWidget, QMessageBox, QDialog
-from PySide6.QtCore import QTimer
-from PySide6.QtGui import QShowEvent  # 🟢 أضفنا هذا السطر
 
 from .pos_ui_builder          import POSUIBuilder
 from .pos_client_manager      import POSClientManager
@@ -50,14 +48,6 @@ class POSInterfaceWidget(
         self.current_client_id = 1   
 
         self.init_ui()
-
-    # 🟢 الحل الأوتوماتيكي: تحديث البيانات فوراً بمجرد ظهور واجهة البيع على الشاشة
-    def showEvent(self, event: QShowEvent):
-        super().showEvent(event)
-        if hasattr(self, 'refresh_data'):
-            self.refresh_data()
-        elif hasattr(self, 'load_inventory_cache'):
-            self.load_inventory_cache()
 
     def open_quick_add_product(self):
         from ui.dialogs.quick_add_product import QuickAddProductDialog
