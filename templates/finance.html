@@ -1,0 +1,447 @@
+{% extends "layout.html" %}
+
+{% block title %}{{ t("finance.page_title") }}{% endblock %}
+
+{% block head %}
+<style>
+    .finance-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+        margin-bottom: 16px;
+    }
+
+    .balance-card {
+        padding: 12px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        box-shadow: var(--shadow);
+    }
+
+    .balance-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 10px;
+    }
+
+    .balance-name {
+        margin: 0;
+        font-size: 1rem;
+        font-weight: 850;
+    }
+
+    .balance-kind {
+        color: var(--muted);
+        font-size: 0.78rem;
+    }
+
+    .balance-list {
+        display: grid;
+        gap: 8px;
+    }
+
+    .balance-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        min-height: 34px;
+        padding: 7px 8px;
+        background: var(--surface-strong);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+    }
+
+    .balance-code {
+        color: var(--muted);
+        font-size: 0.78rem;
+        font-weight: 850;
+    }
+
+    .balance-amount {
+        color: var(--text);
+        font-weight: 850;
+        direction: ltr;
+    }
+
+    @media (max-width: 860px) {
+        .finance-grid {
+            grid-template-columns: 1fr;
+        }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="page-header">
+    <div>
+        <h2 class="page-title">{{ t("finance.title") }}</h2>
+        <div class="page-kicker">{{ t("finance.subtitle") }}</div>
+    </div>
+</section>
+
+<section class="summary-grid" aria-label="{{ t('finance.summary_aria') }}">
+    <article class="metric-card">
+        <div class="metric-label">{{ t("finance.dzd_balance") }}</div>
+        <div class="metric-value value-positive" id="finance-dzd">0 {{ t("format.dzd_suffix") }}</div>
+    </article>
+    <article class="metric-card">
+        <div class="metric-label">{{ t("finance.or_balance") }}</div>
+        <div class="metric-value value-warning" id="finance-or">0.000 {{ t("format.gram_suffix") }}</div>
+    </article>
+    <article class="metric-card">
+        <div class="metric-label">{{ t("finance.arg_balance") }}</div>
+        <div class="metric-value value-info" id="finance-arg">0.000 {{ t("format.gram_suffix") }}</div>
+    </article>
+    <article class="metric-card">
+        <div class="metric-label">{{ t("finance.active_locations") }}</div>
+        <div class="metric-value" id="finance-locations">0</div>
+    </article>
+</section>
+
+<section class="finance-grid" id="balance-grid" aria-label="{{ t('finance.balances_aria') }}">
+    <div class="state-row"><span class="spinner" aria-hidden="true"></span></div>
+</section>
+
+<section class="toolbar" aria-label="{{ t('finance.filters_aria') }}">
+    <form id="finance-filter" class="filter-grid" autocomplete="off">
+        <div class="field field-search">
+            <label for="finance-location">{{ t("common.location") }}</label>
+            <select class="select" id="finance-location" name="location_id">
+                <option value="">{{ t("finance.all_locations") }}</option>
+            </select>
+        </div>
+        <div class="field">
+            <label for="finance-currency">{{ t("common.currency") }}</label>
+            <select class="select" id="finance-currency" name="currency_id">
+                <option value="">{{ t("finance.all_currencies") }}</option>
+            </select>
+        </div>
+        <div class="field">
+            <label for="finance-start">{{ t("common.from_date") }}</label>
+            <input class="input" id="finance-start" name="start_date" type="date">
+        </div>
+        <div class="field">
+            <label for="finance-end">{{ t("common.to_date") }}</label>
+            <input class="input" id="finance-end" name="end_date" type="date">
+        </div>
+        <div class="actions">
+            <button class="btn btn-primary" type="submit">
+                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M4 6h16M7 12h10M10 18h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                </svg>
+                {{ t("common.update") }}
+            </button>
+            <button class="btn btn-ghost" id="finance-reset" type="button">
+                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M5 12a7 7 0 1 0 2-5M5 4v5h5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                {{ t("common.reset") }}
+            </button>
+        </div>
+    </form>
+</section>
+
+<section class="data-panel" aria-label="{{ t('finance.table_aria') }}">
+    <div class="table-scroll">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>{{ t("common.date") }}</th>
+                    <th>{{ t("common.location") }}</th>
+                    <th>{{ t("common.currency") }}</th>
+                    <th>{{ t("common.amount") }}</th>
+                    <th>{{ t("common.type") }}</th>
+                    <th>{{ t("common.client") }}</th>
+                    <th>{{ t("common.description") }}</th>
+                </tr>
+            </thead>
+            <tbody id="finance-table-body"></tbody>
+        </table>
+        <div class="state-row" id="finance-table-state">
+            <span class="spinner" aria-hidden="true"></span>
+        </div>
+    </div>
+</section>
+
+<section class="mobile-list" id="finance-cards" aria-label="{{ t('finance.mobile_aria') }}"></section>
+
+<div class="load-more-wrap">
+    <button class="btn" id="finance-load-more" type="button">{{ t("common.load_more") }}</button>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    (() => {
+        const {
+            apiGet,
+            escapeHtml,
+            formatDate,
+            formatMoney,
+            formatWeight,
+            i18n,
+            setLoading,
+            t,
+            toNumber
+        } = window.GoldShop;
+
+        const form = document.getElementById("finance-filter");
+        const resetButton = document.getElementById("finance-reset");
+        const loadMoreButton = document.getElementById("finance-load-more");
+        const balanceGrid = document.getElementById("balance-grid");
+        const tableBody = document.getElementById("finance-table-body");
+        const tableState = document.getElementById("finance-table-state");
+        const cards = document.getElementById("finance-cards");
+        const dzdEl = document.getElementById("finance-dzd");
+        const orEl = document.getElementById("finance-or");
+        const argEl = document.getElementById("finance-arg");
+        const locationsEl = document.getElementById("finance-locations");
+
+        const state = {
+            page: 0,
+            perPage: 30,
+            hasMore: true,
+            loading: false,
+            rows: [],
+            balances: []
+        };
+
+        const isMetalCurrency = (code, symbol) => {
+            const normalized = String(code || "").toUpperCase();
+            return normalized === "OR" || normalized === "ARG" || String(symbol || "").toLowerCase() === "g";
+        };
+
+        const formatBalance = (balance) => {
+            if (isMetalCurrency(balance.code, balance.symbol)) {
+                return formatWeight(balance.amount);
+            }
+            if (String(balance.code || "").toUpperCase() === "DZD") {
+                return formatMoney(balance.amount);
+            }
+            const locale = i18n.lang === "fr" ? "fr-DZ" : "ar-DZ";
+            return `${toNumber(balance.amount).toLocaleString(locale, { maximumFractionDigits: 3 })} ${escapeHtml(balance.code || balance.symbol || "")}`;
+        };
+
+        const locationKind = (type) => type === "SAFE" ? t("finance.coffre") : t("finance.caisse");
+
+        const populateFilters = () => {
+            const locationSelect = form.location_id;
+            const currencySelect = form.currency_id;
+            const firstLocation = locationSelect.querySelector("option");
+            const firstCurrency = currencySelect.querySelector("option");
+            const currencies = new Map();
+
+            locationSelect.innerHTML = "";
+            currencySelect.innerHTML = "";
+            locationSelect.appendChild(firstLocation);
+            currencySelect.appendChild(firstCurrency);
+
+            state.balances.forEach((location) => {
+                const option = document.createElement("option");
+                option.value = location.id;
+                option.textContent = `${location.name} - ${locationKind(location.type)}`;
+                locationSelect.appendChild(option);
+
+                (location.balances || []).forEach((balance) => {
+                    if (!currencies.has(balance.currency_id)) {
+                        currencies.set(balance.currency_id, balance);
+                    }
+                });
+            });
+
+            currencies.forEach((balance) => {
+                const option = document.createElement("option");
+                option.value = balance.currency_id;
+                option.textContent = `${balance.code || balance.currency_id} ${balance.symbol ? `(${balance.symbol})` : ""}`;
+                currencySelect.appendChild(option);
+            });
+        };
+
+        const renderBalanceSummary = () => {
+            const totals = { DZD: 0, OR: 0, ARG: 0 };
+            state.balances.forEach((location) => {
+                (location.balances || []).forEach((balance) => {
+                    const code = String(balance.code || "").toUpperCase();
+                    if (Object.prototype.hasOwnProperty.call(totals, code)) {
+                        totals[code] += toNumber(balance.amount);
+                    }
+                });
+            });
+
+            dzdEl.textContent = formatMoney(totals.DZD);
+            orEl.textContent = formatWeight(totals.OR);
+            argEl.textContent = formatWeight(totals.ARG);
+            locationsEl.textContent = state.balances.length;
+        };
+
+        const renderBalances = () => {
+            if (!state.balances.length) {
+                balanceGrid.innerHTML = `<div class="state-row">${escapeHtml(t("finance.no_active_locations"))}</div>`;
+                renderBalanceSummary();
+                return;
+            }
+
+            balanceGrid.innerHTML = state.balances.map((location) => {
+                const balances = (location.balances || [])
+                    .filter((balance) => Math.abs(toNumber(balance.amount)) > 0.0001 || ["DZD", "OR", "ARG"].includes(String(balance.code || "").toUpperCase()));
+                const rows = balances.length
+                    ? balances.map((balance) => `
+                        <div class="balance-row">
+                            <span class="balance-code">${escapeHtml(balance.code || balance.symbol || "-")}</span>
+                            <span class="balance-amount">${formatBalance(balance)}</span>
+                        </div>
+                    `).join("")
+                    : `<div class="state-row">${escapeHtml(t("finance.no_visible_balances"))}</div>`;
+
+                return `
+                    <article class="balance-card">
+                        <div class="balance-head">
+                            <div>
+                                <h3 class="balance-name" dir="auto">${escapeHtml(location.name || "-")}</h3>
+                                <div class="balance-kind">${escapeHtml(locationKind(location.type))}</div>
+                            </div>
+                            <span class="badge ${location.type === "SAFE" ? "badge-sale" : "badge-payment"}">${escapeHtml(location.type || "-")}</span>
+                        </div>
+                        <div class="balance-list">${rows}</div>
+                    </article>
+                `;
+            }).join("");
+            renderBalanceSummary();
+        };
+
+        const filters = () => ({
+            location_id: form.location_id.value,
+            currency_id: form.currency_id.value,
+            start_date: form.start_date.value,
+            end_date: form.end_date.value,
+            per_page: state.perPage
+        });
+
+        const transactionAmount = (row) => {
+            const amount = toNumber(row.amount);
+            const formatted = isMetalCurrency(row.currency_code, row.currency_symbol)
+                ? formatWeight(amount)
+                : formatMoney(amount);
+            const cls = amount >= 0 ? "value-positive" : "value-danger";
+            return `<span class="${cls}" dir="ltr">${formatted}</span>`;
+        };
+
+        const tableRow = (row) => `
+            <tr>
+                <td class="cell-muted" dir="ltr">${formatDate(row.transaction_date)}</td>
+                <td dir="auto">${escapeHtml(row.location_name || "-")}</td>
+                <td><span class="badge">${escapeHtml(row.currency_code || "-")}</span></td>
+                <td>${transactionAmount(row)}</td>
+                <td dir="auto">${escapeHtml(row.transaction_type || "-")}</td>
+                <td dir="auto">${escapeHtml(row.client_name || "-")}</td>
+                <td class="cell-dim" dir="auto">${escapeHtml(row.description || "-")}</td>
+            </tr>
+        `;
+
+        const cardRow = (row) => `
+            <article class="data-card">
+                <div class="card-top">
+                    <div>
+                        <h3 class="card-title" dir="auto">${escapeHtml(row.location_name || "-")}</h3>
+                        <div class="card-subtitle" dir="ltr">${formatDate(row.transaction_date)}</div>
+                    </div>
+                    <span class="badge">${escapeHtml(row.currency_code || "-")}</span>
+                </div>
+                <div class="card-lines">
+                    <div class="info-line"><span class="info-label">${escapeHtml(t("common.amount"))}</span><span class="info-value">${transactionAmount(row)}</span></div>
+                    <div class="info-line"><span class="info-label">${escapeHtml(t("common.type"))}</span><span class="info-value" dir="auto">${escapeHtml(row.transaction_type || "-")}</span></div>
+                    <div class="info-line"><span class="info-label">${escapeHtml(t("common.client"))}</span><span class="info-value" dir="auto">${escapeHtml(row.client_name || "-")}</span></div>
+                    <div class="info-line"><span class="info-label">${escapeHtml(t("common.description"))}</span><span class="info-value" dir="auto">${escapeHtml(row.description || "-")}</span></div>
+                </div>
+            </article>
+        `;
+
+        const renderTransactions = (newRows, append) => {
+            if (!append) {
+                tableBody.innerHTML = "";
+                cards.innerHTML = "";
+            }
+            if (newRows.length) {
+                tableBody.insertAdjacentHTML("beforeend", newRows.map(tableRow).join(""));
+                cards.insertAdjacentHTML("beforeend", newRows.map(cardRow).join(""));
+            }
+            const empty = state.rows.length === 0;
+            tableState.style.display = empty ? "flex" : "none";
+            tableState.textContent = empty ? t("finance.empty") : "";
+            cards.innerHTML = empty ? `<div class="state-row">${escapeHtml(t("finance.empty"))}</div>` : cards.innerHTML;
+            loadMoreButton.style.display = state.hasMore ? "inline-flex" : "none";
+            loadMoreButton.disabled = !state.hasMore || state.loading;
+            loadMoreButton.textContent = state.hasMore ? t("common.load_more") : t("finance.end");
+        };
+
+        const loadBalances = async () => {
+            const payload = await apiGet("/api/v1/treasury/balances");
+            state.balances = Array.isArray(payload.data) ? payload.data : [];
+            populateFilters();
+            renderBalances();
+        };
+
+        const loadTransactions = async ({ reset = false } = {}) => {
+            if (state.loading || (!state.hasMore && !reset)) return;
+            state.loading = true;
+            setLoading(loadMoreButton, true);
+
+            if (reset) {
+                state.page = 0;
+                state.hasMore = true;
+                state.rows = [];
+                tableBody.innerHTML = "";
+                cards.innerHTML = "";
+                tableState.innerHTML = '<span class="spinner" aria-hidden="true"></span>';
+                tableState.style.display = "flex";
+            }
+
+            try {
+                const nextPage = state.page + 1;
+                const payload = await apiGet("/api/v1/treasury/transactions", {
+                    ...filters(),
+                    page: nextPage
+                });
+                const rows = Array.isArray(payload.data) ? payload.data : [];
+                state.page = nextPage;
+                state.hasMore = Boolean(payload.meta && payload.meta.has_more);
+                state.rows = reset ? rows : state.rows.concat(rows);
+                renderTransactions(rows, !reset);
+            } catch (error) {
+                tableState.style.display = "flex";
+                tableState.textContent = error.message || t("finance.load_error");
+                cards.innerHTML = `<div class="state-row">${escapeHtml(error.message || t("finance.load_error"))}</div>`;
+            } finally {
+                state.loading = false;
+                setLoading(loadMoreButton, false);
+                loadMoreButton.disabled = !state.hasMore;
+                if (!state.hasMore && state.rows.length > 0) {
+                    loadMoreButton.textContent = t("finance.end");
+                }
+            }
+        };
+
+        form.addEventListener("submit", (event) => {
+            event.preventDefault();
+            loadTransactions({ reset: true });
+        });
+        form.location_id.addEventListener("change", () => loadTransactions({ reset: true }));
+        form.currency_id.addEventListener("change", () => loadTransactions({ reset: true }));
+        resetButton.addEventListener("click", () => {
+            form.reset();
+            loadTransactions({ reset: true });
+        });
+        loadMoreButton.addEventListener("click", () => loadTransactions());
+
+        loadBalances()
+            .catch((error) => {
+                balanceGrid.innerHTML = `<div class="state-row">${escapeHtml(error.message || t("finance.balances_load_error"))}</div>`;
+            })
+            .finally(() => loadTransactions({ reset: true }));
+    })();
+</script>
+{% endblock %}

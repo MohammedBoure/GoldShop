@@ -1,0 +1,713 @@
+{% extends "layout.html" %}
+
+{% block title %}{{ t("inventory.page_title") }}{% endblock %}
+
+{% block head %}
+<style>
+    .checkbox-field {
+        min-height: 42px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 9px 10px;
+        background: var(--surface-strong);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        color: var(--muted);
+        font-size: 0.84rem;
+        font-weight: 750;
+    }
+
+    .checkbox-field input {
+        width: 18px;
+        height: 18px;
+        accent-color: var(--gold);
+    }
+
+    .detail-grid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+        min-width: 360px;
+        padding-top: 8px;
+    }
+
+    .detail-chip {
+        padding: 8px;
+        background: var(--surface-strong);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+    }
+
+    .detail-chip span {
+        display: block;
+        color: var(--muted);
+        font-size: 0.72rem;
+        font-weight: 750;
+    }
+
+    .detail-chip strong {
+        display: block;
+        margin-top: 2px;
+        color: var(--text);
+        font-size: 0.82rem;
+        overflow-wrap: anywhere;
+    }
+
+    details summary {
+        color: var(--gold);
+        cursor: pointer;
+        font-weight: 850;
+    }
+
+    .market-price-dialog {
+        width: min(680px, calc(100vw - 24px));
+        padding: 0;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--surface);
+        color: var(--text);
+        box-shadow: var(--shadow);
+    }
+
+    .market-price-dialog::backdrop {
+        background: rgba(0, 0, 0, 0.65);
+    }
+
+    .market-price-form {
+        padding: 16px;
+    }
+
+    .market-price-head {
+        margin-bottom: 14px;
+    }
+
+    .market-price-head h3 {
+        margin: 0 0 4px;
+        color: var(--gold);
+        font-size: 1.22rem;
+    }
+
+    .market-price-head p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 0.88rem;
+    }
+
+    .market-price-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+        margin-bottom: 12px;
+    }
+
+    .market-targets {
+        margin-bottom: 12px;
+        padding: 10px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--surface-strong);
+    }
+
+    .market-targets-title {
+        margin-bottom: 8px;
+        color: var(--muted);
+        font-size: 0.78rem;
+        font-weight: 750;
+    }
+
+    .market-checkboxes {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .market-checkboxes .checkbox-field {
+        min-height: 38px;
+        background: var(--surface);
+    }
+
+    .market-warning {
+        margin-bottom: 12px;
+        padding: 10px;
+        border: 1px solid rgba(216, 178, 76, 0.35);
+        border-radius: var(--radius);
+        background: var(--gold-soft);
+        color: var(--text);
+        font-size: 0.84rem;
+    }
+
+    .market-result {
+        display: none;
+        margin-bottom: 12px;
+        padding: 10px;
+        border-radius: var(--radius);
+        font-size: 0.86rem;
+        font-weight: 750;
+    }
+
+    .market-result.is-success {
+        display: block;
+        background: var(--green-soft);
+        color: var(--green);
+    }
+
+    .market-result.is-error {
+        display: block;
+        background: var(--red-soft);
+        color: var(--red);
+    }
+
+    .market-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+    }
+
+    @media (max-width: 860px) {
+        .detail-grid {
+            min-width: 0;
+            grid-template-columns: 1fr 1fr;
+        }
+
+        .market-price-grid {
+            grid-template-columns: 1fr;
+        }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="page-header">
+    <div>
+        <h2 class="page-title">{{ t("inventory.title") }}</h2>
+        <div class="page-kicker">{{ t("inventory.subtitle") }}</div>
+    </div>
+    <button class="btn btn-primary" id="market-price-open" type="button" disabled>
+        <svg class="btn-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M5 19h14M7 16l4-4 3 2 4-7M16 7h2v2" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        {{ t("price_update.open") }}
+    </button>
+</section>
+
+<dialog class="market-price-dialog" id="market-price-dialog">
+    <form class="market-price-form" id="market-price-form" autocomplete="off">
+        <header class="market-price-head">
+            <h3>{{ t("price_update.title") }}</h3>
+            <p>{{ t("price_update.subtitle") }}</p>
+        </header>
+        <div class="market-price-grid">
+            <div class="field">
+                <label for="market-reference">{{ t("price_update.reference_metal") }}</label>
+                <select class="select" id="market-reference" name="reference_metal_id" required></select>
+            </div>
+            <div class="field">
+                <label for="market-new-price">{{ t("price_update.new_price") }}</label>
+                <input class="input" id="market-new-price" name="new_price" type="number" min="1" max="1000000" step="0.01" required>
+            </div>
+        </div>
+        <section class="market-targets">
+            <div class="market-targets-title">{{ t("price_update.target_metals") }}</div>
+            <div class="market-checkboxes" id="market-target-metals"></div>
+        </section>
+        <label class="checkbox-field" for="market-currency">
+            <input id="market-currency" name="update_currency" type="checkbox" checked>
+            <span>{{ t("price_update.update_or_currency") }}</span>
+        </label>
+        <div class="market-warning">{{ t("price_update.warning") }}</div>
+        <div class="market-price-grid">
+            <div class="field">
+                <label for="market-admin-user">{{ t("price_update.admin_username") }}</label>
+                <input class="input" id="market-admin-user" name="username" type="text" autocomplete="username" required>
+            </div>
+            <div class="field">
+                <label for="market-admin-password">{{ t("price_update.admin_password") }}</label>
+                <input class="input" id="market-admin-password" name="password" type="password" autocomplete="current-password" required>
+            </div>
+        </div>
+        <div class="market-result" id="market-price-result" role="status" aria-live="polite"></div>
+        <div class="market-actions">
+            <button class="btn btn-ghost" id="market-price-close" type="button">{{ t("price_update.cancel") }}</button>
+            <button class="btn btn-primary" id="market-price-submit" type="submit">{{ t("price_update.apply") }}</button>
+        </div>
+    </form>
+</dialog>
+
+<section class="toolbar" aria-label="{{ t('inventory.filters_aria') }}">
+    <form id="inventory-filter" class="filter-grid" autocomplete="off">
+        <div class="field field-search">
+            <label for="inventory-search">{{ t("common.search") }}</label>
+            <input class="input" id="inventory-search" name="search" type="search" placeholder="{{ t('inventory.search_placeholder') }}">
+        </div>
+        <div class="field">
+            <label for="inventory-category">{{ t("inventory.category") }}</label>
+            <select class="select" id="inventory-category" name="category_id">
+                <option value="">{{ t("inventory.all_categories") }}</option>
+            </select>
+        </div>
+        <div class="field">
+            <label for="inventory-metal">{{ t("inventory.metal") }}</label>
+            <select class="select" id="inventory-metal" name="metal_type_id">
+                <option value="">{{ t("inventory.all_metals") }}</option>
+            </select>
+        </div>
+        <div class="field">
+            <label for="inventory-location">{{ t("inventory.storage_place") }}</label>
+            <select class="select" id="inventory-location" name="location_id">
+                <option value="">{{ t("inventory.all_locations") }}</option>
+            </select>
+        </div>
+        <div class="field">
+            <label for="inventory-status">{{ t("common.status") }}</label>
+            <select class="select" id="inventory-status" name="status">
+                <option value="ALL">{{ t("inventory.actually_available") }}</option>
+                <option value="Available">{{ t("inventory_status.Available") }}</option>
+                <option value="Partially_Sold">{{ t("inventory_status.Partially_Sold") }}</option>
+                <option value="Reserved">{{ t("inventory_status.Reserved") }}</option>
+                <option value="Sold">{{ t("inventory_status.Sold") }}</option>
+                <option value="Scrap">{{ t("inventory_status.Scrap") }}</option>
+                <option value="Repair">{{ t("inventory_status.Repair") }}</option>
+                <option value="Lost">{{ t("inventory_status.Lost") }}</option>
+            </select>
+        </div>
+        <div class="field">
+            <label for="inventory-min-weight">{{ t("inventory.min_weight") }}</label>
+            <input class="input" id="inventory-min-weight" name="min_weight" type="number" step="0.001" min="0" placeholder="0.000">
+        </div>
+        <div class="field">
+            <label for="inventory-max-weight">{{ t("inventory.max_weight") }}</label>
+            <input class="input" id="inventory-max-weight" name="max_weight" type="number" step="0.001" min="0" placeholder="0.000">
+        </div>
+        <div class="field field-full">
+            <label class="sr-only" for="inventory-zero">{{ t("inventory.show_zero_label") }}</label>
+            <span class="checkbox-field">
+                <input id="inventory-zero" name="show_zero_stock" type="checkbox">
+                <span>{{ t("inventory.show_zero") }}</span>
+            </span>
+        </div>
+        <div class="actions">
+            <button class="btn btn-primary" type="submit">
+                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M4 6h16M7 12h10M10 18h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                </svg>
+                {{ t("common.update") }}
+            </button>
+            <button class="btn btn-ghost" id="inventory-reset" type="button">
+                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M5 12a7 7 0 1 0 2-5M5 4v5h5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                {{ t("common.reset") }}
+            </button>
+        </div>
+    </form>
+</section>
+
+<section class="summary-grid" aria-label="{{ t('inventory.summary_aria') }}">
+    <article class="metric-card">
+        <div class="metric-label">{{ t("inventory.loaded_products") }}</div>
+        <div class="metric-value" id="inventory-count">0</div>
+    </article>
+    <article class="metric-card">
+        <div class="metric-label">{{ t("inventory.matching_weight") }}</div>
+        <div class="metric-value value-warning" id="inventory-total-weight">0.000 {{ t("format.gram_suffix") }}</div>
+    </article>
+    <article class="metric-card">
+        <div class="metric-label">{{ t("inventory.loaded_sale_value") }}</div>
+        <div class="metric-value value-positive" id="inventory-total-value">0 {{ t("format.dzd_suffix") }}</div>
+    </article>
+    <article class="metric-card">
+        <div class="metric-label">{{ t("inventory.total_results") }}</div>
+        <div class="metric-value cell-muted" id="inventory-total-count">-</div>
+    </article>
+</section>
+
+<section class="data-panel" aria-label="{{ t('inventory.table_aria') }}">
+    <div class="table-scroll">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>{{ t("inventory.barcode") }}</th>
+                    <th>{{ t("common.product") }}</th>
+                    <th>{{ t("common.status") }}</th>
+                    <th>{{ t("inventory.category") }}</th>
+                    <th>{{ t("inventory.metal") }}</th>
+                    <th>{{ t("inventory.storage_place") }}</th>
+                    <th>{{ t("inventory.stock") }}</th>
+                    <th>{{ t("inventory.selling_price") }}</th>
+                    <th>{{ t("inventory.supplier") }}</th>
+                    <th>{{ t("common.details") }}</th>
+                </tr>
+            </thead>
+            <tbody id="inventory-table-body"></tbody>
+        </table>
+        <div class="state-row" id="inventory-table-state">
+            <span class="spinner" aria-hidden="true"></span>
+        </div>
+    </div>
+</section>
+
+<section class="mobile-list" id="inventory-cards" aria-label="{{ t('inventory.mobile_aria') }}"></section>
+
+<div class="load-more-wrap">
+    <button class="btn" id="inventory-load-more" type="button">{{ t("common.load_more") }}</button>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    (() => {
+        const {
+            apiGet,
+            debounce,
+            escapeHtml,
+            formatCompactMoney,
+            formatDate,
+            formatMoney,
+            formatWeight,
+            setLoading,
+            t,
+            toNumber
+        } = window.GoldShop;
+
+        const form = document.getElementById("inventory-filter");
+        const resetButton = document.getElementById("inventory-reset");
+        const loadMoreButton = document.getElementById("inventory-load-more");
+        const tableBody = document.getElementById("inventory-table-body");
+        const tableState = document.getElementById("inventory-table-state");
+        const cards = document.getElementById("inventory-cards");
+        const countEl = document.getElementById("inventory-count");
+        const weightEl = document.getElementById("inventory-total-weight");
+        const valueEl = document.getElementById("inventory-total-value");
+        const totalCountEl = document.getElementById("inventory-total-count");
+        const priceOpenButton = document.getElementById("market-price-open");
+        const priceDialog = document.getElementById("market-price-dialog");
+        const priceForm = document.getElementById("market-price-form");
+        const priceCloseButton = document.getElementById("market-price-close");
+        const priceSubmitButton = document.getElementById("market-price-submit");
+        const priceReference = document.getElementById("market-reference");
+        const priceTargets = document.getElementById("market-target-metals");
+        const priceResult = document.getElementById("market-price-result");
+
+        const state = {
+            page: 0,
+            perPage: 24,
+            hasMore: true,
+            loading: false,
+            rows: [],
+            total: null,
+            totalWeight: 0,
+            metals: []
+        };
+
+        const statusLabels = {
+            Available: t("inventory_status.Available"),
+            Partially_Sold: t("inventory_status.Partially_Sold"),
+            Reserved: t("inventory_status.Reserved"),
+            Sold: t("inventory_status.Sold"),
+            Scrap: t("inventory_status.Scrap"),
+            Repair: t("inventory_status.Repair"),
+            Lost: t("inventory_status.Lost")
+        };
+
+        const fillSelect = (selectName, rows, labelKey = "name") => {
+            const select = form[selectName];
+            const first = select.querySelector("option");
+            select.innerHTML = "";
+            select.appendChild(first);
+            rows.forEach((row) => {
+                const option = document.createElement("option");
+                option.value = row.id;
+                option.textContent = row[labelKey] || row.name || row.code || row.id;
+                select.appendChild(option);
+            });
+        };
+
+        const renderMarketPriceMetals = (metals) => {
+            const goldMetals = metals.filter((metal) => String(metal.metal_category || "GOLD").toUpperCase() === "GOLD");
+            priceReference.innerHTML = goldMetals.map((metal) => (
+                `<option value="${escapeHtml(metal.id)}">${escapeHtml(metal.name)} (${escapeHtml(metal.purity_value)})</option>`
+            )).join("");
+            priceTargets.innerHTML = goldMetals.map((metal) => `
+                <label class="checkbox-field">
+                    <input type="checkbox" name="target_metal_id" value="${escapeHtml(metal.id)}" checked>
+                    <span>${escapeHtml(metal.name)} (${escapeHtml(metal.purity_value)})</span>
+                </label>
+            `).join("");
+
+            const preferredReference = goldMetals.findIndex((metal) => toNumber(metal.purity_value) === 750);
+            if (preferredReference >= 0) {
+                priceReference.selectedIndex = preferredReference;
+            }
+            priceOpenButton.disabled = goldMetals.length === 0;
+        };
+
+        const loadReferences = async () => {
+            const [categories, metals, locations] = await Promise.all([
+                apiGet("/api/v1/references/categories"),
+                apiGet("/api/v1/references/metal-types"),
+                apiGet("/api/v1/references/storage-locations")
+            ]);
+            fillSelect("category_id", categories.data || []);
+            fillSelect("metal_type_id", metals.data || []);
+            fillSelect("location_id", locations.data || []);
+            state.metals = metals.data || [];
+            renderMarketPriceMetals(state.metals);
+        };
+
+        const postJson = async (url, data) => {
+            const response = await fetch(url, {
+                method: "POST",
+                headers: {
+                    "Accept": "application/json",
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify(data)
+            });
+            const payload = await response.json();
+            if (!response.ok || payload.success === false) {
+                throw new Error(payload.error || t("price_update.failed"));
+            }
+            return payload;
+        };
+
+        const filters = () => {
+            const status = form.status.value;
+            const needsZeroStock = ["Sold", "Scrap", "Repair", "Lost"].includes(status);
+            return {
+                search: form.search.value.trim(),
+                category_id: form.category_id.value,
+                metal_type_id: form.metal_type_id.value,
+                location_id: form.location_id.value,
+                status,
+                min_weight: form.min_weight.value,
+                max_weight: form.max_weight.value,
+                show_zero_stock: form.show_zero_stock.checked || needsZeroStock ? "true" : "",
+                per_page: state.perPage
+            };
+        };
+
+        const statusBadge = (item) => {
+            const status = item.status || "-";
+            const label = statusLabels[status] || status;
+            const cls = status === "Available" || status === "Partially_Sold"
+                ? "badge-paid"
+                : status === "Reserved"
+                    ? "badge-sale"
+                    : "badge-debt";
+            return `<span class="badge ${cls}">${escapeHtml(label)}</span>`;
+        };
+
+        const itemType = (item) => item.item_type === "PIECE" ? t("item_types.piece") : t("item_types.weight");
+
+        const stockText = (item) => {
+            if (item.item_type === "PIECE") {
+                const remainingQty = item.remaining_quantity ?? item.quantity;
+                return `${toNumber(remainingQty).toFixed(0)} / ${toNumber(item.quantity).toFixed(0)} ${t("format.piece_suffix")}`;
+            }
+            const remaining = item.remaining_weight ?? item.weight;
+            return `${formatWeight(remaining)} / ${formatWeight(item.weight)}`;
+        };
+
+        const detailGrid = (item) => `
+            <div class="detail-grid">
+                <div class="detail-chip"><span>${escapeHtml(t("inventory.sale_type"))}</span><strong>${escapeHtml(itemType(item))}</strong></div>
+                <div class="detail-chip"><span>${escapeHtml(t("inventory.purity"))}</span><strong>${escapeHtml(item.metal_purity || "-")}</strong></div>
+                <div class="detail-chip"><span>${escapeHtml(t("inventory.metal_cost_per_gram"))}</span><strong>${formatMoney(item.metal_cost_per_gram)}</strong></div>
+                <div class="detail-chip"><span>${escapeHtml(t("inventory.labor_cost_per_gram"))}</span><strong>${formatMoney(item.labor_cost_per_gram)}</strong></div>
+                <div class="detail-chip"><span>${escapeHtml(t("inventory.profit"))}</span><strong>${escapeHtml(item.margin_type || "-")} - ${escapeHtml(item.profit_margin || 0)}</strong></div>
+                <div class="detail-chip"><span>${escapeHtml(t("inventory.total_cost"))}</span><strong>${formatMoney(item.total_cost)}</strong></div>
+                <div class="detail-chip"><span>${escapeHtml(t("inventory.entry_date"))}</span><strong dir="ltr">${formatDate(item.entry_date)}</strong></div>
+                <div class="detail-chip"><span>${escapeHtml(t("inventory.reserved_for"))}</span><strong dir="auto">${escapeHtml(item.reserved_client_name || "-")}</strong></div>
+                <div class="detail-chip"><span>${escapeHtml(t("inventory.internal_id"))}</span><strong>#${escapeHtml(item.id)}</strong></div>
+            </div>
+        `;
+
+        const renderSummary = () => {
+            const loadedValue = state.rows.reduce((sum, item) => sum + toNumber(item.selling_price), 0);
+            countEl.textContent = state.rows.length;
+            weightEl.textContent = formatWeight(state.totalWeight);
+            valueEl.textContent = formatCompactMoney(loadedValue);
+            totalCountEl.textContent = state.total === null ? "-" : state.total;
+        };
+
+        const tableRow = (item) => `
+            <tr>
+                <td class="cell-muted" dir="ltr">${escapeHtml(item.barcode || "-")}</td>
+                <td dir="auto"><strong>${escapeHtml(item.name || "-")}</strong></td>
+                <td>${statusBadge(item)}</td>
+                <td dir="auto">${escapeHtml(item.category_name || "-")}</td>
+                <td dir="auto">${escapeHtml(item.metal_type_name || "-")}</td>
+                <td dir="auto">${escapeHtml(item.location_name || "-")}</td>
+                <td class="value-warning" dir="ltr">${stockText(item)}</td>
+                <td class="value-positive" dir="ltr">${formatMoney(item.selling_price)}</td>
+                <td dir="auto">${escapeHtml(item.supplier_name || "-")}</td>
+                <td>
+                    <details>
+                        <summary>${escapeHtml(t("common.show"))}</summary>
+                        ${detailGrid(item)}
+                    </details>
+                </td>
+            </tr>
+        `;
+
+        const cardRow = (item) => `
+            <article class="data-card">
+                <div class="card-top">
+                    <div>
+                        <h3 class="card-title" dir="auto">${escapeHtml(item.name || "-")}</h3>
+                        <div class="card-subtitle" dir="ltr">${escapeHtml(item.barcode || `#${item.id}`)}</div>
+                    </div>
+                    <div>${statusBadge(item)}</div>
+                </div>
+                <div class="card-lines">
+                    <div class="info-line"><span class="info-label">${escapeHtml(t("inventory.category"))}</span><span class="info-value" dir="auto">${escapeHtml(item.category_name || "-")}</span></div>
+                    <div class="info-line"><span class="info-label">${escapeHtml(t("inventory.metal"))}</span><span class="info-value" dir="auto">${escapeHtml(item.metal_type_name || "-")} (${escapeHtml(item.metal_purity || "-")})</span></div>
+                    <div class="info-line"><span class="info-label">${escapeHtml(t("inventory.stock"))}</span><span class="info-value value-warning">${stockText(item)}</span></div>
+                    <div class="info-line"><span class="info-label">${escapeHtml(t("inventory.selling_price"))}</span><span class="info-value value-positive">${formatMoney(item.selling_price)}</span></div>
+                    <div class="info-line"><span class="info-label">${escapeHtml(t("inventory.storage_place"))}</span><span class="info-value" dir="auto">${escapeHtml(item.location_name || "-")}</span></div>
+                    <div class="info-line"><span class="info-label">${escapeHtml(t("inventory.supplier"))}</span><span class="info-value" dir="auto">${escapeHtml(item.supplier_name || "-")}</span></div>
+                    <details>
+                        <summary>${escapeHtml(t("inventory.extra_details"))}</summary>
+                        ${detailGrid(item)}
+                    </details>
+                </div>
+            </article>
+        `;
+
+        const renderRows = (newRows, append) => {
+            if (!append) {
+                tableBody.innerHTML = "";
+                cards.innerHTML = "";
+            }
+            if (newRows.length) {
+                tableBody.insertAdjacentHTML("beforeend", newRows.map(tableRow).join(""));
+                cards.insertAdjacentHTML("beforeend", newRows.map(cardRow).join(""));
+            }
+            const empty = state.rows.length === 0;
+            tableState.style.display = empty ? "flex" : "none";
+            tableState.textContent = empty ? t("inventory.empty") : "";
+            cards.innerHTML = empty ? `<div class="state-row">${escapeHtml(t("inventory.empty"))}</div>` : cards.innerHTML;
+            loadMoreButton.style.display = state.hasMore ? "inline-flex" : "none";
+            loadMoreButton.disabled = !state.hasMore || state.loading;
+            loadMoreButton.textContent = state.hasMore ? t("common.load_more") : t("inventory.end");
+            renderSummary();
+        };
+
+        const loadInventory = async ({ reset = false } = {}) => {
+            if (state.loading || (!state.hasMore && !reset)) return;
+            state.loading = true;
+            setLoading(loadMoreButton, true);
+
+            if (reset) {
+                state.page = 0;
+                state.hasMore = true;
+                state.rows = [];
+                state.total = null;
+                state.totalWeight = 0;
+                tableBody.innerHTML = "";
+                cards.innerHTML = "";
+                tableState.innerHTML = '<span class="spinner" aria-hidden="true"></span>';
+                tableState.style.display = "flex";
+                renderSummary();
+            }
+
+            try {
+                const nextPage = state.page + 1;
+                const payload = await apiGet("/api/v1/inventory", {
+                    ...filters(),
+                    page: nextPage
+                });
+
+                const rows = Array.isArray(payload.data) ? payload.data : [];
+                state.page = nextPage;
+                state.hasMore = Boolean(payload.meta && payload.meta.has_more);
+                state.total = payload.meta ? payload.meta.total : null;
+                state.totalWeight = payload.meta ? toNumber(payload.meta.total_weight) : 0;
+                state.rows = reset ? rows : state.rows.concat(rows);
+                renderRows(rows, !reset);
+            } catch (error) {
+                tableState.style.display = "flex";
+                tableState.textContent = error.message || t("inventory.load_error");
+                cards.innerHTML = `<div class="state-row">${escapeHtml(error.message || t("inventory.load_error"))}</div>`;
+            } finally {
+                state.loading = false;
+                setLoading(loadMoreButton, false);
+                loadMoreButton.disabled = !state.hasMore;
+                if (!state.hasMore && state.rows.length > 0) {
+                    loadMoreButton.textContent = t("inventory.end");
+                }
+            }
+        };
+
+        form.addEventListener("submit", (event) => {
+            event.preventDefault();
+            loadInventory({ reset: true });
+        });
+        form.search.addEventListener("input", debounce(() => loadInventory({ reset: true })));
+        form.category_id.addEventListener("change", () => loadInventory({ reset: true }));
+        form.metal_type_id.addEventListener("change", () => loadInventory({ reset: true }));
+        form.location_id.addEventListener("change", () => loadInventory({ reset: true }));
+        form.status.addEventListener("change", () => loadInventory({ reset: true }));
+        form.show_zero_stock.addEventListener("change", () => loadInventory({ reset: true }));
+        resetButton.addEventListener("click", () => {
+            form.reset();
+            loadInventory({ reset: true });
+        });
+        loadMoreButton.addEventListener("click", () => loadInventory());
+
+        priceOpenButton.addEventListener("click", () => {
+            priceResult.className = "market-result";
+            priceResult.textContent = "";
+            priceDialog.showModal();
+        });
+        priceCloseButton.addEventListener("click", () => priceDialog.close());
+        priceForm.addEventListener("submit", async (event) => {
+            event.preventDefault();
+            const selectedMetals = [...priceForm.querySelectorAll('input[name="target_metal_id"]:checked')]
+                .map((element) => Number.parseInt(element.value, 10))
+                .filter(Number.isFinite);
+            if (!selectedMetals.length) {
+                priceResult.className = "market-result is-error";
+                priceResult.textContent = t("price_update.select_metal");
+                return;
+            }
+
+            const newPrice = toNumber(priceForm.new_price.value);
+            const referenceLabel = priceReference.options[priceReference.selectedIndex]?.textContent || "";
+            const confirmation = t("price_update.confirm")
+                .replace("{price}", formatMoney(newPrice))
+                .replace("{reference}", referenceLabel);
+            if (!window.confirm(confirmation)) return;
+
+            priceSubmitButton.disabled = true;
+            priceResult.className = "market-result";
+            priceResult.textContent = "";
+            try {
+                const payload = await postJson("/api/v1/market-price/gold", {
+                    reference_metal_id: Number.parseInt(priceForm.reference_metal_id.value, 10),
+                    new_price: newPrice,
+                    target_metal_ids: selectedMetals,
+                    update_currency: priceForm.update_currency.checked,
+                    username: priceForm.username.value.trim(),
+                    password: priceForm.password.value
+                });
+                const affected = payload.data ? payload.data.affected : 0;
+                priceForm.password.value = "";
+                priceResult.className = "market-result is-success";
+                priceResult.textContent = t("price_update.success").replace("{count}", affected);
+                await loadInventory({ reset: true });
+            } catch (error) {
+                priceResult.className = "market-result is-error";
+                priceResult.textContent = error.message || t("price_update.failed");
+            } finally {
+                priceSubmitButton.disabled = false;
+            }
+        });
+
+        loadReferences()
+            .catch(() => null)
+            .finally(() => loadInventory({ reset: true }));
+    })();
+</script>
+{% endblock %}

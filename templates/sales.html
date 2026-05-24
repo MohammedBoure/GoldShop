@@ -1,141 +1,452 @@
 {% extends "layout.html" %}
 
-{% block content %}
-<div class="mb-8">
-    <h1 class="text-3xl font-bold text-white mb-6">سجل المبيعات والعمليات</h1>
+{% block title %}{{ t("sales.page_title") }}{% endblock %}
 
-    <form id="filter-form" class="grid grid-cols-1 md:grid-cols-4 gap-4 bg-[#1a1a1a] p-4 rounded-lg border border-gray-800 shadow-md">
-        <div>
-            <label class="block text-xs text-gray-500 mb-1">بحث (اسم أو رقم)</label>
-            <input type="text" name="search" id="search-input" placeholder="ابحث هنا..." 
-                   class="w-full bg-black border border-gray-700 rounded px-3 py-2 text-sm focus:gold-border outline-none transition">
+{% block head %}
+<style>
+    .record-detail-btn { min-height: 34px; padding: 5px 10px; font-size: 0.78rem; }
+    .details-dialog {
+        width: min(920px, calc(100vw - 24px));
+        max-height: calc(100vh - 30px);
+        padding: 0;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--surface);
+        color: var(--text);
+        box-shadow: var(--shadow);
+    }
+    .details-dialog::backdrop { background: rgba(0, 0, 0, 0.62); }
+    .details-header {
+        display: flex; align-items: center; justify-content: space-between; gap: 12px;
+        padding: 14px 16px; border-bottom: 1px solid var(--border);
+    }
+    .details-header h3 { margin: 0; font-size: 1.05rem; }
+    .details-close { min-height: 36px; min-width: 40px; padding: 5px 10px; }
+    .details-body { padding: 16px; max-height: calc(100vh - 100px); overflow: auto; }
+    .details-summary {
+        display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 8px; margin-bottom: 14px;
+    }
+    .details-chip, .sold-product {
+        padding: 10px; border: 1px solid var(--border);
+        border-radius: var(--radius); background: var(--surface-soft);
+    }
+    .details-chip span, .product-fact span {
+        display: block; color: var(--muted); font-size: 0.74rem; font-weight: 750;
+    }
+    .details-chip strong { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+    .products-title { margin: 14px 0 8px; font-size: 0.95rem; }
+    .sold-products { display: grid; gap: 8px; }
+    .product-top { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+    .product-top strong { overflow-wrap: anywhere; }
+    .product-facts {
+        display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px;
+    }
+    .product-fact strong { display: block; margin-top: 3px; font-size: 0.86rem; }
+    @media (max-width: 700px) {
+        .details-summary, .product-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="page-header">
+    <div>
+        <h2 class="page-title">{{ t("sales.title") }}</h2>
+        <div class="page-kicker">{{ t("sales.subtitle") }}</div>
+    </div>
+</section>
+
+<section class="toolbar" aria-label="{{ t('sales.filters_aria') }}">
+    <form id="sales-filter" class="filter-grid" autocomplete="off">
+        <div class="field field-search">
+            <label for="sales-search">{{ t("common.search") }}</label>
+            <input class="input" id="sales-search" name="search" type="search" placeholder="{{ t('sales.search_placeholder') }}">
         </div>
-        <div>
-            <label class="block text-xs text-gray-500 mb-1">من تاريخ</label>
-            <input type="date" name="start_date" id="start-date" 
-                   class="w-full bg-black border border-gray-700 rounded px-3 py-2 text-sm outline-none">
+        <div class="field">
+            <label for="sales-start">{{ t("common.from_date") }}</label>
+            <input class="input" id="sales-start" name="start_date" type="date">
         </div>
-        <div>
-            <label class="block text-xs text-gray-500 mb-1">إلى تاريخ</label>
-            <input type="date" name="end_date" id="end-date" 
-                   class="w-full bg-black border border-gray-700 rounded px-3 py-2 text-sm outline-none">
+        <div class="field">
+            <label for="sales-end">{{ t("common.to_date") }}</label>
+            <input class="input" id="sales-end" name="end_date" type="date">
         </div>
-        <div class="flex items-end">
-            <button type="submit" class="w-full bg-gray-800 hover:gold-bg hover:text-black text-white font-bold py-2 px-4 rounded transition duration-300 text-sm">
-                تحديث النتائج
+        <div class="field">
+            <label for="sales-debt">{{ t("common.status") }}</label>
+            <select class="select" id="sales-debt" name="debt_status">
+                <option value="ALL">{{ t("sales.debt_all") }}</option>
+                <option value="WITH_DEBT">{{ t("sales.with_debt") }}</option>
+                <option value="PAID">{{ t("sales.paid_filter") }}</option>
+            </select>
+        </div>
+        <div class="actions">
+            <button class="btn btn-primary" type="submit">
+                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M4 6h16M7 12h10M10 18h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                </svg>
+                {{ t("common.update") }}
+            </button>
+            <button class="btn btn-ghost" id="sales-reset" type="button">
+                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M5 12a7 7 0 1 0 2-5M5 4v5h5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                {{ t("common.reset") }}
             </button>
         </div>
     </form>
-</div>
+</section>
 
-<div class="overflow-x-auto bg-[#1a1a1a] rounded-lg shadow-xl border border-gray-800">
-    <table class="w-full text-right border-collapse">
-        <thead>
-            <tr class="bg-black text-gray-400 text-xs uppercase tracking-wider border-b border-gray-800">
-                <th class="p-4 font-medium text-center">رقم</th>
-                <th class="p-4 font-medium">الزبون</th>
-                <th class="p-4 font-medium text-center">التاريخ</th>
-                <th class="p-4 font-medium">المنتجات</th>
-                <th class="p-4 font-medium text-center">الوزن (غ)</th>
-                <th class="p-4 font-medium text-center">الإجمالي (د.ج)</th>
-                <th class="p-4 font-medium text-center">المدفوع</th>
-                <th class="p-4 font-medium text-center">باقي الغرام</th>
-                <th class="p-4 font-medium">ملاحظات</th>
-            </tr>
-        </thead>
-        <tbody id="sales-tbody" class="text-sm divide-y divide-gray-800">
-            </tbody>
-    </table>
-</div>
+<section class="summary-grid" aria-label="{{ t('sales.summary_aria') }}">
+    <article class="metric-card">
+        <div class="metric-label">{{ t("sales.loaded_count") }}</div>
+        <div class="metric-value" id="loaded-count">0</div>
+    </article>
+    <article class="metric-card">
+        <div class="metric-label">{{ t("sales.invoices_total") }}</div>
+        <div class="metric-value value-positive" id="loaded-total">0 {{ t("format.dzd_suffix") }}</div>
+    </article>
+    <article class="metric-card">
+        <div class="metric-label">{{ t("sales.payments_total") }}</div>
+        <div class="metric-value value-info" id="loaded-paid">0 {{ t("format.dzd_suffix") }}</div>
+    </article>
+    <article class="metric-card">
+        <div class="metric-label">{{ t("sales.gold_remaining") }}</div>
+        <div class="metric-value value-danger" id="loaded-weight">0.000 {{ t("format.gram_suffix") }}</div>
+    </article>
+</section>
 
-<div id="loading-sentinel" class="p-10 text-center">
-    <div id="loader-content" class="flex flex-col items-center gap-2">
-        <div class="animate-spin rounded-full h-8 w-8 border-b-2 gold-border"></div>
-        <span id="loader-text" class="text-gray-500 text-sm">جاري تحميل البيانات...</span>
-    </div>
-</div>
-
-<script>
-let currentPage = 0; // سنبدأ من 0 لأننا سنطلب الصفحة الأولى فوراً
-let isLoading = false;
-let hasMore = true;
-
-const tbody = document.getElementById('sales-tbody');
-const loaderText = document.getElementById('loader-text');
-const filterForm = document.getElementById('filter-form');
-
-// دالة لتنسيق الأرقام والعملات (DZD)
-const formatCurrency = (num) => new Intl.NumberFormat('dz-DZ').format(parseFloat(num || 0));
-
-async function loadMoreSales(reset = false) {
-    if (isLoading || (!hasMore && !reset)) return;
-    
-    isLoading = true;
-    if (reset) {
-        currentPage = 1;
-        hasMore = true;
-        tbody.innerHTML = ''; // مسح الجدول عند تغيير الفلتر
-        loaderText.innerText = "جاري تحميل البيانات...";
-    } else {
-        currentPage++;
-    }
-    
-    // جلب قيم الفلاتر الحالية
-    const search = document.getElementById('search-input').value;
-    const startDate = document.getElementById('start-date').value;
-    const endDate = document.getElementById('end-date').value;
-
-    const url = `/api/sales?page=${currentPage}&search=${search}&start_date=${startDate}&end_date=${endDate}`;
-    
-    try {
-        const response = await fetch(url);
-        const data = await response.json();
-        
-        if (data.length === 0) {
-            hasMore = false;
-            loaderText.innerText = currentPage === 1 ? "لا توجد نتائج مطابقة لبحثك." : "نهاية السجل.";
-            document.querySelector('.animate-spin').style.display = 'none';
-            return;
-        }
-
-        data.forEach(sale => {
-            const row = `
-                <tr class="table-row-dark transition-colors border-b border-gray-800/50">
-                    <td class="p-4 text-gray-500 font-mono text-center">#${sale.NO}</td>
-                    <td class="p-4 font-semibold text-white">${sale.Nom || 'زبون عام'}</td>
-                    <td class="p-4 text-gray-400 text-center text-xs" dir="ltr">${sale.Dates}</td>
-                    <td class="p-4 text-gray-300 truncate max-w-xs" title="${sale.Objets}">${sale.Objets || '-'}</td>
-                    <td class="p-4 gold-accent font-bold text-center">${parseFloat(sale.Poids).toFixed(2)} غ</td>
-                    <td class="p-4 text-green-400 font-bold text-center">${formatCurrency(sale.Prix)}</td>
-                    <td class="p-4 text-blue-400 text-center">${formatCurrency(sale.Vers)}</td>
-                    <td class="p-4 text-red-500 font-bold text-center">${parseFloat(sale.Reste_g).toFixed(2)} غ</td>
-                    <td class="p-4 text-gray-500 italic text-xs">${sale.Observation || '-'}</td>
+<section class="data-panel" aria-label="{{ t('sales.table_aria') }}">
+    <div class="table-scroll">
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>{{ t("common.number") }}</th>
+                    <th>{{ t("common.type") }}</th>
+                    <th>{{ t("common.client") }}</th>
+                    <th>{{ t("common.date") }}</th>
+                    <th>{{ t("common.products") }}</th>
+                    <th>{{ t("common.weight") }}</th>
+                    <th>{{ t("common.total") }}</th>
+                    <th>{{ t("common.paid") }}</th>
+                    <th>{{ t("common.remaining") }}</th>
+                    <th>{{ t("common.notes") }}</th>
+                    <th>{{ t("common.details") }}</th>
                 </tr>
-            `;
-            tbody.insertAdjacentHTML('beforeend', row);
+            </thead>
+            <tbody id="sales-table-body"></tbody>
+        </table>
+        <div class="state-row" id="sales-table-state">
+            <span class="spinner" aria-hidden="true"></span>
+        </div>
+    </div>
+</section>
+
+<section class="mobile-list" id="sales-cards" aria-label="{{ t('sales.mobile_aria') }}"></section>
+
+<div class="load-more-wrap">
+    <button class="btn" id="sales-load-more" type="button">{{ t("common.load_more") }}</button>
+</div>
+
+<dialog class="details-dialog" id="sale-details-dialog">
+    <div class="details-header">
+        <h3 id="sale-details-title">{{ t("common.details") }}</h3>
+        <button class="btn btn-ghost details-close" type="button" data-close-details aria-label="{{ t('common.details') }}">&#10005;</button>
+    </div>
+    <div class="details-body" id="sale-details-body"></div>
+</dialog>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    (() => {
+        const {
+            apiGet,
+            debounce,
+            escapeHtml,
+            formatCompactMoney,
+            formatDate,
+            formatMoney,
+            formatWeight,
+            setLoading,
+            t,
+            toNumber
+        } = window.GoldShop;
+
+        const form = document.getElementById("sales-filter");
+        const resetButton = document.getElementById("sales-reset");
+        const loadMoreButton = document.getElementById("sales-load-more");
+        const tableBody = document.getElementById("sales-table-body");
+        const tableState = document.getElementById("sales-table-state");
+        const cards = document.getElementById("sales-cards");
+        const countEl = document.getElementById("loaded-count");
+        const totalEl = document.getElementById("loaded-total");
+        const paidEl = document.getElementById("loaded-paid");
+        const weightEl = document.getElementById("loaded-weight");
+        const detailsDialog = document.getElementById("sale-details-dialog");
+        const detailsTitle = document.getElementById("sale-details-title");
+        const detailsBody = document.getElementById("sale-details-body");
+
+        const state = {
+            page: 0,
+            perPage: 25,
+            hasMore: true,
+            loading: false,
+            rows: []
+        };
+
+        const filters = () => ({
+            search: form.search.value.trim(),
+            start_date: form.start_date.value,
+            end_date: form.end_date.value,
+            debt_status: form.debt_status.value,
+            per_page: state.perPage
         });
 
-        isLoading = false;
-    } catch (error) {
-        console.error("خطأ أثناء تحميل البيانات:", error);
-        loaderText.innerText = "حدث خطأ أثناء جلب البيانات.";
-        isLoading = false;
-    }
-}
+        const recordBadge = (row) => {
+            if (row.record_type === "PAYMENT") {
+                return `<span class="badge badge-payment">${escapeHtml(t("sales.payment_badge"))}</span>`;
+            }
+            return `<span class="badge badge-sale">${escapeHtml(t("sales.invoice_badge"))}</span>`;
+        };
 
-// مراقبة الوصول لنهاية الصفحة
-const observer = new IntersectionObserver((entries) => {
-    if (entries[0].isIntersecting && hasMore) {
-        loadMoreSales();
-    }
-}, { threshold: 0.1 });
+        const debtBadge = (row) => {
+            const moneyDebt = toNumber(row.Reste_DA);
+            const weightDebt = toNumber(row.Reste_g);
+            if (moneyDebt <= 0.05 && weightDebt <= 0.005) {
+                return `<span class="badge badge-paid">${escapeHtml(t("sales.paid_badge"))}</span>`;
+            }
+            return `<span class="badge badge-debt">${escapeHtml(t("sales.debt_badge"))}</span>`;
+        };
 
-observer.observe(document.getElementById('loading-sentinel'));
+        const detailKey = (row) => `${row.record_type || "SALE"}:${row.NO}`;
 
-// معالجة الفلترة عند الضغط على زر التحديث
-filterForm.addEventListener('submit', (e) => {
-    e.preventDefault();
-    loadMoreSales(true);
-});
+        const detailButton = (row) => `
+            <button class="btn btn-ghost record-detail-btn" type="button" data-sale-details="${escapeHtml(detailKey(row))}">
+                ${escapeHtml(t("common.show"))}
+            </button>
+        `;
+
+        const itemType = (item) => item.item_type === "PIECE" ? t("item_types.piece") : t("item_types.weight");
+
+        const productDetails = (item) => {
+            const soldQuantity = item.item_type === "PIECE" ? "-" : formatWeight(item.sold_weight);
+            const paidWeight = item.item_type === "PIECE" ? "-" : formatWeight(item.item_paid_weight);
+            return `
+                <article class="sold-product">
+                    <div class="product-top">
+                        <strong dir="auto">${escapeHtml(item.item_name || "-")}</strong>
+                        <span class="cell-muted" dir="ltr">${escapeHtml(item.barcode || "-")}</span>
+                    </div>
+                    <div class="product-facts">
+                        <div class="product-fact"><span>${escapeHtml(t("common.type"))}</span><strong>${escapeHtml(itemType(item))}</strong></div>
+                        <div class="product-fact"><span>${escapeHtml(t("inventory.category"))}</span><strong dir="auto">${escapeHtml(item.category_name || "-")}</strong></div>
+                        <div class="product-fact"><span>${escapeHtml(t("inventory.metal"))}</span><strong dir="auto">${escapeHtml(item.metal_type_name || item.metal_name || "-")} (${escapeHtml(item.metal_purity || "-")})</strong></div>
+                        <div class="product-fact"><span>${escapeHtml(t("common.weight"))}</span><strong dir="ltr">${soldQuantity}</strong></div>
+                        <div class="product-fact"><span>${escapeHtml(t("common.paid"))}</span><strong dir="ltr">${paidWeight}</strong></div>
+                        <div class="product-fact"><span>${escapeHtml(t("common.total"))}</span><strong dir="ltr">${formatMoney(item.sold_price)}</strong></div>
+                        <div class="product-fact"><span>${escapeHtml(t("inventory.supplier"))}</span><strong dir="auto">${escapeHtml(item.supplier_name || "-")}</strong></div>
+                        <div class="product-fact"><span>${escapeHtml(t("inventory.storage_place"))}</span><strong dir="auto">${escapeHtml(item.location_name || "-")}</strong></div>
+                    </div>
+                </article>
+            `;
+        };
+
+        const showDetailsDialog = () => {
+            if (!detailsDialog.open) detailsDialog.showModal();
+        };
+
+        const transactionSummary = (row) => `
+            <section class="details-summary">
+                <div class="details-chip"><span>${escapeHtml(t("common.client"))}</span><strong dir="auto">${escapeHtml(row.Nom || t("common.general_client"))}</strong></div>
+                <div class="details-chip"><span>${escapeHtml(t("common.date"))}</span><strong dir="ltr">${formatDate(row.Dates)}</strong></div>
+                <div class="details-chip"><span>${escapeHtml(t("common.amount"))}</span><strong class="value-positive" dir="ltr">${formatMoney(row.Prix || row.Vers)}</strong></div>
+                <div class="details-chip"><span>${escapeHtml(t("common.paid"))}</span><strong class="value-info" dir="ltr">${formatMoney(row.Vers)}</strong></div>
+            </section>
+        `;
+
+        const openSaleDetails = async (row) => {
+            detailsTitle.textContent = `${t("common.details")} #${row.sale_id || row.NO}`;
+            detailsBody.innerHTML = '<div class="state-row"><span class="spinner" aria-hidden="true"></span></div>';
+            showDetailsDialog();
+            if (!row.sale_id) {
+                detailsBody.innerHTML = `
+                    ${transactionSummary(row)}
+                    <div class="details-chip"><span>${escapeHtml(t("common.products"))}</span><strong dir="auto">${escapeHtml(row.Objets || "-")}</strong></div>
+                `;
+                return;
+            }
+            try {
+                const payload = await apiGet(`/api/v1/sales/${encodeURIComponent(row.sale_id)}`);
+                const sale = payload.data || {};
+                const items = Array.isArray(sale.items) ? sale.items : [];
+                detailsBody.innerHTML = `
+                    <section class="details-summary">
+                        <div class="details-chip"><span>${escapeHtml(t("common.client"))}</span><strong dir="auto">${escapeHtml(sale.client_name || t("common.general_client"))}</strong></div>
+                        <div class="details-chip"><span>${escapeHtml(t("common.date"))}</span><strong dir="ltr">${formatDate(sale.sale_date)}</strong></div>
+                        <div class="details-chip"><span>${escapeHtml(t("common.total"))}</span><strong class="value-positive" dir="ltr">${formatMoney(sale.final_amount)}</strong></div>
+                        <div class="details-chip"><span>${escapeHtml(t("common.paid"))}</span><strong class="value-info" dir="ltr">${formatMoney(sale.paid_amount)}</strong></div>
+                    </section>
+                    <h4 class="products-title">${escapeHtml(t("common.products"))}</h4>
+                    <section class="sold-products">${items.length ? items.map(productDetails).join("") : "-"}</section>
+                `;
+            } catch (error) {
+                detailsBody.innerHTML = `<div class="state-row">${escapeHtml(error.message || t("sales.load_error"))}</div>`;
+            }
+        };
+
+        const renderSummary = () => {
+            const totals = state.rows.reduce((acc, row) => {
+                acc.count += 1;
+                acc.total += toNumber(row.Prix);
+                acc.paid += toNumber(row.Vers);
+                acc.weight += toNumber(row.Reste_g);
+                return acc;
+            }, { count: 0, total: 0, paid: 0, weight: 0 });
+
+            countEl.textContent = totals.count;
+            totalEl.textContent = formatCompactMoney(totals.total);
+            paidEl.textContent = formatCompactMoney(totals.paid);
+            weightEl.textContent = formatWeight(totals.weight);
+        };
+
+        const tableRow = (row) => `
+            <tr>
+                <td class="cell-muted">#${escapeHtml(row.NO)}</td>
+                <td>${recordBadge(row)}</td>
+                <td><strong>${escapeHtml(row.Nom || t("common.general_client"))}</strong></td>
+                <td class="cell-muted" dir="ltr">${formatDate(row.Dates)}</td>
+                <td dir="auto">${escapeHtml(row.Objets || "-")}</td>
+                <td class="value-warning" dir="ltr">${formatWeight(row.Poids)}</td>
+                <td class="value-positive" dir="ltr">${formatMoney(row.Prix)}</td>
+                <td class="value-info" dir="ltr">${formatMoney(row.Vers)}</td>
+                <td>${debtBadge(row)}</td>
+                <td class="cell-dim" dir="auto">${escapeHtml(row.Observation || "-")}</td>
+                <td>${detailButton(row)}</td>
+            </tr>
+        `;
+
+        const cardRow = (row) => `
+            <article class="data-card">
+                <div class="card-top">
+                    <div>
+                        <h3 class="card-title">${escapeHtml(row.Nom || t("common.general_client"))}</h3>
+                        <div class="card-subtitle" dir="ltr">#${escapeHtml(row.NO)} - ${formatDate(row.Dates)}</div>
+                    </div>
+                    <div>${recordBadge(row)}</div>
+                </div>
+                <div class="card-lines">
+                    <div class="info-line">
+                        <span class="info-label">${escapeHtml(t("common.products"))}</span>
+                        <span class="info-value" dir="auto">${escapeHtml(row.Objets || "-")}</span>
+                    </div>
+                    <div class="info-line">
+                        <span class="info-label">${escapeHtml(t("common.weight"))}</span>
+                        <span class="info-value value-warning">${formatWeight(row.Poids)}</span>
+                    </div>
+                    <div class="info-line">
+                        <span class="info-label">${escapeHtml(t("common.total"))}</span>
+                        <span class="info-value value-positive">${formatMoney(row.Prix)}</span>
+                    </div>
+                    <div class="info-line">
+                        <span class="info-label">${escapeHtml(t("common.paid"))}</span>
+                        <span class="info-value value-info">${formatMoney(row.Vers)}</span>
+                    </div>
+                    <div class="info-line">
+                        <span class="info-label">${escapeHtml(t("common.status"))}</span>
+                        <span class="info-value">${debtBadge(row)}</span>
+                    </div>
+                    <div class="info-line"><span class="info-label">${escapeHtml(t("common.details"))}</span><span class="info-value">${detailButton(row)}</span></div>
+                </div>
+            </article>
+        `;
+
+        const renderRows = (newRows, append) => {
+            if (!append) {
+                tableBody.innerHTML = "";
+                cards.innerHTML = "";
+            }
+
+            if (newRows.length) {
+                tableBody.insertAdjacentHTML("beforeend", newRows.map(tableRow).join(""));
+                cards.insertAdjacentHTML("beforeend", newRows.map(cardRow).join(""));
+            }
+
+            const empty = state.rows.length === 0;
+            tableState.style.display = empty ? "flex" : "none";
+            tableState.textContent = empty ? t("sales.empty") : "";
+            cards.innerHTML = empty ? `<div class="state-row">${escapeHtml(t("sales.empty"))}</div>` : cards.innerHTML;
+            loadMoreButton.style.display = state.hasMore ? "inline-flex" : "none";
+            loadMoreButton.disabled = !state.hasMore || state.loading;
+            loadMoreButton.textContent = state.hasMore ? t("common.load_more") : t("sales.end");
+            renderSummary();
+        };
+
+        const loadSales = async ({ reset = false } = {}) => {
+            if (state.loading || (!state.hasMore && !reset)) return;
+            state.loading = true;
+            setLoading(loadMoreButton, true);
+
+            if (reset) {
+                state.page = 0;
+                state.hasMore = true;
+                state.rows = [];
+                tableBody.innerHTML = "";
+                cards.innerHTML = "";
+                tableState.innerHTML = '<span class="spinner" aria-hidden="true"></span>';
+                tableState.style.display = "flex";
+                renderSummary();
+            }
+
+            try {
+                const nextPage = state.page + 1;
+                const payload = await apiGet("/api/v1/sales", {
+                    ...filters(),
+                    page: nextPage
+                });
+
+                const rows = Array.isArray(payload.data) ? payload.data : [];
+                state.page = nextPage;
+                state.hasMore = Boolean(payload.meta && payload.meta.has_more);
+                state.rows = reset ? rows : state.rows.concat(rows);
+                renderRows(rows, !reset);
+            } catch (error) {
+                tableState.style.display = "flex";
+                tableState.textContent = error.message || t("sales.load_error");
+                cards.innerHTML = `<div class="state-row">${escapeHtml(error.message || t("sales.load_error"))}</div>`;
+            } finally {
+                state.loading = false;
+                setLoading(loadMoreButton, false);
+                loadMoreButton.disabled = !state.hasMore;
+                if (!state.hasMore && state.rows.length > 0) {
+                    loadMoreButton.textContent = t("sales.end");
+                }
+            }
+        };
+
+        form.addEventListener("submit", (event) => {
+            event.preventDefault();
+            loadSales({ reset: true });
+        });
+
+        form.search.addEventListener("input", debounce(() => loadSales({ reset: true })));
+        resetButton.addEventListener("click", () => {
+            form.reset();
+            loadSales({ reset: true });
+        });
+        loadMoreButton.addEventListener("click", () => loadSales());
+        document.addEventListener("click", (event) => {
+            const trigger = event.target.closest("[data-sale-details]");
+            if (trigger) {
+                const row = state.rows.find((item) => detailKey(item) === trigger.dataset.saleDetails);
+                if (row) openSaleDetails(row);
+            }
+            if (event.target.closest("[data-close-details]")) detailsDialog.close();
+        });
+        detailsDialog.addEventListener("click", (event) => {
+            if (event.target === detailsDialog) detailsDialog.close();
+        });
+
+        loadSales({ reset: true });
+    })();
 </script>
 {% endblock %}

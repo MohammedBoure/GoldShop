@@ -56,12 +56,22 @@ class SaleReader:
                     return None
 
                 cursor.execute("""
-                    SELECT si.*, i.name as item_name, i.barcode, i.weight,
-                           m.name as metal_name, m.invoice_display_name
+                    SELECT si.*, i.name as item_name, i.barcode, i.item_type,
+                           i.weight, i.quantity,
+                           c.name as category_name,
+                           m.name as metal_name, m.name as metal_type_name,
+                           m.purity_value as metal_purity,
+                           m.invoice_display_name as metal_invoice_name,
+                           sp.name as supplier_name,
+                           l.name as location_name
                     FROM SaleItems si
                     JOIN Inventory i ON si.inventory_id = i.id
+                    LEFT JOIN Categories c ON i.category_id = c.id
                     LEFT JOIN MetalTypes m ON i.metal_type_id = m.id
+                    LEFT JOIN Suppliers sp ON i.supplier_id = sp.id
+                    LEFT JOIN StorageLocations l ON i.location_id = l.id
                     WHERE si.sale_id = %s
+                    ORDER BY si.id ASC
                 """, (sale_id,))
                 sale['items'] = cursor.fetchall()
 

@@ -17,6 +17,14 @@ class InventoryManager:
     def __init__(self, db_instance):
         self.db = db_instance
 
+    @staticmethod
+    def _real_stock_condition(alias: str = "i") -> str:
+        return f"""(
+            ({alias}.item_type = 'WEIGHT' AND COALESCE({alias}.remaining_weight, 0) > 0)
+            OR
+            ({alias}.item_type = 'PIECE' AND COALESCE({alias}.remaining_quantity, 0) > 0)
+        )"""
+
     def add_item(self, name: str, metal_type_id: int = None, weight: float = None,
                  quantity: int = 1, category_id: int = None, barcode: str = None,
                  metal_cost_per_gram: float = 0.0, labor_cost_per_gram: float = 0.0, 
@@ -249,6 +257,7 @@ class InventoryManager:
 
                 if status == "Available":
                     query += " AND i.status IN ('Available', 'Partially_Sold')"
+                    query += f" AND {self._real_stock_condition('i')}"
                 elif status:
                     query += " AND i.status = %s"
                     params.append(status)
@@ -271,9 +280,11 @@ class InventoryManager:
         
     def get_inventory_paginated(self, limit: int, offset: int, search_text: str = None, 
                                 show_zero_stock: bool = False, category_id: int = None,
+                                metal_type_id: int = None, location_id: int = None,
                                 sort_col: int = 0, sort_dir: str = 'DESC',
                                 status_filter: str = 'ALL',
-                                min_weight: float = None, max_weight: float = None) -> Tuple[List[Dict], int, float]:
+                                min_weight: float = None, max_weight: float = None,
+                                include_totals: bool = True) -> Tuple[List[Dict], int, float]:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
@@ -283,23 +294,38 @@ class InventoryManager:
                     LEFT JOIN Categories c ON i.category_id = c.id
                     LEFT JOIN MetalTypes mt ON i.metal_type_id = mt.id
                     LEFT JOIN Suppliers s ON i.supplier_id = s.id
+                    LEFT JOIN StorageLocations l ON i.location_id = l.id
                     LEFT JOIN Clients cl ON i.reserved_for_client_id = cl.id
                     WHERE 1=1
                 """
                 params = []
+                status_value = (status_filter or 'ALL').strip()
+                normalized_status = status_value.upper()
 
                 if not show_zero_stock:
-                    base_query += " AND (i.remaining_quantity > 0 OR i.remaining_weight > 0)"
+                    base_query += f" AND {self._real_stock_condition('i')}"
 
-                if status_filter != 'ALL':
+                if normalized_status == 'SELLABLE':
+                    base_query += " AND i.status IN ('Available', 'Partially_Sold')"
+                elif normalized_status == 'IN_STOCK':
+                    base_query += " AND i.status IN ('Available', 'Partially_Sold', 'Reserved')"
+                elif normalized_status != 'ALL':
                     base_query += " AND i.status = %s"
-                    params.append(status_filter)
+                    params.append(status_value)
                 elif not show_zero_stock:
                     base_query += " AND i.status IN ('Available', 'Partially_Sold', 'Reserved')"
 
                 if category_id:
                     base_query += " AND i.category_id = %s"
                     params.append(category_id)
+
+                if metal_type_id:
+                    base_query += " AND i.metal_type_id = %s"
+                    params.append(metal_type_id)
+
+                if location_id:
+                    base_query += " AND i.location_id = %s"
+                    params.append(location_id)
 
                 if search_text:
                     base_query += " AND (i.barcode LIKE %s OR i.name LIKE %s OR cl.name LIKE %s)"
@@ -323,23 +349,29 @@ class InventoryManager:
                 order_by_clause = sort_mapping.get(sort_col, "i.id")
                 direction = "ASC" if sort_dir.upper() == "ASC" else "DESC"
 
-                count_query = """
-                    SELECT 
-                        COUNT(*) as total, 
-                        SUM(IF(i.item_type = 'WEIGHT', i.remaining_weight, 0)) as total_weight 
-                """ + base_query
-                cursor.execute(count_query, tuple(params))
-                count_res = cursor.fetchone()
-                
-                total_count = count_res['total']
-                total_weight = float(count_res['total_weight'] or 0.0)
+                total_count = 0
+                total_weight = 0.0
+                if include_totals:
+                    count_query = """
+                        SELECT
+                            COUNT(*) as total,
+                            SUM(IF(i.item_type = 'WEIGHT', i.remaining_weight, 0)) as total_weight
+                    """ + base_query
+                    cursor.execute(count_query, tuple(params))
+                    count_res = cursor.fetchone()
+
+                    total_count = count_res['total']
+                    total_weight = float(count_res['total_weight'] or 0.0)
 
                 data_query = """
                     SELECT 
                         i.*, 
                         c.name as category_name, 
                         mt.name as metal_type_name,
+                        mt.purity_value as metal_purity,
+                        mt.metal_category as metal_category,
                         s.name as supplier_name,
+                        l.name as location_name,
                         cl.name as reserved_client_name
                 """ + base_query + f" ORDER BY {order_by_clause} {direction} LIMIT %s OFFSET %s"
                 
@@ -374,7 +406,7 @@ class InventoryManager:
                     WHERE metal_type_id = %s 
                     AND status IN ('Available', 'Partially_Sold')
                     AND item_type = 'WEIGHT'
-                    AND (remaining_weight > 0 OR weight > 0)
+                    AND COALESCE(remaining_weight, 0) > 0
                 """
                 cursor.execute(query, (new_price_per_gram, new_price_per_gram, new_price_per_gram, new_price_per_gram, metal_type_id))
                 rows_affected = cursor.rowcount
@@ -392,7 +424,11 @@ class InventoryManager:
                 cursor = conn.cursor()
                 
                 # الشروط الأساسية
-                where_clause = "WHERE status IN ('Available', 'Partially_Sold') AND item_type = 'WEIGHT'"
+                where_clause = (
+                    "WHERE status IN ('Available', 'Partially_Sold') "
+                    "AND item_type = 'WEIGHT' "
+                    "AND COALESCE(remaining_weight, 0) > 0"
+                )
                 params = []
 
                 # تحديد الهدف (كل المخزون، فئة معينة، أو معدن معين)
@@ -458,8 +494,9 @@ class InventoryManager:
                     WHERE item_type = 'WEIGHT'
                     AND status IN ('Available', 'Partially_Sold')
                     AND margin_type = %s
-                    AND COALESCE(remaining_weight, weight) >= %s 
-                    AND COALESCE(remaining_weight, weight) <= %s
+                    AND COALESCE(remaining_weight, 0) > 0
+                    AND remaining_weight >= %s
+                    AND remaining_weight <= %s
                 """
                 # المعاملات: الفائدة الجديدة (للحفظ)، الفائدة للنسبة المئوية، الفائدة للمبلغ الثابت، نوع الفائدة، الوزن الأدنى، الوزن الأقصى
                 cursor.execute(query, (new_margin, new_margin, new_margin, margin_type, min_weight, max_weight))
@@ -470,6 +507,74 @@ class InventoryManager:
         except Exception as e:
             import logging
             logging.error(f"Error update_margin_by_weight_range: {e}")
+            return -1
+
+    def update_market_price_by_reference(
+        self,
+        reference_purity: float,
+        new_price: float,
+        target_metal_ids: list,
+        currency_code: str = None,
+    ) -> int:
+        """Reprice remaining weighted stock while preserving each item's margin."""
+        if not target_metal_ids or reference_purity <= 0 or new_price <= 0:
+            return -1
+
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                placeholders = ",".join(["%s"] * len(target_metal_ids))
+                query = f"""
+                    UPDATE Inventory i
+                    JOIN MetalTypes mt ON i.metal_type_id = mt.id
+                    SET
+                        i.metal_cost_per_gram = (%s / %s) * mt.purity_value,
+                        i.total_cost = (
+                            ((%s / %s) * mt.purity_value) + COALESCE(i.labor_cost_per_gram, 0)
+                        ) * COALESCE(i.remaining_weight, 0),
+                        i.selling_price = CASE
+                            WHEN i.margin_type = 'PERCENTAGE' THEN
+                                (
+                                    ((%s / %s) * mt.purity_value) + COALESCE(i.labor_cost_per_gram, 0)
+                                ) * (1 + (COALESCE(i.profit_margin, 0) / 100)) * COALESCE(i.remaining_weight, 0)
+                            ELSE
+                                (
+                                    ((%s / %s) * mt.purity_value)
+                                    + COALESCE(i.labor_cost_per_gram, 0)
+                                    + COALESCE(i.profit_margin, 0)
+                                ) * COALESCE(i.remaining_weight, 0)
+                        END
+                    WHERE i.status IN ('Available', 'Partially_Sold')
+                    AND i.item_type = 'WEIGHT'
+                    AND COALESCE(i.remaining_weight, 0) > 0
+                    AND mt.id IN ({placeholders})
+                """
+                params = [
+                    new_price, reference_purity,
+                    new_price, reference_purity,
+                    new_price, reference_purity,
+                    new_price, reference_purity,
+                    *target_metal_ids,
+                ]
+                cursor.execute(query, tuple(params))
+                affected = cursor.rowcount
+
+                if currency_code:
+                    cursor.execute(
+                        "SELECT id FROM Currencies WHERE code = %s",
+                        (currency_code,),
+                    )
+                    if cursor.fetchone() is None:
+                        raise ValueError(f"System currency {currency_code} was not found.")
+                    cursor.execute(
+                        "UPDATE Currencies SET exchange_rate = %s WHERE code = %s",
+                        (new_price, currency_code),
+                    )
+
+                conn.commit()
+                return affected
+        except Exception as e:
+            logging.error(f"Error in update_market_price_by_reference: {e}")
             return -1
         
     def update_prices_by_reference(self, reference_purity: float, new_price: float, target_metal_ids: list, target_margin_type: str = 'PERCENTAGE', margin_adjustment: float = 0.0) -> int:
@@ -517,7 +622,7 @@ class InventoryManager:
                         
                     WHERE i.status IN ('Available', 'Partially_Sold') 
                     AND i.item_type = 'WEIGHT'
-                    AND (i.remaining_weight > 0 OR i.weight > 0)
+                    AND COALESCE(i.remaining_weight, 0) > 0
                     AND mt.id IN ({format_strings})
                 """
                 
