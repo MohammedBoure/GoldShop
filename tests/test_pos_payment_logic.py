@@ -1,11 +1,24 @@
+import sys
+import types
 import unittest
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
+
+try:
+    import qtawesome  # noqa: F401
+except ModuleNotFoundError:
+    qtawesome = types.ModuleType("qtawesome")
+    qtawesome.icon = lambda *_args, **_kwargs: None
+    sys.modules["qtawesome"] = qtawesome
 
 from ui.widgets.sales.multi_currency_dialog._payment_calculator import PaymentCalculator
 from ui.widgets.sales.multi_currency_dialog.multi_currency_payment_dialog import MultiCurrencyPaymentDialog
+from ui.widgets.sales.POS.pos_cart_manager import POSCartManager
 from ui.widgets.sales.POS.pos_checkout_manager import POSCheckoutManager
+from ui.widgets.sales.POS.pos_client_manager import POSClientManager
+from ui.widgets.sales.POS.pos_discount_manager import POSDiscountManager
 from ui.widgets.sales.POS.pos_reserved_item_handler import POSReservedItemHandler
+from ui.widgets.sales.POS.pos_session_manager import POSSessionManager
 from tests.support import FakeConnection, FakeDB, ScriptedCursor
 
 
@@ -245,6 +258,163 @@ class POSReservedItemTests(unittest.TestCase):
         self.assertEqual(calls[0].kwargs["paid_weight"], 1.0)
         self.assertEqual(calls[1].kwargs["amount_paid"], 30.0)
         self.assertEqual(calls[1].kwargs["paid_weight"], 1.5)
+
+
+class CartLogicHarness(POSCartManager):
+    def __init__(self):
+        self.cart_items = []
+        self.refresh_cart = MagicMock()
+
+
+class POSCartLogicTests(unittest.TestCase):
+    def test_weight_item_percentage_margin_uses_remaining_weight_for_cart_total(self):
+        harness = CartLogicHarness()
+        harness.add_item_to_cart_logic({
+            "id": 3,
+            "item_type": "WEIGHT",
+            "weight": 5,
+            "remaining_weight": 2,
+            "metal_cost_per_gram": 100,
+            "labor_cost_per_gram": 20,
+            "profit_margin": 25,
+            "margin_type": "PERCENTAGE",
+        })
+        item = harness.cart_items[0]
+        self.assertEqual(item["cart_unit_price"], 750.0)
+        self.assertEqual(item["cart_line_total"], 300.0)
+        self.assertEqual(item["cart_sold_weight"], 2.0)
+        harness.refresh_cart.assert_called_once_with()
+
+    def test_partially_sold_unit_item_uses_exact_remaining_debt(self):
+        harness = CartLogicHarness()
+        harness.add_item_to_cart_logic({
+            "id": 4,
+            "item_type": "PIECE",
+            "remaining_quantity": 1,
+            "selling_price": 300,
+            "status": "Partially_Sold",
+            "exact_remaining_debt": 95,
+        })
+        item = harness.cart_items[0]
+        self.assertEqual(item["cart_unit_price"], 95)
+        self.assertEqual(item["cart_line_total"], 95)
+
+
+class DiscountLogicHarness(POSDiscountManager):
+    def __init__(self, cart_items, mode="NONE"):
+        self.cart_items = cart_items
+        self.current_discount_mode = mode
+        self.discount_percent = 0.0
+        self.final_price_val = 0.0
+        self.calculated_discount_amount = 0.0
+        self.target_price_per_gram = 0.0
+        self.fixed_discount_amount = 0.0
+        self.lbl_total_raw = MagicMock()
+        self.lbl_total_weight = MagicMock()
+        self.lbl_avg_price_per_gram = MagicMock()
+        self.btn_discount_pct = MagicMock()
+        self.btn_discount_value = MagicMock()
+        self.lbl_discount_amount_display = MagicMock()
+        self.lbl_net_to_pay = MagicMock()
+        self.btn_price_per_gram = MagicMock()
+
+
+class POSDiscountLogicTests(unittest.TestCase):
+    def test_percentage_discount_calculates_final_price_and_displayed_net(self):
+        harness = DiscountLogicHarness([{"cart_line_total": 200, "cart_sold_weight": 2}], "PERCENT")
+        harness.discount_percent = 10
+        harness.update_totals()
+        self.assertEqual(harness.calculated_discount_amount, 20.0)
+        self.assertEqual(harness.final_price_val, 180.0)
+        harness.lbl_net_to_pay.setText.assert_called_once_with("180.00 DA")
+
+    def test_price_per_gram_mode_recalculates_discount_from_total_weight(self):
+        harness = DiscountLogicHarness([{"cart_line_total": 300, "cart_sold_weight": 2}], "PRICE_PER_GRAM")
+        harness.target_price_per_gram = 120
+        harness.update_totals()
+        self.assertEqual(harness.final_price_val, 240)
+        self.assertEqual(harness.calculated_discount_amount, 60)
+        self.assertEqual(harness.discount_percent, 20)
+
+    def test_final_price_mode_preserves_fixed_discount_when_cart_grows(self):
+        harness = DiscountLogicHarness([{"cart_line_total": 300}], "FINAL_PRICE")
+        harness.fixed_discount_amount = 50
+        harness.update_totals()
+        self.assertEqual(harness.final_price_val, 250)
+        harness.cart_items.append({"cart_line_total": 100})
+        harness.update_totals()
+        self.assertEqual(harness.calculated_discount_amount, 50)
+        self.assertEqual(harness.final_price_val, 350)
+
+    def test_empty_cart_resets_all_discount_modes(self):
+        harness = DiscountLogicHarness([], "PERCENT")
+        harness.discount_percent = 25
+        harness.fixed_discount_amount = 10
+        harness.update_totals()
+        self.assertEqual(harness.current_discount_mode, "NONE")
+        self.assertEqual(harness.final_price_val, 0)
+        self.assertEqual(harness.calculated_discount_amount, 0)
+
+
+class ClientLogicHarness(POSClientManager):
+    def __init__(self):
+        self.manager = SimpleNamespace(
+            customers=MagicMock(),
+            client_payments=MagicMock(),
+        )
+        self.clients_data = []
+        self.current_client_id = None
+        self.btn_select_client = MagicMock()
+        self.lbl_client_balance = MagicMock()
+
+
+class POSClientLogicTests(unittest.TestCase):
+    def test_load_clients_selects_walk_in_client_by_name(self):
+        harness = ClientLogicHarness()
+        harness.manager.customers.get_all_customers_with_balances.return_value = [
+            {"id": 6, "name": "Aya"},
+            {"id": 1, "name": "Client Passager"},
+        ]
+        harness.manager.client_payments.get_available_deposits.return_value = []
+        harness.load_clients()
+        self.assertEqual(harness.current_client_id, 1)
+        harness.btn_select_client.setText.assert_called_once_with(" Client Passager")
+
+    def test_selected_client_balance_displays_cash_and_weighted_versements(self):
+        harness = ClientLogicHarness()
+        harness.clients_data = [{"id": 7, "name": "Nadia"}]
+        harness.manager.client_payments.get_available_deposits.return_value = [
+            {"remaining_amount": 50, "metal_rate_at_payment": 10},
+            {"remaining_amount": 25, "amount": 100, "purchased_weight": 4},
+        ]
+        harness.set_current_client(7, is_reserved_auto=True)
+        balance_text = harness.lbl_client_balance.setText.call_args.args[0]
+        self.assertIn("75.00 DA", balance_text)
+        self.assertIn("6.000 g", balance_text)
+        harness.lbl_client_balance.show.assert_called_once_with()
+        harness.btn_select_client.setText.assert_called_once_with(" Nadia (Réservé)")
+
+
+class SessionLogicHarness(POSSessionManager):
+    def __init__(self, is_open):
+        self.manager = SimpleNamespace(sessions=MagicMock())
+        self.manager.sessions.is_register_open.return_value = is_open
+        self.session_info = {"location_id": 2}
+        self.request_close = MagicMock()
+
+
+class POSSessionLogicTests(unittest.TestCase):
+    def test_open_register_allows_sale_without_prompting_for_closure(self):
+        harness = SessionLogicHarness(True)
+        self.assertTrue(harness.verify_session_active())
+        harness.request_close.assert_not_called()
+
+    def test_closed_register_blocks_sale_and_requests_closure(self):
+        harness = SessionLogicHarness(False)
+        with patch("ui.widgets.sales.POS.pos_session_manager.QMessageBox.critical") as critical:
+            self.assertFalse(harness.verify_session_active())
+        critical.assert_called_once()
+        harness.request_close.assert_called_once_with()
 
 
 if __name__ == "__main__":

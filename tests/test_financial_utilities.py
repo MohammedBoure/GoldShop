@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from bs4 import BeautifulSoup
 
@@ -60,6 +60,15 @@ class VersementOperationTests(unittest.TestCase):
         cursor = ScriptedCursor()
         attach_source_payment_to_operation(cursor, 12, 15)
         self.assertEqual(cursor.executed[0][1], (15, 12))
+
+    def test_non_versement_payment_without_source_does_not_create_operation(self):
+        cursor = ScriptedCursor()
+        self.assertIsNone(ensure_versement_operation(cursor, 5, payment_type="CARD"))
+        self.assertEqual(cursor.executed, [])
+
+    def test_operation_creation_failure_returns_none_without_escaping(self):
+        cursor = ScriptedCursor(responses=[RuntimeError("insert failed")])
+        self.assertIsNone(ensure_versement_operation(cursor, 5, payment_type="VERSEMENT_LIBRE"))
 
 
 class CurrencyConversionTests(unittest.TestCase):
@@ -156,6 +165,48 @@ class MarketRateParsingTests(unittest.TestCase):
         self.assertEqual([rate["currency_name"] for rate in rates], ["Euro", "Dollar US"])
         self.assertEqual(rates[0]["buy_price"], 280.0)
         self.assertEqual(rates[0]["sell_price"], 282.0)
+
+    def test_single_online_price_applies_default_sell_margin(self):
+        soup = BeautifulSoup("<div>Riyal Qatari 64</div>", "html.parser")
+        rate = self.manager._smart_parse(soup)[0]
+        self.assertEqual(rate["buy_price"], 62.0)
+        self.assertEqual(rate["sell_price"], 64.0)
+
+    def test_fetch_online_returns_first_valid_source_with_multiple_rates(self):
+        response = Mock(
+            status_code=200,
+            text="<div>Euro 280 282</div><div>Dollar US 236 238</div>",
+        )
+        with patch("database.market_rates_manager.requests.get", return_value=response) as request_get:
+            rates = self.manager.fetch_latest_rates_online()
+        self.assertEqual([rate["currency_name"] for rate in rates], ["Euro", "Dollar US"])
+        request_get.assert_called_once()
+
+    def test_fetch_online_falls_back_to_configured_rates_when_sources_fail(self):
+        with patch("database.market_rates_manager.requests.get", side_effect=OSError("offline")):
+            rates = self.manager.fetch_latest_rates_online()
+        self.assertEqual(
+            [rate["currency_name"] for rate in rates],
+            ["Euro", "Dollar US", "Riyal Qatari", "Dirham UAE"],
+        )
+        self.assertEqual(rates[0]["sell_price"], 282.0)
+
+    def test_save_rates_removes_invalid_rows_and_bulk_inserts_current_values(self):
+        cursor = ScriptedCursor()
+        conn = FakeConnection(cursor)
+        manager = MarketRatesManager(FakeDB(conn))
+        rates = [{"currency_name": "Euro", "buy_price": 280, "sell_price": 282, "retrieved_at": "now"}]
+        manager.save_rates_to_db(rates)
+        self.assertIn("DELETE FROM BlackMarketRates", cursor.executed[0][0])
+        self.assertEqual(cursor.executed[1][1], [("Euro", 280, 282, "now")])
+        self.assertEqual(conn.commits, 1)
+
+    def test_latest_rates_returns_ordered_query_results(self):
+        rows = [{"currency_name": "Euro", "sell_price": 282}]
+        cursor = ScriptedCursor(responses=[rows])
+        manager = MarketRatesManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.get_latest_rates(), rows)
+        self.assertIn("MAX(retrieved_at)", cursor.executed[0][0])
 
 
 class SupplierTransactionFacadeTests(unittest.TestCase):

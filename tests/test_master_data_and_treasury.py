@@ -112,6 +112,28 @@ class InvoiceNoteManagerTests(unittest.TestCase):
         manager = InvoiceNoteManager(FakeDB(FakeConnection(ScriptedCursor(responses=[[("A",), ("B",)]]))))
         self.assertEqual(manager.get_all_notes(), ["A", "B"])
 
+    def test_notes_with_ids_are_available_for_management_view(self):
+        rows = [{"id": 3, "note_text": "Merci"}]
+        cursor = ScriptedCursor(responses=[rows])
+        manager = InvoiceNoteManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.get_all_notes_with_ids(), rows)
+        self.assertIn("ORDER BY note_text ASC", cursor.executed[0][0])
+
+    def test_update_and_delete_note_commit_selected_identifiers(self):
+        update_conn = FakeConnection(ScriptedCursor())
+        delete_conn = FakeConnection(ScriptedCursor())
+        manager = InvoiceNoteManager(FakeDB(update_conn, delete_conn))
+        self.assertTrue(manager.update_note(5, "  Nouveau  "))
+        self.assertTrue(manager.delete_note(6))
+        self.assertEqual(update_conn.cursor_instance.executed[0][1], ("Nouveau", 5))
+        self.assertEqual(delete_conn.cursor_instance.executed[0][1], (6,))
+        self.assertEqual(update_conn.commits, 1)
+        self.assertEqual(delete_conn.commits, 1)
+
+    def test_bulk_notes_rejects_only_blank_entries_without_database_access(self):
+        manager = InvoiceNoteManager(FakeDB())
+        self.assertFalse(manager.add_notes_bulk(["", "   "]))
+
 
 class ExpenseCategoryAndHistoryTests(unittest.TestCase):
     def test_expense_category_add_returns_success_and_commits(self):
@@ -127,6 +149,25 @@ class ExpenseCategoryAndHistoryTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("utilis", message)
 
+    def test_expense_category_update_and_unused_delete_are_committed(self):
+        update_conn = FakeConnection(ScriptedCursor())
+        delete_cursor = ScriptedCursor(responses=[(0,), []])
+        delete_conn = FakeConnection(delete_cursor)
+        manager = ExpenseCategoryManager(FakeDB(update_conn, delete_conn))
+        self.assertTrue(manager.update_category(3, "Utilities")[0])
+        self.assertTrue(manager.delete_category(4)[0])
+        self.assertEqual(update_conn.cursor_instance.executed[0][1], ("Utilities", 3))
+        self.assertEqual(delete_cursor.executed[1][1], (4,))
+        self.assertEqual(update_conn.commits, 1)
+        self.assertEqual(delete_conn.commits, 1)
+
+    def test_expense_categories_are_loaded_in_display_order(self):
+        rows = [{"id": 2, "name": "Rent"}]
+        cursor = ScriptedCursor(responses=[rows])
+        manager = ExpenseCategoryManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.get_all(), rows)
+        self.assertIn("ORDER BY name ASC", cursor.executed[0][0])
+
     def test_history_event_stringifies_old_and_new_values(self):
         cursor = ScriptedCursor()
         conn = FakeConnection(cursor)
@@ -140,6 +181,14 @@ class ExpenseCategoryAndHistoryTests(unittest.TestCase):
         manager = HistoryManager(FakeDB(FakeConnection(cursor)))
         self.assertEqual(manager.get_global_history(25), [{"action_type": "ADD"}])
         self.assertEqual(cursor.executed[0][1], (25,))
+
+    def test_product_history_is_filtered_to_selected_inventory_item(self):
+        rows = [{"inventory_id": 8, "username": "admin"}]
+        cursor = ScriptedCursor(responses=[rows])
+        manager = HistoryManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.get_product_history(8), rows)
+        self.assertEqual(cursor.executed[0][1], (8,))
+        self.assertIn("LEFT JOIN Users", cursor.executed[0][0])
 
 
 class TreasuryManagerTests(unittest.TestCase):
@@ -196,6 +245,72 @@ class TreasuryManagerTests(unittest.TestCase):
         rows = manager.get_balance_transactions(1, 4)
         self.assertEqual([row["type"] for row in rows], ["IN", "OUT"])
         self.assertEqual(rows[1]["brut"], 3.0)
+
+    def test_active_register_filter_is_passed_to_location_query(self):
+        cursor = ScriptedCursor(responses=[[{"id": 2, "type": "REGISTER"}]])
+        manager = TreasuryManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.get_registers(), [{"id": 2, "type": "REGISTER"}])
+        self.assertIn("is_active = TRUE", cursor.executed[0][0])
+        self.assertEqual(cursor.executed[0][1], ("REGISTER",))
+
+    def test_balances_are_grouped_by_location_and_preserve_currency_ids(self):
+        cursor = ScriptedCursor(
+            responses=[[
+                {"location_id": 1, "location_name": "Safe", "location_type": "SAFE", "currency_id": 1,
+                 "code": "DZD", "symbol": "DA", "balance": 40, "is_base": 1},
+                {"location_id": 1, "location_name": "Safe", "location_type": "SAFE", "currency_id": 4,
+                 "code": "OR", "symbol": "g", "balance": 2.5, "is_base": 0},
+                {"location_id": 2, "location_name": "Cash", "location_type": "REGISTER", "currency_id": 1,
+                 "code": "DZD", "symbol": "DA", "balance": -10, "is_base": 1},
+            ]]
+        )
+        manager = TreasuryManager(FakeDB(FakeConnection(cursor)))
+        rows = manager.get_all_balances()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["balances"][1]["currency_id"], 4)
+        self.assertEqual(rows[0]["balances"][1]["amount"], 2.5)
+        self.assertEqual(rows[1]["balances"][0]["amount"], -10.0)
+
+    def test_internal_transfer_writes_balanced_linked_movements(self):
+        cursor = ScriptedCursor(lastrowid=41)
+        conn = FakeConnection(cursor)
+        manager = TreasuryManager(FakeDB(conn))
+        ok, _message = manager.transfer_internal(1, 2, 4, 3.5, 9, "move")
+        self.assertTrue(ok)
+        self.assertEqual(cursor.executed[0][1], (1, 4, -3.5, "Transfert VERS loc #2. move"))
+        self.assertEqual(cursor.executed[1][1], (2, 4, 3.5, "Transfert DEPUIS loc #1. move", 41))
+        self.assertEqual(cursor.executed[2][1], (41, 41))
+        self.assertEqual(conn.commits, 1)
+        self.assertTrue(conn.closed)
+
+    def test_batch_metal_transfer_updates_selected_pieces_before_ledger_entries(self):
+        cursor = ScriptedCursor(lastrowid=52, rowcount=2)
+        conn = FakeConnection(cursor)
+        manager = TreasuryManager(FakeDB(conn))
+        ok, _message = manager.process_batch_transfer(
+            [{"from_id": 1, "to_id": 2, "currency_id": 4, "amount": 6, "metal_ids": [10, 11]}],
+            user_id=3,
+            notes="physical",
+        )
+        self.assertTrue(ok)
+        self.assertEqual(cursor.executed[0][1], [2, 10, 11, 1])
+        self.assertEqual(cursor.executed[1][1][2], -6.0)
+        self.assertEqual(cursor.executed[2][1][2], 6.0)
+        self.assertEqual(conn.transactions, 1)
+        self.assertEqual(conn.commits, 1)
+
+    def test_batch_metal_transfer_rolls_back_when_selected_piece_is_unavailable(self):
+        cursor = ScriptedCursor(rowcount=1)
+        conn = FakeConnection(cursor)
+        manager = TreasuryManager(FakeDB(conn))
+        ok, message = manager.process_batch_transfer(
+            [{"from_id": 1, "to_id": 2, "currency_id": 4, "amount": 6, "metal_ids": [10, 11]}],
+            user_id=3,
+        )
+        self.assertFalse(ok)
+        self.assertIn("disponibles", message)
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertEqual(conn.commits, 0)
 
 
 class SchemaInitializerTests(unittest.TestCase):

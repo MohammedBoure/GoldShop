@@ -211,6 +211,58 @@ class ClientPaymentManagerTests(unittest.TestCase):
         self.assertEqual(cursor.executed[3][1], (3.0, 2))
         self.assertEqual(cursor.executed[4][1], (3.0, 3.0, 3.0, 11))
 
+    def test_payment_listing_unifies_wallet_rows_and_generates_operation_numbers(self):
+        rows = [
+            {"id": 5, "versement_operation_id": 14, "operation_number": ""},
+            {"id": -2, "versement_operation_id": None, "operation_number": ""},
+        ]
+        cursor = ScriptedCursor(responses=[rows])
+        manager = ClientPaymentManager(FakeDB(FakeConnection(cursor)))
+        result = manager.get_payments_by_client(7)
+        self.assertEqual(result[0]["operation_number"], "VRS-000014")
+        self.assertEqual(result[1]["operation_number"], "")
+        self.assertEqual(cursor.executed[0][1], (7, 7))
+        self.assertIn("ClientWalletTransactions", cursor.executed[0][0])
+
+    def test_payment_history_date_range_is_applied_and_numbers_are_normalized(self):
+        cursor = ScriptedCursor(responses=[[{"versement_operation_id": 18, "operation_number": ""}]])
+        manager = ClientPaymentManager(FakeDB(FakeConnection(cursor)))
+        rows = manager.get_all_payments_history("2026-05-01", "2026-05-31")
+        self.assertEqual(rows[0]["operation_number"], "VRS-000018")
+        self.assertEqual(cursor.executed[0][1], ("2026-05-01", "2026-05-31"))
+        self.assertIn("BETWEEN %s AND %s", cursor.executed[0][0])
+
+    def test_delete_consumed_free_payment_is_rejected_and_rolled_back(self):
+        cursor = ScriptedCursor(responses=[{"id": 12, "sale_id": None, "used_amount": 5}])
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+        self.assertFalse(manager.delete_payment(12))
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertEqual(conn.commits, 0)
+        self.assertTrue(conn.closed)
+
+    def test_delete_sale_payment_recomputes_sale_and_inventory_remaining_weight(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {"id": 12, "sale_id": 7, "amount": 30, "purchased_weight": 2},
+                {"final_amount": 100, "total_weight": 10, "paid_amount": 50, "paid_weight": 5},
+                [],
+                [{"id": 4, "inventory_id": 11, "sold_weight": 10}],
+                [],
+                [],
+                [],
+            ]
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+        self.assertTrue(manager.delete_payment(12))
+        self.assertEqual(cursor.executed[2][1], (20.0, "Partial", 3.0, 7.0, 7))
+        self.assertEqual(cursor.executed[4][1], (3.0, 4))
+        self.assertEqual(cursor.executed[5][1], (7.0, 7.0, 7.0, 11))
+        self.assertEqual(cursor.executed[6][1], (12,))
+        self.assertEqual(conn.commits, 1)
+        self.assertTrue(conn.closed)
+
 
 class CustomerWalletTests(unittest.TestCase):
     def test_aggregate_balances_separates_amanat_and_debts(self):
