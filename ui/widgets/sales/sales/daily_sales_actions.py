@@ -28,42 +28,62 @@ class DailySalesActions:
     """
     Mixin — مسؤول عن تحميل البيانات، الحسابات المالية، الطباعة، وحذف المبيعات.
     """
-    def load_sales(self):
-        # 1. إيقاف تحديث الواجهة (الرسم) مؤقتاً لتسريع إضافة البيانات ومنع التشنج
+    def load_sales(self, reset=True):
+        if getattr(self, "is_loading_sales", False):
+            return
+        if reset:
+            self.current_page = 0
+
+        self.is_loading_sales = True
+        self.btn_previous_page.setEnabled(False)
+        self.btn_next_page.setEnabled(False)
+        self.lbl_results.setText("Chargement...")
         self.table.setUpdatesEnabled(False)
-        
+
         try:
-            self.table.setRowCount(0)
+            start_datetime = self.period_start.toString("yyyy-MM-dd HH:mm:ss")
+            end_datetime = self.period_end.toString("yyyy-MM-dd HH:mm:ss")
+            client_filter = self.search_client.text().strip()
+            page_size = int(getattr(self, "page_size", 50))
+            offset = self.current_page * page_size
+            sales = self._fetch_sales_activity(
+                start_datetime=start_datetime,
+                end_datetime=end_datetime,
+                client_filter=client_filter,
+                limit=page_size + 1,
+                offset=offset,
+            )
+            page = sales[:page_size]
+            self.has_next_sales_page = len(sales) > page_size
+            self.table.setRowCount(len(page))
 
-            start_date = self.date_from.date().toString("yyyy-MM-dd")
-            end_date = self.date_to.date().toString("yyyy-MM-dd")
-            client_filter = self.search_client.text().strip().lower()
-
-            sales = self._fetch_sales_activity(start_date=start_date, end_date=end_date)
-
-            current_row = 0 
-            MAX_ROWS = 100  # حاجز الأمان: رسم 100 سطر كحد أقصى لمنع تشنج الأزرار
-
-            for sale in sales:
+            for index, sale in enumerate(page):
                 client_name = sale.get('client_name') or 'Passager'
-                
-                # تطبيق فلتر النص
-                if client_filter and client_filter not in client_name.lower():
-                    continue
+                self.table.setRowHeight(index, 80)
+                self._fill_row(index, sale, client_name)
 
-                # التوقف فوراً إذا تجاوزنا حاجز الأمان
-                if current_row >= MAX_ROWS:
-                    break
-
-                self.table.insertRow(current_row)
-                self.table.setRowHeight(current_row, 80)
-                self._fill_row(current_row, sale, client_name)
-                
-                current_row += 1
+            self.lbl_results.setText(
+                f"Page {self.current_page + 1} - {len(page)} opération(s) affichée(s)"
+            )
+            self.table.scrollToTop()
 
         finally:
-            # 2. إعادة تفعيل الرسم بعد الانتهاء (في كتلة finally لضمان التشغيل حتى لو حدث خطأ)
             self.table.setUpdatesEnabled(True)
+            self.is_loading_sales = False
+            self.btn_previous_page.setEnabled(self.current_page > 0)
+            self.btn_next_page.setEnabled(self.has_next_sales_page)
+
+    def load_next_sales_page(self):
+        if not self.has_next_sales_page:
+            return
+        self.current_page += 1
+        self.load_sales(reset=False)
+
+    def load_previous_sales_page(self):
+        if self.current_page <= 0:
+            return
+        self.current_page -= 1
+        self.load_sales(reset=False)
 
     def _fill_row(self, row_idx: int, sale: dict, client_name: str):
         sale_id = sale['id']
@@ -162,18 +182,35 @@ class DailySalesActions:
 
         self.table.setCellWidget(row_idx, 9, self._build_action_buttons(sale))
 
-    def _fetch_sales_activity(self, start_date: str, end_date: str) -> list:
+    def _fetch_sales_activity(self, start_datetime: str, end_datetime: str,
+                              client_filter: str = "", limit: int = 50,
+                              offset: int = 0) -> list:
+        limit = max(1, min(int(limit), 501))
+        offset = max(0, int(offset))
         db = getattr(getattr(self.manager, 'sales', None), 'db', None) or getattr(self.manager, 'db', None)
         if db is None:
-            return self.manager.sales.get_all_sales(start_date=start_date, end_date=end_date)
+            rows = self.manager.sales.get_all_sales(
+                start_date=start_datetime[:10],
+                end_date=end_datetime[:10],
+            )
+            if client_filter:
+                needle = client_filter.lower()
+                rows = [row for row in rows if needle in str(row.get('client_name') or 'Passager').lower()]
+            return rows[offset:offset + limit]
 
-        query = """
+        client_clause = ""
+        client_params = ()
+        if client_filter:
+            client_clause = " AND COALESCE(c.name, 'Passager') LIKE %s"
+            client_params = (f"%{client_filter}%",)
+
+        query = f"""
             SELECT
                 s.*,
                 c.name AS client_name,
-                CASE WHEN DATE(s.sale_date) BETWEEN %s AND %s THEN 1 ELSE 0 END AS original_sale_in_range,
+                CASE WHEN s.sale_date >= %s AND s.sale_date <= %s THEN 1 ELSE 0 END AS original_sale_in_range,
                 CASE
-                    WHEN DATE(s.sale_date) BETWEEN %s AND %s THEN s.sale_date
+                    WHEN s.sale_date >= %s AND s.sale_date <= %s THEN s.sale_date
                     ELSE COALESCE(cp.period_last_payment_date, mt.period_last_transaction_date, s.sale_date)
                 END AS activity_date,
                 COALESCE(cp.period_paid_amount, 0) AS period_paid_amount,
@@ -189,7 +226,7 @@ class DailySalesActions:
                     SUM(purchased_weight) AS period_paid_weight
                 FROM ClientPayments
                 WHERE sale_id IS NOT NULL
-                  AND DATE(payment_date) BETWEEN %s AND %s
+                  AND payment_date >= %s AND payment_date <= %s
                 GROUP BY sale_id
             ) cp ON cp.sale_id = s.id
             LEFT JOIN (
@@ -201,21 +238,25 @@ class DailySalesActions:
                 WHERE related_sale_id IS NOT NULL
                   AND amount > 0
                   AND transaction_type IN ('SALE', 'VERSEMENT_CLIENT')
-                  AND DATE(transaction_date) BETWEEN %s AND %s
+                  AND transaction_date >= %s AND transaction_date <= %s
                 GROUP BY related_sale_id
             ) mt ON mt.sale_id = s.id
-            WHERE DATE(s.sale_date) BETWEEN %s AND %s
-               OR cp.sale_id IS NOT NULL
-               OR mt.sale_id IS NOT NULL
+            WHERE (
+                (s.sale_date >= %s AND s.sale_date <= %s)
+                OR cp.sale_id IS NOT NULL
+                OR mt.sale_id IS NOT NULL
+            )
+            {client_clause}
             ORDER BY activity_date DESC, s.id DESC
+            LIMIT %s OFFSET %s
         """
         params = (
-            start_date, end_date,
-            start_date, end_date,
-            start_date, end_date,
-            start_date, end_date,
-            start_date, end_date,
-        )
+            start_datetime, end_datetime,
+            start_datetime, end_datetime,
+            start_datetime, end_datetime,
+            start_datetime, end_datetime,
+            start_datetime, end_datetime,
+        ) + client_params + (limit, offset)
 
         try:
             with db.get_db_connection() as conn:
@@ -224,7 +265,14 @@ class DailySalesActions:
                 sales = cursor.fetchall()
         except Exception as exc:
             logger.exception("Erreur chargement ventes/versements du jour: %s", exc)
-            return self.manager.sales.get_all_sales(start_date=start_date, end_date=end_date)
+            rows = self.manager.sales.get_all_sales(
+                start_date=start_datetime[:10],
+                end_date=end_datetime[:10],
+            )
+            if client_filter:
+                needle = client_filter.lower()
+                rows = [row for row in rows if needle in str(row.get('client_name') or 'Passager').lower()]
+            return rows[offset:offset + limit]
 
         for sale in sales:
             original_in_range = bool(sale.get('original_sale_in_range'))

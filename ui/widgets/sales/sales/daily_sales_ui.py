@@ -2,13 +2,46 @@
 
 from PySide6.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QTableWidget, QHeaderView, 
-    QPushButton, QLabel, QCheckBox, QDateEdit, QLineEdit, 
-    QGroupBox, QFrame, QScroller, QScrollerProperties
+    QPushButton, QLabel, QCheckBox, QDateTimeEdit, QLineEdit,
+    QGroupBox, QFrame, QScroller, QScrollerProperties, QDialog,
+    QDialogButtonBox, QFormLayout, QMessageBox
 )
 from PySide6.QtWidgets import QAbstractItemView 
-# قم بتعديل هذا السطر في أعلى الملف
-from PySide6.QtCore import Qt, QDate, QSize, QTimer
+from PySide6.QtCore import Qt, QDate, QDateTime, QTime, QSize
 import qtawesome as qta
+
+
+class SalesPeriodDialog(QDialog):
+    """Select the exact date/time interval used by the activity list."""
+
+    def __init__(self, start_datetime, end_datetime, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Sélectionner la période")
+        self.setMinimumWidth(420)
+
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+        self.start_edit = QDateTimeEdit(start_datetime)
+        self.end_edit = QDateTimeEdit(end_datetime)
+
+        for editor in (self.start_edit, self.end_edit):
+            editor.setCalendarPopup(True)
+            editor.setDisplayFormat("yyyy-MM-dd HH:mm:ss")
+            editor.setFixedHeight(42)
+
+        form.addRow("Du :", self.start_edit)
+        form.addRow("Au :", self.end_edit)
+        layout.addLayout(form)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setText("Appliquer")
+        buttons.button(QDialogButtonBox.Cancel).setText("Annuler")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def selected_range(self):
+        return self.start_edit.dateTime(), self.end_edit.dateTime()
 
 
 class DailySalesUI:
@@ -16,6 +49,13 @@ class DailySalesUI:
     Mixin — مسؤول حصراً عن بناء واجهة المبيعات اليومية وتصميمها وتمرير اللمس.
     """
     def init_ui(self):
+        self.page_size = 50
+        self.current_page = 0
+        self.has_next_sales_page = True
+        self.is_loading_sales = False
+        self.period_start = QDateTime(QDate.currentDate().addDays(-7), QTime(0, 0, 0))
+        self.period_end = QDateTime(QDate.currentDate(), QTime(23, 59, 59))
+
         layout = QVBoxLayout(self)
         layout.setSpacing(15)
         layout.setContentsMargins(20, 20, 20, 20)
@@ -29,8 +69,6 @@ class DailySalesUI:
         
         layout.addWidget(self._build_bottom_bar())
 
-        self.date_from.dateChanged.connect(self.load_sales)
-        self.date_to.dateChanged.connect(self.load_sales)
         self.table.cellDoubleClicked.connect(self._on_row_double_clicked)
 
     def _build_filters_box(self) -> QGroupBox:
@@ -45,12 +83,11 @@ class DailySalesUI:
         """)
 
         date_input_style = """
-            QDateEdit {
+            QPushButton {
                 font-size: 14px; padding: 8px; border-radius: 8px;
                 border: 1px solid #e0e0e0; background-color: #ffffff; color: #2c3e50;
             }
-            QDateEdit:focus { border: 2px solid #3498db; }
-            QDateEdit::drop-down { border: none; width: 20px; }
+            QPushButton:hover { border: 1px solid #3498db; background-color: #f5fbff; }
         """
         text_input_style = """
             QLineEdit {
@@ -69,29 +106,26 @@ class DailySalesUI:
             l.setStyleSheet("color: #7f8c8d; font-weight: bold;")
             return l
 
-        # 1. فلتر التاريخ (من) - تم تعيينه لآخر 7 أيام لتقليل الضغط
-        fl.addWidget(lbl("Du :"))
-        self.date_from = QDateEdit(QDate.currentDate().addDays(-7))
-        self.date_from.setCalendarPopup(True)
-        self.date_from.setStyleSheet(date_input_style)
-        fl.addWidget(self.date_from)
+        # 1. فلتر الفترة: فتح نافذة واحدة لا يطلق تحميلين متتاليين.
+        fl.addWidget(lbl("Période :"))
+        self.btn_period = QPushButton()
+        self.btn_period.setIcon(qta.icon("fa5s.calendar-alt", color="#3498db"))
+        self.btn_period.setCursor(Qt.PointingHandCursor)
+        self.btn_period.setMinimumWidth(350)
+        self.btn_period.setStyleSheet(date_input_style)
+        self.btn_period.clicked.connect(self.open_period_dialog)
+        self._update_period_button_text()
+        fl.addWidget(self.btn_period)
 
-        # 2. فلتر التاريخ (إلى) - تاريخ اليوم
-        fl.addWidget(lbl("Au :"))
-        self.date_to = QDateEdit(QDate.currentDate())
-        self.date_to.setCalendarPopup(True)
-        self.date_to.setStyleSheet(date_input_style)
-        fl.addWidget(self.date_to)
-
-        # 3. حقل البحث (الزبون) - تم ربطه بزر Enter فقط
+        # 2. حقل البحث (الزبون) - تم ربطه بزر Enter فقط
         fl.addWidget(lbl("Client :"))
         self.search_client = QLineEdit()
         self.search_client.setPlaceholderText("Nom du client...")
         self.search_client.setStyleSheet(text_input_style)
-        self.search_client.returnPressed.connect(self.load_sales) # تفعيل البحث عند الضغط على Enter
+        self.search_client.returnPressed.connect(lambda: self.load_sales(reset=True))
         fl.addWidget(self.search_client)
 
-        # 4. زر البحث اليدوي
+        # 3. زر البحث اليدوي
         btn_search = QPushButton(" Chercher")
         btn_search.setIcon(qta.icon("fa5s.search", color="white"))
         btn_search.setCursor(Qt.PointingHandCursor)
@@ -99,10 +133,10 @@ class DailySalesUI:
             QPushButton { background-color: #3498db; color: white; font-weight: bold; border-radius: 8px; padding: 8px 20px; font-size: 14px; }
             QPushButton:hover { background-color: #2980b9; }
         """)
-        btn_search.clicked.connect(self.load_sales)
+        btn_search.clicked.connect(lambda: self.load_sales(reset=True))
         fl.addWidget(btn_search)
 
-        # 5. خيار التخفيضات
+        # 4. خيار التخفيضات
         self.chk_show_discount = QCheckBox(" Remise sur Facture")
         self.chk_show_discount.setChecked(True)
         self.chk_show_discount.setCursor(Qt.PointingHandCursor)
@@ -196,7 +230,50 @@ class DailySalesUI:
         bl.addWidget(btn_close)
         bl.addWidget(btn_kb)
         bl.addStretch()
+
+        self.lbl_results = QLabel()
+        self.lbl_results.setStyleSheet("color:#7f8c8d; font-size:13px; font-weight:bold;")
+        bl.addWidget(self.lbl_results)
+
+        page_button_style = """
+            QPushButton { background-color: #3498db; color: white; border-radius: 8px; padding: 0 18px; font-weight: bold; }
+            QPushButton:hover { background-color: #2980b9; }
+            QPushButton:disabled { background-color: #bdc3c7; }
+        """
+        self.btn_previous_page = QPushButton("Précédent")
+        self.btn_previous_page.setFixedHeight(42)
+        self.btn_previous_page.setCursor(Qt.PointingHandCursor)
+        self.btn_previous_page.setStyleSheet(page_button_style)
+        self.btn_previous_page.clicked.connect(self.load_previous_sales_page)
+        bl.addWidget(self.btn_previous_page)
+
+        self.btn_next_page = QPushButton("Suivant")
+        self.btn_next_page.setFixedHeight(42)
+        self.btn_next_page.setCursor(Qt.PointingHandCursor)
+        self.btn_next_page.setStyleSheet(page_button_style)
+        self.btn_next_page.clicked.connect(self.load_next_sales_page)
+        bl.addWidget(self.btn_next_page)
         return frame
+
+    def _update_period_button_text(self):
+        start_text = self.period_start.toString("yyyy-MM-dd HH:mm")
+        end_text = self.period_end.toString("yyyy-MM-dd HH:mm")
+        self.btn_period.setText(f"  Du {start_text}  au  {end_text}")
+
+    def open_period_dialog(self):
+        dialog = SalesPeriodDialog(self.period_start, self.period_end, self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+
+        start_datetime, end_datetime = dialog.selected_range()
+        if start_datetime > end_datetime:
+            QMessageBox.warning(self, "Période invalide", "La date de début doit précéder la date de fin.")
+            return
+
+        self.period_start = start_datetime
+        self.period_end = end_datetime
+        self._update_period_button_text()
+        self.load_sales(reset=True)
 
     def _build_scroll_buttons(self) -> QVBoxLayout:
         scroll_layout = QVBoxLayout()
