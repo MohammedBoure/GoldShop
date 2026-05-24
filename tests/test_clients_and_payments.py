@@ -1,0 +1,264 @@
+import unittest
+from unittest.mock import patch
+
+from database.client_manager import ClientManager
+from database.client_payment_manager import ClientPaymentManager
+from database.customer_manager import CustomerManager
+from tests.support import FakeConnection, FakeDB, ScriptedCursor
+
+
+class ClientManagerTests(unittest.TestCase):
+    def test_add_client_inserts_contact_information(self):
+        cursor = ScriptedCursor(lastrowid=12)
+        manager = ClientManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.add_client("Aya", "0550", "Alger", "vip"), 12)
+        self.assertEqual(cursor.executed[0][1], ("Aya", "0550", "Alger", "vip"))
+
+    def test_update_client_updates_requested_row(self):
+        cursor = ScriptedCursor()
+        manager = ClientManager(FakeDB(FakeConnection(cursor)))
+        self.assertTrue(manager.update_client(4, "Aya", "1", "A", "N"))
+        self.assertEqual(cursor.executed[0][1], ("Aya", "1", "A", "N", 4))
+
+    def test_delete_client_is_blocked_when_sales_exist(self):
+        cursor = ScriptedCursor(responses=[(2,)])
+        conn = FakeConnection(cursor)
+        manager = ClientManager(FakeDB(conn))
+        self.assertFalse(manager.delete_client(3))
+        self.assertEqual(conn.commits, 0)
+        self.assertEqual(len(cursor.executed), 1)
+
+    def test_delete_client_removes_initial_balances_then_client(self):
+        cursor = ScriptedCursor(responses=[(0,), [], []])
+        conn = FakeConnection(cursor)
+        manager = ClientManager(FakeDB(conn))
+        self.assertTrue(manager.delete_client(3))
+        self.assertIn("PartnerInitialBalances", cursor.executed[1][0])
+        self.assertIn("DELETE FROM Clients", cursor.executed[2][0])
+        self.assertEqual(conn.commits, 1)
+
+    def test_current_balances_removes_insignificant_zero_rows(self):
+        cursor = ScriptedCursor(
+            responses=[[
+                {"type": "CURRENCY", "name": "DZD", "balance": 50},
+                {"type": "METAL", "name": "OR", "balance": 0.0001},
+            ]]
+        )
+        manager = ClientManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.get_client_current_balances(2), [{"type": "CURRENCY", "name": "DZD", "balance": 50}])
+
+    def test_set_initial_balances_writes_currency_and_metal_assets(self):
+        cursor = ScriptedCursor()
+        manager = ClientManager(FakeDB(FakeConnection(cursor)))
+        assets = [
+            {"type": "CURRENCY", "id": 1, "amount": 100},
+            {"type": "METAL", "id": 4, "amount": 2.5},
+        ]
+        self.assertTrue(manager.set_initial_balances(8, assets))
+        self.assertEqual(cursor.executed[1][1], (8, 1, None, 100))
+        self.assertEqual(cursor.executed[2][1], (8, None, 4, 2.5))
+
+    def test_nonpositive_payment_is_rejected_before_database_access(self):
+        manager = ClientManager(FakeDB())
+        self.assertFalse(manager.record_payment(4, 0))
+        self.assertFalse(manager.record_payment(4, -5))
+
+    def test_cash_payment_reduces_oldest_facon_debt(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {"code": "DZD", "symbol": "DA"},
+                [],
+                [{"id": 7, "paid_amount": 0, "total_facon": 50}],
+                [],
+                [],
+            ],
+            lastrowid=32,
+        )
+        manager = ClientManager(FakeDB(FakeConnection(cursor)))
+        with patch("database.client_manager.ensure_versement_operation", return_value=21), patch(
+            "database.client_manager.attach_source_payment_to_operation"
+        ):
+            self.assertTrue(manager.record_payment(4, 30, 1, "payment"))
+        self.assertEqual(cursor.executed[3][1], (30.0, 7))
+        self.assertIn("payment_status = 'Paid'", cursor.executed[4][0])
+
+    def test_gold_payment_reduces_oldest_remaining_weight(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {"code": "OR", "symbol": "g"},
+                [],
+                [{"id": 7, "remaining_weight": 5, "paid_weight": 1, "final_amount": 0, "paid_amount": 0, "total_facon": 0}],
+                [],
+                [],
+            ],
+            lastrowid=33,
+        )
+        manager = ClientManager(FakeDB(FakeConnection(cursor)))
+        with patch("database.client_manager.ensure_versement_operation", return_value=22), patch(
+            "database.client_manager.attach_source_payment_to_operation"
+        ):
+            self.assertTrue(manager.record_payment(4, 2, 4, "gold"))
+        self.assertEqual(cursor.executed[3][1], (3.0, 3.0, 7))
+
+    def test_paginated_client_search_parameterizes_text_and_limits_page(self):
+        cursor = ScriptedCursor(responses=[[{"id": 1}]])
+        manager = ClientManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.get_clients_paginated("Ay", 20, 40), [{"id": 1}])
+        query, params = cursor.executed[0]
+        self.assertIn("LIMIT 20 OFFSET 40", query)
+        self.assertEqual(params, ("%Ay%", "%Ay%"))
+
+
+class ClientPaymentManagerTests(unittest.TestCase):
+    def test_add_payment_rejects_nonpositive_amount(self):
+        manager = ClientPaymentManager(FakeDB())
+        self.assertIsNone(manager.add_payment(1, 0))
+
+    def test_add_payment_links_explicit_versement_operation(self):
+        cursor = ScriptedCursor(responses=[[], []], lastrowid=14)
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+        new_id = manager.add_payment(3, 75, versement_operation_id=77)
+        self.assertEqual(new_id, 14)
+        self.assertEqual(cursor.executed[0][1][2], 77)
+        self.assertEqual(cursor.executed[1][1], (14, 77))
+        self.assertEqual(conn.commits, 1)
+
+    def test_consume_payment_rejects_invalid_amount_and_accepts_wallet_marker(self):
+        manager = ClientPaymentManager(FakeDB())
+        self.assertFalse(manager.consume_payment(3, 0))
+        self.assertTrue(manager.consume_payment(-999999, 20))
+
+    def test_consume_payment_commits_when_deposit_has_balance(self):
+        cursor = ScriptedCursor(responses=[{"amount": 100, "used_amount": 20}, []])
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+        self.assertTrue(manager.consume_payment(9, 30))
+        self.assertEqual(cursor.executed[1][1], (30.0, 9))
+        self.assertEqual(conn.commits, 1)
+        self.assertTrue(conn.closed)
+
+    def test_consume_payment_rolls_back_when_deposit_is_insufficient(self):
+        cursor = ScriptedCursor(responses=[{"amount": 100, "used_amount": 90}])
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+        self.assertFalse(manager.consume_payment(9, 30))
+        self.assertEqual(conn.rollbacks, 1)
+
+    def test_available_deposits_include_positive_wallet_amanat(self):
+        cursor = ScriptedCursor(
+            responses=[
+                [{"id": 1, "versement_operation_id": 5, "operation_number": ""}],
+                {"net": 44},
+            ]
+        )
+        manager = ClientPaymentManager(FakeDB(FakeConnection(cursor)))
+        deposits = manager.get_available_deposits(7)
+        self.assertEqual(deposits[0]["operation_number"], "VRS-000005")
+        self.assertEqual(deposits[1]["id"], -999999)
+        self.assertEqual(deposits[1]["remaining_amount"], 44.0)
+
+    def test_available_deposits_do_not_add_empty_wallet_balance(self):
+        cursor = ScriptedCursor(responses=[[{"id": 1, "versement_operation_id": None, "operation_number": ""}], {"net": 0}])
+        manager = ClientPaymentManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(len(manager.get_available_deposits(7)), 1)
+
+    def test_ongoing_acompte_uses_exact_payment_when_available(self):
+        cursor = ScriptedCursor(
+            responses=[[
+                {"exact_item_payment": 90, "versement_operation_id": 2, "operation_number": ""},
+            ]]
+        )
+        manager = ClientPaymentManager(FakeDB(FakeConnection(cursor)))
+        row = manager.get_ongoing_product_acomptes(7)[0]
+        self.assertEqual(row["amount"], 90.0)
+        self.assertEqual(row["payment_type"], "ACOMPTE_PRODUIT")
+        self.assertEqual(row["operation_number"], "VRS-000002")
+
+    def test_ongoing_acompte_calculates_discounted_paid_value(self):
+        cursor = ScriptedCursor(
+            responses=[[
+                {
+                    "exact_item_payment": 0,
+                    "sold_price": 100,
+                    "sold_weight": 10,
+                    "purchased_weight": 2,
+                    "total_amount": 100,
+                    "final_amount": 80,
+                    "versement_operation_id": None,
+                    "operation_number": "",
+                }
+            ]]
+        )
+        manager = ClientPaymentManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.get_ongoing_product_acomptes(7)[0]["amount"], 16.0)
+
+    def test_normalize_operation_numbers_preserves_existing_number(self):
+        rows = [{"versement_operation_id": 3, "operation_number": "OLD-3"}]
+        self.assertEqual(ClientPaymentManager._normalize_operation_numbers(rows)[0]["operation_number"], "OLD-3")
+
+    def test_remaining_weight_distribution_updates_items_proportionally(self):
+        cursor = ScriptedCursor(
+            responses=[[
+                {"id": 1, "inventory_id": 10, "sold_weight": 4},
+                {"id": 2, "inventory_id": 11, "sold_weight": 6},
+            ]]
+        )
+        manager = ClientPaymentManager(FakeDB())
+        manager._distribute_remaining_weight_to_inventory(cursor, 7, 5)
+        self.assertEqual(cursor.executed[1][1], (2.0, 1))
+        self.assertEqual(cursor.executed[2][1], (2.0, 2.0, 2.0, 10))
+        self.assertEqual(cursor.executed[3][1], (3.0, 2))
+        self.assertEqual(cursor.executed[4][1], (3.0, 3.0, 3.0, 11))
+
+
+class CustomerWalletTests(unittest.TestCase):
+    def test_aggregate_balances_separates_amanat_and_debts(self):
+        cursor = ScriptedCursor(
+            responses=[
+                [{"id": 1, "code": "DZD", "symbol": "DA"}, {"id": 4, "code": "OR", "symbol": "g"}],
+                [{"id": 8, "name": "Aya"}],
+                [{"client_id": 8, "currency_id": 1, "net_balance": 100}],
+                [
+                    {"partner_id": 8, "currency_id": 1, "metal_type_id": None, "init_bal": 20},
+                    {"partner_id": 8, "currency_id": None, "metal_type_id": 1, "init_bal": 2},
+                ],
+                [{"client_id": 8, "dzd_debt": 30, "gold_debt": 1}],
+            ]
+        )
+        manager = CustomerManager(FakeDB(FakeConnection(cursor)))
+        customer = manager.get_all_customers_with_balances()[0]
+        debts = {item["code"]: item["amount"] for item in customer["debts"]}
+        balances = {item["code"]: item["balance"] for item in customer["balances"]}
+        self.assertEqual(debts, {"DZD": 50.0, "OR": 3.0})
+        self.assertEqual(balances, {"DZD": 50.0, "OR": -3.0})
+
+    def test_invalid_wallet_transaction_is_rejected(self):
+        manager = CustomerManager(FakeDB())
+        self.assertIsNone(manager.add_transaction(1, "BAD", 50, 1, "x"))
+        self.assertIsNone(manager.add_transaction(1, "DEPOSIT", 0, 1, "x"))
+
+    def test_plain_deposit_is_stored_as_amanat_without_touching_sales(self):
+        cursor = ScriptedCursor(responses=[{"code": "DZD", "symbol": "DA"}, []], lastrowid=91)
+        manager = CustomerManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.add_transaction(1, "DEPOSIT", 50, 1, "Amanat"), 91)
+        self.assertIn("ClientWalletTransactions", cursor.executed[1][0])
+        self.assertEqual(len(cursor.executed), 2)
+
+    def test_cancel_versement_removes_wallet_and_matching_cash_entry(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {"client_id": 4, "amount": 50, "transaction_date": "2026-05-24"},
+                [],
+                [],
+            ]
+        )
+        conn = FakeConnection(cursor)
+        manager = CustomerManager(FakeDB(conn))
+        self.assertTrue(manager.cancel_versement(6))
+        self.assertEqual(cursor.executed[2][1], (4, 50, "2026-05-24"))
+        self.assertEqual(conn.commits, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

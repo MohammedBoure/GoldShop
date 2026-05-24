@@ -1,0 +1,223 @@
+import unittest
+
+from database.category_manager import CategoryManager
+from database.expense_category_manager import ExpenseCategoryManager
+from database.history_manager import HistoryManager
+from database.invoice_note_manager import InvoiceNoteManager
+from database.metal_type_manager import MetalTypeManager
+from database.product_name_manager import ProductNameManager
+from database.storage_location_manager import StorageLocationManager
+from database.treasury_manager import TreasuryManager
+from database.base.schema_initializer import SchemaInitializer, SCHEMA_FINGERPRINT_KEY
+from tests.support import FakeConnection, FakeDB, ScriptedCursor
+
+
+class CategoryManagerTests(unittest.TestCase):
+    def test_add_category_includes_invoice_display_name(self):
+        cursor = ScriptedCursor(lastrowid=4)
+        manager = CategoryManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.add_category("Rings", "Bague"), 4)
+        self.assertEqual(cursor.executed[0][1], ("Rings", "Bague"))
+
+    def test_delete_category_refuses_category_containing_inventory(self):
+        conn = FakeConnection(ScriptedCursor(responses=[(3,)]))
+        manager = CategoryManager(FakeDB(conn))
+        self.assertFalse(manager.delete_category(1))
+        self.assertEqual(conn.commits, 0)
+
+    def test_delete_empty_category_commits_removal(self):
+        cursor = ScriptedCursor(responses=[(0,), []])
+        conn = FakeConnection(cursor)
+        manager = CategoryManager(FakeDB(conn))
+        self.assertTrue(manager.delete_category(2))
+        self.assertIn("DELETE FROM Categories", cursor.executed[1][0])
+        self.assertEqual(conn.commits, 1)
+
+    def test_get_category_by_id_uses_identifier(self):
+        cursor = ScriptedCursor(responses=[{"id": 6, "name": "Chain"}])
+        manager = CategoryManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.get_category_by_id(6)["name"], "Chain")
+        self.assertEqual(cursor.executed[0][1], (6,))
+
+
+class ProductNameManagerTests(unittest.TestCase):
+    def test_add_product_name_strips_whitespace(self):
+        cursor = ScriptedCursor(lastrowid=7)
+        manager = ProductNameManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.add_product_name("  Bracelet  "), 7)
+        self.assertEqual(cursor.executed[0][1], ("Bracelet",))
+
+    def test_duplicate_product_name_returns_none(self):
+        manager = ProductNameManager(FakeDB(FakeConnection(ScriptedCursor(lastrowid=0))))
+        self.assertIsNone(manager.add_product_name("Ring"))
+
+    def test_update_product_name_strips_new_value(self):
+        cursor = ScriptedCursor()
+        manager = ProductNameManager(FakeDB(FakeConnection(cursor)))
+        self.assertTrue(manager.update_product_name(2, "  New Name "))
+        self.assertEqual(cursor.executed[0][1], ("New Name", 2))
+
+    def test_get_all_product_names_returns_sorted_query_results(self):
+        manager = ProductNameManager(FakeDB(FakeConnection(ScriptedCursor(responses=[[{"name": "A"}]]))))
+        self.assertEqual(manager.get_all_product_names(), [{"name": "A"}])
+
+
+class StorageAndMetalManagerTests(unittest.TestCase):
+    def test_add_storage_location_returns_new_identifier(self):
+        cursor = ScriptedCursor(lastrowid=13)
+        manager = StorageLocationManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.add_location("Display"), 13)
+        self.assertEqual(cursor.executed[0][1], ("Display",))
+
+    def test_used_storage_location_cannot_be_deleted(self):
+        conn = FakeConnection(ScriptedCursor(responses=[(1,)]))
+        manager = StorageLocationManager(FakeDB(conn))
+        self.assertFalse(manager.delete_location(9))
+        self.assertEqual(conn.commits, 0)
+
+    def test_add_metal_type_persists_purity_and_category(self):
+        cursor = ScriptedCursor(lastrowid=16)
+        manager = MetalTypeManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.add_metal_type("Gold 18K", 750, "GOLD", "gold", "Or"), 16)
+        self.assertEqual(cursor.executed[0][1], ("Gold 18K", 750, "GOLD", "gold", "Or"))
+
+    def test_metal_type_with_inventory_cannot_be_deleted(self):
+        manager = MetalTypeManager(FakeDB(FakeConnection(ScriptedCursor(responses=[(2,)]))))
+        self.assertFalse(manager.delete_metal_type(4))
+
+    def test_available_metal_types_are_returned(self):
+        manager = MetalTypeManager(FakeDB(FakeConnection(ScriptedCursor(responses=[[{"purity_value": 925}]]))))
+        self.assertEqual(manager.get_all_metal_types(), [{"purity_value": 925}])
+
+
+class InvoiceNoteManagerTests(unittest.TestCase):
+    def test_blank_note_is_rejected_without_database_access(self):
+        manager = InvoiceNoteManager(FakeDB())
+        self.assertFalse(manager.add_note("  "))
+        self.assertFalse(manager.update_note(1, ""))
+
+    def test_add_note_trims_text_and_observes_insert_result(self):
+        cursor = ScriptedCursor(rowcount=1)
+        manager = InvoiceNoteManager(FakeDB(FakeConnection(cursor)))
+        self.assertTrue(manager.add_note("  Merci  "))
+        self.assertEqual(cursor.executed[0][1], ("Merci",))
+
+    def test_bulk_notes_filters_empty_entries(self):
+        cursor = ScriptedCursor()
+        manager = InvoiceNoteManager(FakeDB(FakeConnection(cursor)))
+        self.assertTrue(manager.add_notes_bulk(["  First ", "", "Second"]))
+        self.assertEqual(cursor.executed[0][1], [("First",), ("Second",)])
+
+    def test_all_notes_are_exposed_as_text_values(self):
+        manager = InvoiceNoteManager(FakeDB(FakeConnection(ScriptedCursor(responses=[[("A",), ("B",)]]))))
+        self.assertEqual(manager.get_all_notes(), ["A", "B"])
+
+
+class ExpenseCategoryAndHistoryTests(unittest.TestCase):
+    def test_expense_category_add_returns_success_and_commits(self):
+        conn = FakeConnection(ScriptedCursor())
+        manager = ExpenseCategoryManager(FakeDB(conn))
+        ok, _message = manager.add_category("Rent")
+        self.assertTrue(ok)
+        self.assertEqual(conn.commits, 1)
+
+    def test_used_expense_category_is_protected_from_deletion(self):
+        manager = ExpenseCategoryManager(FakeDB(FakeConnection(ScriptedCursor(responses=[(2,)]))))
+        ok, message = manager.delete_category(1)
+        self.assertFalse(ok)
+        self.assertIn("utilis", message)
+
+    def test_history_event_stringifies_old_and_new_values(self):
+        cursor = ScriptedCursor()
+        conn = FakeConnection(cursor)
+        manager = HistoryManager(FakeDB(conn))
+        manager.log_product_event(3, 2, "UPDATE", 12.5, {"status": "Sold"}, "changed")
+        self.assertEqual(cursor.executed[0][1], (3, 2, "UPDATE", "12.5", "{'status': 'Sold'}", "changed"))
+        self.assertEqual(conn.commits, 1)
+
+    def test_global_history_passes_requested_limit(self):
+        cursor = ScriptedCursor(responses=[[{"action_type": "ADD"}]])
+        manager = HistoryManager(FakeDB(FakeConnection(cursor)))
+        self.assertEqual(manager.get_global_history(25), [{"action_type": "ADD"}])
+        self.assertEqual(cursor.executed[0][1], (25,))
+
+
+class TreasuryManagerTests(unittest.TestCase):
+    def test_invalid_treasury_location_type_is_rejected_without_database(self):
+        self.assertFalse(TreasuryManager(FakeDB()).create_location("Bad", "ROOM"))
+
+    def test_create_location_stores_valid_safe(self):
+        cursor = ScriptedCursor()
+        conn = FakeConnection(cursor)
+        manager = TreasuryManager(FakeDB(conn))
+        self.assertTrue(manager.create_location("Main", "SAFE", "secure"))
+        self.assertEqual(cursor.executed[0][1], ("Main", "SAFE", "secure"))
+        self.assertEqual(conn.commits, 1)
+
+    def test_add_treasury_metal_leaves_generated_net_weight_to_database(self):
+        cursor = ScriptedCursor(lastrowid=33)
+        manager = TreasuryManager(FakeDB(FakeConnection(cursor)))
+        metal_id = manager.add_treasury_metal(1, 4, "scrap", False, 10, 1, 750)
+        self.assertEqual(metal_id, 33)
+        self.assertEqual(cursor.executed[0][1], (1, 4, "scrap", 10, 1, 750, False))
+        self.assertNotIn("net_weight", cursor.executed[0][0])
+
+    def test_withdraw_unassayed_metal_consumes_fifo_and_partial_piece(self):
+        cursor = ScriptedCursor(
+            responses=[[
+                {"id": 1, "gross_weight": 4, "loss_weight": 0, "net_weight": 4},
+                {"id": 2, "gross_weight": 8, "loss_weight": 0.8, "net_weight": 7.2},
+            ]]
+        )
+        conn = FakeConnection(cursor)
+        manager = TreasuryManager(FakeDB(conn))
+        ok, _message = manager.withdraw_unassayed_metal(3, 4, 6)
+        self.assertTrue(ok)
+        self.assertEqual(cursor.executed[1][1], (1,))
+        self.assertAlmostEqual(cursor.executed[2][1][0], 8 * (2 / 7.2))
+        self.assertEqual(conn.commits, 1)
+
+    def test_withdraw_rejects_insufficient_unassayed_balance(self):
+        cursor = ScriptedCursor(responses=[[{"id": 1, "net_weight": 1, "gross_weight": 1, "loss_weight": 0}]])
+        conn = FakeConnection(cursor)
+        ok, message = TreasuryManager(FakeDB(conn)).withdraw_unassayed_metal(1, 4, 2)
+        self.assertFalse(ok)
+        self.assertIn("insuffisant", message)
+        self.assertEqual(conn.commits, 0)
+
+    def test_balance_transactions_are_formatted_as_in_and_out(self):
+        cursor = ScriptedCursor(
+            responses=[[
+                {"amount": 5, "description": "in"},
+                {"amount": -2, "description": "out", "orig_brut": 3, "orig_perte": 0.1},
+            ]]
+        )
+        manager = TreasuryManager(FakeDB(FakeConnection(cursor)))
+        rows = manager.get_balance_transactions(1, 4)
+        self.assertEqual([row["type"] for row in rows], ["IN", "OUT"])
+        self.assertEqual(rows[1]["brut"], 3.0)
+
+
+class SchemaInitializerTests(unittest.TestCase):
+    def test_schema_fingerprint_is_stable_sha256_value(self):
+        fingerprint = SchemaInitializer._schema_fingerprint()
+        self.assertEqual(len(fingerprint), 64)
+        self.assertEqual(fingerprint, SchemaInitializer._schema_fingerprint())
+
+    def test_schema_metadata_reports_matching_fingerprint_as_current(self):
+        cursor = ScriptedCursor(responses=[[], ("abc",)])
+        manager = SchemaInitializer(None)
+        self.assertTrue(manager._is_schema_current(cursor, "abc"))
+        self.assertEqual(cursor.executed[1][1], (SCHEMA_FINGERPRINT_KEY,))
+
+    def test_default_admin_contains_catalog_permissions(self):
+        cursor = ScriptedCursor()
+        SchemaInitializer(None)._create_default_admin(cursor)
+        params = cursor.executed[0][1]
+        self.assertEqual(params[0], "admin")
+        self.assertEqual(params[3], "Admin")
+        self.assertIn("nav_settings", params[4])
+
+
+if __name__ == "__main__":
+    unittest.main()
