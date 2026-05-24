@@ -126,6 +126,11 @@ class KPICardsSection(QWidget):
         self._add_card("POIDS OR (VITRINE)", f"{total_gold_weight:,.2f} g", "🥇", "#f39c12")
         self._add_card("POIDS ARGENT (VITRINE)", f"{total_silver_weight:,.2f} g", "🥈", "#95a5a6")
 
+        gold_equivalent = float(data_dict.get('gold_inventory_equivalent_750', 0) or 0)
+        silver_equivalent = float(data_dict.get('silver_inventory_equivalent_925', 0) or 0)
+        self._add_card("POIDS OR (EQUIV. 750)", f"{gold_equivalent:,.2f} g", "750", "#d35400")
+        self._add_card("POIDS ARGENT (EQUIV. 925)", f"{silver_equivalent:,.2f} g", "925", "#7f8c8d")
+
         cash = data_dict.get('total_cash_dzd', 0) or 0
         c_debts = data_dict.get('client_debts', 0) or 0
         s_debts = data_dict.get('supplier_debts', 0) or 0

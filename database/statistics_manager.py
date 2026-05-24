@@ -6,13 +6,31 @@ from .system_logger import log_methods
 
 @log_methods("StatisticsManager")
 class StatisticsManager:
+    GOLD_REFERENCE_PURITY = 750.0
+    SILVER_REFERENCE_PURITY = 925.0
+
     def __init__(self, db_instance):
         self.db = db_instance
+
+    @staticmethod
+    def _calculate_equivalent_weight(items, reference_purity):
+        if reference_purity <= 0:
+            return 0.0
+
+        total = 0.0
+        for item in items:
+            weight = float(item.get('weight') or 0.0)
+            purity = float(item.get('purity_value') or 0.0)
+            if purity > 0:
+                total += weight * purity / reference_purity
+        return round(total, 3)
 
     def get_dashboard_metrics(self):
         metrics = {
             'gold_inventory_by_karat': [],    
             'silver_inventory_by_karat': [],  
+            'gold_inventory_equivalent_750': 0.0,
+            'silver_inventory_equivalent_925': 0.0,
             'coffre_gold_by_location': [],
             'coffre_silver_by_location': [], 
             'total_cash_dzd': 0.0,
@@ -27,7 +45,8 @@ class StatisticsManager:
 
                 # 1. ذهب الواجهة (تجاهل الفضة حتى لو تم تصنيفها كذهب بالخطأ في قاعدة البيانات)
                 query_gold = """
-                    SELECT COALESCE(mt.name, 'Or Inconnu') as name, 
+                    SELECT COALESCE(mt.name, 'Or Inconnu') as name,
+                           mt.purity_value as purity_value,
                            SUM(CASE WHEN i.item_type = 'WEIGHT' THEN i.remaining_weight ELSE (i.weight * i.remaining_quantity) END) as weight
                     FROM Inventory i
                     LEFT JOIN MetalTypes mt ON i.metal_type_id = mt.id
@@ -35,24 +54,33 @@ class StatisticsManager:
                       AND (i.remaining_weight > 0 OR i.remaining_quantity > 0)
                       AND (mt.metal_category = 'GOLD' OR mt.metal_category IS NULL)
                       AND LOWER(COALESCE(mt.name, '')) NOT LIKE '%argent%'
-                    GROUP BY mt.name
+                    GROUP BY mt.name, mt.purity_value
                 """
                 cursor.execute(query_gold)
                 metrics['gold_inventory_by_karat'] = cursor.fetchall()
+                metrics['gold_inventory_equivalent_750'] = self._calculate_equivalent_weight(
+                    metrics['gold_inventory_by_karat'],
+                    self.GOLD_REFERENCE_PURITY,
+                )
 
                 # 2. فضة الواجهة (جلب الفضة بناءً على الفئة أو الاسم كإجراء وقائي)
                 query_silver = """
-                    SELECT COALESCE(mt.name, 'Argent Inconnu') as name, 
+                    SELECT COALESCE(mt.name, 'Argent Inconnu') as name,
+                           mt.purity_value as purity_value,
                            SUM(CASE WHEN i.item_type = 'WEIGHT' THEN i.remaining_weight ELSE (i.weight * i.remaining_quantity) END) as weight
                     FROM Inventory i
                     LEFT JOIN MetalTypes mt ON i.metal_type_id = mt.id
                     WHERE i.status IN ('Available', 'Partially_Sold') 
                       AND (i.remaining_weight > 0 OR i.remaining_quantity > 0)
                       AND (mt.metal_category = 'SILVER' OR LOWER(COALESCE(mt.name, '')) LIKE '%argent%')
-                    GROUP BY mt.name
+                    GROUP BY mt.name, mt.purity_value
                 """
                 cursor.execute(query_silver)
                 metrics['silver_inventory_by_karat'] = cursor.fetchall()
+                metrics['silver_inventory_equivalent_925'] = self._calculate_equivalent_weight(
+                    metrics['silver_inventory_by_karat'],
+                    self.SILVER_REFERENCE_PURITY,
+                )
 
                 # 3. ذهب الخزنة والمصادر
                 query_oc = """
