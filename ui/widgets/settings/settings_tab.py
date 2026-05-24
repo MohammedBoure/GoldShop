@@ -8,7 +8,8 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, 
     QGroupBox, QFormLayout, QLineEdit, QTextEdit, QMessageBox, 
     QFileDialog, QTabWidget, QSpinBox, QDoubleSpinBox, QSlider, QComboBox,
-    QInputDialog, QCheckBox, QListWidget, QListWidgetItem
+    QInputDialog, QCheckBox, QListWidget, QListWidgetItem,
+    QScrollArea
 )
 from PySide6.QtCore import Qt
 from PySide6.QtPrintSupport import QPrinterInfo 
@@ -231,9 +232,19 @@ class SettingsTab(QWidget):
         try: return QPrinterInfo.availablePrinterNames()
         except: return []
 
+    def _create_scroll_page(self):
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        scroll.setWidget(content)
+        return scroll, layout
+
     def create_general_tab(self):
-        widget = QWidget()
-        layout = QVBoxLayout(widget)
+        widget, layout = self._create_scroll_page()
         
         grp_shop = QGroupBox("Informations du Magasin (Entête Facture)")
         form_shop = QFormLayout(grp_shop)
@@ -340,8 +351,7 @@ class SettingsTab(QWidget):
         self.combo_default_silver.blockSignals(False)
 
     def create_graphics_tab(self):
-        widget = QWidget()
-        layout = QVBoxLayout(widget)
+        widget, layout = self._create_scroll_page()
         
         grp = QGroupBox("Zoom")
         h = QHBoxLayout(grp)
@@ -372,8 +382,7 @@ class SettingsTab(QWidget):
         return widget
 
     def create_db_tab(self):
-        widget = QWidget()
-        layout = QVBoxLayout(widget)
+        widget, layout = self._create_scroll_page()
         
         # 1. إعدادات مسارات الحفظ (متعددة)
         grp_backup = QGroupBox("Dossiers de Sauvegarde (Backup Paths)")
