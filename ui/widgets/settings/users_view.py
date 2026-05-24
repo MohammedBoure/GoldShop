@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from permissions_catalog import get_permission_tree
+from permissions_catalog import get_auto_permissions_registry_path, get_permission_tree
 from ui.deferred_loading import defer_initial_load
 from permission_profiles import (
     delete_permission_profile,
@@ -352,7 +352,7 @@ class UsersManagementView(QWidget):
         self.current_edit_id = None
         self._users_cache = []
         self._permission_profiles = []
-        self._initial_data_loaded = False
+        self._permission_registry_token = None
         self.init_ui()
 
     def init_ui(self):
@@ -691,6 +691,14 @@ class UsersManagementView(QWidget):
         self.tree_perms.blockSignals(False)
         self.filter_permissions_tree()
         self.update_permission_count()
+        self._permission_registry_token = self._runtime_registry_token()
+
+    def _runtime_registry_token(self):
+        try:
+            stat = get_auto_permissions_registry_path().stat()
+        except OSError:
+            return None
+        return (stat.st_mtime_ns, stat.st_size)
 
     def load_permission_profiles(self, selected_id=None):
         self._permission_profiles = load_permission_profiles()
@@ -1132,20 +1140,12 @@ class UsersManagementView(QWidget):
         self.btn_save.setText("Enregistrer")
 
     def refresh_view_data(self):
-        """Reload users and permission tree, including runtime-discovered buttons."""
-        if not self._initial_data_loaded:
-            self._initial_data_loaded = True
-            self.load_users()
-            return
-
-        current_permissions = "[]"
-        if self.current_edit_id:
+        """Reload users and display newly stored permissions without scanning the UI."""
+        if self._permission_registry_token != self._runtime_registry_token():
             current_permissions = self.get_selected_permissions()
-
-        self._scan_loaded_permission_surfaces()
-        self.build_permissions_tree()
-        self.load_permission_profiles()
-        self.set_permissions_from_json(current_permissions)
+            self.build_permissions_tree()
+            self.load_permission_profiles()
+            self.set_permissions_from_json(current_permissions)
         self.load_users()
 
     def _scan_loaded_permission_surfaces(self):
