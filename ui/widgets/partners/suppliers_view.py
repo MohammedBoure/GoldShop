@@ -19,6 +19,8 @@ from ui.deferred_loading import defer_initial_load
 # 5. Vue principale des Fournisseurs
 # =============================================================================
 class SuppliersView(QWidget):
+    GOLD_REFERENCE_PURITY = 750.0
+
     def __init__(self, manager):
         super().__init__()
         self.manager = manager
@@ -31,6 +33,26 @@ class SuppliersView(QWidget):
         layout.setSpacing(15)
 
         table_layout = QVBoxLayout()
+
+        summary_card = QFrame()
+        summary_card.setObjectName("supplierDebtGoldSummary")
+        summary_card.setStyleSheet(
+            "QFrame#supplierDebtGoldSummary {"
+            " background-color: #fff8e1; border: 1px solid #e6c85e;"
+            " border-radius: 8px; }"
+        )
+        summary_layout = QHBoxLayout(summary_card)
+        summary_layout.setContentsMargins(16, 10, 16, 10)
+        summary_title = QLabel("Dette totale Or fournisseurs (Equiv. 750‰)")
+        summary_title.setStyleSheet("font-size: 14px; font-weight: bold; color: #6d4c41;")
+        self.lbl_total_gold_debt_750 = QLabel("0.000 g")
+        self.lbl_total_gold_debt_750.setStyleSheet(
+            "font-size: 22px; font-weight: bold; color: #d35400;"
+        )
+        summary_layout.addWidget(summary_title)
+        summary_layout.addStretch()
+        summary_layout.addWidget(self.lbl_total_gold_debt_750)
+        table_layout.addWidget(summary_card)
 
         filter_layout = QHBoxLayout()
         self.search_input = QLineEdit()
@@ -164,6 +186,16 @@ class SuppliersView(QWidget):
     def _supplier_purity(self, supplier):
         return float(self._metal_purity_by_id.get(supplier.get('base_metal_type_id'), 750.0))
 
+    def _total_gold_debt_equivalent_750(self, suppliers):
+        total_equivalent = 0.0
+        for supplier in suppliers:
+            gold_debt = float(supplier.get('live_gold') or 0.0)
+            if gold_debt <= 0:
+                continue
+            purity = float(supplier.get('purity') or self._supplier_purity(supplier))
+            total_equivalent += gold_debt * purity / self.GOLD_REFERENCE_PURITY
+        return total_equivalent
+
     def load_data(self):
         self.table.setRowCount(0)
         suppliers = self.manager.suppliers.get_suppliers_with_current_balances()
@@ -215,6 +247,8 @@ class SuppliersView(QWidget):
             lay_btns.addWidget(btn_edit)
             self.table.setCellWidget(row, 7, cell_widget)
 
+        total_gold_debt_750 = self._total_gold_debt_equivalent_750(suppliers)
+        self.lbl_total_gold_debt_750.setText(f"{total_gold_debt_750:,.3f} g")
         self.filter_table()
 
     def on_table_click(self):
