@@ -258,13 +258,49 @@ class InterfaceCustomizationTab(QWidget):
 
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_qss_tab(), qta.icon("fa5s.code"), "QSS")
-        self.tabs.addTab(self._build_qss_reference_tab(), qta.icon("fa5s.book"), "Reference QSS")
-        self.tabs.addTab(self._build_structure_tab(), qta.icon("fa5s.sitemap"), "Structure")
+        self.tabs.addTab(
+            self._lazy_tab(self._build_qss_reference_tab, self.refresh_qss_reference),
+            qta.icon("fa5s.book"),
+            "Reference QSS",
+        )
+        self.tabs.addTab(
+            self._lazy_tab(self._build_structure_tab, self.refresh_structure),
+            qta.icon("fa5s.sitemap"),
+            "Structure",
+        )
+        self.tabs.currentChanged.connect(self._load_lazy_tab_at)
         main_layout.addWidget(self.tabs, 1)
 
         self.load_qss_to_widgets()
-        self.refresh_structure()
-        self.refresh_qss_reference()
+
+    def _lazy_tab(self, factory, after_load):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        message = QLabel("Le contenu sera charge lors de l'ouverture de cet onglet.")
+        message.setAlignment(Qt.AlignCenter)
+        layout.addWidget(message, 1)
+        page._lazy_factory = factory
+        page._after_lazy_load = after_load
+        return page
+
+    def _load_lazy_tab_at(self, index):
+        page = self.tabs.widget(index)
+        factory = getattr(page, "_lazy_factory", None)
+        if not callable(factory):
+            return page
+
+        after_load = getattr(page, "_after_lazy_load", None)
+        icon = self.tabs.tabIcon(index)
+        title = self.tabs.tabText(index)
+        built = factory()
+        self.tabs.blockSignals(True)
+        self.tabs.removeTab(index)
+        self.tabs.insertTab(index, built, icon, title)
+        self.tabs.setCurrentIndex(index)
+        self.tabs.blockSignals(False)
+        if callable(after_load):
+            after_load()
+        return built
 
     def _build_qss_tab(self):
         page = QWidget()

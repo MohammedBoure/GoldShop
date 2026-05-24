@@ -16,11 +16,6 @@ import qtawesome as qta
 import sys 
 
 from config import get_config_path
-from .label_printer_tab import LabelPrinterSettingsTab 
-from .thermal_printer_tab import ThermalPrinterTab
-from .system_logs_tab import SystemLogsTab
-from .pdf_printer_tab import PdfPrinterTab
-from .interface_customization_tab import InterfaceCustomizationTab
 from ui.deferred_loading import defer_initial_load
 from ui.ui_customization import DEFAULT_UI_CUSTOMIZATION, ensure_ui_customization
 
@@ -146,7 +141,7 @@ class SettingsTab(QWidget):
 
         self._add_lazy_tab(
             "tab_interface_customization",
-            lambda: InterfaceCustomizationTab(self.config, self.save_config),
+            self._create_interface_customization_tab,
             qta.icon("fa5s.palette"),
             "Interface",
         )
@@ -154,7 +149,7 @@ class SettingsTab(QWidget):
         # 3. تبويبة الطابعة الحرارية
         self._add_lazy_tab(
             "tab_thermal_printer",
-            lambda: ThermalPrinterTab(self.config, self.save_config),
+            self._create_thermal_printer_tab,
             qta.icon("fa5s.receipt"),
             "Imprimante Thermique",
         )
@@ -162,14 +157,14 @@ class SettingsTab(QWidget):
         # 4. تبويبة طابعة الملصقات
         self._add_lazy_tab(
             "tab_label_printer",
-            lambda: LabelPrinterSettingsTab(self.config["label_config"], self.save_config),
+            self._create_label_printer_tab,
             qta.icon("fa5s.tags"),
             "Imprimante Etiquettes",
         )
 
         self._add_lazy_tab(
             "tab_pdf_printer",
-            lambda: PdfPrinterTab(self.config, self.save_config),
+            self._create_pdf_printer_tab,
             qta.icon("fa5s.file-pdf"),
             "Parametres PDF",
         )
@@ -180,6 +175,26 @@ class SettingsTab(QWidget):
 
         layout.addWidget(self.tabs)
         self.tabs.currentChanged.connect(self._load_lazy_tab_at)
+
+    def _create_interface_customization_tab(self):
+        from .interface_customization_tab import InterfaceCustomizationTab
+
+        return InterfaceCustomizationTab(self.config, self.save_config)
+
+    def _create_thermal_printer_tab(self):
+        from .thermal_printer_tab import ThermalPrinterTab
+
+        return ThermalPrinterTab(self.config, self.save_config)
+
+    def _create_label_printer_tab(self):
+        from .label_printer_tab import LabelPrinterSettingsTab
+
+        return LabelPrinterSettingsTab(self.config["label_config"], self.save_config)
+
+    def _create_pdf_printer_tab(self):
+        from .pdf_printer_tab import PdfPrinterTab
+
+        return PdfPrinterTab(self.config, self.save_config)
 
     def _add_lazy_tab(self, attr_name, factory, icon, title):
         placeholder = QWidget()

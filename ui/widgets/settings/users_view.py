@@ -352,6 +352,7 @@ class UsersManagementView(QWidget):
         self.current_edit_id = None
         self._users_cache = []
         self._permission_profiles = []
+        self._initial_data_loaded = False
         self.init_ui()
 
     def init_ui(self):
@@ -1132,6 +1133,11 @@ class UsersManagementView(QWidget):
 
     def refresh_view_data(self):
         """Reload users and permission tree, including runtime-discovered buttons."""
+        if not self._initial_data_loaded:
+            self._initial_data_loaded = True
+            self.load_users()
+            return
+
         current_permissions = "[]"
         if self.current_edit_id:
             current_permissions = self.get_selected_permissions()

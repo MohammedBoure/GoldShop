@@ -1025,23 +1025,35 @@ class MainWindow(QMainWindow):
 
         # 7. Settings & Users
         elif page_id == 7:
-            from .widgets.settings.settings_tab import SettingsTab
-            from .widgets.settings.users_view import UsersManagementView
             tabs = QTabWidget()
             # قمنا بزيادة العرض قليلاً (160px بدلاً من 150px) ليتسع لاسم التبويبة الجديدة
             tabs.setStyleSheet("QTabBar::tab { height: 40px; width: 160px; font-weight: bold; }")
             
             if self.has_permission('tab_config'):
-                self._add_lazy_scoped_tab(tabs, lambda: SettingsTab(self.data_manager), 'tab_config', "Configuration", qta.icon("fa5s.cogs"))
+                def make_settings_tab():
+                    from .widgets.settings.settings_tab import SettingsTab
+
+                    return SettingsTab(self.data_manager)
+
+                self._add_lazy_scoped_tab(tabs, make_settings_tab, 'tab_config', "Configuration", qta.icon("fa5s.cogs"))
             
             if self.has_permission('tab_users'):
-                self._add_lazy_scoped_tab(tabs, lambda: UsersManagementView(self.data_manager), 'tab_users', "Utilisateurs", qta.icon("fa5s.users-cog"))
+                def make_users_tab():
+                    from .widgets.settings.users_view import UsersManagementView
+
+                    return UsersManagementView(self.data_manager)
+
+                self._add_lazy_scoped_tab(tabs, make_users_tab, 'tab_users', "Utilisateurs", qta.icon("fa5s.users-cog"))
 
             # 🟢 إضافة تبويبة السجلات (System Logs) في نفس المستوى
             # نتحقق من صلاحية جديدة (tab_system_logs) أو نستخدم صلاحية الإعدادات كبديل
             if self.has_permission('tab_system_logs') or self.has_permission('tab_config'):
-                from .widgets.settings.system_logs_tab import SystemLogsTab
-                self._add_lazy_scoped_tab(tabs, lambda: SystemLogsTab(self.data_manager), 'tab_system_logs', "Logs Systeme", qta.icon("fa5s.clipboard-list"))
+                def make_system_logs_tab():
+                    from .widgets.settings.system_logs_tab import SystemLogsTab
+
+                    return SystemLogsTab(self.data_manager)
+
+                self._add_lazy_scoped_tab(tabs, make_system_logs_tab, 'tab_system_logs', "Logs Systeme", qta.icon("fa5s.clipboard-list"))
             
             widget = tabs if tabs.count() > 0 else None
 
