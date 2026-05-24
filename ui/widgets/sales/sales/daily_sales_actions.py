@@ -10,7 +10,12 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QFont, QColor, QDesktopServices
 import qtawesome as qta
 
-from ui.tools.invoice_generator import generate_invoice_pdf, ReceiptGenerator, PdfHelper
+from ui.tools.invoice_generator import (
+    PdfHelper,
+    ReceiptGenerator,
+    build_product_versement_filename,
+    generate_invoice_pdf,
+)
 from .sale_details_dialog import SaleDetailsDialog
 from .invoice_dialogs import InvoiceItemsDialog
 from .payment_history_dialog import PaymentHistoryDialog
@@ -388,7 +393,9 @@ class DailySalesActions:
         safe_client = client_name.replace('/', '_').replace('\\', '_')
         client_dir = os.path.join(invoice_dir, safe_client)
         os.makedirs(client_dir, exist_ok=True)
-        out_path = os.path.abspath(os.path.join(client_dir, f"Acompte_Produit_N{sale_id:05d}.pdf"))
+        out_path = os.path.abspath(
+            os.path.join(client_dir, build_product_versement_filename(data))
+        )
 
         try:
             pdf_path = ReceiptGenerator.generate_product_versement_receipt(data, out_path)

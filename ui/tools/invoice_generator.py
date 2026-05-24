@@ -179,8 +179,9 @@ def generate_invoice_pdf(sale_id, client_name, items, total_brut, discount, net,
     bc_h = pdf_cfg["display"].get("item_barcode_h", 20)
     
     is_fully_paid = (remainder <= 0.01)
-    title = pdf_cfg["texts"].get("title_facture", "FACTURE") if is_fully_paid else pdf_cfg["texts"].get("title_versement", "BON DE VERSEMENT")
-    file_prefix = "Facture" if is_fully_paid else "Acompte"
+    # A sale remains a facture even while it still has an outstanding balance.
+    title = pdf_cfg["texts"].get("title_facture", "FACTURE")
+    file_prefix = "Facture"
     
     logo_html = PdfHelper.get_logo_html(pdf_cfg["logo"])
     align_opt = pdf_cfg["logo"].get("align", "À gauche du nom")
@@ -190,8 +191,6 @@ def generate_invoice_pdf(sale_id, client_name, items, total_brut, discount, net,
 
     qr_html = PdfHelper.build_qr_html(pdf_cfg)
     header_extras = PdfHelper.build_document_code_html(pdf_cfg, sale_id, f_norm)
-    operation_number = _versement_operation_number({'payments_history': payments_history})
-    operation_html = _versement_operation_html(operation_number, f_norm)
 
     show_code = pdf_cfg["display"].get("show_item_code_column", True)
     code_format = pdf_cfg["display"].get("item_code_format", "Code-Barres")
@@ -306,7 +305,6 @@ def generate_invoice_pdf(sale_id, client_name, items, total_brut, discount, net,
                 <td width="40%" style="text-align:right; border:none; padding:0; vertical-align:top;">
                     <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_grn if is_fully_paid else c_txt};">{title}</div>
                     {header_extras}
-                    {operation_html}
                     <div style="margin-top:5px; font-size:{f_norm}px;">Date: {datetime.now().strftime('%Y-%m-%d %H:%M')}</div>
                     <div style="margin-top:5px; font-weight:bold; font-size:{f_norm}px;">Client: {client_name}</div>
                 </td>
@@ -358,6 +356,7 @@ def generate_invoice_pdf(sale_id, client_name, items, total_brut, discount, net,
     doc.print_(printer)
     
     QDesktopServices.openUrl(QUrl.fromLocalFile(pdf_path))
+    return pdf_path
 
 
 def _versement_operation_number(data):
@@ -388,6 +387,36 @@ def _payment_operation_prefix(payment, f_norm):
         f"<span style='color:#0f8f83; font-size:{int(f_norm*0.9)}px; "
         f"font-weight:bold;'>[{operation_number}]</span> "
     )
+
+
+def _formatted_sale_number(sale_id):
+    if sale_id in (None, "", 0, "0"):
+        return ""
+    try:
+        return f"{int(sale_id):05d}"
+    except (TypeError, ValueError):
+        return str(sale_id or "").strip()
+
+
+def _sale_reference_html(sale_id, f_norm):
+    sale_number = _formatted_sale_number(sale_id)
+    if not sale_number:
+        return ""
+    return (
+        f"<div style='margin-top:5px; font-size:{f_norm}px; font-weight:bold;'>"
+        f"Facture N&deg;: {sale_number}</div>"
+    )
+
+
+def build_product_versement_filename(data, timestamp=""):
+    """Build a receipt filename identified by the versement, with its sale reference."""
+    operation_number = _versement_operation_number(data)
+    sale_number = _formatted_sale_number(data.get("sale_id"))
+    document_number = operation_number or (f"N{sale_number}" if sale_number else "Sans_Numero")
+    document_number = re.sub(r"[^A-Za-z0-9_-]+", "_", str(document_number)).strip("_")
+    prefix = f"{timestamp}_" if timestamp else ""
+    sale_suffix = f"_Facture_N{sale_number}" if sale_number else ""
+    return f"{prefix}Versement_{document_number}{sale_suffix}.pdf"
 
 
 # ==========================================
@@ -617,8 +646,10 @@ class ReceiptGenerator:
         if qr_html:
             rc_nif_txt = f"{rc_nif_txt}{qr_html}"
 
-        header_extras = PdfHelper.build_document_code_html(pdf_cfg, sale_id, f_norm)
+        receipt_number = operation_number or sale_id
+        header_extras = PdfHelper.build_document_code_html(pdf_cfg, receipt_number, f_norm)
         operation_html = _versement_operation_html(operation_number, f_norm)
+        sale_reference_html = _sale_reference_html(sale_id, f_norm)
 
         th_code = f'<th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Code Produit</th>' if show_code else ""
 
@@ -642,6 +673,7 @@ class ReceiptGenerator:
                         <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_txt};">{title}</div>
                         {header_extras}
                         {operation_html}
+                        {sale_reference_html}
                         <div style="margin-top:5px; font-size:{f_norm}px;">Date: {datetime.now().strftime('%Y-%m-%d %H:%M')}</div>
                         <div style="margin-top:5px; font-weight:bold; font-size:{f_norm}px;">Client: {customer_name}</div>
                     </td>

@@ -60,6 +60,21 @@ def _thermal_versement_operation_number(data):
             return number
     return ""
 
+
+def _thermal_display_number(number):
+    return f"{int(number):05d}" if str(number).isdigit() else str(number or "")
+
+
+def _thermal_document_numbers(data, doc_type):
+    """Return the printed number, linked sale reference, and versement number."""
+    versement_number = _thermal_versement_operation_number(data)
+    sale_reference = _thermal_display_number(data.get('sale_id')) if data.get('sale_id') else ""
+    if doc_type == "Versement":
+        primary_number = versement_number or data.get('sale_id') or data.get('id', '0')
+    else:
+        primary_number = data.get('sale_id', data.get('id', '0'))
+    return _thermal_display_number(primary_number), sale_reference, versement_number
+
 # =========================================================================
 # 🟢 محرك الرسم المركزي 🟢
 # =========================================================================
@@ -196,16 +211,8 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
     y += f_small + 15
 
     # --- 3. BARCODE (التصحيح هنا) ---
-    versement_number = _thermal_versement_operation_number(data)
-    has_sale_number = bool(data.get('sale_id'))
-    if doc_type == "Versement" and not has_sale_number:
-        inv_num = versement_number or data.get('id', '0')
-    else:
-        inv_num = data.get('sale_id', data.get('id', '0'))
-    if doc_type == "Versement" and (not inv_num or str(inv_num) in {"0", "000"}):
-        inv_num = versement_number or inv_num
-    # أخذ الرقم الفعلي وتنسيقه كـ 00000 بدون دمج التاريخ
-    inv_str = f"{int(inv_num):05d}" if str(inv_num).isdigit() else str(inv_num)
+    inv_str, sale_reference, versement_number = _thermal_document_numbers(data, doc_type)
+    has_sale_number = bool(sale_reference)
     
     if tc.get("show_barcode", True):
         bw = int(width * 0.85); bh = tc.get("barcode_height", 50)
@@ -222,7 +229,7 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
     # --- 4. DOC INFO ---
     if doc_type == "Versement":
         if has_sale_number:
-            draw_text_absolute(f"Facture N° : {inv_str}", m, y, f_small, bold=True)
+            draw_text_absolute(f"Facture N° : {sale_reference}", m, y, f_small, bold=True)
             y += f_small + 5
         if versement_number:
             draw_text_absolute(f"Versement N° : {versement_number}", m, y, f_small, bold=True)

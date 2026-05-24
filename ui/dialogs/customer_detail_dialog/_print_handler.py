@@ -12,7 +12,11 @@ import win32print
 from utils import calculate_and_print
 
 from ui.tools.print_functions import print_thermal_facture, print_thermal_bon_versement
-from ui.tools.invoice_generator import ReceiptGenerator, generate_invoice_pdf
+from ui.tools.invoice_generator import (
+    ReceiptGenerator,
+    build_product_versement_filename,
+    generate_invoice_pdf,
+)
 from .dialogs import PrintChoiceDialog, InvoiceItemsDialog
 
 
@@ -383,7 +387,16 @@ class PrintHandler:
             os.makedirs(client_dir, exist_ok=True)
             ds       = datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S')
             pdf_path = os.path.abspath(
-                os.path.join(client_dir, f"{ds}_Acompte_Produit_N{sale_id:05d}.pdf")
+                os.path.join(
+                    client_dir,
+                    build_product_versement_filename(
+                        {
+                            'sale_id': sale_id,
+                            'versements': final_history,
+                        },
+                        ds,
+                    ),
+                )
             )
             final = ReceiptGenerator.generate_product_versement_receipt(
                 {'customer_name': cust_name, 'sale_id': sale_id,
