@@ -1,6 +1,17 @@
 import ast
 from pathlib import Path
+import sys
+import types
 import unittest
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+try:
+    import qtawesome  # noqa: F401
+except ModuleNotFoundError:
+    qtawesome = types.ModuleType("qtawesome")
+    qtawesome.icon = lambda *_args, **_kwargs: None
+    sys.modules["qtawesome"] = qtawesome
 
 try:
     from ui.widgets.partners.suppliers_view import SuppliersView
@@ -65,6 +76,71 @@ class DeferredPartnerImportTests(unittest.TestCase):
     def test_clients_view_does_not_import_customer_detail_at_module_load(self):
         modules = self._top_level_import_modules("ui/widgets/partners/clients_tab.py")
         self.assertNotIn("ui.dialogs.customer_detail_dialog", modules)
+
+
+@unittest.skipIf(SuppliersView is None, "PySide6/qtawesome UI dependencies are not installed.")
+class SupplierEditingLogicTests(unittest.TestCase):
+    @staticmethod
+    def _field(text=""):
+        field = MagicMock()
+        field.text.return_value = text
+        field.toPlainText.return_value = text
+        return field
+
+    def _view(self):
+        manager = SimpleNamespace(suppliers=MagicMock())
+        view = SimpleNamespace(
+            manager=manager,
+            current_edit_id=None,
+            inp_name=self._field("Atelier"),
+            inp_phone=self._field("0550"),
+            inp_address=self._field("Rue"),
+            combo_metal=MagicMock(),
+            spin_init_gold=MagicMock(),
+            spin_init_money=MagicMock(),
+            spin_init_silver=MagicMock(),
+            load_data=MagicMock(),
+            clear_form=MagicMock(),
+        )
+        view.combo_metal.currentData.return_value = 4
+        view.spin_init_gold.value.return_value = 2.5
+        view.spin_init_money.value.return_value = 400
+        view.spin_init_silver.value.return_value = 1.25
+        return view
+
+    def test_new_supplier_is_saved_with_opening_balances(self):
+        view = self._view()
+        view.manager.suppliers.add_supplier.return_value = 19
+
+        SuppliersView.save_supplier(view)
+
+        kwargs = view.manager.suppliers.add_supplier.call_args.kwargs
+        self.assertEqual(kwargs["name"], "Atelier")
+        self.assertEqual(kwargs["base_metal_id"], 4)
+        self.assertEqual(kwargs["bal_gold"], 2.5)
+        self.assertEqual(kwargs["bal_money"], 400)
+        view.load_data.assert_called_once_with()
+        view.clear_form.assert_called_once_with()
+
+    def test_existing_supplier_uses_update_operation(self):
+        view = self._view()
+        view.current_edit_id = 12
+        view.manager.suppliers.update_supplier.return_value = True
+
+        SuppliersView.save_supplier(view)
+
+        self.assertEqual(view.manager.suppliers.update_supplier.call_args.kwargs["sid"], 12)
+        view.manager.suppliers.add_supplier.assert_not_called()
+
+    def test_blank_supplier_name_is_rejected_before_database_call(self):
+        view = self._view()
+        view.inp_name.text.return_value = "  "
+
+        with patch("ui.widgets.partners.suppliers_view.QMessageBox.warning") as warning:
+            SuppliersView.save_supplier(view)
+
+        warning.assert_called_once()
+        view.manager.suppliers.add_supplier.assert_not_called()
 
 
 if __name__ == "__main__":
