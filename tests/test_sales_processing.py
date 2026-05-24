@@ -138,6 +138,24 @@ class SaleReaderTests(unittest.TestCase):
         self.assertEqual(reader.get_unpaid_items_for_client(19), [{"sale_id": 4}])
         self.assertEqual(cursor.executed[0][1], (19,))
 
+    def test_transaction_listing_uses_and_searches_versement_document_number(self):
+        cursor = ScriptedCursor(responses=[[{"NO": "VRS-000323", "record_type": "PAYMENT"}]])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        rows = reader.get_excel_style_transactions_paginated(
+            search_text="VRS-000323",
+            start_date="2026-05-01",
+            end_date="2026-05-31",
+        )
+
+        query, params = cursor.executed[0]
+        self.assertEqual(rows[0]["NO"], "VRS-000323")
+        self.assertIn("NULLIF(vo.operation_number, '')", query)
+        self.assertIn("LEFT JOIN VersementOperations vo", query)
+        self.assertIn("vo.operation_number LIKE %s", query)
+        self.assertNotIn("ABS(TIMESTAMPDIFF(SECOND, cp.payment_date, s.sale_date)) > 5", query)
+        self.assertEqual(params.count("%VRS-000323%"), 5)
+
 
 class SaleWriterSynchronizationTests(unittest.TestCase):
     def test_partial_single_item_correction_updates_paid_and_remaining_weight(self):

@@ -43,7 +43,7 @@ class ClientExcelTab(QWidget):
         top_bar = QHBoxLayout()
         
         self.search_bar = QLineEdit()
-        self.search_bar.setPlaceholderText("🔍 Rechercher par Nom ou N°...")
+        self.search_bar.setPlaceholderText("🔍 Rechercher par nom, facture ou VRS...")
         self.search_bar.setFixedHeight(45)
         self.search_bar.setStyleSheet("font-size: 15px; padding: 5px 10px; border: 1px solid #bdc3c7; border-radius: 6px;")
         self.search_bar.textChanged.connect(lambda: self.search_timer.start())
@@ -125,7 +125,7 @@ class ClientExcelTab(QWidget):
         # ── Excel Table ──
         self.tbl = QTableWidget(0, 11)
         self.tbl.setHorizontalHeaderLabels([
-            "N°", "Type", "Nom", "Dates", "Objets", "Poids (g)",
+            "N° Document", "Type", "Nom", "Dates", "Objets", "Poids (g)",
             "Prix (DA)", "Vers (DA)", "Reste (DA)", "Reste (g)", "Observation"
         ])
         

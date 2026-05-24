@@ -185,9 +185,11 @@ class SaleReader:
                 if search_text:
                     search_value = f"%{search_text}%"
                     sale_filters.append("(c.name LIKE %s OR s.id LIKE %s)")
-                    payment_filters.append("(c.name LIKE %s OR cp.id LIKE %s)")
+                    payment_filters.append(
+                        "(c.name LIKE %s OR cp.id LIKE %s OR vo.operation_number LIKE %s)"
+                    )
                     sale_params.extend([search_value, search_value])
-                    payment_params.extend([search_value, search_value])
+                    payment_params.extend([search_value, search_value, search_value])
 
                 if start_date and end_date:
                     sale_filters.append(
@@ -247,9 +249,13 @@ class SaleReader:
                           
                         UNION ALL
                         
-                        -- 2. Subsequent payments (Versements)
+                        -- 2. Versement documents, including the payment made with a sale
                         SELECT 
-                            cp.id       AS NO,
+                            COALESCE(
+                                NULLIF(vo.operation_number, ''),
+                                CONCAT('VRS-', LPAD(cp.versement_operation_id, 6, '0')),
+                                CONCAT('PAY-', LPAD(cp.id, 6, '0'))
+                            )           AS NO,
                             'PAYMENT'   AS record_type,
                             cp.sale_id  AS sale_id,
                             cp.id       AS payment_id,
@@ -260,7 +266,12 @@ class SaleReader:
                             CASE 
                                 WHEN cp.payment_type = 'VERSEMENT_LIBRE' THEN 'Versement (Libre)'
                                 WHEN cp.sale_id IS NOT NULL THEN (
-                                    SELECT CONCAT('Versement : ', GROUP_CONCAT(inv.name SEPARATOR ' + '))
+                                    SELECT CONCAT(
+                                        'Versement - Facture N° ',
+                                        LPAD(cp.sale_id, 5, '0'),
+                                        ' : ',
+                                        GROUP_CONCAT(inv.name SEPARATOR ' + ')
+                                    )
                                     FROM SaleItems si JOIN Inventory inv ON si.inventory_id = inv.id
                                     WHERE si.sale_id = cp.sale_id
                                 )
@@ -299,11 +310,8 @@ class SaleReader:
                         LEFT JOIN Clients c ON cp.client_id = c.id
                         LEFT JOIN Inventory i ON cp.inventory_id = i.id
                         LEFT JOIN Sales s ON cp.sale_id = s.id
+                        LEFT JOIN VersementOperations vo ON cp.versement_operation_id = vo.id
                         WHERE cp.client_id IS NOT NULL 
-                          AND (
-                              cp.sale_id IS NULL 
-                              OR ABS(TIMESTAMPDIFF(SECOND, cp.payment_date, s.sale_date)) > 5 
-                          )
                           {payment_where}
                     ) AS combined_data
                     WHERE 1=1
