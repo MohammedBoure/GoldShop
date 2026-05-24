@@ -1,12 +1,14 @@
 import json
+import hmac
 import logging
 import os
-from datetime import date, datetime
+import secrets
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from functools import lru_cache
 from urllib.parse import urlencode
 
-from flask import Flask, Response, g, render_template, request
+from flask import Flask, Response, g, redirect, render_template, request, session, url_for
 from werkzeug.exceptions import HTTPException
 
 from database.base import Database
@@ -19,12 +21,28 @@ from database.sales_manager.sale_reader import SaleReader
 from database.statistics_manager import StatisticsManager
 from database.supplier_manager import SupplierManager
 from database.treasury_manager import TreasuryManager
+from web_security import (
+    clear_failed_logins,
+    get_or_create_web_session_secret,
+    login_is_rate_limited,
+    record_failed_login,
+    verify_web_password,
+    web_auth_revision,
+    web_password_configured,
+)
 
 
 logger = logging.getLogger("JEWELLERY_SYS")
 
 flask_app = Flask(__name__)
 flask_app.url_map.strict_slashes = False
+flask_app.config.update(
+    SECRET_KEY=get_or_create_web_session_secret(),
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.getenv("WEB_HTTPS_ONLY", "").strip().lower() in {"1", "true", "yes", "on"},
+)
 
 db = Database()
 sale_reader = SaleReader(db)
@@ -39,6 +57,7 @@ reports_manager = ReportsManager(db)
 
 READ_ONLY_METHODS = {"GET", "HEAD", "OPTIONS"}
 WRITE_POST_PATHS = {"/api/v1/market-price/gold"}
+PUBLIC_WEB_PATHS = {"/login"}
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 200
 DEFAULT_LANGUAGE = "ar"
@@ -181,6 +200,35 @@ def _url_with_lang(lang):
     args = request.args.to_dict(flat=True)
     args["lang"] = target_lang
     return f"{request.path}?{urlencode(args)}"
+
+
+def _safe_next_path(value):
+    path = str(value or "").strip()
+    if path.startswith("/") and not path.startswith("//") and not path.startswith("/login"):
+        return path
+    return "/sales"
+
+
+def _csrf_token():
+    token = session.get("web_csrf_token")
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session["web_csrf_token"] = token
+    return token
+
+
+def _valid_csrf_token(value):
+    expected = str(session.get("web_csrf_token") or "")
+    supplied = str(value or "")
+    return bool(expected and supplied and hmac.compare_digest(expected, supplied))
+
+
+def _is_web_authenticated():
+    if not session.get("web_authenticated") or not web_password_configured():
+        return False
+    revision = str(session.get("web_auth_revision") or "")
+    expected_revision = web_auth_revision()
+    return bool(revision and expected_revision and hmac.compare_digest(revision, expected_revision))
 
 
 def _to_jsonable(value):
@@ -353,8 +401,8 @@ def _catalog_payload():
         ("/api/v1/search", "search"),
     ]
     return {
-        "mode": "read-only-with-price-update",
-        "mode_label": _translate_key("api.mode.price_update"),
+        "mode": "authenticated-web",
+        "mode_label": _translate_key("api.mode.authenticated"),
         "write_methods_blocked": ["PUT", "PATCH", "DELETE"],
         "other_post_requests_blocked": True,
         "write_endpoints": sorted(WRITE_POST_PATHS),
@@ -384,9 +432,27 @@ def inject_i18n():
         "current_dir": _current_direction(),
         "current_lang": lang,
         "current_translations": _translation_bundle(lang),
+        "csrf_token": _csrf_token,
+        "web_authenticated": _is_web_authenticated(),
         "t": _translate_key,
         "url_with_lang": _url_with_lang,
     }
+
+
+@flask_app.before_request
+def require_web_authentication():
+    path = request.path.rstrip("/") or "/"
+    if path in PUBLIC_WEB_PATHS:
+        return None
+    if _is_web_authenticated():
+        return None
+
+    session.pop("web_authenticated", None)
+    session.pop("web_auth_revision", None)
+    if path.startswith("/api"):
+        key = "auth.not_configured" if not web_password_configured() else "auth.required"
+        return _json_error(_translate_key(key), status=401)
+    return redirect(url_for("web_login", next=_safe_next_path(request.full_path.rstrip("?"))))
 
 
 @flask_app.before_request
@@ -396,6 +462,8 @@ def enforce_read_only_api():
     if request.method == "OPTIONS":
         return _json_response({}, status=204)
     if request.method == "POST" and request.path.rstrip("/") in WRITE_POST_PATHS:
+        if not _valid_csrf_token(request.headers.get("X-CSRF-Token")):
+            return _json_error(_translate_key("auth.invalid_request"), status=403)
         return None
     if request.method not in READ_ONLY_METHODS:
         return _json_error(
@@ -418,10 +486,10 @@ def add_api_headers(response):
 
     if request.path.startswith("/api"):
         if request.path.rstrip("/") in WRITE_POST_PATHS:
-            response.headers["X-API-Mode"] = "write-enabled"
+            response.headers["X-API-Mode"] = "authenticated-write"
             response.headers["Allow"] = "POST, OPTIONS"
         else:
-            response.headers["X-API-Mode"] = "read-only"
+            response.headers["X-API-Mode"] = "authenticated-read"
             response.headers["Allow"] = "GET, HEAD, OPTIONS"
 
         allowed_origins = [
@@ -453,6 +521,48 @@ def handle_unexpected_exception(error):
         logger.exception("Read API error: %s", error)
         return _json_error(_translate_key("api.errors.internal"), status=500)
     raise error
+
+
+@flask_app.route("/login", methods=["GET", "POST"])
+def web_login():
+    next_path = _safe_next_path(request.values.get("next"))
+    configured = web_password_configured()
+    error = ""
+
+    if request.method == "POST":
+        client_key = request.remote_addr or "unknown"
+        if not _valid_csrf_token(request.form.get("csrf_token")):
+            error = _translate_key("auth.invalid_request")
+        elif not configured:
+            error = _translate_key("auth.not_configured")
+        elif login_is_rate_limited(client_key):
+            error = _translate_key("auth.rate_limited")
+        elif not verify_web_password(request.form.get("password", "")):
+            record_failed_login(client_key)
+            error = _translate_key("auth.invalid_password")
+        else:
+            clear_failed_logins(client_key)
+            session.clear()
+            session.permanent = True
+            session["web_authenticated"] = True
+            session["web_auth_revision"] = web_auth_revision()
+            _csrf_token()
+            return redirect(next_path)
+
+    return render_template(
+        "login.html",
+        login_error=error,
+        next_path=next_path,
+        web_password_is_configured=configured,
+    )
+
+
+@flask_app.route("/logout", methods=["POST"])
+def web_logout():
+    if not _valid_csrf_token(request.form.get("csrf_token")):
+        return _json_error(_translate_key("auth.invalid_request"), status=403)
+    session.clear()
+    return redirect(url_for("web_login"))
 
 
 @flask_app.route("/")
@@ -493,7 +603,7 @@ def api_health():
     return _ok(
         {
             "status": "ok",
-            "api_mode": "read-only-with-price-update",
+            "api_mode": "authenticated-web",
             "database": "connected",
         }
     )

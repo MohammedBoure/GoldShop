@@ -239,6 +239,10 @@
             border-color: var(--gold);
         }
 
+        .logout-form {
+            display: inline-flex;
+        }
+
         .theme-icon {
             width: 20px;
             height: 20px;
@@ -822,6 +826,14 @@
                             <path d="M12 4V2M12 22v-2M4.9 4.9 3.5 3.5M20.5 20.5l-1.4-1.4M4 12H2M22 12h-2M4.9 19.1l-1.4 1.4M20.5 3.5l-1.4 1.4M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
                         </svg>
                     </button>
+                    <form class="logout-form" action="/logout" method="post">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button class="theme-toggle" type="submit" aria-label="{{ t('auth.logout') }}" title="{{ t('auth.logout') }}">
+                            <svg class="theme-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                                <path d="M10 17l-5-5 5-5M5 12h11M15 4h4v16h-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                            </svg>
+                        </button>
+                    </form>
                 </div>
             </div>
         </header>
@@ -867,6 +879,7 @@
                 lang: {{ current_lang|tojson }},
                 messages: {{ current_translations|tojson }}
             };
+            const csrfToken = {{ csrf_token()|tojson }};
 
             const getTranslation = (key) => {
                 const parts = String(key).split(".");
@@ -958,6 +971,11 @@
                 return setTheme(currentTheme === "dark" ? "light" : "dark");
             };
 
+            const goToLogin = () => {
+                const next = `${window.location.pathname}${window.location.search}`;
+                window.location.assign(`/login?next=${encodeURIComponent(next)}`);
+            };
+
             const apiGet = async (url, params = {}) => {
                 const search = new URLSearchParams();
                 Object.entries(params).forEach(([key, value]) => {
@@ -970,6 +988,10 @@
                     headers: { "Accept": "application/json" }
                 });
                 const payload = await response.json();
+                if (response.status === 401) {
+                    goToLogin();
+                    throw new Error(payload.error || getTranslation("auth.required"));
+                }
                 if (!response.ok || payload.success === false) {
                     throw new Error(payload.error || getTranslation("common.load_error"));
                 }
@@ -992,7 +1014,9 @@
                 formatDate,
                 formatMoney,
                 formatWeight,
+                goToLogin,
                 i18n,
+                csrfToken,
                 setLoading,
                 setTheme,
                 t: getTranslation,

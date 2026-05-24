@@ -355,9 +355,11 @@
             formatDate,
             formatMoney,
             formatWeight,
+            goToLogin,
             setLoading,
             t,
-            toNumber
+            toNumber,
+            csrfToken
         } = window.GoldShop;
 
         const form = document.getElementById("inventory-filter");
@@ -450,11 +452,16 @@
                 method: "POST",
                 headers: {
                     "Accept": "application/json",
-                    "Content-Type": "application/json"
+                    "Content-Type": "application/json",
+                    "X-CSRF-Token": csrfToken
                 },
                 body: JSON.stringify(data)
             });
             const payload = await response.json();
+            if (response.status === 401) {
+                goToLogin();
+                throw new Error(payload.error || t("auth.required"));
+            }
             if (!response.ok || payload.success === false) {
                 throw new Error(payload.error || t("price_update.failed"));
             }

@@ -268,6 +268,11 @@ class SettingsTab(QWidget):
         h_invoice_lay.addWidget(btn_browse_invoice)
         form_export.addRow("Chemin de sauvegarde:", h_invoice_lay)
         layout.addWidget(grp_export)
+        from .web_access_settings import WebAccessSettingsGroup
+
+        self.web_access_settings = WebAccessSettingsGroup(self.config)
+        layout.addWidget(self.web_access_settings)
+
 
         grp_metals = QGroupBox("Métaux par Défaut (Fonte / Coffre)")
         form_metals = QFormLayout(grp_metals)
@@ -494,6 +499,9 @@ class SettingsTab(QWidget):
         self.config["zoom_level"] = self.spin_zoom.value()
         self.config["default_gold_purity"] = self.combo_default_gold.currentData()
         self.config["default_silver_purity"] = self.combo_default_silver.currentData()
+        if not self.web_access_settings.update_config(self.config):
+            return
+
 
         # حفظ قائمة المسارات الجديدة
         paths = []
@@ -517,6 +525,9 @@ class SettingsTab(QWidget):
             self.tab_interface_customization.update_config_dict()
 
         try:
+            from web_security import preserve_web_session_secret
+
+            preserve_web_session_secret(self.config)
             with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
                 json.dump(self.config, f, indent=4, ensure_ascii=False)
             self.apply_graphics_live()

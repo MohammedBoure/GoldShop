@@ -15,6 +15,18 @@
     "light": "Clair",
     "dark": "Sombre"
   },
+  "auth": {
+    "title": "Connexion securisee",
+    "subtitle": "Entrez le mot de passe Web defini dans les parametres du programme.",
+    "password": "Mot de passe Web",
+    "login": "Se connecter",
+    "logout": "Se deconnecter",
+    "required": "Une connexion est requise pour acceder a ces donnees.",
+    "not_configured": "L'acces Web est bloque. Definissez d'abord un mot de passe Web depuis les parametres du programme.",
+    "invalid_password": "Mot de passe Web incorrect.",
+    "rate_limited": "Trop de tentatives. Reessayez dans quelques minutes.",
+    "invalid_request": "La session ou la requete de securite n'est plus valide. Reconnectez-vous."
+  },
   "nav": {
     "main": "Navigation principale",
     "mobile": "Navigation mobile",
@@ -208,7 +220,7 @@
   "api": {
     "mode": {
       "read_only": "lecture seule",
-      "price_update": "lecture publique avec mise à jour du cours"
+      "authenticated": "acces authentifie aux donnees et mise a jour du cours"
     },
     "errors": {
       "read_only": "Cette API est en lecture seule. Utilisez des requêtes GET pour afficher les données.",
