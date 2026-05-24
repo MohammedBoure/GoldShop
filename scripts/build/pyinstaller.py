@@ -49,6 +49,7 @@ def build_production():
         "--hidden-import=mysql.connector.plugins.mysql_native_password",
         "--hidden-import=sqlalchemy",
         "--hidden-import=openpyxl",
+        "--collect-submodules=database",
 
         "--icon=ui/logo.png",
         main_script
