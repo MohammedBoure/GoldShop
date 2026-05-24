@@ -8,9 +8,7 @@ from PySide6.QtGui import QFont, QColor
 from PySide6.QtCore import Qt, QTimer, QDate
 
 import qtawesome as qta
-from ui.dialogs.customer_detail_dialog import CustomerDetailDialog
 from ui.deferred_loading import defer_initial_load
-from .correction_dialog import SaleCorrectionDialog
 
 class ClientExcelTab(QWidget):
     ROLE_CLIENT_ID = Qt.UserRole
@@ -216,6 +214,8 @@ class ClientExcelTab(QWidget):
         if not sale_id:
             QMessageBox.warning(self, "Erreur", "Aucune facture liée à cette ligne.")
             return
+        from .correction_dialog import SaleCorrectionDialog
+
         dlg = SaleCorrectionDialog(sale_id, self.manager, self)
         if dlg.exec():
             self.load_excel_data(reset=True)
@@ -263,7 +263,11 @@ class ClientExcelTab(QWidget):
             if not transactions:
                 self.has_more_data = False
             else:
-                self._append_data_to_table(transactions)
+                self.tbl.setUpdatesEnabled(False)
+                try:
+                    self._append_data_to_table(transactions)
+                finally:
+                    self.tbl.setUpdatesEnabled(True)
                 self.current_offset += self.page_limit
                 if len(transactions) < self.page_limit:
                     self.has_more_data = False
@@ -276,10 +280,10 @@ class ClientExcelTab(QWidget):
 
     def _append_data_to_table(self, data):
         start_row = self.tbl.rowCount()
+        self.tbl.setRowCount(start_row + len(data))
         
         for i, t in enumerate(data):
             row = start_row + i
-            self.tbl.insertRow(row)
             
             record_type = t.get('record_type') or 'SALE'
             sale_id = t.get('sale_id')
@@ -385,6 +389,8 @@ class ClientExcelTab(QWidget):
                 client_data = cursor.fetchone()
                 
             if client_data:
+                from ui.dialogs.customer_detail_dialog import CustomerDetailDialog
+
                 dlg = CustomerDetailDialog(client_data, self.manager, parent=self)
                 dlg.showMaximized()
                 dlg.exec()

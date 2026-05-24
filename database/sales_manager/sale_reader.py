@@ -166,8 +166,33 @@ class SaleReader:
 
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
+
+                sale_filters = []
+                payment_filters = []
+                sale_params = []
+                payment_params = []
+
+                if search_text:
+                    search_value = f"%{search_text}%"
+                    sale_filters.append("(c.name LIKE %s OR s.id LIKE %s)")
+                    payment_filters.append("(c.name LIKE %s OR cp.id LIKE %s)")
+                    sale_params.extend([search_value, search_value])
+                    payment_params.extend([search_value, search_value])
+
+                if start_date and end_date:
+                    sale_filters.append(
+                        "s.sale_date >= %s AND s.sale_date < DATE_ADD(%s, INTERVAL 1 DAY)"
+                    )
+                    payment_filters.append(
+                        "cp.payment_date >= %s AND cp.payment_date < DATE_ADD(%s, INTERVAL 1 DAY)"
+                    )
+                    sale_params.extend([start_date, end_date])
+                    payment_params.extend([start_date, end_date])
+
+                sale_where = "".join(f" AND {condition}" for condition in sale_filters)
+                payment_where = "".join(f" AND {condition}" for condition in payment_filters)
                 
-                query = """
+                query = f"""
                     SELECT * FROM (
                         -- 1. Original invoices
                         SELECT 
@@ -208,6 +233,7 @@ class SaleReader:
                         LEFT JOIN Clients c ON s.client_id = c.id
                         WHERE s.client_id IS NOT NULL
                           AND (s.remaining_amount > 0 OR s.remaining_weight > 0 OR EXISTS (SELECT 1 FROM ClientPayments cp WHERE cp.sale_id = s.id))
+                          {sale_where}
                           
                         UNION ALL
                         
@@ -268,14 +294,12 @@ class SaleReader:
                               cp.sale_id IS NULL 
                               OR ABS(TIMESTAMPDIFF(SECOND, cp.payment_date, s.sale_date)) > 5 
                           )
+                          {payment_where}
                     ) AS combined_data
                     WHERE 1=1
                 """
                 
-                params = []
-                if search_text:
-                    query += " AND (Nom LIKE %s OR NO LIKE %s)"
-                    params.extend([f"%{search_text}%", f"%{search_text}%"])
+                params = sale_params + payment_params
                     
                 if debt_status == "WITH_DEBT":
                     query += " AND (Reste_g > 0.005 OR Reste_DA > 0.05)"
@@ -286,13 +310,6 @@ class SaleReader:
                     query += " AND Objets NOT LIKE 'Versement (Libre)%'"
                 elif payment_type == "FREE":
                     query += " AND Objets LIKE 'Versement (Libre)%'"
-                    
-                # ---------------------------------------------------------
-                # NEW: Date Filters Logic
-                # ---------------------------------------------------------
-                if start_date and end_date:
-                    query += " AND DATE(Dates) BETWEEN %s AND %s"
-                    params.extend([start_date, end_date])
                     
                 query += f" ORDER BY Dates DESC LIMIT {limit} OFFSET {offset}"
                 
