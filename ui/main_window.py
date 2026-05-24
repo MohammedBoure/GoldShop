@@ -166,7 +166,8 @@ class MainWindow(QMainWindow):
         
         self._init_placeholders()
         self.refresh_ui_scaling() 
-        self.auto_permissions.install_global(QApplication.instance(), self)
+        if self._automatic_auto_permissions_enabled():
+            self.auto_permissions.install_global(QApplication.instance(), self)
 
         QTimer.singleShot(120, self._open_first_available_page)
         QTimer.singleShot(3000, self._start_auto_backup)
@@ -281,6 +282,10 @@ class MainWindow(QMainWindow):
 
     def _is_admin_user(self):
         return self.current_user.get('role') == 'Admin'
+
+    def _automatic_auto_permissions_enabled(self):
+        # Admin can manually discover keys; scanning every live control has no access-control benefit.
+        return not self._is_admin_user()
 
     def _scope_widget(self, widget, permission_key, label=None):
         return set_permission_scope(widget, permission_key, label)
@@ -404,7 +409,10 @@ class MainWindow(QMainWindow):
         item["widget"]._layout_tab_permission_key = item.get("key", "")
 
     def _bind_scoped_dialog(self, dialog, permission_key, label=None):
-        self.auto_permissions.bind(dialog, permission_key, label or permission_key)
+        if self._automatic_auto_permissions_enabled():
+            self.auto_permissions.bind(dialog, permission_key, label or permission_key)
+        else:
+            self._scope_widget(dialog, permission_key, label or permission_key)
         return dialog
 
     def _page_permission_key(self, page_id):
@@ -531,7 +539,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "sidebar_container"):
             self._rebuild_sidebar_from_layout()
         self.refresh_ui_scaling()
-        if hasattr(self, 'auto_permissions'):
+        if hasattr(self, 'auto_permissions') and self._automatic_auto_permissions_enabled():
             self.setProperty("_auto_permission_dirty", True)
             self.setProperty("_auto_permission_fast_reuse_ready", False)
             self.auto_permissions.scan_if_needed(self)
@@ -1078,7 +1086,10 @@ class MainWindow(QMainWindow):
             if isinstance(widget, QTabWidget):
                 self._apply_tab_layout(widget, page_scope)
             if page_scope:
-                self.auto_permissions.bind(widget, page_scope, self._page_permission_label(page_id))
+                if self._automatic_auto_permissions_enabled():
+                    self.auto_permissions.bind(widget, page_scope, self._page_permission_label(page_id))
+                else:
+                    self._scope_widget(widget, page_scope, self._page_permission_label(page_id))
             old_widget = self.content_area.widget(page_id)
             self.content_area.removeWidget(old_widget)
             self.content_area.insertWidget(page_id, widget)
@@ -1206,5 +1217,9 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             logging.error("Deferred page refresh failed for %s: %s", method_name, exc, exc_info=True)
         finally:
-            if hasattr(self, 'auto_permissions') and is_live_widget(widget):
+            if (
+                hasattr(self, 'auto_permissions')
+                and self._automatic_auto_permissions_enabled()
+                and is_live_widget(widget)
+            ):
                 QTimer.singleShot(0, lambda w=widget: self.auto_permissions.scan_if_needed(w))
