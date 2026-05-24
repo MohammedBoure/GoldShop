@@ -111,7 +111,9 @@ class InvoicePdfIdentityTests(unittest.TestCase):
 
         self.assertIn("BON DE VERSEMENT", html)
         self.assertIn("[DOC:VRS-000004]", html)
+        self.assertEqual(html.count("VRS-000004"), 1)
         self.assertNotIn("[DOC:7]", html)
+        self.assertNotIn("Versement N", html)
         self.assertIn("Facture N&deg;: 00007", html)
 
     def test_free_versement_pdf_uses_free_operation_number(self):
@@ -135,7 +137,27 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         )
 
         self.assertIn("[DOC:VRS-000001]", html)
+        self.assertEqual(html.count("VRS-000001"), 1)
+        self.assertNotIn("Versement N", html)
         self.assertNotIn("Facture N&deg;", html)
+
+    def test_receipt_rows_only_show_other_versement_document_numbers(self):
+        self.assertEqual(
+            invoice_generator._payment_operation_prefix(
+                {"operation_number": "VRS-000004"},
+                12,
+                "VRS-000004",
+            ),
+            "",
+        )
+        self.assertIn(
+            "VRS-000005",
+            invoice_generator._payment_operation_prefix(
+                {"operation_number": "VRS-000005"},
+                12,
+                "VRS-000004",
+            ),
+        )
 
 
 class VersementDocumentNumberTests(unittest.TestCase):

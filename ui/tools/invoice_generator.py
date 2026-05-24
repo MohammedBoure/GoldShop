@@ -370,18 +370,9 @@ def _versement_operation_number(data):
     return ""
 
 
-def _versement_operation_html(operation_number, f_norm):
-    if not operation_number:
-        return ""
-    return (
-        f"<div style='margin-top:5px; font-size:{f_norm}px; font-weight:bold;'>"
-        f"Versement N°: {operation_number}</div>"
-    )
-
-
-def _payment_operation_prefix(payment, f_norm):
+def _payment_operation_prefix(payment, f_norm, document_operation_number=""):
     operation_number = str(payment.get('operation_number') or payment.get('versement_operation_number') or '').strip()
-    if not operation_number:
+    if not operation_number or operation_number == str(document_operation_number or "").strip():
         return ""
     return (
         f"<span style='color:#0f8f83; font-size:{int(f_norm*0.9)}px; "
@@ -458,7 +449,6 @@ class ReceiptGenerator:
         if not receipt_number and data.get('versements'):
             receipt_number = data['versements'][0].get('id', '')
         header_extras = PdfHelper.build_document_code_html(pdf_cfg, receipt_number, f_norm)
-        operation_html = _versement_operation_html(operation_number, f_norm)
 
         versements_html = ""
         total_remaining = 0.0
@@ -490,7 +480,7 @@ class ReceiptGenerator:
                 used_str += weight_str
                 raw_id = v.get('id', '')
                 v_id = abs(int(raw_id)) if str(raw_id).lstrip('-').isdigit() else ''
-                operation_prefix = _payment_operation_prefix(v, f_norm)
+                operation_prefix = _payment_operation_prefix(v, f_norm, operation_number)
                 id_str = f"<span style='color:#7f8c8d; font-size:{int(f_norm*0.9)}px;'>[N° {v_id}]</span> " if v_id else ""
                 
                 versements_html += f"<tr><td style='vertical-align:middle;'>{operation_prefix}{id_str}{date_str}</td><td style='text-align:center; vertical-align:middle; font-weight:bold;'>{amount:,.2f} {currency} {used_str}</td><td style='text-align:right; color:{c_grn}; font-weight:bold; vertical-align:middle;'>{remaining:,.2f} {currency}</td></tr>"
@@ -519,7 +509,6 @@ class ReceiptGenerator:
                     <td width="40%" style="text-align:right; border:none; padding:0; vertical-align:top;">
                         <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_txt};">{title}</div>
                         {header_extras}
-                        {operation_html}
                         <div style="margin-top:5px; font-size:{f_norm}px;">Date: {datetime.now().strftime('%Y-%m-%d %H:%M')}</div>
                         <div style="margin-top:5px; font-weight:bold; font-size:{f_norm}px;">Client: {customer_name}</div>
                         <div style="margin-top:5px; font-size:{f_norm}px;">Tél: {customer_phone}</div>
@@ -605,7 +594,7 @@ class ReceiptGenerator:
                 amount = float(v['amount']); weight = float(v.get('weight', v.get('purchased_weight', 0)))
                 total_paid += amount; total_paid_weight += weight
                 pay_id = v.get('id', '')
-                operation_prefix = _payment_operation_prefix(v, f_norm)
+                operation_prefix = _payment_operation_prefix(v, f_norm, operation_number)
                 id_str = f"<span style='color:#7f8c8d; font-weight:bold;'>N°{pay_id}</span> - " if pay_id and pay_id != 'N/A' else ""
                 
                 v_name = str(v.get('product_name') or v.get('item_name') or default_names).strip()
@@ -648,7 +637,6 @@ class ReceiptGenerator:
 
         receipt_number = operation_number or sale_id
         header_extras = PdfHelper.build_document_code_html(pdf_cfg, receipt_number, f_norm)
-        operation_html = _versement_operation_html(operation_number, f_norm)
         sale_reference_html = _sale_reference_html(sale_id, f_norm)
 
         th_code = f'<th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Code Produit</th>' if show_code else ""
@@ -672,7 +660,6 @@ class ReceiptGenerator:
                     <td width="40%" style="text-align:right; border:none; padding:0; vertical-align:top;">
                         <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_txt};">{title}</div>
                         {header_extras}
-                        {operation_html}
                         {sale_reference_html}
                         <div style="margin-top:5px; font-size:{f_norm}px;">Date: {datetime.now().strftime('%Y-%m-%d %H:%M')}</div>
                         <div style="margin-top:5px; font-weight:bold; font-size:{f_norm}px;">Client: {customer_name}</div>

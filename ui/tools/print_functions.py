@@ -213,6 +213,7 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
     # --- 3. BARCODE (التصحيح هنا) ---
     inv_str, sale_reference, versement_number = _thermal_document_numbers(data, doc_type)
     has_sale_number = bool(sale_reference)
+    primary_number_visible = False
     
     if tc.get("show_barcode", True):
         bw = int(width * 0.85); bh = tc.get("barcode_height", 50)
@@ -221,6 +222,7 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
             painter.drawImage(cx - (bw // 2), y, b_img)
             y += bh + 5
             draw_text_center(str(inv_str), f_small, bold=True)
+            primary_number_visible = True
             y += 5
         
     doc_title = "FACTURE" if doc_type == "Facture" else ("BON DE VERSEMENT" if doc_type == "Versement" else "TICKET")
@@ -231,9 +233,9 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
         if has_sale_number:
             draw_text_absolute(f"Facture N° : {sale_reference}", m, y, f_small, bold=True)
             y += f_small + 5
-        if versement_number:
+        if not primary_number_visible and versement_number:
             draw_text_absolute(f"Versement N° : {versement_number}", m, y, f_small, bold=True)
-        elif not has_sale_number:
+        elif not primary_number_visible and not has_sale_number:
             draw_text_absolute(f"Versement N° : {inv_str}", m, y, f_small, bold=True)
     else:
         draw_text_absolute(f"Facture N° : {inv_str}", m, y, f_small, bold=True)
