@@ -15,13 +15,6 @@ import logging
 
 from ui.deferred_loading import defer_initial_load
 
-# 🟢 استدعاء نافذة اختيار القطع من ملف التحويلات
-from ui.widgets.finance.transfer_dialog import MetalSelectionDialog
-from .supplier_dialogs import (
-    SupplierTransactionDialog,
-    SupplierHistoryDialog,
-    _get_supplier_purity
-)
 # =============================================================================
 # 5. Vue principale des Fournisseurs
 # =============================================================================
@@ -29,6 +22,7 @@ class SuppliersView(QWidget):
     def __init__(self, manager):
         super().__init__()
         self.manager = manager
+        self._metal_purity_by_id = {}
         self.init_ui()
 
     def init_ui(self):
@@ -159,32 +153,28 @@ class SuppliersView(QWidget):
 
     def load_metal_types(self):
         self.combo_metal.clear()
+        self._metal_purity_by_id = {}
         try:
             metals = self.manager.metal_types.get_all_metal_types()
             for m in metals:
+                self._metal_purity_by_id[m['id']] = float(m.get('purity_value') or 750.0)
                 self.combo_metal.addItem(f"{m['name']}  ({m['purity_value']}‰)", m['id'])
         except: pass
 
+    def _supplier_purity(self, supplier):
+        return float(self._metal_purity_by_id.get(supplier.get('base_metal_type_id'), 750.0))
+
     def load_data(self):
         self.table.setRowCount(0)
-        suppliers = self.manager.suppliers.get_all_suppliers()
+        suppliers = self.manager.suppliers.get_suppliers_with_current_balances()
 
         for row, sup in enumerate(suppliers):
             self.table.insertRow(row)
 
-            balances = self.manager.suppliers.get_supplier_current_balances(sup['id'])
-            total_money, total_gold, total_silver = 0.0, 0.0, 0.0
-
-            for b in balances:
-                code = b.get('code', b.get('name', '')).upper()
-                if b['type'] == 'METAL':
-                    if 'ARG' in code: total_silver += float(b['balance'])
-                    else: total_gold += float(b['balance'])
-                else:
-                    total_money += float(b['balance'])
-
-            sup['live_money'], sup['live_gold'], sup['live_silver'] = total_money, total_gold, total_silver
-            purity = _get_supplier_purity(sup, self.manager)
+            total_money = float(sup.get('live_money') or 0.0)
+            total_gold = float(sup.get('live_gold') or 0.0)
+            total_silver = float(sup.get('live_silver') or 0.0)
+            purity = self._supplier_purity(sup)
             sup['purity'] = purity
 
             self.table.setItem(row, 0, QTableWidgetItem(str(sup['id'])))
@@ -243,7 +233,7 @@ class SuppliersView(QWidget):
         idx = self.combo_metal.findData(data.get('base_metal_type_id'))
         if idx >= 0: self.combo_metal.setCurrentIndex(idx)
 
-        purity = data.get('purity', _get_supplier_purity(data, self.manager))
+        purity = float(data.get('purity') or self._supplier_purity(data))
         self.lbl_purity.setText(f"{purity:.0f}‰")
         self.lbl_bal_gold.setText(f"{data.get('live_gold', 0):.3f} g")
         self.lbl_bal_silver.setText(f"{data.get('live_silver', 0):.3f} g")
@@ -283,8 +273,10 @@ class SuppliersView(QWidget):
         if not self.current_edit_id: return
 
         supplier_name = self.inp_name.text()
-        purity = _get_supplier_purity(self.current_supplier or {}, self.manager)
+        purity = self._supplier_purity(self.current_supplier or {})
         balances = self.manager.suppliers.get_supplier_current_balances(self.current_edit_id)
+
+        from .supplier_dialogs import SupplierTransactionDialog
 
         dlg = SupplierTransactionDialog(
             supplier_name=supplier_name,
@@ -343,6 +335,9 @@ class SuppliersView(QWidget):
 
     def open_history_dialog(self):
         if not self.current_edit_id: return
+
+        from .supplier_dialogs import SupplierHistoryDialog
+
         dlg = SupplierHistoryDialog(self.current_edit_id, self.inp_name.text(), self.manager, self)
         dlg.exec()
         self.load_data()

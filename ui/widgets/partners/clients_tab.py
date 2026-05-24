@@ -12,7 +12,6 @@ import qtawesome as qta
 from ui.deferred_loading import defer_initial_load
 
 # استيراد نافذة التفاصيل (تأكد من صحة المسار حسب مشروعك)
-from ui.dialogs.customer_detail_dialog import CustomerDetailDialog
 
 class ClientsTab(QWidget):
     def __init__(self, manager):
@@ -214,6 +213,8 @@ class ClientsTab(QWidget):
                 fresh_data = cursor.fetchone()
                 
             if fresh_data:
+                from ui.dialogs.customer_detail_dialog import CustomerDetailDialog
+
                 dlg = CustomerDetailDialog(fresh_data, self.manager, parent=self)
                 dlg.showMaximized()
                 dlg.exec()

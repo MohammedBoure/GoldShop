@@ -316,6 +316,47 @@ class SupplierManager:
             logging.error(f"Error getting suppliers: {exc}")
             return []
 
+    def get_suppliers_with_current_balances(self) -> List[Dict]:
+        suppliers = self.get_all_suppliers()
+        if not suppliers:
+            return suppliers
+
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                cursor.execute(
+                    """
+                    SELECT
+                        supplier_id,
+                        money_balance_dzd,
+                        gold_balance_grams,
+                        silver_balance_grams
+                    FROM SupplierBalanceView
+                    """
+                )
+                balances_by_supplier = {
+                    int(row["supplier_id"]): row for row in cursor.fetchall()
+                }
+
+            for supplier in suppliers:
+                balances = balances_by_supplier.get(int(supplier["id"]), {})
+                supplier["live_money"] = self._to_float(balances.get("money_balance_dzd"))
+                supplier["live_gold"] = self._to_float(balances.get("gold_balance_grams"))
+                supplier["live_silver"] = self._to_float(balances.get("silver_balance_grams"))
+            return suppliers
+        except Exception as exc:
+            logging.error(f"Error getting supplier balance summary: {exc}")
+            for supplier in suppliers:
+                totals = {"DZD": 0.0, "OR": 0.0, "ARG": 0.0}
+                for balance in self.get_supplier_current_balances(supplier["id"]):
+                    code = str(balance.get("code") or "").upper()
+                    if code in totals:
+                        totals[code] += self._to_float(balance.get("balance"))
+                supplier["live_money"] = totals["DZD"]
+                supplier["live_gold"] = totals["OR"]
+                supplier["live_silver"] = totals["ARG"]
+            return suppliers
+
     def get_supplier_current_balances(self, supplier_id: int) -> List[Dict]:
         money_bal = 0.0
         gold_bal = 0.0
