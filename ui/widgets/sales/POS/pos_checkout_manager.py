@@ -269,7 +269,10 @@ class POSCheckoutManager:
 
     @staticmethod
     def _deposit_remaining_amount(dep):
-        return float(dep.get('remaining_amount', float(dep['amount']) - float(dep.get('used_amount', 0))))
+        remaining = dep.get('remaining_amount')
+        if remaining is not None:
+            return float(remaining)
+        return float(dep.get('amount') or 0) - float(dep.get('used_amount') or 0)
 
     @staticmethod
     def _deposit_weight_for_amount(dep, amount_to_use):
