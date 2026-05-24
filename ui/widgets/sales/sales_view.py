@@ -1,6 +1,6 @@
 # ui/widgets/sales/sales_view.py
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QStackedWidget, QMessageBox, QLabel
 )
@@ -96,5 +96,10 @@ class SalesView(QWidget):
     def refresh_data(self):
         if self.pos_widget is not None and self.stack.currentWidget() is self.pos_widget:
             self.pos_widget.inp_barcode.setFocus()
+            QTimer.singleShot(0, self._refresh_product_search)
         else:
             self.check_session()
+
+    def _refresh_product_search(self):
+        if self.pos_widget is not None and self.stack.currentWidget() is self.pos_widget:
+            self.pos_widget.load_inventory_cache()
