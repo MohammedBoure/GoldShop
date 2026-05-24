@@ -26,6 +26,7 @@ class ClientExcelTab(QWidget):
         self.page_limit = 50
         self.is_loading = False
         self.has_more_data = True
+        self.loaded_documents = []
         
         self.search_timer = QTimer(self)
         self.search_timer.setSingleShot(True)
@@ -51,14 +52,26 @@ class ClientExcelTab(QWidget):
 
         self.combo_debt = QComboBox()
         self.combo_debt.setFixedHeight(45)
-        self.combo_debt.addItems(["Toutes les opérations", "Avec Reste (Dettes)", "Soldé (Payé)"])
+        self.combo_debt.addItems([
+            "Tous les états",
+            "Factures avec dette",
+            "Factures soldées",
+            "Versements libres disponibles",
+            "Versements libres utilisés",
+        ])
         self.combo_debt.setStyleSheet("font-size: 14px; font-weight: bold; border: 1px solid #bdc3c7; border-radius: 6px; padding: 5px;")
         self.combo_debt.currentIndexChanged.connect(lambda: self.load_excel_data(reset=True))
         top_bar.addWidget(self.combo_debt)
         
         self.combo_type = QComboBox()
         self.combo_type.setFixedHeight(45)
-        self.combo_type.addItems(["Tous les types", "Achats Produits", "Versements Libres"])
+        self.combo_type.addItems([
+            "Tous les documents",
+            "Factures",
+            "Tous les versements",
+            "Versements liés à facture",
+            "Versements libres",
+        ])
         self.combo_type.setStyleSheet("font-size: 14px; font-weight: bold; border: 1px solid #bdc3c7; border-radius: 6px; padding: 5px;")
         self.combo_type.currentIndexChanged.connect(lambda: self.load_excel_data(reset=True))
         top_bar.addWidget(self.combo_type)
@@ -75,7 +88,7 @@ class ClientExcelTab(QWidget):
         self.btn_details.clicked.connect(self._open_selected_client_details)
         top_bar.addWidget(self.btn_details)
 
-        self.btn_sale_payments = QPushButton(" Versements Facture")
+        self.btn_sale_payments = QPushButton(" Facture / Versements")
         self.btn_sale_payments.setFixedHeight(45)
         self.btn_sale_payments.setStyleSheet("""
             QPushButton { background-color: #0f8f83; color: white; font-weight: bold; border-radius: 6px; padding: 0 15px; font-size: 14px;}
@@ -114,33 +127,53 @@ class ClientExcelTab(QWidget):
         self.date_end.setStyleSheet("font-size: 14px;")
         self.date_end.dateChanged.connect(lambda: self.load_excel_data(reset=True))
 
+        btn_current_month = QPushButton("Ce mois")
+        btn_current_month.setFixedHeight(40)
+        btn_current_month.setCursor(Qt.PointingHandCursor)
+        btn_current_month.clicked.connect(self._show_current_month)
+
+        btn_all_dates = QPushButton("Toute période")
+        btn_all_dates.setFixedHeight(40)
+        btn_all_dates.setCursor(Qt.PointingHandCursor)
+        btn_all_dates.clicked.connect(self._show_all_dates)
+
+        for period_button in (btn_current_month, btn_all_dates):
+            period_button.setStyleSheet(
+                "background-color:white;border:1px solid #bdc3c7;border-radius:6px;"
+                "padding:0 12px;font-weight:bold;"
+            )
+
         date_bar.addWidget(lbl_date_filter)
         date_bar.addWidget(self.date_start)
         date_bar.addWidget(QLabel(" au "))
         date_bar.addWidget(self.date_end)
+        date_bar.addWidget(btn_current_month)
+        date_bar.addWidget(btn_all_dates)
         date_bar.addStretch()
         
         root.addLayout(date_bar)
 
-        # ── Excel Table ──
-        self.tbl = QTableWidget(0, 11)
+        self.lbl_summary = QLabel()
+        self.lbl_summary.setStyleSheet(
+            "background-color:#eef7f5;border:1px solid #d7ebe6;border-radius:6px;"
+            "padding:10px;color:#2c3e50;font-size:13px;font-weight:bold;"
+        )
+        root.addWidget(self.lbl_summary)
+        self._update_loaded_summary()
+
+        # ── Document Register ──
+        self.tbl = QTableWidget(0, 14)
         self.tbl.setHorizontalHeaderLabels([
-            "N° Document", "Type", "Nom", "Dates", "Objets", "Poids (g)",
-            "Prix (DA)", "Vers (DA)", "Reste (DA)", "Reste (g)", "Observation"
+            "N° Document", "Nature", "Facture liée", "Client", "Date / Heure",
+            "Objet", "Poids (g)", "Montant facture", "Montant versé",
+            "Disponible", "Dette (DA)", "Dette (g)", "État", "Observation"
         ])
         
         header = self.tbl.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(2, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(4, QHeaderView.Stretch)
-        header.setSectionResizeMode(5, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(6, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(7, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(8, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(9, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(10, QHeaderView.Stretch)
+        for column in range(14):
+            header.setSectionResizeMode(column, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(5, QHeaderView.Stretch)
+        header.setSectionResizeMode(13, QHeaderView.Stretch)
 
         self.tbl.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tbl.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -159,7 +192,7 @@ class ClientExcelTab(QWidget):
         
         self.tbl.verticalScrollBar().valueChanged.connect(self._on_table_scroll)
         self.tbl.itemSelectionChanged.connect(self._on_selection_changed)
-        self.tbl.cellDoubleClicked.connect(self._open_selected_client_details)
+        self.tbl.cellDoubleClicked.connect(self._open_selected_document)
 
         self.tbl.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tbl.customContextMenuRequested.connect(self._show_context_menu)
@@ -169,6 +202,25 @@ class ClientExcelTab(QWidget):
         defer_initial_load(self, self.refresh_data)
 
     def refresh_data(self):
+        self.load_excel_data(reset=True)
+
+    def _show_all_dates(self):
+        self.date_start.blockSignals(True)
+        self.date_end.blockSignals(True)
+        self.date_start.setDate(QDate(1900, 1, 1))
+        self.date_end.setDate(QDate.currentDate())
+        self.date_start.blockSignals(False)
+        self.date_end.blockSignals(False)
+        self.load_excel_data(reset=True)
+
+    def _show_current_month(self):
+        today = QDate.currentDate()
+        self.date_start.blockSignals(True)
+        self.date_end.blockSignals(True)
+        self.date_start.setDate(QDate(today.year(), today.month(), 1))
+        self.date_end.setDate(today)
+        self.date_start.blockSignals(False)
+        self.date_end.blockSignals(False)
         self.load_excel_data(reset=True)
 
     def _show_context_menu(self, pos):
@@ -192,7 +244,7 @@ class ClientExcelTab(QWidget):
         action_details = menu.addAction(qta.icon("fa5s.folder-open", color="#2980b9"), "Ouvrir les Détails Client")
         action_sale_payments = None
         if sale_id:
-            action_sale_payments = menu.addAction(qta.icon("fa5s.list-ul", color="#0f8f83"), "Voir Versements Facture")
+            action_sale_payments = menu.addAction(qta.icon("fa5s.list-ul", color="#0f8f83"), "Voir facture et versements")
         action_correct = None
         if self.can_correct_sales and sale_id:
             menu.addSeparator()
@@ -232,6 +284,8 @@ class ClientExcelTab(QWidget):
             self.current_offset = 0
             self.has_more_data = True
             self.tbl.setRowCount(0)
+            self.loaded_documents = []
+            self._update_loaded_summary()
             
         if not self.has_more_data or self.is_loading:
             return
@@ -239,8 +293,20 @@ class ClientExcelTab(QWidget):
         self.is_loading = True
         search_term = self.search_bar.text().strip()
         
-        debt_status_map = {0: "ALL", 1: "WITH_DEBT", 2: "PAID"}
-        type_map = {0: "ALL", 1: "PRODUCT", 2: "FREE"}
+        debt_status_map = {
+            0: "ALL",
+            1: "WITH_DEBT",
+            2: "PAID",
+            3: "AVAILABLE",
+            4: "CONSUMED",
+        }
+        type_map = {
+            0: "ALL",
+            1: "INVOICE",
+            2: "VERSEMENT",
+            3: "PRODUCT",
+            4: "FREE",
+        }
         
         d_status = debt_status_map.get(self.combo_debt.currentIndex(), "ALL")
         p_type = type_map.get(self.combo_type.currentIndex(), "ALL")
@@ -268,6 +334,8 @@ class ClientExcelTab(QWidget):
                     self._append_data_to_table(transactions)
                 finally:
                     self.tbl.setUpdatesEnabled(True)
+                self.loaded_documents.extend(transactions)
+                self._update_loaded_summary()
                 self.current_offset += self.page_limit
                 if len(transactions) < self.page_limit:
                     self.has_more_data = False
@@ -297,57 +365,112 @@ class ClientExcelTab(QWidget):
             it_no.setData(self.ROLE_RECORD_TYPE, record_type)
             self.tbl.setItem(row, 0, it_no)
 
-            type_text = "Vente" if record_type == 'SALE' else "Versement"
+            versement_type = t.get('versement_type')
+            payment_count = int(t.get('payment_count') or 0)
+            if record_type == 'SALE':
+                type_text = "Facture"
+            elif versement_type == 'LIBRE':
+                type_text = "Versement libre"
+            else:
+                type_text = "Versement facture"
+            if record_type != 'SALE' and payment_count > 1:
+                type_text += f"\n{payment_count} paiements"
             it_type = QTableWidgetItem(type_text)
             it_type.setTextAlignment(Qt.AlignCenter)
             it_type.setFont(QFont("", -1, QFont.Bold))
             it_type.setForeground(QColor("#2980b9") if record_type == 'SALE' else QColor("#0f8f83"))
             self.tbl.setItem(row, 1, it_type)
             
-            self.tbl.setItem(row, 2, QTableWidgetItem(t.get('Nom') or 'Inconnu'))
+            facture_ref = t.get('facture_number') if record_type != 'SALE' else "-"
+            self.tbl.setItem(row, 2, QTableWidgetItem(str(facture_ref or "-")))
+            self.tbl.setItem(row, 3, QTableWidgetItem(t.get('Nom') or 'Inconnu'))
             
             date_val = t.get('Dates')
-            date_str = date_val.strftime("%Y-%m-%d") if hasattr(date_val, 'strftime') else str(date_val or '')
-            self.tbl.setItem(row, 3, QTableWidgetItem(date_str))
+            date_str = date_val.strftime("%Y-%m-%d %H:%M") if hasattr(date_val, 'strftime') else str(date_val or '')
+            self.tbl.setItem(row, 4, QTableWidgetItem(date_str))
             
-            self.tbl.setItem(row, 4, QTableWidgetItem(t.get('Objets') or ''))
+            self.tbl.setItem(row, 5, QTableWidgetItem(t.get('Objets') or ''))
             
             poids_val = t.get('Poids') or t.get('poids') or t.get('poids_g') or t.get('poids_verse') or 0
             poids = float(poids_val)
             
             it_poids = QTableWidgetItem(f"{poids:.2f}")
             it_poids.setTextAlignment(Qt.AlignCenter)
-            self.tbl.setItem(row, 5, it_poids)
+            self.tbl.setItem(row, 6, it_poids)
             
             prix = float(t.get('Prix') or 0)
-            it_prix = QTableWidgetItem(f"{prix:,.2f}")
+            price_text = f"{prix:,.2f}" if record_type == 'SALE' else "-"
+            it_prix = QTableWidgetItem(price_text)
             it_prix.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            self.tbl.setItem(row, 6, it_prix)
+            self.tbl.setItem(row, 7, it_prix)
             
             vers = float(t.get('Vers') or 0)
             it_vers = QTableWidgetItem(f"{vers:,.2f}")
             it_vers.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             it_vers.setForeground(QColor("#27ae60"))
-            self.tbl.setItem(row, 7, it_vers)
+            self.tbl.setItem(row, 8, it_vers)
+
+            available = float(t.get('Disponible') or 0.0)
+            available_text = f"{available:,.2f}" if versement_type == 'LIBRE' else "-"
+            it_available = QTableWidgetItem(available_text)
+            it_available.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            it_available.setForeground(QColor("#27ae60") if available > 0.05 else QColor("#7f8c8d"))
+            it_available.setFont(QFont("", -1, QFont.Bold))
+            self.tbl.setItem(row, 9, it_available)
 
             reste_da = float(t.get('Reste_DA') or t.get('reste_da') or 0.0)
-            it_reste_da = QTableWidgetItem(f"{reste_da:,.2f}")
+            debt_text = f"{reste_da:,.2f}" if t.get('facture_number') else "-"
+            it_reste_da = QTableWidgetItem(debt_text)
             it_reste_da.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             it_reste_da.setForeground(QColor("#c0392b") if reste_da > 0.05 else QColor("#7f8c8d"))
             it_reste_da.setFont(QFont("", -1, QFont.Bold))
-            self.tbl.setItem(row, 8, it_reste_da)
+            self.tbl.setItem(row, 10, it_reste_da)
             
             reste_g = float(t.get('Reste_g') or t.get('reste_g') or 0.0)
-            it_reste = QTableWidgetItem(f"{reste_g:.2f}")
+            debt_weight_text = f"{reste_g:.2f}" if t.get('facture_number') else "-"
+            it_reste = QTableWidgetItem(debt_weight_text)
             it_reste.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             it_reste.setForeground(QColor("#c0392b") if reste_g > 0.005 else QColor("#7f8c8d"))
             it_reste.setFont(QFont("", -1, QFont.Bold))
-            self.tbl.setItem(row, 9, it_reste)
+            self.tbl.setItem(row, 11, it_reste)
             
             etat = str(t.get('Etat') or '')
+            state_labels = {
+                "Paid": "Soldée",
+                "Partial": "Partielle",
+                "Unpaid": "Impayée",
+                "UNUSED": "Disponible",
+                "PARTIALLY_USED": "Partiellement utilisé",
+                "FULLY_USED": "Utilisé",
+            }
+            it_state = QTableWidgetItem(state_labels.get(etat, etat))
+            it_state.setTextAlignment(Qt.AlignCenter)
+            it_state.setFont(QFont("", -1, QFont.Bold))
+            state_color = "#c0392b" if etat in {"Partial", "Unpaid"} else "#27ae60"
+            it_state.setForeground(QColor(state_color))
+            self.tbl.setItem(row, 12, it_state)
+
             observation = str(t.get('Observation') or '')
-            status_prefix = f"[{etat}] " if etat else ""
-            self.tbl.setItem(row, 10, QTableWidgetItem(status_prefix + observation))
+            self.tbl.setItem(row, 13, QTableWidgetItem(observation))
+
+    def _update_loaded_summary(self):
+        factures = sum(1 for row in self.loaded_documents if row.get('document_type') == 'FACTURE')
+        versements = sum(1 for row in self.loaded_documents if row.get('document_type') == 'VERSEMENT')
+        available = sum(
+            float(row.get('Disponible') or 0)
+            for row in self.loaded_documents
+            if row.get('versement_type') == 'LIBRE'
+        )
+        debt = sum(
+            float(row.get('Reste_DA') or 0)
+            for row in self.loaded_documents
+            if row.get('document_type') == 'FACTURE'
+        )
+        self.lbl_summary.setText(
+            f"Résultats chargés : {len(self.loaded_documents)} document(s)  |  "
+            f"Factures : {factures}  |  Versements : {versements}  |  "
+            f"Disponible libre : {available:,.2f} DA  |  Dette factures : {debt:,.2f} DA"
+        )
 
     def _on_selection_changed(self):
         has_selection = len(self.tbl.selectedItems()) > 0
@@ -367,6 +490,12 @@ class ClientExcelTab(QWidget):
             QMessageBox.information(self, "Info", "Cette ligne n'est pas liÃ©e Ã  une facture.")
             return
         self._open_sale_payments(sale_id)
+
+    def _open_selected_document(self, _row=None, _column=None):
+        if self._selected_sale_id():
+            self._open_selected_sale_payments()
+        else:
+            self._open_selected_client_details()
 
     def _open_sale_payments(self, sale_id):
         from ui.widgets.sales.sales.payment_history_dialog import PaymentHistoryDialog

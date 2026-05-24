@@ -139,7 +139,9 @@ class SaleReaderTests(unittest.TestCase):
         self.assertEqual(cursor.executed[0][1], (19,))
 
     def test_transaction_listing_uses_and_searches_versement_document_number(self):
-        cursor = ScriptedCursor(responses=[[{"NO": "VRS-000323", "record_type": "PAYMENT"}]])
+        cursor = ScriptedCursor(
+            responses=[[{"NO": "VRS-000323", "record_type": "PAYMENT", "document_type": "VERSEMENT"}]]
+        )
         reader = SaleReader(FakeDB(FakeConnection(cursor)))
 
         rows = reader.get_excel_style_transactions_paginated(
@@ -150,11 +152,40 @@ class SaleReaderTests(unittest.TestCase):
 
         query, params = cursor.executed[0]
         self.assertEqual(rows[0]["NO"], "VRS-000323")
-        self.assertIn("NULLIF(vo.operation_number, '')", query)
+        self.assertIn("MAX(NULLIF(vo.operation_number, ''))", query)
         self.assertIn("LEFT JOIN VersementOperations vo", query)
         self.assertIn("vo.operation_number LIKE %s", query)
-        self.assertNotIn("ABS(TIMESTAMPDIFF(SECOND, cp.payment_date, s.sale_date)) > 5", query)
-        self.assertEqual(params.count("%VRS-000323%"), 5)
+        self.assertIn("GROUP BY", query)
+        self.assertIn("SUM(cp.amount) AS Vers", query)
+        self.assertIn("AS Disponible", query)
+        self.assertIn("COALESCE(vo.created_at, cp.payment_date)", query)
+        self.assertEqual(params.count("%VRS-000323%"), 8)
+
+    def test_transaction_listing_supports_document_and_availability_filters(self):
+        cursor = ScriptedCursor(responses=[[]])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        reader.get_excel_style_transactions_paginated(
+            debt_status="AVAILABLE",
+            payment_type="FREE",
+        )
+
+        query, _params = cursor.executed[0]
+        self.assertIn("document_type = 'VERSEMENT' AND versement_type = 'LIBRE'", query)
+        self.assertIn("Disponible > 0.05", query)
+
+    def test_transaction_listing_can_select_only_factures(self):
+        cursor = ScriptedCursor(responses=[[]])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        reader.get_excel_style_transactions_paginated(
+            payment_type="INVOICE",
+            debt_status="WITH_DEBT",
+        )
+
+        query, _params = cursor.executed[0]
+        self.assertIn("document_type = 'FACTURE'", query)
+        self.assertIn("document_type = 'FACTURE' AND (Reste_g > 0.005 OR Reste_DA > 0.05)", query)
 
 
 class SaleWriterSynchronizationTests(unittest.TestCase):

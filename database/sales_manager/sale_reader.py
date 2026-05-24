@@ -169,14 +169,13 @@ class SaleReader:
             return []
 
     def get_excel_style_transactions_paginated(self, search_text="", debt_status="ALL", payment_type="ALL", start_date=None, end_date=None, limit: int = 50, offset: int = 0) -> list:
-        """Fetch transactions paginated with weight and debt details, including date filters."""
+        """Return facture and versement documents for the client debt register."""
         try:
             limit = max(1, min(int(limit), 500))
             offset = max(0, int(offset))
 
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
-
                 sale_filters = []
                 payment_filters = []
                 sale_params = []
@@ -184,156 +183,203 @@ class SaleReader:
 
                 if search_text:
                     search_value = f"%{search_text}%"
-                    sale_filters.append("(c.name LIKE %s OR s.id LIKE %s)")
-                    payment_filters.append(
-                        "(c.name LIKE %s OR cp.id LIKE %s OR vo.operation_number LIKE %s)"
+                    sale_filters.append(
+                        """(
+                            c.name LIKE %s OR LPAD(s.id, 5, '0') LIKE %s
+                            OR EXISTS (
+                                SELECT 1
+                                FROM SaleItems si_search
+                                JOIN Inventory inv_search ON si_search.inventory_id = inv_search.id
+                                WHERE si_search.sale_id = s.id AND inv_search.name LIKE %s
+                            )
+                            OR EXISTS (
+                                SELECT 1
+                                FROM VersementOperations vo_search
+                                WHERE vo_search.sale_id = s.id
+                                  AND vo_search.operation_number LIKE %s
+                            )
+                        )"""
                     )
-                    sale_params.extend([search_value, search_value])
-                    payment_params.extend([search_value, search_value, search_value])
+                    payment_filters.append(
+                        """(
+                            c.name LIKE %s OR LPAD(cp.sale_id, 5, '0') LIKE %s
+                            OR vo.operation_number LIKE %s
+                            OR EXISTS (
+                                SELECT 1
+                                FROM SaleItems si_search
+                                JOIN Inventory inv_search ON si_search.inventory_id = inv_search.id
+                                WHERE si_search.sale_id = cp.sale_id AND inv_search.name LIKE %s
+                            )
+                        )"""
+                    )
+                    sale_params.extend([search_value] * 4)
+                    payment_params.extend([search_value] * 4)
 
                 if start_date and end_date:
                     sale_filters.append(
                         "s.sale_date >= %s AND s.sale_date < DATE_ADD(%s, INTERVAL 1 DAY)"
                     )
                     payment_filters.append(
-                        "cp.payment_date >= %s AND cp.payment_date < DATE_ADD(%s, INTERVAL 1 DAY)"
+                        "COALESCE(vo.created_at, cp.payment_date) >= %s "
+                        "AND COALESCE(vo.created_at, cp.payment_date) < DATE_ADD(%s, INTERVAL 1 DAY)"
                     )
                     sale_params.extend([start_date, end_date])
                     payment_params.extend([start_date, end_date])
 
                 sale_where = "".join(f" AND {condition}" for condition in sale_filters)
                 payment_where = "".join(f" AND {condition}" for condition in payment_filters)
-                
+
                 query = f"""
                     SELECT * FROM (
-                        -- 1. Original invoices
-                        SELECT 
-                            s.id        AS NO,
-                            'SALE'      AS record_type,
-                            s.id        AS sale_id,
-                            NULL        AS payment_id,
-                            c.id        AS client_id,
-                            c.name      AS Nom,
+                        -- 1. Facture documents
+                        SELECT
+                            LPAD(s.id, 5, '0') AS NO,
+                            'SALE' AS record_type,
+                            'FACTURE' AS document_type,
+                            NULL AS versement_type,
+                            s.id AS sale_id,
+                            LPAD(s.id, 5, '0') AS facture_number,
+                            NULL AS payment_id,
+                            NULL AS operation_number,
+                            c.id AS client_id,
+                            c.name AS Nom,
                             s.sale_date AS Dates,
-                            (SELECT GROUP_CONCAT(i.name SEPARATOR ' + ') 
-                             FROM SaleItems si JOIN Inventory i ON si.inventory_id = i.id 
-                             WHERE si.sale_id = s.id)               AS Objets,
-                            
+                            (SELECT GROUP_CONCAT(i.name SEPARATOR ' + ')
+                             FROM SaleItems si JOIN Inventory i ON si.inventory_id = i.id
+                             WHERE si.sale_id = s.id) AS Objets,
                             COALESCE(
-                                (SELECT SUM(i.weight) 
-                                 FROM SaleItems si JOIN Inventory i ON si.inventory_id = i.id 
-                                 WHERE si.sale_id = s.id), 
-                                s.total_weight, 
+                                (SELECT SUM(i.weight)
+                                 FROM SaleItems si JOIN Inventory i ON si.inventory_id = i.id
+                                 WHERE si.sale_id = s.id),
+                                s.total_weight,
                                 0.0
                             ) AS Poids,
-                            s.final_amount  AS Prix,
-                            
-                            COALESCE(
-                                (SELECT SUM(amount) FROM ClientPayments cp2 
-                                 WHERE cp2.sale_id = s.id 
-                                 AND ABS(TIMESTAMPDIFF(SECOND, cp2.payment_date, s.sale_date)) <= 5), 
-                                s.paid_amount
-                            ) AS Vers,
-                            
+                            s.final_amount AS Prix,
+                            s.paid_amount AS Vers,
+                            0.0 AS Disponible,
                             s.remaining_weight AS Reste_g,
                             GREATEST(0, s.remaining_amount) AS Reste_DA,
                             s.payment_status AS Etat,
-                            (SELECT GROUP_CONCAT(cp.notes SEPARATOR ' | ') 
-                             FROM ClientPayments cp 
+                            NULL AS payment_state,
+                            1 AS payment_count,
+                            (SELECT GROUP_CONCAT(cp.notes SEPARATOR ' | ')
+                             FROM ClientPayments cp
                              WHERE cp.sale_id = s.id AND cp.notes != '') AS Observation
                         FROM Sales s
                         LEFT JOIN Clients c ON s.client_id = c.id
                         WHERE s.client_id IS NOT NULL
-                          AND (s.remaining_amount > 0 OR s.remaining_weight > 0 OR EXISTS (SELECT 1 FROM ClientPayments cp WHERE cp.sale_id = s.id))
+                          AND (
+                              s.remaining_amount > 0
+                              OR s.remaining_weight > 0
+                              OR EXISTS (SELECT 1 FROM ClientPayments cp WHERE cp.sale_id = s.id)
+                          )
                           {sale_where}
-                          
+
                         UNION ALL
-                        
-                        -- 2. Versement documents, including the payment made with a sale
-                        SELECT 
+
+                        -- 2. One row per numbered versement document
+                        SELECT
                             COALESCE(
-                                NULLIF(vo.operation_number, ''),
-                                CONCAT('VRS-', LPAD(cp.versement_operation_id, 6, '0')),
-                                CONCAT('PAY-', LPAD(cp.id, 6, '0'))
-                            )           AS NO,
-                            'PAYMENT'   AS record_type,
-                            cp.sale_id  AS sale_id,
-                            cp.id       AS payment_id,
-                            c.id        AS client_id,
-                            c.name      AS Nom,
-                            cp.payment_date AS Dates,
-                            
-                            CASE 
-                                WHEN cp.payment_type = 'VERSEMENT_LIBRE' THEN 'Versement (Libre)'
-                                WHEN cp.sale_id IS NOT NULL THEN (
-                                    SELECT CONCAT(
-                                        'Versement - Facture N° ',
-                                        LPAD(cp.sale_id, 5, '0'),
-                                        ' : ',
-                                        GROUP_CONCAT(inv.name SEPARATOR ' + ')
-                                    )
-                                    FROM SaleItems si JOIN Inventory inv ON si.inventory_id = inv.id
-                                    WHERE si.sale_id = cp.sale_id
+                                MAX(NULLIF(vo.operation_number, '')),
+                                CONCAT('VRS-', LPAD(MAX(cp.versement_operation_id), 6, '0')),
+                                CONCAT('PAY-', LPAD(MIN(cp.id), 6, '0'))
+                            ) AS NO,
+                            'PAYMENT' AS record_type,
+                            'VERSEMENT' AS document_type,
+                            CASE WHEN cp.sale_id IS NULL THEN 'LIBRE' ELSE 'FACTURE' END AS versement_type,
+                            cp.sale_id AS sale_id,
+                            CASE WHEN cp.sale_id IS NULL THEN NULL ELSE LPAD(cp.sale_id, 5, '0') END AS facture_number,
+                            MIN(cp.id) AS payment_id,
+                            COALESCE(
+                                MAX(NULLIF(vo.operation_number, '')),
+                                CONCAT('VRS-', LPAD(MAX(cp.versement_operation_id), 6, '0')),
+                                CONCAT('PAY-', LPAD(MIN(cp.id), 6, '0'))
+                            ) AS operation_number,
+                            cp.client_id AS client_id,
+                            c.name AS Nom,
+                            COALESCE(MAX(vo.created_at), MIN(cp.payment_date)) AS Dates,
+                            CASE
+                                WHEN cp.sale_id IS NULL THEN 'Versement libre'
+                                ELSE CONCAT(
+                                    'Facture N° ', LPAD(cp.sale_id, 5, '0'), ' - ',
+                                    COALESCE((
+                                        SELECT GROUP_CONCAT(inv.name SEPARATOR ' + ')
+                                        FROM SaleItems si JOIN Inventory inv ON si.inventory_id = inv.id
+                                        WHERE si.sale_id = cp.sale_id
+                                    ), 'Produit')
                                 )
-                                WHEN i.name IS NOT NULL THEN CONCAT('Versement : ', i.name)
-                                ELSE 'Versement : Produits'
                             END AS Objets,
-                            
-                            CASE 
+                            CASE
                                 WHEN cp.sale_id IS NOT NULL THEN COALESCE((
                                     SELECT SUM(inv.weight)
-                                    FROM SaleItems si
-                                    JOIN Inventory inv ON si.inventory_id = inv.id
+                                    FROM SaleItems si JOIN Inventory inv ON si.inventory_id = inv.id
                                     WHERE si.sale_id = cp.sale_id
                                 ), 0.0)
-                                WHEN COALESCE(cp.purchased_weight, 0.0) > 0 THEN cp.purchased_weight
-                                WHEN COALESCE(i.weight, 0.0) > 0 THEN i.weight 
-                                WHEN COALESCE(cp.metal_rate_at_payment, 0.0) > 0 THEN ROUND(cp.amount / cp.metal_rate_at_payment, 3)
+                                WHEN SUM(COALESCE(cp.purchased_weight, 0.0)) > 0
+                                    THEN SUM(cp.purchased_weight)
+                                WHEN SUM(COALESCE(cp.metal_rate_at_payment, 0.0)) > 0
+                                    THEN SUM(ROUND(cp.amount / NULLIF(cp.metal_rate_at_payment, 0), 3))
                                 ELSE 0.0
-                            END AS Poids, 
-                            
-                            0.0         AS Prix,
-                            cp.amount   AS Vers,
-                            
-                            CASE 
-                                WHEN cp.sale_id IS NOT NULL THEN COALESCE(s.remaining_weight, 0.0)
+                            END AS Poids,
+                            0.0 AS Prix,
+                            SUM(cp.amount) AS Vers,
+                            CASE
+                                WHEN cp.sale_id IS NULL
+                                    THEN SUM(COALESCE(cp.remaining_amount, cp.amount))
+                                ELSE 0.0
+                            END AS Disponible,
+                            CASE
+                                WHEN cp.sale_id IS NOT NULL THEN COALESCE(MAX(s.remaining_weight), 0.0)
                                 ELSE 0.0
                             END AS Reste_g,
                             CASE
-                                WHEN cp.sale_id IS NOT NULL THEN GREATEST(0, COALESCE(s.remaining_amount, 0.0))
+                                WHEN cp.sale_id IS NOT NULL
+                                    THEN GREATEST(0, COALESCE(MAX(s.remaining_amount), 0.0))
                                 ELSE 0.0
                             END AS Reste_DA,
-                            COALESCE(s.payment_status, cp.payment_state) AS Etat,
-                            
-                            cp.notes    AS Observation
+                            COALESCE(MAX(s.payment_status), MAX(cp.payment_state)) AS Etat,
+                            MAX(cp.payment_state) AS payment_state,
+                            COUNT(cp.id) AS payment_count,
+                            GROUP_CONCAT(DISTINCT NULLIF(cp.notes, '') SEPARATOR ' | ') AS Observation
                         FROM ClientPayments cp
                         LEFT JOIN Clients c ON cp.client_id = c.id
-                        LEFT JOIN Inventory i ON cp.inventory_id = i.id
                         LEFT JOIN Sales s ON cp.sale_id = s.id
                         LEFT JOIN VersementOperations vo ON cp.versement_operation_id = vo.id
-                        WHERE cp.client_id IS NOT NULL 
+                        WHERE cp.client_id IS NOT NULL
                           {payment_where}
+                        GROUP BY
+                            COALESCE(cp.versement_operation_id, -cp.id),
+                            cp.sale_id,
+                            cp.client_id,
+                            c.name
                     ) AS combined_data
                     WHERE 1=1
                 """
-                
+
                 params = sale_params + payment_params
-                    
+
                 if debt_status == "WITH_DEBT":
-                    query += " AND (Reste_g > 0.005 OR Reste_DA > 0.05)"
+                    query += " AND document_type = 'FACTURE' AND (Reste_g > 0.005 OR Reste_DA > 0.05)"
                 elif debt_status == "PAID":
-                    query += " AND (Reste_g <= 0.005 AND Reste_DA <= 0.05)"
-                    
-                if payment_type == "PRODUCT":
-                    query += " AND Objets NOT LIKE 'Versement (Libre)%'"
+                    query += " AND document_type = 'FACTURE' AND (Reste_g <= 0.005 AND Reste_DA <= 0.05)"
+                elif debt_status == "AVAILABLE":
+                    query += " AND document_type = 'VERSEMENT' AND versement_type = 'LIBRE' AND Disponible > 0.05"
+                elif debt_status == "CONSUMED":
+                    query += " AND document_type = 'VERSEMENT' AND versement_type = 'LIBRE' AND Disponible <= 0.05"
+
+                if payment_type == "INVOICE":
+                    query += " AND document_type = 'FACTURE'"
+                elif payment_type == "VERSEMENT":
+                    query += " AND document_type = 'VERSEMENT'"
+                elif payment_type == "PRODUCT":
+                    query += " AND document_type = 'VERSEMENT' AND versement_type = 'FACTURE'"
                 elif payment_type == "FREE":
-                    query += " AND Objets LIKE 'Versement (Libre)%'"
-                    
+                    query += " AND document_type = 'VERSEMENT' AND versement_type = 'LIBRE'"
+
                 query += f" ORDER BY Dates DESC LIMIT {limit} OFFSET {offset}"
-                
                 cursor.execute(query, tuple(params))
                 return cursor.fetchall()
-                
+
         except Exception as e:
             logger.error(f"Erreur get_excel_style_paginated: {e}")
             return []
