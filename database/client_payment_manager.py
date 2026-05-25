@@ -346,6 +346,15 @@ class ClientPaymentManager:
                 conn.rollback()
                 logging.warning(f"Rejected deletion of consumed free payment {payment_id}.")
                 return False
+
+            source_payment_id = int(payment.get('source_payment_id') or 0)
+            cash_refund_count = self._reverse_linked_cash_transactions(cursor, payment)
+            if sale_id and source_payment_id <= 0 and cash_refund_count == 0:
+                conn.rollback()
+                logging.warning(
+                    f"Rejected deletion of sale payment {payment_id} without a linked cash movement."
+                )
+                return False
             
             # 2. إذا كانت الدفعة مرتبطة بفاتورة مبيعات
             if sale_id:
@@ -386,15 +395,12 @@ class ClientPaymentManager:
                     # 🟢 ب. تحديث المخزون بدقة (Inventory) باستخدام الدالة الجديدة
                     self._distribute_remaining_weight_to_inventory(cursor, sale_id, new_remaining_weight)
 
-            source_payment_id = int(payment.get('source_payment_id') or 0)
             if source_payment_id > 0:
                 cursor.execute("""
                     UPDATE ClientPayments
                     SET used_amount = GREATEST(0, used_amount - %s)
                     WHERE id = %s
                 """, (float(payment.get('amount') or 0), source_payment_id))
-
-            self._reverse_linked_cash_transactions(cursor, payment)
 
             # 3. حذف الدفعة من السجل
             cursor.execute("DELETE FROM ClientPayments WHERE id = %s", (payment_id,))
@@ -409,7 +415,7 @@ class ClientPaymentManager:
             if conn: conn.close()
 
     @staticmethod
-    def _reverse_linked_cash_transactions(cursor, payment: Dict) -> None:
+    def _reverse_linked_cash_transactions(cursor, payment: Dict) -> int:
         """
         Reverse only cash entries explicitly linked to the payment being deleted.
         Payments funded from a stored balance must not create a cash refund.
@@ -421,6 +427,7 @@ class ClientPaymentManager:
             WHERE related_payment_id = %s AND amount > 0
         """, (payment_id,))
         transactions = cursor.fetchall()
+        refund_count = 0
 
         for transaction in transactions:
             amount = float(transaction.get('amount') or 0)
@@ -442,6 +449,8 @@ class ClientPaymentManager:
                 transaction.get('session_id'),
                 related_sale_id,
             ))
+            refund_count += 1
+        return refund_count
 
     def _distribute_remaining_weight_to_inventory(self, cursor, sale_id: int, total_remaining_weight: float):
         """

@@ -374,7 +374,16 @@ class ClientPaymentManagerTests(unittest.TestCase):
     def test_delete_sale_payment_recomputes_sale_and_inventory_remaining_weight(self):
         cursor = ScriptedCursor(
             responses=[
-                {"id": 12, "sale_id": 7, "amount": 30, "purchased_weight": 2},
+                {"id": 12, "client_id": 6, "sale_id": 7, "amount": 30, "purchased_weight": 2},
+                [{
+                    "location_id": 2,
+                    "currency_id": 1,
+                    "amount": 30,
+                    "session_id": 8,
+                    "related_sale_id": 7,
+                    "client_id": 6,
+                }],
+                [],
                 {"final_amount": 100, "total_weight": 10, "paid_amount": 50, "paid_weight": 5},
                 [],
                 [{"id": 4, "inventory_id": 11, "sold_weight": 10}],
@@ -386,12 +395,27 @@ class ClientPaymentManagerTests(unittest.TestCase):
         conn = FakeConnection(cursor)
         manager = ClientPaymentManager(FakeDB(conn))
         self.assertTrue(manager.delete_payment(12))
-        self.assertEqual(cursor.executed[2][1], (20.0, "Partial", 3.0, 7.0, 7))
-        self.assertEqual(cursor.executed[4][1], (3.0, 4))
-        self.assertEqual(cursor.executed[5][1], (7.0, 7.0, 7.0, 11))
-        self.assertEqual(cursor.executed[7][1], (12,))
+        self.assertEqual(cursor.executed[2][1], (6, 2, 1, -30.0, "Annulation Paiement #12", 8, 7))
+        self.assertEqual(cursor.executed[4][1], (20.0, "Partial", 3.0, 7.0, 7))
+        self.assertEqual(cursor.executed[6][1], (3.0, 4))
+        self.assertEqual(cursor.executed[7][1], (7.0, 7.0, 7.0, 11))
+        self.assertEqual(cursor.executed[8][1], (12,))
         self.assertEqual(conn.commits, 1)
         self.assertTrue(conn.closed)
+
+    def test_delete_direct_sale_payment_without_cash_link_is_blocked(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {"id": 12, "client_id": 6, "sale_id": 7, "amount": 30, "used_amount": 30},
+                [],
+            ]
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        self.assertFalse(manager.delete_payment(12))
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertEqual(len(cursor.executed), 2)
 
     def test_delete_sale_payment_funded_from_free_balance_releases_its_source(self):
         cursor = ScriptedCursor(
@@ -413,8 +437,8 @@ class ClientPaymentManagerTests(unittest.TestCase):
         manager = ClientPaymentManager(FakeDB(FakeConnection(cursor)))
 
         self.assertTrue(manager.delete_payment(12))
-        self.assertIn("GREATEST(0, used_amount - %s)", cursor.executed[2][0])
-        self.assertEqual(cursor.executed[2][1], (30.0, 33))
+        self.assertIn("GREATEST(0, used_amount - %s)", cursor.executed[3][0])
+        self.assertEqual(cursor.executed[3][1], (30.0, 33))
         self.assertFalse(any("'REFUND'" in query for query, _params in cursor.executed))
 
     def test_inventory_refresh_uses_official_remaining_weight_from_sale(self):
