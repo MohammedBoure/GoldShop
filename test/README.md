@@ -22,9 +22,9 @@ python -m unittest discover -s test -t .
 
 | المؤشر | القيمة |
 | --- | ---: |
-| ملفات الاختبار `test_*.py` | 49 |
-| حالات الاختبار المكتشفة | 865 |
-| الحالات الناجحة المنفذة | 845 |
+| ملفات الاختبار `test_*.py` | 50 |
+| حالات الاختبار المكتشفة | 877 |
+| الحالات الناجحة المنفذة | 857 |
 | الحالات المتجاوزة `skipped` | 20 |
 | حالات الفشل | 0 |
 | الأخطاء | 0 |
@@ -40,7 +40,7 @@ python -m unittest discover -s test -t .
 | `application/` | التهيئة، الشبكة، الأمان، API، DuckDNS والتشغيل والطباعة | `test_config_network_security.py`, `test_duckdns_updater.py`, `test_facades_and_logging.py`, `test_runtime_and_printing.py`, `test_security_and_permissions.py`, `test_web_api.py` |
 | `customers/` | العملاء، الدفعات، مستندات العميل وحوارات الجلسة | `test_clients_and_payments.py`, `test_print_and_corrections.py`, `test_session_dialogs.py` |
 | `data_layer/` | النسخ الاحتياطي، المراجع، المستخدمون واختبارات MySQL الحقيقية | `test_backup_and_archive.py`, `test_live_committed_workflows.py`, `test_live_integration.py`, `test_reference_services.py`, `test_users_and_sessions.py` |
-| `finance/` | الخزينة، البيانات المالية الأساسية، الحوارات والتقارير المالية | `test_dialogs.py`, `test_operations_and_reports.py`, `test_treasury_and_master_data.py`, `test_ui.py`, `test_utilities.py` |
+| `finance/` | الخزينة، البيانات المالية الأساسية، الحوارات والتقارير المالية | `test_dialogs.py`, `test_operations_and_reports.py`, `test_treasury_and_master_data.py`, `test_ui.py`, `test_utilities.py`, `test_views.py` |
 | `inventory/` | المنتج، المخزون، التسعير وكتابة البيع المرتبطة بالمخزون | `test_form.py`, `test_price_update_dialog.py`, `test_product_dialogs.py`, `test_sale_writer.py`, `test_tabs_and_listing.py` |
 | `pos/` | نقطة البيع، تحميل المخزون، الدفع والجلسات | `test_inventory_loader.py`, `test_payment_dialogs.py`, `test_payment_logic.py`, `test_views_and_sessions.py` |
 | `reports/` | واجهات التقارير والإحصاءات | `test_history_ui.py`, `test_statistics.py` |
@@ -59,7 +59,7 @@ python -m unittest discover -s test -t .
 | المبيعات والفواتير والـ Versements | إنشاء وقراءة البيع، الدفعات والعربون، ترقيم `facture` و`VRS`، PDF، الطباعة الحرارية وقائمة المبيعات |
 | نقطة البيع POS | المخزون والباركود، السلة والخصم، الدفع المتعدد والمحفظة، تحويل وزن الذهب والجلسة |
 | العملاء والصندوق | العملاء، الرصيد والدفعات، `versement` الحر، شاشة التفاصيل، تصحيح البيع المدقق، حذف الدفعات المرتبطة بالصندوق وإغلاق الصندوق |
-| المالية والخزينة | حركات الصندوق، المعادن الفيزيائية، التحويلات، المصروفات وواجهات الخزينة |
+| المالية والخزينة | حركات الصندوق، المعادن الفيزيائية، التحويلات، المصروفات وواجهات الخزينة، بما فيها أرصدة المواقع والعملات وإشارة الخروج السالبة |
 | المخزون والبيانات المرجعية | إضافة وتعديل وحجز المنتجات، التسعير، التصنيفات والمعادن والعملات والمواقع |
 | الموردون والخدمات | أرصدة الموردين وتسوياتهم، الإصلاحات والحرفيون وواجهات الشركاء |
 | التطبيق والأمان | الصلاحيات، الإعدادات، API، الشبكة، DuckDNS، التهيئة والطباعة |
@@ -68,6 +68,12 @@ python -m unittest discover -s test -t .
 التغطية أعلاه وصف وظيفي للمسارات المختبرة. لا توجد حاليا نسبة
 line/branch coverage محسوبة لأن حزمة `coverage.py` غير مثبتة في بيئة
 التشغيل الحالية.
+
+تغطي واجهات المالية الآن تحميل أرصدة الصندوق حسب الموقع والعملة، وحركات
+`IN/OUT` والعملات الأجنبية وتفاصيل المعدن، وإضافة المصروف وتعديله وحذفه
+وتصفيته حسب التاريخ والنوع والصندوق والعملة. كما تتحقق من رفض المبلغ غير
+الصالح أو الصندوق غير المحدد، وعدم إظهار نجاح عند فشل الحفظ، ومن سلوك
+لوحة الخزينة عند البيانات الفارغة أو خطأ مدير البيانات.
 
 تمت إضافة حالات حماية خاصة لمسار `Versements & Dettes`: حذف الدفعة لا
 ينشئ حركة `REFUND` إلا إذا كانت هناك حركة صندوق مرتبطة بها، وحذف دفعة
@@ -130,8 +136,8 @@ python -m unittest discover -s test -t .
 
 | المؤشر | القيمة |
 | --- | ---: |
-| حالات الاختبار المنفذة | 865 |
-| الحالات الناجحة | 865 |
+| حالات الاختبار المنفذة | 877 |
+| الحالات الناجحة | 877 |
 | الحالات المتجاوزة | 0 |
 | النتيجة | `OK` |
 

@@ -1,5 +1,7 @@
 # ui/widgets/finance/expense_dialogs.py
 
+import math
+
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QFormLayout,
     QMessageBox, QComboBox, QDoubleSpinBox, QLabel, QFrame,
@@ -93,8 +95,12 @@ class ExpenseDialog(QDialog):
         if self.is_metal and not self.selected_metal_ids and not self.edit_data:
             QMessageBox.warning(self, "Erreur", "Veuillez sélectionner au moins une pièce physique.")
             return
-        if not self.is_metal and self.spin_amount.value() <= 0:
+        amount = float(self.spin_amount.value() or 0)
+        if not self.is_metal and (not math.isfinite(amount) or amount <= 0):
             QMessageBox.warning(self, "Erreur", "Le montant doit être supérieur à zéro.")
+            return
+        if not self.combo_location.currentData():
+            QMessageBox.warning(self, "Erreur", "Veuillez sélectionner une caisse ou un coffre.")
             return
         if not self.combo_category.currentData():
             QMessageBox.warning(self, "Erreur", "Veuillez sélectionner une catégorie.")

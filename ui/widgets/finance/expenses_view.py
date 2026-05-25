@@ -81,6 +81,12 @@ class ExpensesView(QWidget):
         self.filter_type.setFixedHeight(35)
         self.filter_type.addItems(["All", "OPERATIONAL", "PERSONAL_DRAWING", "ZAKAT"])
 
+        self.filter_location = QComboBox()
+        self.filter_location.setFixedHeight(35)
+
+        self.filter_currency = QComboBox()
+        self.filter_currency.setFixedHeight(35)
+
         btn_refresh = QPushButton(" Actualiser")
         btn_refresh.setIcon(qta.icon("fa5s.sync-alt", color="white"))
         btn_refresh.setFixedHeight(35)
@@ -93,6 +99,10 @@ class ExpensesView(QWidget):
         filter_layout.addWidget(self.filter_year)
         filter_layout.addWidget(QLabel("Type:"))
         filter_layout.addWidget(self.filter_type)
+        filter_layout.addWidget(QLabel("Caisse:"))
+        filter_layout.addWidget(self.filter_location)
+        filter_layout.addWidget(QLabel("Devise:"))
+        filter_layout.addWidget(self.filter_currency)
         filter_layout.addWidget(btn_refresh)
         filter_layout.addStretch()
 
@@ -150,7 +160,30 @@ class ExpensesView(QWidget):
         
         layout.addWidget(self.footer_frame)
 
-        defer_initial_load(self, self.refresh_data)
+        defer_initial_load(self, self.load_filters)
+
+    def load_filters(self):
+        self.filter_location.blockSignals(True)
+        self.filter_location.clear()
+        self.filter_location.addItem("Toutes les caisses", None)
+        try:
+            for location in self.manager.treasury.get_all_locations(only_active=True):
+                self.filter_location.addItem(location['name'], location['id'])
+        except Exception:
+            pass
+        self.filter_location.blockSignals(False)
+
+        self.filter_currency.blockSignals(True)
+        self.filter_currency.clear()
+        self.filter_currency.addItem("Toutes les devises", None)
+        try:
+            for currency in self.manager.currencies.get_all_currencies():
+                self.filter_currency.addItem(currency['code'], currency['id'])
+        except Exception:
+            pass
+        self.filter_currency.blockSignals(False)
+
+        self.refresh_data()
 
     def refresh_data(self):
         """ 🟢 تصفير المتغيرات وإعادة تحميل البيانات من الصفر """
@@ -179,6 +212,8 @@ class ExpensesView(QWidget):
         month = self.filter_month.currentData()
         year = int(self.filter_year.currentText())
         exp_type = self.filter_type.currentText()
+        location_id = self.filter_location.currentData()
+        currency_id = self.filter_currency.currentData()
         
         last_day = calendar.monthrange(year, month)[1]
         start_date = f"{year}-{month:02d}-01"
@@ -186,7 +221,7 @@ class ExpensesView(QWidget):
         
         try:
             expenses = self.manager.expenses.get_expenses_history(
-                start_date, end_date, exp_type, 
+                start_date, end_date, exp_type, location_id, currency_id,
                 limit=self.batch_size, offset=self.current_offset
             )
             

@@ -1,0 +1,371 @@
+import math
+import os
+import sys
+import types
+import unittest
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
+
+try:
+    import qtawesome  # noqa: F401
+except ModuleNotFoundError:
+    qtawesome = types.ModuleType("qtawesome")
+    qtawesome.icon = lambda *_args, **_kwargs: QIcon()
+    sys.modules["qtawesome"] = qtawesome
+
+from test.support import FakeConnection, FakeDB, ScriptedCursor
+from ui.widgets.finance import cashbox_view as cashbox_module
+from ui.widgets.finance import expenses_view as expenses_module
+from ui.widgets.finance import treasury_dashboard as dashboard_module
+from ui.widgets.finance.balance_details_dialog import BalanceDetailsDialog
+from ui.widgets.finance.cashbox_view import CashBoxView
+from ui.widgets.finance.expense_dialogs import ExpenseDialog
+from ui.widgets.finance.expenses_view import ExpensesView
+from ui.widgets.finance.treasury_dashboard import TreasuryDashboard
+
+
+class QtWidgetTestCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.icon_patch = patch("qtawesome.icon", return_value=QIcon())
+        self.icon_patch.start()
+        self.addCleanup(self.icon_patch.stop)
+
+    def keep_widget(self, widget):
+        self.addCleanup(widget.close)
+        return widget
+
+
+def finance_manager():
+    return SimpleNamespace(
+        treasury=MagicMock(),
+        treasury_metals=MagicMock(),
+        currencies=MagicMock(),
+        cash_box=MagicMock(),
+        expenses=MagicMock(),
+        expense_categories=MagicMock(),
+        metal_types=MagicMock(),
+    )
+
+
+class CashBoxViewTests(QtWidgetTestCase):
+    def make_view(self):
+        manager = finance_manager()
+        manager.treasury.get_all_locations.return_value = [
+            {"id": 2, "name": "Caisse 01", "type": "REGISTER"},
+            {"id": 3, "name": "Coffre", "type": "SAFE"},
+        ]
+        manager.currencies.get_all_currencies.return_value = [
+            {"id": 1, "code": "DZD", "symbol": "DA"},
+            {"id": 3, "code": "EUR", "symbol": "EUR"},
+        ]
+        with patch.object(cashbox_module, "defer_initial_load"):
+            view = self.keep_widget(CashBoxView(manager))
+        return view, manager
+
+    def test_selected_location_and_currency_show_balance_in_and_out_totals(self):
+        view, manager = self.make_view()
+        manager.cash_box.get_balance.return_value = 560
+        manager.cash_box.get_history.return_value = [
+            {
+                "id": 1, "transaction_date": "2026-05-25 10:00", "transaction_type": "DEPOSIT",
+                "location_id": 2, "currency_id": 1, "currency_code": "DZD",
+                "amount": 150, "client_name": "Aya", "description": "cash in",
+            },
+            {
+                "id": 2, "transaction_date": "2026-05-25 11:00", "transaction_type": "EXPENSE",
+                "location_id": 2, "currency_id": 1, "currency_code": "DZD",
+                "amount": -40, "description": "rent",
+            },
+            {
+                "id": 3, "transaction_date": "2026-05-25 12:00", "transaction_type": "DEPOSIT",
+                "location_id": 2, "currency_id": 3, "currency_code": "EUR",
+                "amount": 10, "description": "foreign",
+            },
+        ]
+
+        view.load_combos()
+        view.combo_filter_loc.blockSignals(True)
+        view.combo_filter_curr.blockSignals(True)
+        view.combo_filter_loc.setCurrentIndex(view.combo_filter_loc.findData(2))
+        view.combo_filter_curr.setCurrentIndex(view.combo_filter_curr.findData(manager.currencies.get_all_currencies.return_value[0]))
+        view.combo_filter_loc.blockSignals(False)
+        view.combo_filter_curr.blockSignals(False)
+        view.refresh_all_data()
+
+        self.assertEqual(view.card_balance.lbl_value.text(), "560.00 DA")
+        self.assertEqual(view.card_in.lbl_value.text(), "150.00 DA")
+        self.assertEqual(view.card_out.lbl_value.text(), "40.00 DA")
+        self.assertEqual(view.table.rowCount(), 2)
+        self.assertEqual(view.table.item(0, 3).text(), "Aya")
+        self.assertEqual(view.table.item(1, 2).text(), "Dépense")
+        manager.cash_box.get_balance.assert_called_with(location_id=2, currency_id=1)
+        self.assertEqual(manager.cash_box.get_history.call_args.kwargs["location_id"], 2)
+
+    def test_all_currency_history_keeps_foreign_currency_rows_visible(self):
+        view, manager = self.make_view()
+        manager.cash_box.get_history.return_value = [
+            {
+                "id": 7, "transaction_date": "2026-05-25 09:00", "transaction_type": "WITHDRAWAL",
+                "location_id": 3, "currency_id": 3, "currency_code": "EUR",
+                "amount": -12.5, "description": "change",
+            },
+        ]
+
+        view.load_combos()
+
+        self.assertEqual(view.table.rowCount(), 1)
+        self.assertEqual(view.table.item(0, 5).text(), "EUR")
+        self.assertEqual(view.table.item(0, 6).text(), "-12.500")
+        self.assertEqual(view.card_balance.lbl_value.text(), "---")
+
+    def test_manual_cash_out_is_posted_as_negative_withdrawal(self):
+        view, manager = self.make_view()
+        view.refresh_all_data = MagicMock()
+        accepted = MagicMock()
+        accepted.exec.return_value = True
+        accepted.get_data.return_value = {
+            "location_id": 2, "currency_id": 1, "amount": 75,
+            "desc": "withdraw", "client_id": 4, "is_metal": False, "is_fonte": False,
+        }
+
+        with patch.object(cashbox_module, "TransactionDialog", return_value=accepted):
+            view.add_manual_transaction("OUT")
+
+        manager.cash_box.add_transaction.assert_called_once_with(
+            location_id=2,
+            currency_id=1,
+            amount=-75,
+            transaction_type="WITHDRAWAL",
+            description="withdraw",
+            client_id=4,
+        )
+        view.refresh_all_data.assert_called_once_with()
+
+
+class BalanceDetailsDialogTests(QtWidgetTestCase):
+    def test_assayed_and_unassayed_metal_totals_and_conversion_are_displayed(self):
+        cursor = ScriptedCursor(responses=[[
+            {
+                "id": 8, "description": "ready", "gross_weight": 2.1, "loss_weight": 0.1,
+                "net_weight": 2, "purity": 750, "is_assayed": 1,
+            },
+            {
+                "id": 9, "description": "raw", "gross_weight": 3.2, "loss_weight": 0.2,
+                "net_weight": 3, "purity": 0, "is_assayed": 0,
+            },
+        ]])
+        manager = finance_manager()
+        manager.db = FakeDB(FakeConnection(cursor))
+        manager.metal_types.get_all_metal_types.return_value = [
+            {"name": "Or 750", "purity_value": 750, "metal_category": "GOLD"},
+        ]
+
+        dialog = self.keep_widget(BalanceDetailsDialog(manager, 2, 4, "OR"))
+
+        self.assertEqual(dialog.table_assayed.rowCount(), 1)
+        self.assertEqual(dialog.table_unassayed.rowCount(), 1)
+        self.assertEqual(dialog.table_assayed.item(0, 5).text(), "750.0")
+        self.assertEqual(dialog.table_unassayed.item(0, 5).text(), "-")
+        self.assertEqual(dialog.lbl_real_total.text(), "Poids Réel : 2.000 g")
+        self.assertEqual(dialog.lbl_converted_total.text(), "Poids Converti : 2.000 g")
+        self.assertEqual(dialog.lbl_total_unassayed.text(), "Total Net à Titrer : 3.000 g")
+        self.assertEqual(dialog.lbl_global_raw.text(), "Poids Net Global (Brut) : 5.000 g")
+
+
+class ExpenseValidationHarness:
+    accept_dialog = ExpenseDialog.accept_dialog
+
+    def __init__(self, amount, location_id=2, category_id=5):
+        self.is_metal = False
+        self.edit_data = None
+        self.selected_metal_ids = []
+        self.spin_amount = MagicMock()
+        self.spin_amount.value.return_value = amount
+        self.combo_location = MagicMock()
+        self.combo_location.currentData.return_value = location_id
+        self.combo_category = MagicMock()
+        self.combo_category.currentData.return_value = category_id
+        self.close_keyboard = MagicMock()
+        self.accept = MagicMock()
+
+
+class ExpenseDialogValidationTests(unittest.TestCase):
+    def test_zero_nonfinite_and_missing_location_are_refused(self):
+        invalid_cases = (
+            (0, 2),
+            (math.nan, 2),
+            (25, None),
+        )
+        for amount, location_id in invalid_cases:
+            with self.subTest(amount=amount, location_id=location_id):
+                dialog = ExpenseValidationHarness(amount, location_id)
+                with patch("ui.widgets.finance.expense_dialogs.QMessageBox.warning") as warning:
+                    dialog.accept_dialog()
+                warning.assert_called_once()
+                dialog.accept.assert_not_called()
+
+    def test_valid_expense_input_is_accepted(self):
+        dialog = ExpenseValidationHarness(125, location_id=2, category_id=5)
+
+        dialog.accept_dialog()
+
+        dialog.close_keyboard.assert_called_once_with()
+        dialog.accept.assert_called_once_with()
+
+
+class ExpensesViewTests(QtWidgetTestCase):
+    def make_view(self):
+        manager = finance_manager()
+        manager.treasury.get_all_locations.return_value = [{"id": 2, "name": "Caisse 01"}]
+        manager.currencies.get_all_currencies.return_value = [{"id": 4, "code": "OR"}]
+        with patch.object(expenses_module, "defer_initial_load"):
+            view = self.keep_widget(ExpensesView(manager))
+        return view, manager
+
+    def test_filters_forward_dates_type_location_currency_and_render_equivalent_total(self):
+        view, manager = self.make_view()
+        view.refresh_data = MagicMock()
+        view.load_filters()
+        view.filter_location.setCurrentIndex(view.filter_location.findData(2))
+        view.filter_currency.setCurrentIndex(view.filter_currency.findData(4))
+        view.filter_type.setCurrentText("OPERATIONAL")
+        view.filter_month.setCurrentIndex(4)
+        view.filter_year.setCurrentText("2026")
+        manager.expenses.get_expenses_history.return_value = [{
+            "id": 17, "expense_date": "2026-05-11 12:00", "expense_type": "OPERATIONAL",
+            "category_name": "Fonte", "beneficiary_name": "Atelier", "amount": 2.5,
+            "currency_code": "OR", "exchange_rate_at_time": 15000, "location_name": "Caisse 01",
+        }]
+
+        ExpensesView.load_data(view, reset=True)
+
+        manager.expenses.get_expenses_history.assert_called_once_with(
+            "2026-05-01", "2026-05-31", "OPERATIONAL", 2, 4,
+            limit=30, offset=0,
+        )
+        self.assertEqual(view.table.rowCount(), 1)
+        self.assertEqual(view.table.item(0, 5).text(), "2.500")
+        self.assertEqual(view.table.item(0, 7).text(), "37,500.00 DA")
+        self.assertEqual(view.lbl_total_value.text(), "37,500.00 DA")
+
+    def test_add_expense_posts_negative_cash_movement_and_refreshes(self):
+        view, manager = self.make_view()
+        view.refresh_data = MagicMock()
+        manager.expenses.add_expense.return_value = 91
+        accepted = MagicMock()
+        accepted.exec.return_value = True
+        accepted.get_data.return_value = {
+            "amount": 125, "category_id": 5, "category_name": "Loyer", "desc": "Mai",
+            "type": "OPERATIONAL", "beneficiary": "Owner", "location_id": 2,
+            "currency_id": 1, "deduct_cash": True, "is_metal": False,
+        }
+
+        with patch.object(expenses_module, "ExpenseDialog", return_value=accepted):
+            view.open_add_dialog()
+
+        manager.expenses.add_expense.assert_called_once_with(
+            125, 5, "Mai", "OPERATIONAL", "Owner", 2, 1
+        )
+        manager.cash_box.add_transaction.assert_called_once_with(
+            location_id=2,
+            currency_id=1,
+            amount=-125,
+            transaction_type="EXPENSE",
+            description="Paiement Dépense: Loyer | Mai",
+            related_expense_id=91,
+        )
+        view.refresh_data.assert_called_once_with()
+
+    def test_failed_add_does_not_post_cash_or_refresh(self):
+        view, manager = self.make_view()
+        view.refresh_data = MagicMock()
+        manager.expenses.add_expense.return_value = None
+        accepted = MagicMock()
+        accepted.exec.return_value = True
+        accepted.get_data.return_value = {
+            "amount": 125, "category_id": 5, "category_name": "Loyer", "desc": "Mai",
+            "type": "OPERATIONAL", "beneficiary": "", "location_id": 2,
+            "currency_id": 1, "deduct_cash": True, "is_metal": False,
+        }
+
+        with patch.object(expenses_module, "ExpenseDialog", return_value=accepted):
+            view.open_add_dialog()
+
+        manager.cash_box.add_transaction.assert_not_called()
+        view.refresh_data.assert_not_called()
+
+    def test_edit_and_confirmed_delete_refresh_only_after_success(self):
+        view, manager = self.make_view()
+        view.refresh_data = MagicMock()
+        manager.expenses.update_expense.return_value = True
+        manager.expenses.delete_expense.return_value = True
+        accepted = MagicMock()
+        accepted.exec.return_value = True
+        accepted.get_data.return_value = {
+            "amount": 40, "category_id": 3, "desc": "new", "type": "ZAKAT",
+            "beneficiary": "Aya", "location_id": 2, "currency_id": 1,
+        }
+        original = {"id": 12}
+
+        with patch.object(expenses_module, "ExpenseDialog", return_value=accepted):
+            view.open_edit_dialog(original)
+        with patch.object(expenses_module.QMessageBox, "question", return_value=QMessageBox.Yes):
+            view.delete_expense(12)
+
+        manager.expenses.update_expense.assert_called_once_with(12, 40, 3, "new", "ZAKAT", "Aya", 2, 1)
+        manager.expenses.delete_expense.assert_called_once_with(12)
+        self.assertEqual(view.refresh_data.call_count, 2)
+
+
+class TreasuryDashboardTests(QtWidgetTestCase):
+    def make_dashboard(self):
+        manager = finance_manager()
+        with patch.object(dashboard_module, "defer_initial_load"):
+            dashboard = self.keep_widget(TreasuryDashboard(manager))
+        return dashboard, manager
+
+    def test_balances_are_grouped_by_safe_and_register_and_values_are_rendered(self):
+        dashboard, manager = self.make_dashboard()
+        manager.treasury.get_all_balances.return_value = [
+            {
+                "id": 1, "name": "Coffre", "type": "SAFE",
+                "balances": [{"code": "DZD", "amount": 1000}, {"code": "OR", "amount": 2, "currency_id": 4}],
+            },
+            {
+                "id": 2, "name": "Caisse", "type": "REGISTER",
+                "balances": [{"code": "DZD", "amount": -25}],
+            },
+        ]
+
+        dashboard.load_data()
+
+        texts = [label.text() for label in dashboard.findChildren(QLabel)]
+        self.assertIn("Coffres Forts & Réserves", texts)
+        self.assertIn("Points de Vente (Caisses)", texts)
+        self.assertIn("Coffre", texts)
+        self.assertIn("Caisse", texts)
+        self.assertIn("1,000.00", texts)
+        self.assertIn("-25.00", texts)
+
+    def test_empty_or_failed_dashboard_data_does_not_raise(self):
+        dashboard, manager = self.make_dashboard()
+        manager.treasury.get_all_balances.return_value = []
+        dashboard.load_data()
+        self.assertGreaterEqual(dashboard.main_content_layout.count(), 1)
+
+        manager.treasury.get_all_balances.side_effect = RuntimeError("offline")
+        with self.assertLogs(level="ERROR"):
+            dashboard.load_data()
+
+
+if __name__ == "__main__":
+    unittest.main()
