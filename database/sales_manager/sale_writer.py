@@ -10,6 +10,7 @@ database/sales_manager/sale_writer.py
 import logging
 import math
 import json
+from database.system_logger import active_user_id
 from database.versement_operations import attach_source_payment_to_operation, ensure_versement_operation
 
 logger = logging.getLogger("JEWELLERY_SYS")
@@ -361,12 +362,45 @@ class SaleWriter:
     # ══════════════════════════════════════════════════════════════
     # تصحيح إداري لفاتورة موجودة
     # ══════════════════════════════════════════════════════════════
+    @staticmethod
+    def _can_force_sale_correction(operator: dict) -> bool:
+        if not operator or not operator.get('is_active'):
+            return False
+        if operator.get('role') == 'Admin':
+            return True
+        raw_permissions = operator.get('permissions') or '[]'
+        try:
+            permissions = json.loads(raw_permissions) if isinstance(raw_permissions, str) else raw_permissions
+        except (TypeError, ValueError):
+            return False
+        return isinstance(permissions, list) and 'act_sale_correction' in permissions
+
     def force_correct_sale_and_item(self, sale_id: int, new_data: dict) -> bool:
         conn = None
         try:
             conn = self.db.get_raw_connection()
             conn.start_transaction()
             cursor = conn.cursor(dictionary=True)
+
+            authenticated_user_id = active_user_id.get()
+            try:
+                operator_id = int(authenticated_user_id)
+            except (TypeError, ValueError):
+                conn.rollback()
+                logger.warning("Rejected sale correction #%s without an authenticated operator.", sale_id)
+                return False
+
+            cursor.execute("""
+                SELECT id, role, is_active, permissions
+                FROM Users
+                WHERE id = %s
+                FOR UPDATE
+            """, (operator_id,))
+            operator = cursor.fetchone()
+            if not self._can_force_sale_correction(operator):
+                conn.rollback()
+                logger.warning("Rejected unauthorized sale correction #%s by user %s.", sale_id, operator_id)
+                return False
 
             cursor.execute("""
                 SELECT final_amount, paid_amount, total_weight, paid_weight, payment_status, client_id
@@ -400,11 +434,6 @@ class SaleWriter:
                 return False
             reason = str(new_data.get('correction_reason') or '').strip()
             if not reason:
-                conn.rollback()
-                return False
-            try:
-                operator_id = int(new_data.get('user_id') or 1)
-            except (TypeError, ValueError):
                 conn.rollback()
                 return False
 
@@ -559,6 +588,8 @@ class SaleWriter:
 
             details = {
                 'sale_id': sale_id,
+                'operator_id': operator_id,
+                'operator_role': operator.get('role'),
                 'reason': reason,
                 'old': {
                     'final_amount': old_sale.get('final_amount'),

@@ -2,6 +2,7 @@ import json
 import unittest
 from unittest.mock import Mock, patch
 
+from database.system_logger import active_user_id
 from database.sales_manager.sale_payment_processor import SalePaymentProcessor
 from database.sales_manager.sale_writer import SaleWriter
 from test.support import FakeConnection, FakeDB, ScriptedCursor
@@ -160,6 +161,19 @@ class ReservedPaymentExtendedTests(unittest.TestCase):
 
 
 class SaleWriterExtendedTests(unittest.TestCase):
+    def setUp(self):
+        self.user_token = active_user_id.set(7)
+        self.addCleanup(active_user_id.reset, self.user_token)
+
+    @staticmethod
+    def correction_operator(role="Sales", permissions='["act_sale_correction"]', is_active=1):
+        return {
+            "id": 7,
+            "role": role,
+            "is_active": is_active,
+            "permissions": permissions,
+        }
+
     def test_anonymous_unpaid_sale_uses_walk_in_client_without_wallet_deposit(self):
         cursor = ScriptedCursor(responses=[[], [], None, [], []], lastrowid=90)
         writer = SaleWriter(FakeDB(FakeConnection(cursor)))
@@ -236,9 +250,10 @@ class SaleWriterExtendedTests(unittest.TestCase):
         self.assertEqual(conn.commits, 1)
 
     @patch("database.sales_manager.sale_writer.ensure_versement_operation", return_value=45)
-    def test_force_correction_records_amount_delta_and_swaps_inventory(self, _ensure):
+    def test_force_correction_records_amount_delta_actor_and_swaps_inventory(self, _ensure):
         cursor = ScriptedCursor(
             responses=[
+                self.correction_operator(),
                 {"paid_amount": 50, "client_id": 2},
                 [{"id": 4, "inventory_id": 8}],
                 {"id": 9, "status": "Available", "reserved_for_client_id": None},
@@ -261,7 +276,7 @@ class SaleWriterExtendedTests(unittest.TestCase):
             "payment_status": "Partial",
             "new_inventory_id": 9,
             "correction_reason": "Wrong item selected",
-            "user_id": 7,
+            "user_id": 999,
         }
 
         self.assertTrue(writer.force_correct_sale_and_item(3, corrected))
@@ -289,12 +304,15 @@ class SaleWriterExtendedTests(unittest.TestCase):
             params for query, params in cursor.executed if "INSERT INTO SystemLogs" in query
         )
         self.assertEqual(audit_params[0], 7)
-        self.assertEqual(json.loads(audit_params[1])["reason"], "Wrong item selected")
+        audit_details = json.loads(audit_params[1])
+        self.assertEqual(audit_details["reason"], "Wrong item selected")
+        self.assertEqual(audit_details["operator_id"], 7)
+        self.assertEqual(audit_details["operator_role"], "Sales")
         writer._sync_sale_items_and_inventory.assert_called_once_with(cursor, 3, 6.0, 2.0, "Partial")
         self.assertEqual(conn.commits, 1)
 
     def test_force_correction_rejects_missing_sale_and_rolls_back(self):
-        cursor = ScriptedCursor(responses=[None])
+        cursor = ScriptedCursor(responses=[self.correction_operator(), None])
         conn = FakeConnection(cursor)
         writer = SaleWriter(FakeDB(conn))
 
@@ -303,7 +321,7 @@ class SaleWriterExtendedTests(unittest.TestCase):
         self.assertTrue(conn.closed)
 
     def test_force_correction_recomputes_status_instead_of_trusting_dialog_data(self):
-        cursor = ScriptedCursor(responses=[{"paid_amount": 0, "client_id": 2}, []])
+        cursor = ScriptedCursor(responses=[self.correction_operator(), {"paid_amount": 0, "client_id": 2}, []])
         conn = FakeConnection(cursor)
         writer = SaleWriter(FakeDB(conn))
         writer._sync_sale_items_and_inventory = Mock()
@@ -320,12 +338,12 @@ class SaleWriterExtendedTests(unittest.TestCase):
         }
 
         self.assertTrue(writer.force_correct_sale_and_item(3, forged))
-        update_params = cursor.executed[1][1]
+        update_params = cursor.executed[2][1]
         self.assertEqual(update_params[5:7], (2.0, "Unpaid"))
         writer._sync_sale_items_and_inventory.assert_called_once_with(cursor, 3, 2.0, 2.0, "Unpaid")
 
     def test_force_correction_rejects_nonfinite_amount_before_mutating_sale(self):
-        cursor = ScriptedCursor(responses=[{"paid_amount": 0, "client_id": 2}])
+        cursor = ScriptedCursor(responses=[self.correction_operator(), {"paid_amount": 0, "client_id": 2}])
         conn = FakeConnection(cursor)
         writer = SaleWriter(FakeDB(conn))
 
@@ -337,11 +355,11 @@ class SaleWriterExtendedTests(unittest.TestCase):
             "correction_reason": "Bad numeric import",
             "user_id": 7,
         }))
-        self.assertEqual(len(cursor.executed), 1)
+        self.assertEqual(len(cursor.executed), 2)
         self.assertEqual(conn.rollbacks, 1)
 
     def test_force_correction_requires_reason_even_without_dialog(self):
-        cursor = ScriptedCursor(responses=[{"paid_amount": 0, "client_id": 2}])
+        cursor = ScriptedCursor(responses=[self.correction_operator(), {"paid_amount": 0, "client_id": 2}])
         conn = FakeConnection(cursor)
         writer = SaleWriter(FakeDB(conn))
 
@@ -351,11 +369,12 @@ class SaleWriterExtendedTests(unittest.TestCase):
             "total_weight": 2,
             "paid_weight": 0,
         }))
-        self.assertEqual(len(cursor.executed), 1)
+        self.assertEqual(len(cursor.executed), 2)
         self.assertEqual(conn.rollbacks, 1)
 
     def test_force_correction_rechecks_replacement_availability_under_lock(self):
         cursor = ScriptedCursor(responses=[
+            self.correction_operator(),
             {"paid_amount": 50, "client_id": 2},
             [{"id": 4, "inventory_id": 8}],
             {"id": 9, "status": "Sold", "reserved_for_client_id": None},
@@ -373,12 +392,13 @@ class SaleWriterExtendedTests(unittest.TestCase):
         }
 
         self.assertFalse(writer.force_correct_sale_and_item(3, corrected))
-        self.assertIn("FOR UPDATE", cursor.executed[2][0])
+        self.assertIn("FOR UPDATE", cursor.executed[3][0])
         self.assertFalse(any("UPDATE Sales" in query for query, _params in cursor.executed))
         self.assertEqual(conn.rollbacks, 1)
 
     def test_force_correction_rejects_ambiguous_multi_item_replacement(self):
         cursor = ScriptedCursor(responses=[
+            self.correction_operator(),
             {"paid_amount": 50, "client_id": 2},
             [{"id": 4, "inventory_id": 8}, {"id": 5, "inventory_id": 10}],
         ])
@@ -399,7 +419,7 @@ class SaleWriterExtendedTests(unittest.TestCase):
 
     @patch("database.sales_manager.sale_writer.ensure_versement_operation", return_value=47)
     def test_force_correction_decrease_records_cash_withdrawal_without_negative_versement(self, ensure):
-        cursor = ScriptedCursor(responses=[{"paid_amount": 80, "client_id": 2}, [], [], []])
+        cursor = ScriptedCursor(responses=[self.correction_operator(role="Admin", permissions="[]"), {"paid_amount": 80, "client_id": 2}, [], [], []])
         writer = SaleWriter(FakeDB(FakeConnection(cursor)))
         writer._sync_sale_items_and_inventory = Mock()
 
@@ -420,6 +440,35 @@ class SaleWriterExtendedTests(unittest.TestCase):
             any("INSERT INTO ClientPayments" in query for query, _params in cursor.executed)
         )
         ensure.assert_not_called()
+
+    def test_force_correction_rejects_anonymous_operator_before_sale_access(self):
+        cursor = ScriptedCursor()
+        conn = FakeConnection(cursor)
+        writer = SaleWriter(FakeDB(conn))
+        token = active_user_id.set(None)
+        try:
+            self.assertFalse(writer.force_correct_sale_and_item(3, {}))
+        finally:
+            active_user_id.reset(token)
+
+        self.assertEqual(cursor.executed, [])
+        self.assertEqual(conn.rollbacks, 1)
+
+    def test_force_correction_rejects_inactive_or_unprivileged_operator(self):
+        for operator in (
+            self.correction_operator(permissions="[]"),
+            self.correction_operator(role="Admin", permissions="[]", is_active=0),
+        ):
+            with self.subTest(operator=operator):
+                cursor = ScriptedCursor(responses=[operator])
+                conn = FakeConnection(cursor)
+                writer = SaleWriter(FakeDB(conn))
+
+                self.assertFalse(writer.force_correct_sale_and_item(3, {}))
+                self.assertEqual(len(cursor.executed), 1)
+                self.assertIn("FROM Users", cursor.executed[0][0])
+                self.assertFalse(any("FROM Sales" in query for query, _params in cursor.executed))
+                self.assertEqual(conn.rollbacks, 1)
 
     def test_sync_returns_without_updates_when_sale_has_no_items(self):
         cursor = ScriptedCursor(responses=[[]])
