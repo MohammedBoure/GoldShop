@@ -50,7 +50,7 @@ class GlobalHistoryView(QWidget):
         self.tabs.addTab(self.tab_sales, qta.icon("fa5s.shopping-cart"), "Historique des Ventes")
         
         # Tab 3: Products
-        self.tab_products = AchievementsTab(manager)
+        self.tab_achievements = AchievementsTab(manager)
         self.tabs.addTab(self.tab_achievements, qta.icon("fa5s.star"), "Tableau des Réalisations")
 
         

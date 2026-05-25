@@ -5,13 +5,15 @@ from PySide6.QtWidgets import (
     QHeaderView, QPushButton, QLabel, QFrame, QSplitter, QDateEdit, 
     QComboBox, QGroupBox
 )
-from PySide6.QtCore import Qt, QDate
+from PySide6.QtCore import Qt, QDate, Signal
 from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 import datetime
 from ui.deferred_loading import defer_initial_load
 
 class SessionHistoryTab(QWidget):
+    go_to_sale_signal = Signal(int)
+
     def __init__(self, manager):
         super().__init__()
         self.manager = manager
