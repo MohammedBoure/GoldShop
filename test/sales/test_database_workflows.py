@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest.mock import Mock, patch
 
@@ -239,10 +240,11 @@ class SaleWriterExtendedTests(unittest.TestCase):
         cursor = ScriptedCursor(
             responses=[
                 {"paid_amount": 50, "client_id": 2},
+                [{"id": 4, "inventory_id": 8}],
+                {"id": 9, "status": "Available", "reserved_for_client_id": None},
                 [],
                 [],
                 [],
-                {"id": 4, "inventory_id": 8},
                 [],
                 [],
             ]
@@ -258,12 +260,36 @@ class SaleWriterExtendedTests(unittest.TestCase):
             "remaining_weight": 2,
             "payment_status": "Partial",
             "new_inventory_id": 9,
+            "correction_reason": "Wrong item selected",
+            "user_id": 7,
         }
 
         self.assertTrue(writer.force_correct_sale_and_item(3, corrected))
-        self.assertEqual(cursor.executed[2][1][0:2], (30.0, "SALE_CORRECTION_DEPOSIT"))
-        self.assertEqual(cursor.executed[3][1][3:5], (30.0, 30.0))
-        self.assertEqual(cursor.executed[6][1], (9, 4))
+        money_params = next(
+            params for query, params in cursor.executed if "INSERT INTO MoneyTransactions" in query
+        )
+        payment_params = next(
+            params for query, params in cursor.executed if "INSERT INTO ClientPayments" in query
+        )
+        replacement_params = next(
+            params for query, params in cursor.executed if "UPDATE SaleItems SET inventory_id" in query
+        )
+        self.assertEqual(money_params[0:2], (30.0, "SALE_CORRECTION_DEPOSIT"))
+        self.assertEqual(payment_params[3:5], (30.0, 30.0))
+        self.assertIn("Wrong item selected", money_params[2])
+        self.assertEqual(money_params[4], 7)
+        self.assertEqual(payment_params[5:], ("Correction Admin: Wrong item selected", 7))
+        self.assertEqual(replacement_params, (9, 4))
+        history_rows = [
+            params for query, params in cursor.executed if "INSERT INTO ProductHistory" in query
+        ]
+        self.assertEqual(len(history_rows), 2)
+        self.assertEqual(history_rows[0][0:2], (8, 7))
+        audit_params = next(
+            params for query, params in cursor.executed if "INSERT INTO SystemLogs" in query
+        )
+        self.assertEqual(audit_params[0], 7)
+        self.assertEqual(json.loads(audit_params[1])["reason"], "Wrong item selected")
         writer._sync_sale_items_and_inventory.assert_called_once_with(cursor, 3, 6.0, 2.0, "Partial")
         self.assertEqual(conn.commits, 1)
 
@@ -275,6 +301,126 @@ class SaleWriterExtendedTests(unittest.TestCase):
         self.assertFalse(writer.force_correct_sale_and_item(999, {"paid_amount": 0}))
         self.assertEqual(conn.rollbacks, 1)
         self.assertTrue(conn.closed)
+
+    def test_force_correction_recomputes_status_instead_of_trusting_dialog_data(self):
+        cursor = ScriptedCursor(responses=[{"paid_amount": 0, "client_id": 2}, []])
+        conn = FakeConnection(cursor)
+        writer = SaleWriter(FakeDB(conn))
+        writer._sync_sale_items_and_inventory = Mock()
+        forged = {
+            "final_amount": 100,
+            "paid_amount": 0,
+            "total_weight": 2,
+            "paid_weight": 0,
+            "remaining_weight": 0,
+            "payment_status": "Paid",
+            "new_inventory_id": None,
+            "correction_reason": "Reset status",
+            "user_id": 7,
+        }
+
+        self.assertTrue(writer.force_correct_sale_and_item(3, forged))
+        update_params = cursor.executed[1][1]
+        self.assertEqual(update_params[5:7], (2.0, "Unpaid"))
+        writer._sync_sale_items_and_inventory.assert_called_once_with(cursor, 3, 2.0, 2.0, "Unpaid")
+
+    def test_force_correction_rejects_nonfinite_amount_before_mutating_sale(self):
+        cursor = ScriptedCursor(responses=[{"paid_amount": 0, "client_id": 2}])
+        conn = FakeConnection(cursor)
+        writer = SaleWriter(FakeDB(conn))
+
+        self.assertFalse(writer.force_correct_sale_and_item(3, {
+            "final_amount": float("nan"),
+            "paid_amount": 0,
+            "total_weight": 2,
+            "paid_weight": 0,
+            "correction_reason": "Bad numeric import",
+            "user_id": 7,
+        }))
+        self.assertEqual(len(cursor.executed), 1)
+        self.assertEqual(conn.rollbacks, 1)
+
+    def test_force_correction_requires_reason_even_without_dialog(self):
+        cursor = ScriptedCursor(responses=[{"paid_amount": 0, "client_id": 2}])
+        conn = FakeConnection(cursor)
+        writer = SaleWriter(FakeDB(conn))
+
+        self.assertFalse(writer.force_correct_sale_and_item(3, {
+            "final_amount": 100,
+            "paid_amount": 0,
+            "total_weight": 2,
+            "paid_weight": 0,
+        }))
+        self.assertEqual(len(cursor.executed), 1)
+        self.assertEqual(conn.rollbacks, 1)
+
+    def test_force_correction_rechecks_replacement_availability_under_lock(self):
+        cursor = ScriptedCursor(responses=[
+            {"paid_amount": 50, "client_id": 2},
+            [{"id": 4, "inventory_id": 8}],
+            {"id": 9, "status": "Sold", "reserved_for_client_id": None},
+        ])
+        conn = FakeConnection(cursor)
+        writer = SaleWriter(FakeDB(conn))
+        corrected = {
+            "final_amount": 120,
+            "paid_amount": 50,
+            "total_weight": 6,
+            "paid_weight": 4,
+            "new_inventory_id": 9,
+            "correction_reason": "Replacement",
+            "user_id": 7,
+        }
+
+        self.assertFalse(writer.force_correct_sale_and_item(3, corrected))
+        self.assertIn("FOR UPDATE", cursor.executed[2][0])
+        self.assertFalse(any("UPDATE Sales" in query for query, _params in cursor.executed))
+        self.assertEqual(conn.rollbacks, 1)
+
+    def test_force_correction_rejects_ambiguous_multi_item_replacement(self):
+        cursor = ScriptedCursor(responses=[
+            {"paid_amount": 50, "client_id": 2},
+            [{"id": 4, "inventory_id": 8}, {"id": 5, "inventory_id": 10}],
+        ])
+        conn = FakeConnection(cursor)
+        writer = SaleWriter(FakeDB(conn))
+
+        self.assertFalse(writer.force_correct_sale_and_item(3, {
+            "final_amount": 120,
+            "paid_amount": 50,
+            "total_weight": 6,
+            "paid_weight": 4,
+            "new_inventory_id": 9,
+            "correction_reason": "Replacement",
+            "user_id": 7,
+        }))
+        self.assertFalse(any("UPDATE Sales" in query for query, _params in cursor.executed))
+        self.assertEqual(conn.rollbacks, 1)
+
+    @patch("database.sales_manager.sale_writer.ensure_versement_operation", return_value=47)
+    def test_force_correction_decrease_records_signed_withdrawal_adjustment(self, _ensure):
+        cursor = ScriptedCursor(responses=[{"paid_amount": 80, "client_id": 2}, [], [], []])
+        writer = SaleWriter(FakeDB(FakeConnection(cursor)))
+        writer._sync_sale_items_and_inventory = Mock()
+
+        self.assertTrue(writer.force_correct_sale_and_item(3, {
+            "final_amount": 120,
+            "paid_amount": 50,
+            "total_weight": 6,
+            "paid_weight": 2,
+            "new_inventory_id": None,
+            "correction_reason": "Paid amount entered twice",
+            "user_id": 7,
+        }))
+        money_params = next(
+            params for query, params in cursor.executed if "INSERT INTO MoneyTransactions" in query
+        )
+        payment_params = next(
+            params for query, params in cursor.executed if "INSERT INTO ClientPayments" in query
+        )
+        self.assertEqual(money_params[0:2], (-30.0, "SALE_CORRECTION_WITHDRAWAL"))
+        self.assertEqual(payment_params[3:5], (-30.0, -30.0))
+        self.assertEqual(payment_params[5:], ("Correction Admin: Paid amount entered twice", 7))
 
     def test_sync_returns_without_updates_when_sale_has_no_items(self):
         cursor = ScriptedCursor(responses=[[]])

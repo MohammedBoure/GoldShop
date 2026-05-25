@@ -1,5 +1,5 @@
 """
-database\sales_manager\sale_writer.py
+database/sales_manager/sale_writer.py
 --------------
 عمليات الكتابة الأساسية للمبيعات:
   - create_sale_transaction  ← إنشاء فاتورة جديدة
@@ -8,6 +8,8 @@ database\sales_manager\sale_writer.py
 """
 
 import logging
+import math
+import json
 from database.versement_operations import attach_source_payment_to_operation, ensure_versement_operation
 
 logger = logging.getLogger("JEWELLERY_SYS")
@@ -366,16 +368,104 @@ class SaleWriter:
             conn.start_transaction()
             cursor = conn.cursor(dictionary=True)
 
-            cursor.execute("SELECT paid_amount, client_id FROM Sales WHERE id = %s FOR UPDATE", (sale_id,))
+            cursor.execute("""
+                SELECT final_amount, paid_amount, total_weight, paid_weight, payment_status, client_id
+                FROM Sales
+                WHERE id = %s
+                FOR UPDATE
+            """, (sale_id,))
             old_sale         = cursor.fetchone()
             if not old_sale:
                 conn.rollback()
                 return False
 
+            try:
+                final_amount = float(new_data['final_amount'])
+                paid_amount = float(new_data['paid_amount'])
+                total_weight = float(new_data['total_weight'])
+                paid_weight = float(new_data['paid_weight'])
+            except (KeyError, TypeError, ValueError):
+                conn.rollback()
+                return False
+
+            numeric_values = (final_amount, paid_amount, total_weight, paid_weight)
+            if not all(math.isfinite(value) for value in numeric_values):
+                conn.rollback()
+                return False
+            if min(numeric_values) < 0:
+                conn.rollback()
+                return False
+            if paid_amount > final_amount + 0.05 or paid_weight > total_weight + 0.005:
+                conn.rollback()
+                return False
+            reason = str(new_data.get('correction_reason') or '').strip()
+            if not reason:
+                conn.rollback()
+                return False
+            try:
+                operator_id = int(new_data.get('user_id') or 1)
+            except (TypeError, ValueError):
+                conn.rollback()
+                return False
+
+            remaining_amount = max(0.0, round(final_amount - paid_amount, 2))
+            remaining_weight = max(0.0, round(total_weight - paid_weight, 3))
+            if remaining_amount <= 0.05 and remaining_weight <= 0.005:
+                payment_status = 'Paid'
+            elif paid_amount > 0.01 or paid_weight > 0.005:
+                payment_status = 'Partial'
+            else:
+                payment_status = 'Unpaid'
+
+            new_data = dict(new_data)
+            new_data.update({
+                'final_amount': final_amount,
+                'paid_amount': paid_amount,
+                'remaining_amount': remaining_amount,
+                'total_weight': total_weight,
+                'paid_weight': paid_weight,
+                'remaining_weight': remaining_weight,
+                'payment_status': payment_status,
+            })
+
             old_paid         = float(old_sale['paid_amount'] or 0)
             new_paid         = float(new_data['paid_amount'])
             client_id        = old_sale['client_id']
             money_difference = new_paid - old_paid
+
+            replacement_item = None
+            new_inv_id = new_data.get('new_inventory_id')
+            if new_inv_id:
+                cursor.execute("""
+                    SELECT id, inventory_id
+                    FROM SaleItems
+                    WHERE sale_id = %s
+                    ORDER BY id ASC
+                    FOR UPDATE
+                """, (sale_id,))
+                sale_items = cursor.fetchall()
+                if len(sale_items) != 1:
+                    conn.rollback()
+                    return False
+                replacement_item = sale_items[0]
+                if new_inv_id != replacement_item['inventory_id']:
+                    cursor.execute("""
+                        SELECT id, status, reserved_for_client_id
+                        FROM Inventory
+                        WHERE id = %s
+                        FOR UPDATE
+                    """, (new_inv_id,))
+                    replacement = cursor.fetchone()
+                    if (
+                        not replacement
+                        or replacement.get('status') not in ('Available', 'Reserved')
+                        or (
+                            replacement.get('status') == 'Reserved'
+                            and replacement.get('reserved_for_client_id') not in (None, client_id)
+                        )
+                    ):
+                        conn.rollback()
+                        return False
 
             cursor.execute("""
                 UPDATE Sales
@@ -396,9 +486,15 @@ class SaleWriter:
                     (location_id, currency_id, amount, transaction_type, description, related_sale_id, user_id, transaction_date)
                     VALUES (
                         (SELECT id FROM TreasuryLocations WHERE type = 'REGISTER' LIMIT 1),
-                        1, %s, %s, %s, %s, 1, NOW()
+                        1, %s, %s, %s, %s, %s, NOW()
                     )
-                """, (money_difference, trans_type, f"Correction Admin (Ajustement Vente #{sale_id})", sale_id))
+                """, (
+                    money_difference,
+                    trans_type,
+                    f"Correction Admin (Ajustement Vente #{sale_id}) | {reason}",
+                    sale_id,
+                    operator_id,
+                ))
 
                 operation_id = ensure_versement_operation(
                     cursor,
@@ -409,27 +505,46 @@ class SaleWriter:
                 cursor.execute("""
                     INSERT INTO ClientPayments
                     (client_id, sale_id, versement_operation_id, amount, used_amount, payment_type, notes, user_id)
-                    VALUES (%s, %s, %s, %s, %s, 'CORRECTION_ADMIN', 'Ajustement force des paiements par l\'administrateur', 1)
-                """, (client_id, sale_id, operation_id, money_difference, money_difference))
+                    VALUES (%s, %s, %s, %s, %s, 'CORRECTION_ADMIN', %s, %s)
+                """, (
+                    client_id,
+                    sale_id,
+                    operation_id,
+                    money_difference,
+                    money_difference,
+                    f"Correction Admin: {reason}",
+                    operator_id,
+                ))
 
-            if new_data.get('new_inventory_id'):
-                new_inv_id = new_data['new_inventory_id']
-                cursor.execute("SELECT id, inventory_id FROM SaleItems WHERE sale_id = %s LIMIT 1", (sale_id,))
-                sale_item = cursor.fetchone()
-                if sale_item:
-                    old_inv_id    = sale_item['inventory_id']
-                    sale_item_id  = sale_item['id']
+            if replacement_item and new_inv_id != replacement_item['inventory_id']:
+                old_inv_id = replacement_item['inventory_id']
+                sale_item_id = replacement_item['id']
+                cursor.execute("""
+                    UPDATE Inventory
+                    SET status = 'Available',
+                        remaining_weight = CASE WHEN weight IS NOT NULL THEN weight ELSE remaining_weight END,
+                        remaining_quantity = CASE WHEN quantity IS NOT NULL THEN quantity ELSE remaining_quantity END,
+                        sold_at = NULL,
+                        sold_price = NULL,
+                        reserved_for_client_id = NULL
+                    WHERE id = %s
+                """, (old_inv_id,))
+                cursor.execute("UPDATE SaleItems SET inventory_id = %s WHERE id = %s", (new_inv_id, sale_item_id))
+                for inventory_id, old_value, new_value in (
+                    (old_inv_id, "Affecté à vente", "Disponible"),
+                    (new_inv_id, "Disponible/Réservé", f"Vente #{sale_id}"),
+                ):
                     cursor.execute("""
-                        UPDATE Inventory
-                        SET status = 'Available',
-                            remaining_weight = CASE WHEN weight IS NOT NULL THEN weight ELSE remaining_weight END,
-                            remaining_quantity = CASE WHEN quantity IS NOT NULL THEN quantity ELSE remaining_quantity END,
-                            sold_at = NULL,
-                            sold_price = NULL,
-                            reserved_for_client_id = NULL
-                        WHERE id = %s
-                    """, (old_inv_id,))
-                    cursor.execute("UPDATE SaleItems SET inventory_id = %s WHERE id = %s", (new_inv_id, sale_item_id))
+                        INSERT INTO ProductHistory
+                        (inventory_id, user_id, action_type, old_value, new_value, notes, action_date)
+                        VALUES (%s, %s, 'CORRECTION_VENTE', %s, %s, %s, NOW())
+                    """, (
+                        inventory_id,
+                        operator_id,
+                        old_value,
+                        new_value,
+                        f"Correction vente #{sale_id}: {reason}",
+                    ))
 
             self._sync_sale_items_and_inventory(
                 cursor,
@@ -438,6 +553,31 @@ class SaleWriter:
                 float(new_data['remaining_weight']),
                 new_data['payment_status']
             )
+
+            details = {
+                'sale_id': sale_id,
+                'reason': reason,
+                'old': {
+                    'final_amount': old_sale.get('final_amount'),
+                    'paid_amount': old_sale.get('paid_amount'),
+                    'total_weight': old_sale.get('total_weight'),
+                    'paid_weight': old_sale.get('paid_weight'),
+                    'payment_status': old_sale.get('payment_status'),
+                    'inventory_id': replacement_item.get('inventory_id') if replacement_item else None,
+                },
+                'new': {
+                    'final_amount': final_amount,
+                    'paid_amount': paid_amount,
+                    'total_weight': total_weight,
+                    'paid_weight': paid_weight,
+                    'payment_status': payment_status,
+                    'inventory_id': new_inv_id,
+                },
+            }
+            cursor.execute("""
+                INSERT INTO SystemLogs (user_id, module, action, details, ip_address, log_date)
+                VALUES (%s, 'Sales', 'CORRECTION_ADMIN', %s, '127.0.0.1', NOW())
+            """, (operator_id, json.dumps(details, ensure_ascii=False, default=str)))
 
             conn.commit()
             return True

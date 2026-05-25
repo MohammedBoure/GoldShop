@@ -268,7 +268,7 @@ class ClientExcelTab(QWidget):
             return
         from .correction_dialog import SaleCorrectionDialog
 
-        dlg = SaleCorrectionDialog(sale_id, self.manager, self)
+        dlg = SaleCorrectionDialog(sale_id, self.manager, self, current_user=self.current_user)
         if dlg.exec():
             self.load_excel_data(reset=True)
 

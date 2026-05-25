@@ -1,5 +1,7 @@
 # ui/widgets/payment/correction_dialog.py
 
+import math
+
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QGroupBox, 
     QLineEdit, QPushButton, QMessageBox, QLabel, QComboBox
@@ -9,14 +11,17 @@ from PySide6.QtGui import QFont
 import qtawesome as qta
 
 class SaleCorrectionDialog(QDialog):
-    def __init__(self, sale_id, manager, parent=None):
+    def __init__(self, sale_id, manager, parent=None, current_user=None):
         super().__init__(parent)
         self.sale_id = sale_id
         self.manager = manager
+        self.current_user = current_user or {}
         self.current_inventory_id = None
         self.sale_client_id = None
+        self.sale_item_count = 0
+        self.data_loaded = False
         self.setWindowTitle(f"⚠️ Correction Avancée - Opération N° {sale_id}")
-        self.setFixedSize(500, 550)
+        self.setFixedSize(500, 600)
         self.setStyleSheet("""
             QDialog { background-color: white; }
             QGroupBox { font-weight: bold; font-size: 14px; border: 1px solid #e74c3c; border-radius: 6px; margin-top: 10px; }
@@ -65,11 +70,14 @@ class SaleCorrectionDialog(QDialog):
         form_product = QFormLayout(grp_product)
         self.inp_new_barcode = QLineEdit()
         self.inp_new_barcode.setPlaceholderText("Code-barre du nouvel article...")
+        self.inp_reason = QLineEdit()
+        self.inp_reason.setPlaceholderText("Motif obligatoire de la correction...")
         self.lbl_current_product = QLabel("Chargement...")
         self.lbl_current_product.setStyleSheet("color: #2980b9; font-weight: bold;")
         
         form_product.addRow("Article Actuel:", self.lbl_current_product)
         form_product.addRow("Nouveau Code:", self.inp_new_barcode)
+        form_product.addRow("Motif:", self.inp_reason)
         root.addWidget(grp_product)
 
         # ── الأزرار ──
@@ -106,18 +114,22 @@ class SaleCorrectionDialog(QDialog):
                 
                 # جلب المنتوج الحالي
                 cursor.execute("""
-                    SELECT i.id, i.name, i.barcode
+                    SELECT i.id, i.name, i.barcode,
+                           (SELECT COUNT(*) FROM SaleItems WHERE sale_id = %s) AS item_count
                     FROM SaleItems si JOIN Inventory i ON si.inventory_id = i.id 
                     WHERE si.sale_id = %s LIMIT 1
-                """, (self.sale_id,))
+                """, (self.sale_id, self.sale_id))
                 item = cursor.fetchone()
                 if item:
                     self.current_inventory_id = item['id']
+                    self.sale_item_count = int(item.get('item_count') or 1)
                     self.lbl_current_product.setText(f"[{item['barcode']}] {item['name']}")
                 else:
                     self.lbl_current_product.setText("Aucun article lié.")
+                self.data_loaded = True
         except Exception as e:
             QMessageBox.critical(self, "Erreur", f"Impossible de charger les données: {e}")
+            self.reject()
 
     def _calc_rest_money(self):
         try:
@@ -134,8 +146,9 @@ class SaleCorrectionDialog(QDialog):
         except: pass
 
     def save_correction(self):
-        reply = QMessageBox.question(self, "Confirmation", "Voulez-vous vraiment forcer cette correction ? Cette action modifiera la base de données de manière irréversible.", QMessageBox.Yes | QMessageBox.No)
-        if reply == QMessageBox.No: return
+        if not self.data_loaded:
+            QMessageBox.warning(self, "Erreur", "La facture n'a pas été chargée correctement.")
+            return
 
         try:
             tot_money = float(self.inp_final_amount.text() or 0)
@@ -144,16 +157,25 @@ class SaleCorrectionDialog(QDialog):
             tot_weight = float(self.inp_total_weight.text() or 0)
             paid_weight = float(self.inp_paid_weight.text() or 0)
 
+            if not all(math.isfinite(value) for value in (tot_money, paid_money, tot_weight, paid_weight)):
+                QMessageBox.warning(self, "Erreur", "Les montants et les poids doivent être des nombres finis.")
+                return
+
             if min(tot_money, paid_money, tot_weight, paid_weight) < 0:
-                QMessageBox.warning(self, "Erreur", "Les montants et les poids ne peuvent pas Ãªtre nÃ©gatifs.")
+                QMessageBox.warning(self, "Erreur", "Les montants et les poids ne peuvent pas être négatifs.")
                 return
 
             if paid_money > tot_money + 0.05:
-                QMessageBox.warning(self, "Erreur", "Le total versÃ© ne peut pas dÃ©passer le prix total.")
+                QMessageBox.warning(self, "Erreur", "Le total versé ne peut pas dépasser le prix total.")
                 return
 
             if paid_weight > tot_weight + 0.005:
-                QMessageBox.warning(self, "Erreur", "Le poids payÃ© ne peut pas dÃ©passer le poids total.")
+                QMessageBox.warning(self, "Erreur", "Le poids payé ne peut pas dépasser le poids total.")
+                return
+
+            reason = self.inp_reason.text().strip()
+            if not reason:
+                QMessageBox.warning(self, "Erreur", "Le motif de la correction est obligatoire.")
                 return
 
             rest_money = max(0, round(tot_money - paid_money, 2))
@@ -170,12 +192,21 @@ class SaleCorrectionDialog(QDialog):
                 'final_amount': tot_money, 'paid_amount': paid_money, 'remaining_amount': rest_money,
                 'total_weight': tot_weight, 'paid_weight': paid_weight, 'remaining_weight': rest_weight,
                 'payment_status': status,
-                'new_inventory_id': None
+                'new_inventory_id': None,
+                'correction_reason': reason,
+                'user_id': int(self.current_user.get('id') or 1),
             }
 
             # التحقق من وجود كود جديد (استبدال المنتوج)
             barcode = self.inp_new_barcode.text().strip()
             if barcode:
+                if self.sale_item_count != 1:
+                    QMessageBox.warning(
+                        self,
+                        "Erreur",
+                        "Le remplacement d'article est autorisé uniquement pour une facture contenant un seul article."
+                    )
+                    return
                 with self.manager.db.get_db_connection() as conn:
                     cursor = conn.cursor(dictionary=True)
                     cursor.execute("SELECT id, status, reserved_for_client_id FROM Inventory WHERE barcode = %s", (barcode,))
@@ -185,7 +216,7 @@ class SaleCorrectionDialog(QDialog):
                             QMessageBox.warning(
                                 self,
                                 "Erreur",
-                                "Le nouvel article doit Ãªtre disponible ou rÃ©servÃ©, pas vendu/partiellement vendu."
+                                "Le nouvel article doit être disponible ou réservé, pas vendu/partiellement vendu."
                             )
                             return
                         if (
@@ -196,13 +227,22 @@ class SaleCorrectionDialog(QDialog):
                             QMessageBox.warning(
                                 self,
                                 "Erreur",
-                                "Cet article est rÃ©servÃ© pour un autre client."
+                                "Cet article est réservé pour un autre client."
                             )
                             return
                         data['new_inventory_id'] = inv['id']
                     else:
                         QMessageBox.warning(self, "Erreur", "Le nouveau code-barre n'existe pas dans l'inventaire.")
                         return
+
+            reply = QMessageBox.question(
+                self,
+                "Confirmation",
+                "Voulez-vous vraiment forcer cette correction ? Cette action modifiera la base de données de manière irréversible.",
+                QMessageBox.Yes | QMessageBox.No
+            )
+            if reply == QMessageBox.No:
+                return
 
             if self.manager.sales.force_correct_sale_and_item(self.sale_id, data):
                 QMessageBox.information(self, "Succès", "Correction appliquée avec succès.")

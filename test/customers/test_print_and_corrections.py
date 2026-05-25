@@ -529,7 +529,7 @@ class ClientExcelTabTests(QtWidgetTestCase):
         with patch("ui.widgets.payment.correction_dialog.SaleCorrectionDialog") as dialog:
             dialog.return_value.exec.return_value = True
             allowed._open_correction_dialog(321)
-        dialog.assert_called_once_with(321, allowed.manager, allowed)
+        dialog.assert_called_once_with(321, allowed.manager, allowed, current_user={"id": 1})
         allowed.load_excel_data.assert_called_once_with(reset=True)
 
     def test_client_details_look_up_selected_customer_and_reload_after_close(self):
@@ -578,6 +578,7 @@ class SaleCorrectionDialogTests(QtWidgetTestCase):
             sales=MagicMock(),
         )
         dialog = self.keep_widget(SaleCorrectionDialog(321, manager))
+        dialog.inp_reason.setText("Correction test")
         return dialog, manager
 
     def test_load_data_and_live_remainder_calculations_show_current_sale(self):
@@ -585,6 +586,7 @@ class SaleCorrectionDialogTests(QtWidgetTestCase):
 
         self.assertEqual(dialog.sale_client_id, 8)
         self.assertEqual(dialog.current_inventory_id, 11)
+        self.assertEqual(dialog.sale_item_count, 1)
         self.assertIn("Chain", dialog.lbl_current_product.text())
         self.assertEqual(dialog.lbl_rest_money.text(), "150.00")
         self.assertEqual(dialog.lbl_rest_weight.text(), "3.00")
@@ -609,6 +611,8 @@ class SaleCorrectionDialogTests(QtWidgetTestCase):
         self.assertEqual(data["payment_status"], "Partial")
         self.assertEqual(data["remaining_amount"], 120)
         self.assertEqual(data["remaining_weight"], 2)
+        self.assertEqual(data["correction_reason"], "Correction test")
+        self.assertEqual(data["user_id"], 1)
         self.assertIsNone(data["new_inventory_id"])
         dialog.accept.assert_called_once_with()
 
@@ -635,6 +639,47 @@ class SaleCorrectionDialogTests(QtWidgetTestCase):
             patch.object(correction_module.QMessageBox, "question", return_value=QMessageBox.Yes),
             patch.object(correction_module.QMessageBox, "warning") as warning,
         ):
+            dialog.save_correction()
+
+        warning.assert_called_once()
+        manager.sales.force_correct_sale_and_item.assert_not_called()
+
+    def test_nonfinite_correction_values_are_rejected(self):
+        dialog, manager = self.make_dialog()
+        dialog.inp_final_amount.setText("nan")
+
+        with (
+            patch.object(correction_module.QMessageBox, "question", return_value=QMessageBox.Yes) as question,
+            patch.object(correction_module.QMessageBox, "warning") as warning,
+        ):
+            dialog.save_correction()
+
+        warning.assert_called_once()
+        question.assert_not_called()
+        manager.sales.force_correct_sale_and_item.assert_not_called()
+
+    def test_correction_reason_is_required_before_persisting(self):
+        dialog, manager = self.make_dialog()
+        dialog.inp_reason.clear()
+
+        with (
+            patch.object(correction_module.QMessageBox, "question", return_value=QMessageBox.Yes),
+            patch.object(correction_module.QMessageBox, "warning") as warning,
+        ):
+            dialog.save_correction()
+
+        warning.assert_called_once()
+        manager.sales.force_correct_sale_and_item.assert_not_called()
+
+    def test_load_failure_blocks_any_subsequent_correction_attempt(self):
+        manager = SimpleNamespace(
+            db=FakeDB(FakeConnection(ScriptedCursor(responses=[RuntimeError("load failed")]))),
+            sales=MagicMock(),
+        )
+        with patch.object(correction_module.QMessageBox, "critical"):
+            dialog = self.keep_widget(SaleCorrectionDialog(321, manager))
+
+        with patch.object(correction_module.QMessageBox, "warning") as warning:
             dialog.save_correction()
 
         warning.assert_called_once()
@@ -705,6 +750,21 @@ class SaleCorrectionDialogTests(QtWidgetTestCase):
             dialog.save_correction()
 
         warning.assert_called_once()
+        manager.sales.force_correct_sale_and_item.assert_not_called()
+
+    def test_multi_item_sale_replacement_is_rejected_without_inventory_lookup(self):
+        dialog, manager = self.make_dialog()
+        dialog.sale_item_count = 2
+        dialog.inp_new_barcode.setText("NEW-1")
+
+        with (
+            patch.object(correction_module.QMessageBox, "question", return_value=QMessageBox.Yes),
+            patch.object(correction_module.QMessageBox, "warning") as warning,
+        ):
+            dialog.save_correction()
+
+        warning.assert_called_once()
+        self.assertEqual(manager.db.connection_calls, 1)
         manager.sales.force_correct_sale_and_item.assert_not_called()
 
     def test_available_replacement_is_forwarded_and_failed_save_keeps_dialog_open(self):
