@@ -1,6 +1,6 @@
 # ui/widgets/finance/_actions.py
 from PySide6.QtWidgets import QMessageBox
-from .dialogs import TransactionDialog
+from .dialogs import LegacyPaymentRefundDialog, TransactionDialog
 
 
 class ActionHandler:
@@ -178,12 +178,38 @@ class ActionHandler:
             else:
                 # It is a standard sale payment (Acompte)
                 ok = d.manager.client_payments.delete_payment(payment_id)
+                if (
+                    not ok
+                    and payment_data.get('sale_id')
+                    and getattr(d, 'can_correct_sales', False)
+                ):
+                    ok = self._regularize_legacy_sale_payment(payment_data)
 
             if ok:
                 QMessageBox.information(d, "Succès", "Paiement supprimé.")
                 d._load_all_data()
             else:
                 QMessageBox.warning(d, "Erreur", "Impossible de supprimer ce paiement.")
+
+    def _regularize_legacy_sale_payment(self, payment_data: dict) -> bool:
+        d = self.dlg
+        try:
+            locations = d.manager.treasury.get_all_locations(only_active=True)
+        except Exception:
+            locations = []
+        if not locations:
+            return False
+
+        dialog = LegacyPaymentRefundDialog(payment_data, locations, d)
+        if not dialog.exec():
+            return False
+        data = dialog.get_data()
+        if not data.get('reason') or not data.get('location_id'):
+            return False
+        return d.manager.client_payments.delete_payment(
+            payment_data['id'],
+            manual_refund=data,
+        )
 
     # ──────────────────────────────────────────────
     #  Détails Produit (Code-barres)

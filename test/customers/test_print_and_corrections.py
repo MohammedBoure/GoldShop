@@ -534,7 +534,7 @@ class ClientExcelTabTests(QtWidgetTestCase):
 
     def test_client_details_look_up_selected_customer_and_reload_after_close(self):
         cursor = ScriptedCursor(responses=[{"id": 8, "name": "Aya"}])
-        tab, _manager = self.make_tab()
+        tab, _manager = self.make_tab(can_correct_sales=True)
         tab.manager.db = FakeDB(FakeConnection(cursor))
         tab._append_data_to_table([self.rows()[0]])
         tab.tbl.selectRow(0)
@@ -543,7 +543,12 @@ class ClientExcelTabTests(QtWidgetTestCase):
         with patch("ui.dialogs.customer_detail_dialog.CustomerDetailDialog") as dialog:
             tab._open_selected_client_details()
 
-        dialog.assert_called_once_with({"id": 8, "name": "Aya"}, tab.manager, parent=tab)
+        dialog.assert_called_once_with(
+            {"id": 8, "name": "Aya"},
+            tab.manager,
+            parent=tab,
+            can_correct_sales=True,
+        )
         dialog.return_value.showMaximized.assert_called_once_with()
         dialog.return_value.exec.assert_called_once_with()
         tab.load_excel_data.assert_called_once_with(reset=True)

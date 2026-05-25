@@ -520,7 +520,12 @@ class ClientExcelTab(QWidget):
             if client_data:
                 from ui.dialogs.customer_detail_dialog import CustomerDetailDialog
 
-                dlg = CustomerDetailDialog(client_data, self.manager, parent=self)
+                dlg = CustomerDetailDialog(
+                    client_data,
+                    self.manager,
+                    parent=self,
+                    can_correct_sales=self.can_correct_sales,
+                )
                 dlg.showMaximized()
                 dlg.exec()
                 self.load_excel_data(reset=True) 

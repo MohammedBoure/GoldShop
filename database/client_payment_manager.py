@@ -2,10 +2,12 @@
 
 import mysql.connector
 import logging
+import json
+import math
 from typing import List, Dict, Optional
 from decimal import Decimal
 from datetime import datetime
-from .system_logger import log_methods 
+from .system_logger import active_user_id, log_methods
 from .versement_operations import (
     attach_source_payment_to_operation,
     ensure_versement_operation,
@@ -542,7 +544,7 @@ class ClientPaymentManager:
             )
         return rows
 
-    def delete_payment(self, payment_id: int) -> bool:
+    def delete_payment(self, payment_id: int, manual_refund: Optional[Dict] = None) -> bool:
         conn = None
         try:
             conn = self.db.get_raw_connection()
@@ -550,7 +552,7 @@ class ClientPaymentManager:
             cursor = conn.cursor(dictionary=True)
 
             # 1. جلب بيانات الدفعة
-            cursor.execute("SELECT * FROM ClientPayments WHERE id = %s", (payment_id,))
+            cursor.execute("SELECT * FROM ClientPayments WHERE id = %s FOR UPDATE", (payment_id,))
             payment = cursor.fetchone()
             if not payment:
                 conn.rollback()
@@ -565,11 +567,12 @@ class ClientPaymentManager:
             source_payment_id = int(payment.get('source_payment_id') or 0)
             cash_refund_count = self._reverse_linked_cash_transactions(cursor, payment)
             if sale_id and source_payment_id <= 0 and cash_refund_count == 0:
-                conn.rollback()
-                logging.warning(
-                    f"Rejected deletion of sale payment {payment_id} without a linked cash movement."
-                )
-                return False
+                if not self._record_manual_legacy_refund(cursor, payment, manual_refund):
+                    conn.rollback()
+                    logging.warning(
+                        f"Rejected deletion of sale payment {payment_id} without a linked cash movement."
+                    )
+                    return False
             
             # 2. إذا كانت الدفعة مرتبطة بفاتورة مبيعات
             if sale_id:
@@ -628,6 +631,98 @@ class ClientPaymentManager:
             return False
         finally:
             if conn: conn.close()
+
+    @staticmethod
+    def _can_regularize_legacy_payment(operator: Dict) -> bool:
+        if not operator or not operator.get('is_active'):
+            return False
+        if operator.get('role') == 'Admin':
+            return True
+        raw_permissions = operator.get('permissions') or '[]'
+        try:
+            permissions = json.loads(raw_permissions) if isinstance(raw_permissions, str) else raw_permissions
+        except (TypeError, ValueError):
+            return False
+        return isinstance(permissions, list) and 'act_sale_correction' in permissions
+
+    def _record_manual_legacy_refund(self, cursor, payment: Dict,
+                                     manual_refund: Optional[Dict]) -> bool:
+        """
+        Record an explicit refund for an old sale payment whose cash receipt was
+        never linked. This does not guess a historic movement; it records the
+        administrator's current, documented cash-out decision.
+        """
+        if not manual_refund:
+            return False
+        reason = str(manual_refund.get('reason') or '').strip()
+        try:
+            location_id = int(manual_refund.get('location_id') or 0)
+            operator_id = int(active_user_id.get())
+            amount = float(payment.get('amount') or 0)
+        except (TypeError, ValueError):
+            return False
+        if not reason or location_id <= 0 or not math.isfinite(amount) or amount <= 0:
+            return False
+
+        cursor.execute("""
+            SELECT id, role, is_active, permissions
+            FROM Users
+            WHERE id = %s
+            FOR UPDATE
+        """, (operator_id,))
+        operator = cursor.fetchone()
+        if not self._can_regularize_legacy_payment(operator):
+            logging.warning(
+                f"Rejected legacy payment regularization for payment {payment['id']} by user {operator_id}."
+            )
+            return False
+
+        cursor.execute("""
+            SELECT id
+            FROM TreasuryLocations
+            WHERE id = %s AND is_active = TRUE
+            FOR UPDATE
+        """, (location_id,))
+        if not cursor.fetchone():
+            logging.warning(
+                f"Rejected legacy payment regularization for payment {payment['id']} with location {location_id}."
+            )
+            return False
+
+        currency_id = int(payment.get('currency_id') or manual_refund.get('currency_id') or 1)
+        description = f"Regularisation paiement ancien #{payment['id']} | {reason}"
+        cursor.execute("""
+            INSERT INTO MoneyTransactions
+            (transaction_date, client_id, location_id, currency_id, amount,
+             transaction_type, description, session_id, related_sale_id,
+             related_payment_id, user_id)
+            VALUES (NOW(), %s, %s, %s, %s, 'REFUND', %s, %s, %s, %s, %s)
+        """, (
+            payment.get('client_id'),
+            location_id,
+            currency_id,
+            -amount,
+            description,
+            manual_refund.get('session_id'),
+            payment.get('sale_id'),
+            payment['id'],
+            operator_id,
+        ))
+        details = {
+            'payment_id': payment['id'],
+            'sale_id': payment.get('sale_id'),
+            'client_id': payment.get('client_id'),
+            'operator_id': operator_id,
+            'operator_role': operator.get('role'),
+            'refund_amount': amount,
+            'location_id': location_id,
+            'reason': reason,
+        }
+        cursor.execute("""
+            INSERT INTO SystemLogs (user_id, module, action, details, ip_address, log_date)
+            VALUES (%s, 'Payments', 'LEGACY_PAYMENT_REFUND', %s, '127.0.0.1', NOW())
+        """, (operator_id, json.dumps(details, ensure_ascii=False, default=str)))
+        return True
 
     @staticmethod
     def _reverse_linked_cash_transactions(cursor, payment: Dict) -> int:

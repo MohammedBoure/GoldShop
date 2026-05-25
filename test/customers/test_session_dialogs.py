@@ -244,10 +244,12 @@ class CustomerActionWorkflowTests(unittest.TestCase):
     def _dialog(self):
         return SimpleNamespace(
             selected_customer_id=6,
+            can_correct_sales=False,
             manager=SimpleNamespace(
                 client_payments=MagicMock(),
                 customers=MagicMock(),
                 cash_box=MagicMock(),
+                treasury=MagicMock(),
             ),
             _load_all_data=MagicMock(),
         )
@@ -440,12 +442,41 @@ class CustomerActionWorkflowTests(unittest.TestCase):
         with (
             patch("ui.dialogs.customer_detail_dialog._actions.QMessageBox.question", return_value=QMessageBox.Yes),
             patch("ui.dialogs.customer_detail_dialog._actions.QMessageBox.warning") as warning,
+            patch("ui.dialogs.customer_detail_dialog._actions.LegacyPaymentRefundDialog") as regularization,
         ):
             ActionHandler(dialog).delete_payment({"id": 12, "amount": 75})
 
         warning.assert_called_once()
+        regularization.assert_not_called()
         dialog._load_all_data.assert_not_called()
         dialog.manager.cash_box.add_transaction.assert_not_called()
+
+    def test_admin_can_regularize_unlinked_legacy_sale_payment_from_dialog(self):
+        dialog = self._dialog()
+        dialog.can_correct_sales = True
+        dialog.manager.treasury.get_all_locations.return_value = [{"id": 4, "name": "Caisse"}]
+        dialog.manager.client_payments.delete_payment.side_effect = [False, True]
+        regularization = MagicMock()
+        regularization.exec.return_value = True
+        regularization.get_data.return_value = {
+            "location_id": 4,
+            "reason": "Recu papier verifie",
+        }
+
+        with (
+            patch("ui.dialogs.customer_detail_dialog._actions.QMessageBox.question", return_value=QMessageBox.Yes),
+            patch("ui.dialogs.customer_detail_dialog._actions.QMessageBox.information"),
+            patch("ui.dialogs.customer_detail_dialog._actions.LegacyPaymentRefundDialog", return_value=regularization),
+        ):
+            ActionHandler(dialog).delete_payment({"id": 12, "sale_id": 7, "amount": 75})
+
+        self.assertEqual(dialog.manager.client_payments.delete_payment.call_count, 2)
+        dialog.manager.client_payments.delete_payment.assert_any_call(12)
+        dialog.manager.client_payments.delete_payment.assert_any_call(
+            12,
+            manual_refund={"location_id": 4, "reason": "Recu papier verifie"},
+        )
+        dialog._load_all_data.assert_called_once_with()
 
     def test_deleting_wallet_versement_uses_wallet_cancellation_without_refund_posting(self):
         dialog = self._dialog()

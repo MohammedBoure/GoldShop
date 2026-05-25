@@ -22,12 +22,16 @@ class CustomerDetailDialog(QDialog):
     └──────────────────────────────────────────────────────────────┘
     """
 
-    def __init__(self, customer_data, manager, parent=None):
+    def __init__(self, customer_data, manager, parent=None, can_correct_sales=None):
         super().__init__(parent)
         self.customer = customer_data
         self.manager = manager
         self.selected_customer_id = customer_data['id']
         self.current_available_versements = []
+        inherited_permission = getattr(parent, 'can_correct_sales', False)
+        self.can_correct_sales = bool(
+            inherited_permission if can_correct_sales is None else can_correct_sales
+        )
 
         self.setWindowTitle(f"👤  Détails — {customer_data.get('name', '')}")
 

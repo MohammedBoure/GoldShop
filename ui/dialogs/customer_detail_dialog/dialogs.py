@@ -388,6 +388,54 @@ class DepositSelectionDialog(QDialog):
 
 
 # ─────────────────────────────────────────────────────────
+#  Legacy payment administrative refund
+# ─────────────────────────────────────────────────────────
+
+class LegacyPaymentRefundDialog(QDialog):
+    def __init__(self, payment_data, locations, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Regularisation administrative")
+        self.setFixedWidth(500)
+
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+        amount = float(payment_data.get('amount') or 0)
+        form.addRow("Paiement ancien:", QLabel(f"{amount:,.2f} DA"))
+
+        self.combo_location = QComboBox()
+        for location in locations or []:
+            self.combo_location.addItem(location.get('name', 'Caisse'), location.get('id'))
+        form.addRow("Sortie de caisse:", self.combo_location)
+
+        self.inp_reason = QLineEdit()
+        self.inp_reason.setPlaceholderText("Motif obligatoire de la regularisation...")
+        form.addRow("Motif:", self.inp_reason)
+        layout.addLayout(form)
+
+        warning = QLabel(
+            "Cette action enregistre une sortie de caisse documentee puis supprime le paiement ancien."
+        )
+        warning.setWordWrap(True)
+        warning.setStyleSheet("color:#c0392b;font-weight:bold;")
+        layout.addWidget(warning)
+
+        buttons = QHBoxLayout()
+        btn_cancel = QPushButton("Annuler")
+        btn_cancel.clicked.connect(self.reject)
+        btn_confirm = QPushButton("Confirmer la regularisation")
+        btn_confirm.clicked.connect(self.accept)
+        buttons.addWidget(btn_cancel)
+        buttons.addWidget(btn_confirm)
+        layout.addLayout(buttons)
+
+    def get_data(self):
+        return {
+            'location_id': self.combo_location.currentData(),
+            'reason': self.inp_reason.text().strip(),
+        }
+
+
+# ─────────────────────────────────────────────────────────
 #  TransactionDialog
 # ─────────────────────────────────────────────────────────
 

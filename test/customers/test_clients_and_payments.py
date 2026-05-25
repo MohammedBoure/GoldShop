@@ -1,9 +1,11 @@
+import json
 import unittest
 from unittest.mock import Mock, patch
 
 from database.client_manager import ClientManager
 from database.client_payment_manager import ClientPaymentManager
 from database.customer_manager import CustomerManager
+from database.system_logger import active_user_id
 from test.support import FakeConnection, FakeDB, ScriptedCursor
 
 
@@ -589,6 +591,130 @@ class ClientPaymentManagerTests(unittest.TestCase):
         self.assertFalse(manager.delete_payment(12))
         self.assertEqual(conn.rollbacks, 1)
         self.assertEqual(len(cursor.executed), 2)
+
+    def test_admin_can_refund_and_delete_unlinked_legacy_sale_payment_with_reason(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "id": 12,
+                    "client_id": 6,
+                    "sale_id": 7,
+                    "amount": 30,
+                    "currency_id": 1,
+                    "purchased_weight": 2,
+                },
+                [],
+                {"id": 7, "role": "Admin", "is_active": 1, "permissions": "[]"},
+                {"id": 4},
+                [],
+                [],
+                {"final_amount": 100, "total_weight": 10, "paid_amount": 50, "paid_weight": 5},
+                [],
+                [{"id": 4, "inventory_id": 11, "sold_weight": 10}],
+                [],
+                [],
+                [],
+            ]
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+        token = active_user_id.set(7)
+        try:
+            with patch("database.system_logger._insert_log"):
+                self.assertTrue(manager.delete_payment(
+                    12,
+                    manual_refund={"location_id": 4, "reason": "Ticket papier verifie"},
+                ))
+        finally:
+            active_user_id.reset(token)
+
+        refund_params = next(
+            params for query, params in cursor.executed
+            if "INSERT INTO MoneyTransactions" in query
+        )
+        self.assertEqual(refund_params, (
+            6, 4, 1, -30.0,
+            "Regularisation paiement ancien #12 | Ticket papier verifie",
+            None, 7, 12, 7,
+        ))
+        log_params = next(
+            params for query, params in cursor.executed if "LEGACY_PAYMENT_REFUND" in query
+        )
+        details = json.loads(log_params[1])
+        self.assertEqual(details["operator_id"], 7)
+        self.assertEqual(details["reason"], "Ticket papier verifie")
+        self.assertEqual(conn.commits, 1)
+
+    def test_legacy_payment_refund_rejects_unprivileged_operator_without_sale_mutation(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {"id": 12, "client_id": 6, "sale_id": 7, "amount": 30, "currency_id": 1},
+                [],
+                {"id": 8, "role": "Sales", "is_active": 1, "permissions": "[]"},
+            ]
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+        token = active_user_id.set(8)
+        try:
+            self.assertFalse(manager.delete_payment(
+                12,
+                manual_refund={"location_id": 4, "reason": "Archive"},
+            ))
+        finally:
+            active_user_id.reset(token)
+
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertFalse(any("INSERT INTO MoneyTransactions" in query for query, _params in cursor.executed))
+        self.assertFalse(any("UPDATE Sales" in query for query, _params in cursor.executed))
+
+    def test_legacy_payment_refund_rejects_inactive_cash_location(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {"id": 12, "client_id": 6, "sale_id": 7, "amount": 30, "currency_id": 1},
+                [],
+                {"id": 7, "role": "Admin", "is_active": 1, "permissions": "[]"},
+                None,
+            ]
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+        token = active_user_id.set(7)
+        try:
+            self.assertFalse(manager.delete_payment(
+                12,
+                manual_refund={"location_id": 4, "reason": "Archive"},
+            ))
+        finally:
+            active_user_id.reset(token)
+
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertFalse(any("INSERT INTO MoneyTransactions" in query for query, _params in cursor.executed))
+        self.assertFalse(any("UPDATE Sales" in query for query, _params in cursor.executed))
+
+    def test_legacy_payment_refund_requires_documented_reason_and_location(self):
+        for manual_refund in (
+            {"location_id": 4, "reason": ""},
+            {"location_id": None, "reason": "Archive"},
+        ):
+            with self.subTest(manual_refund=manual_refund):
+                cursor = ScriptedCursor(
+                    responses=[
+                        {"id": 12, "client_id": 6, "sale_id": 7, "amount": 30},
+                        [],
+                    ]
+                )
+                conn = FakeConnection(cursor)
+                manager = ClientPaymentManager(FakeDB(conn))
+                token = active_user_id.set(7)
+                try:
+                    self.assertFalse(manager.delete_payment(12, manual_refund=manual_refund))
+                finally:
+                    active_user_id.reset(token)
+
+                self.assertEqual(len(cursor.executed), 2)
+                self.assertFalse(any("FROM Users" in query for query, _params in cursor.executed))
+                self.assertEqual(conn.rollbacks, 1)
 
     def test_delete_sale_payment_funded_from_free_balance_releases_its_source(self):
         cursor = ScriptedCursor(
