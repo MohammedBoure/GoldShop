@@ -206,6 +206,144 @@ class ClientPaymentManager:
         finally:
             if conn: conn.close()
 
+    def withdraw_deposits(self, client_id: int, selected_deposits: List[Dict], amount: float,
+                          user_id: Optional[int] = None, notes: str = "",
+                          cash_transaction: Optional[Dict] = None) -> Optional[int]:
+        """
+        Withdraws selected free balances and posts an optional cash movement atomically.
+
+        Selected balances are re-read under lock; the requested amount must match
+        the actual remaining selected balance. Cash withdrawal amounts are posted
+        as negative values because they reduce the register balance.
+        """
+        conn = None
+        try:
+            requested_amount = Decimal(str(amount or 0))
+            if requested_amount <= 0 or not selected_deposits:
+                return None
+            if cash_transaction is not None and not cash_transaction.get('location_id'):
+                logging.warning(f"Rejected cash-linked withdrawal without location for client {client_id}.")
+                return None
+
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+            consumed_total = Decimal('0.00')
+            seen_payment_ids = set()
+            wallet_selected = False
+
+            for selected in selected_deposits:
+                payment_id = int(selected.get('id') or 0)
+                if payment_id == -999999:
+                    if wallet_selected:
+                        conn.rollback()
+                        return None
+                    wallet_selected = True
+                    cursor.execute("""
+                        SELECT transaction_type, amount
+                        FROM ClientWalletTransactions
+                        WHERE client_id = %s AND currency_id = 1
+                          AND description NOT LIKE 'ACOMPTE_VENTE|%%'
+                        FOR UPDATE
+                    """, (client_id,))
+                    wallet_balance = Decimal('0.00')
+                    for row in cursor.fetchall():
+                        row_amount = Decimal(str(row.get('amount') or 0))
+                        if row.get('transaction_type') == 'DEPOSIT':
+                            wallet_balance += row_amount
+                        else:
+                            wallet_balance -= row_amount
+                    if wallet_balance <= 0:
+                        conn.rollback()
+                        return None
+                    cursor.execute("""
+                        INSERT INTO ClientWalletTransactions
+                        (client_id, currency_id, transaction_type, amount, description, user_id, transaction_date)
+                        VALUES (%s, 1, 'WITHDRAWAL', %s, %s, %s, NOW())
+                    """, (
+                        client_id,
+                        float(wallet_balance),
+                        f"Retrait manuel: {notes}",
+                        user_id,
+                    ))
+                    consumed_total += wallet_balance
+                    continue
+
+                if payment_id <= 0 or payment_id in seen_payment_ids:
+                    conn.rollback()
+                    return None
+                seen_payment_ids.add(payment_id)
+                cursor.execute("""
+                    SELECT client_id, amount, used_amount, payment_type
+                    FROM ClientPayments
+                    WHERE id = %s
+                    FOR UPDATE
+                """, (payment_id,))
+                payment = cursor.fetchone()
+                if (
+                    not payment
+                    or payment.get('client_id') != client_id
+                    or payment.get('payment_type') != 'VERSEMENT_LIBRE'
+                ):
+                    conn.rollback()
+                    return None
+                remaining = Decimal(str(payment.get('amount') or 0)) - Decimal(str(payment.get('used_amount') or 0))
+                if remaining <= 0:
+                    conn.rollback()
+                    return None
+                cursor.execute("""
+                    UPDATE ClientPayments
+                    SET used_amount = used_amount + %s
+                    WHERE id = %s
+                """, (float(remaining), payment_id))
+                consumed_total += remaining
+
+            if abs(consumed_total - requested_amount) > Decimal('0.05'):
+                conn.rollback()
+                return None
+
+            withdrawal_amount = float(consumed_total)
+            cursor.execute("""
+                INSERT INTO ClientPayments
+                (client_id, amount, used_amount, payment_type, user_id, notes)
+                VALUES (%s, %s, %s, 'WALLET_USE', %s, %s)
+            """, (
+                client_id,
+                withdrawal_amount,
+                withdrawal_amount,
+                user_id,
+                f"Restitution Dépôt: {notes}",
+            ))
+            withdrawal_id = cursor.lastrowid
+
+            if cash_transaction is not None:
+                cursor.execute("""
+                    INSERT INTO MoneyTransactions
+                    (transaction_date, location_id, currency_id, amount, transaction_type,
+                     description, session_id, related_payment_id, client_id, user_id)
+                    VALUES (NOW(), %s, %s, %s, 'WITHDRAWAL', %s, %s, %s, %s, %s)
+                """, (
+                    cash_transaction['location_id'],
+                    cash_transaction.get('currency_id') or 1,
+                    -withdrawal_amount,
+                    cash_transaction.get('description') or f"Restitution Versement | {notes}",
+                    cash_transaction.get('session_id'),
+                    withdrawal_id,
+                    client_id,
+                    user_id,
+                ))
+
+            conn.commit()
+            return withdrawal_id
+        except Exception as e:
+            if conn:
+                conn.rollback()
+            logging.error(f"Error withdrawing free deposits for client {client_id}: {e}")
+            return None
+        finally:
+            if conn:
+                conn.close()
+
     def get_available_deposits(self, client_id: int) -> List[Dict]:
         try:
             with self.db.get_db_connection() as conn:

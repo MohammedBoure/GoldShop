@@ -346,9 +346,7 @@ class CustomerActionWorkflowTests(unittest.TestCase):
 
     def test_withdrawal_consumes_payment_and_wallet_rows_then_records_cash_out(self):
         dialog = self._dialog()
-        connection = FakeConnection(ScriptedCursor())
-        dialog.manager.db = FakeDB(connection)
-        dialog.manager.client_payments.add_payment.return_value = 51
+        dialog.manager.client_payments.withdraw_deposits.return_value = 51
         data = {
             "amount": 70,
             "notes": "Return",
@@ -364,18 +362,33 @@ class CustomerActionWorkflowTests(unittest.TestCase):
         success = ActionHandler(dialog)._handle_withdrawal(data)
 
         self.assertTrue(success)
-        dialog.manager.client_payments.consume_payment.assert_any_call(9, 30.0)
-        dialog.manager.client_payments.consume_payment.assert_any_call(51, 70)
-        self.assertEqual(connection.commits, 1)
-        self.assertIn("ClientWalletTransactions", connection.cursor_instance.executed[0][0])
-        self.assertEqual(
-            dialog.manager.cash_box.add_transaction.call_args.kwargs["transaction_type"],
-            "WITHDRAWAL",
-        )
-        self.assertEqual(
-            dialog.manager.cash_box.add_transaction.call_args.kwargs["client_id"],
-            6,
-        )
+        kwargs = dialog.manager.client_payments.withdraw_deposits.call_args.kwargs
+        self.assertEqual(kwargs["client_id"], 6)
+        self.assertEqual(kwargs["selected_deposits"], data["selected_deposits"])
+        self.assertEqual(kwargs["cash_transaction"]["location_id"], 2)
+        self.assertEqual(kwargs["cash_transaction"]["description"], "Restitution Versement | Return")
+        dialog.manager.client_payments.consume_payment.assert_not_called()
+        dialog.manager.cash_box.add_transaction.assert_not_called()
+
+    def test_failed_atomic_withdrawal_warns_without_separate_writes(self):
+        dialog = self._dialog()
+        dialog.manager.client_payments.withdraw_deposits.return_value = None
+        data = {
+            "amount": 30,
+            "notes": "Return",
+            "selected_deposits": [{"id": 9, "remaining_amount": 30}],
+            "apply_caisse": True,
+            "location_id": 2,
+            "currency_id": 1,
+        }
+
+        with patch("ui.dialogs.customer_detail_dialog._actions.QMessageBox.warning") as warning:
+            success = ActionHandler(dialog)._handle_withdrawal(data)
+
+        self.assertFalse(success)
+        warning.assert_called_once()
+        dialog.manager.client_payments.consume_payment.assert_not_called()
+        dialog.manager.cash_box.add_transaction.assert_not_called()
 
     def test_deleting_payment_delegates_atomic_cash_reversal_and_refreshes_display(self):
         dialog = self._dialog()

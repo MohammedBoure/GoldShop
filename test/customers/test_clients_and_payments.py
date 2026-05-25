@@ -283,6 +283,109 @@ class ClientPaymentManagerTests(unittest.TestCase):
         self.assertEqual(conn.rollbacks, 1)
         self.assertTrue(conn.closed)
 
+    def test_withdrawal_consumes_selected_versements_wallet_and_cash_atomically(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {"client_id": 6, "amount": 30, "used_amount": 0, "payment_type": "VERSEMENT_LIBRE"},
+                [],
+                [
+                    {"transaction_type": "DEPOSIT", "amount": 50},
+                    {"transaction_type": "WITHDRAWAL", "amount": 10},
+                ],
+                [],
+                [],
+                [],
+            ],
+            lastrowid=51,
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        withdrawal_id = manager.withdraw_deposits(
+            6,
+            [{"id": 9}, {"id": -999999}],
+            70,
+            user_id=8,
+            notes="Return",
+            cash_transaction={
+                "location_id": 2,
+                "currency_id": 1,
+                "description": "Restitution Versement | Return",
+                "session_id": 4,
+            },
+        )
+
+        self.assertEqual(withdrawal_id, 51)
+        self.assertEqual(conn.transactions, 1)
+        self.assertEqual(conn.commits, 1)
+        self.assertEqual(conn.rollbacks, 0)
+        self.assertEqual(cursor.executed[1][1], (30.0, 9))
+        self.assertEqual(cursor.executed[3][1], (6, 40.0, "Retrait manuel: Return", 8))
+        self.assertEqual(cursor.executed[4][1], (6, 70.0, 70.0, 8, "Restitution Dépôt: Return"))
+        self.assertEqual(
+            cursor.executed[5][1],
+            (2, 1, -70.0, "Restitution Versement | Return", 4, 51, 6, 8),
+        )
+        self.assertTrue(conn.closed)
+
+    def test_withdrawal_rolls_back_consumed_balance_when_cash_write_fails(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {"client_id": 6, "amount": 30, "used_amount": 0, "payment_type": "VERSEMENT_LIBRE"},
+                [],
+                [],
+                RuntimeError("cash write failed"),
+            ],
+            lastrowid=51,
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        result = manager.withdraw_deposits(
+            6,
+            [{"id": 9}],
+            30,
+            cash_transaction={"location_id": 2, "currency_id": 1},
+        )
+
+        self.assertIsNone(result)
+        self.assertEqual(conn.commits, 0)
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertIn("UPDATE ClientPayments", cursor.executed[1][0])
+        self.assertIn("MoneyTransactions", cursor.executed[3][0])
+
+    def test_withdrawal_rejects_stale_displayed_amount_and_rolls_back(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {"client_id": 6, "amount": 25, "used_amount": 5, "payment_type": "VERSEMENT_LIBRE"},
+                [],
+            ]
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        result = manager.withdraw_deposits(6, [{"id": 9}], 30)
+
+        self.assertIsNone(result)
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertFalse(any("'WALLET_USE'" in query for query, _params in cursor.executed))
+        self.assertFalse(any("MoneyTransactions" in query for query, _params in cursor.executed))
+
+    def test_withdrawal_rejects_versement_owned_by_another_client(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {"client_id": 99, "amount": 30, "used_amount": 0, "payment_type": "VERSEMENT_LIBRE"},
+            ]
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        result = manager.withdraw_deposits(6, [{"id": 9}], 30)
+
+        self.assertIsNone(result)
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertEqual(len(cursor.executed), 1)
+
     def test_available_deposits_include_positive_wallet_amanat(self):
         cursor = ScriptedCursor(
             responses=[

@@ -99,45 +99,25 @@ class ActionHandler:
             QMessageBox.warning(d, "Erreur", "Veuillez sélectionner au moins un versement.")
             return False
 
-        for dep in data['selected_deposits']:
-            amt_to_withdraw = float(dep['remaining_amount'])
+        cash_transaction = None
+        if data['apply_caisse']:
+            cash_transaction = {
+                'location_id': data.get('location_id'),
+                'currency_id': data['currency_id'],
+                'description': f"Restitution Versement | {data['notes']}",
+            }
 
-            if dep['id'] == -999999:
-                # سحب من محفظة الأمانات المجمّعة
-                try:
-                    with d.manager.db.get_db_connection() as conn:
-                        cursor = conn.cursor()
-                        cursor.execute("""
-                            INSERT INTO ClientWalletTransactions
-                            (client_id, currency_id, transaction_type, amount, description, user_id, transaction_date)
-                            VALUES (%s, 1, 'WITHDRAWAL', %s, %s, %s, NOW())
-                        """, (d.selected_customer_id, amt_to_withdraw,
-                              f"Retrait manuel: {data['notes']}", 1))
-                        conn.commit()
-                except Exception as e:
-                    print(f"[ActionHandler] Erreur retrait wallet: {e}")
-            else:
-                d.manager.client_payments.consume_payment(dep['id'], amt_to_withdraw)
-
-        pid = d.manager.client_payments.add_payment(
+        pid = d.manager.client_payments.withdraw_deposits(
             client_id=d.selected_customer_id,
+            selected_deposits=data['selected_deposits'],
             amount=data['amount'],
-            payment_type='WALLET_USE',
-            notes=f"Restitution Dépôt: {data['notes']}"
+            user_id=1,
+            notes=data['notes'],
+            cash_transaction=cash_transaction,
         )
-        if pid:
-            d.manager.client_payments.consume_payment(pid, data['amount'])
-
-        if data['apply_caisse'] and data['location_id']:
-            try:
-                d.manager.cash_box.add_transaction(
-                    location_id=data['location_id'], currency_id=data['currency_id'],
-                    amount=data['amount'], transaction_type='WITHDRAWAL',
-                    description=f"Restitution Versement | {data['notes']}",
-                    client_id=d.selected_customer_id
-                )
-            except Exception:
-                pass
+        if not pid:
+            QMessageBox.warning(d, "Erreur", "Impossible d'enregistrer le retrait et son mouvement de caisse.")
+            return False
         return True
 
     def _handle_foreign_transaction(self, action_type, data) -> bool:
