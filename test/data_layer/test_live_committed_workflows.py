@@ -6,6 +6,7 @@ MySQL AUTO_INCREMENT counters may advance during the round trips.
 """
 
 import datetime
+import json
 import os
 import unittest
 import uuid
@@ -25,6 +26,7 @@ from database.repair_manager import RepairManager
 from database.session_manager import SessionManager
 from database.storage_location_manager import StorageLocationManager
 from database.supplier_manager import SupplierManager
+from database.system_logger import active_user_id
 from database.treasury_manager import TreasuryManager
 from database.treasury_metals_manager import TreasuryMetalsManager
 
@@ -50,6 +52,47 @@ class CommittedDatabase:
 
     def get_raw_connection(self):
         return mysql.connector.connect(**load_db_config())
+
+
+class SqlFailureCursor:
+    def __init__(self, cursor, rejected_fragment):
+        self.cursor = cursor
+        self.rejected_fragment = rejected_fragment
+
+    def execute(self, query, params=None):
+        normalized_query = " ".join(query.split())
+        if self.rejected_fragment in normalized_query:
+            raise RuntimeError(f"forced failure for {self.rejected_fragment}")
+        return self.cursor.execute(query, params)
+
+    def __getattr__(self, name):
+        return getattr(self.cursor, name)
+
+
+class SqlFailureConnection:
+    def __init__(self, connection, rejected_fragment):
+        self.connection = connection
+        self.rejected_fragment = rejected_fragment
+
+    def cursor(self, *args, **kwargs):
+        return SqlFailureCursor(
+            self.connection.cursor(*args, **kwargs),
+            self.rejected_fragment,
+        )
+
+    def __getattr__(self, name):
+        return getattr(self.connection, name)
+
+
+class FailingCommittedDatabase(CommittedDatabase):
+    def __init__(self, rejected_fragment):
+        self.rejected_fragment = rejected_fragment
+
+    def get_raw_connection(self):
+        return SqlFailureConnection(
+            mysql.connector.connect(**load_db_config()),
+            self.rejected_fragment,
+        )
 
 
 @unittest.skipUnless(
@@ -267,6 +310,337 @@ class LiveCommittedWorkflowTests(unittest.TestCase):
         self.assertTrue(metals.update_assay_status(metal_id, 875, 1.95, 0.05)[0])
         self.assertTrue(metals.consume_metal(metal_id)[0])
         self.assertFalse(any(row["id"] == metal_id for row in metals.get_available_metals(source_id, gold_id)))
+
+
+@unittest.skipUnless(
+    LIVE_DB_ENABLED,
+    "Set GOLDSHOP_RUN_LIVE_DB_TESTS=1 to exercise legacy payment regularization.",
+)
+class LiveLegacyPaymentRegularizationTests(unittest.TestCase):
+    def setUp(self):
+        self.db = CommittedDatabase()
+        self.marker = f"__CODEX_LEGACY_{uuid.uuid4().hex[:10]}"
+        self.client_ids = []
+        self.sale_ids = []
+        self.payment_ids = []
+        self.location_ids = []
+        self.user_ids = []
+        self.currency_id = self._reference_id("Currencies", "code = 'DZD'")
+
+    def tearDown(self):
+        connection = mysql.connector.connect(**load_db_config())
+        try:
+            cursor = connection.cursor()
+            like_marker = f"%{self.marker}%"
+            cursor.execute("DELETE FROM SystemLogs WHERE details LIKE %s", (like_marker,))
+            cursor.execute("DELETE FROM MoneyTransactions WHERE description LIKE %s", (like_marker,))
+            self._delete_ids(cursor, "ClientPayments", self.payment_ids)
+            self._delete_ids(cursor, "Sales", self.sale_ids)
+            self._delete_ids(cursor, "Clients", self.client_ids)
+            self._delete_ids(cursor, "TreasuryLocations", self.location_ids)
+            self._delete_ids(cursor, "Users", self.user_ids)
+            connection.commit()
+        finally:
+            connection.close()
+
+    @staticmethod
+    def _delete_ids(cursor, table, identifiers):
+        if not identifiers:
+            return
+        placeholders = ",".join(["%s"] * len(identifiers))
+        cursor.execute(f"DELETE FROM {table} WHERE id IN ({placeholders})", tuple(identifiers))
+
+    def _read_one(self, query, params=()):
+        with self.db.get_db_connection() as connection:
+            cursor = connection.cursor(dictionary=True)
+            cursor.execute(query, params)
+            return cursor.fetchone()
+
+    def _read_all(self, query, params=()):
+        with self.db.get_db_connection() as connection:
+            cursor = connection.cursor(dictionary=True)
+            cursor.execute(query, params)
+            return cursor.fetchall()
+
+    def _reference_id(self, table, where_clause):
+        row = self._read_one(f"SELECT id FROM {table} WHERE {where_clause} LIMIT 1")
+        if not row:
+            self.skipTest(f"Required reference row is unavailable: {table} {where_clause}")
+        return row["id"]
+
+    def _insert(self, query, params):
+        with self.db.get_db_connection() as connection:
+            cursor = connection.cursor()
+            cursor.execute(query, params)
+            inserted_id = cursor.lastrowid
+            connection.commit()
+            return inserted_id
+
+    def _create_operator(self, role="Admin", permissions="[]"):
+        suffix = len(self.user_ids)
+        operator_id = self._insert(
+            """
+                INSERT INTO Users (username, password_hash, full_name, role, is_active, permissions)
+                VALUES (%s, %s, %s, %s, 1, %s)
+            """,
+            (
+                f"{self.marker}_{suffix}",
+                self.marker,
+                self.marker,
+                role,
+                permissions,
+            ),
+        )
+        self.user_ids.append(operator_id)
+        return operator_id
+
+    def _create_location(self, is_active=True):
+        location_id = self._insert(
+            """
+                INSERT INTO TreasuryLocations (name, type, description, is_active)
+                VALUES (%s, 'REGISTER', %s, %s)
+            """,
+            (self.marker, self.marker, int(is_active)),
+        )
+        self.location_ids.append(location_id)
+        return location_id
+
+    def _create_legacy_sale(self, payment_values):
+        client_id = self._insert(
+            "INSERT INTO Clients (name, notes) VALUES (%s, %s)",
+            (self.marker, self.marker),
+        )
+        self.client_ids.append(client_id)
+        paid_amount = sum(amount for amount, _weight in payment_values)
+        paid_weight = sum(weight for _amount, weight in payment_values)
+        sale_id = self._insert(
+            """
+                INSERT INTO Sales
+                (client_id, currency_id, total_weight, total_amount, final_amount,
+                 paid_amount, paid_weight, remaining_weight, payment_status)
+                VALUES (%s, %s, 10, 100, 100, %s, %s, %s, 'Partial')
+            """,
+            (client_id, self.currency_id, paid_amount, paid_weight, 10 - paid_weight),
+        )
+        self.sale_ids.append(sale_id)
+        payment_ids = []
+        for position, (amount, purchased_weight) in enumerate(payment_values):
+            payment_id = self._insert(
+                """
+                    INSERT INTO ClientPayments
+                    (client_id, sale_id, amount, used_amount, payment_type,
+                     purchased_weight, notes, currency_id)
+                    VALUES (%s, %s, %s, %s, 'ACOMPTE_PRODUIT', %s, %s, %s)
+                """,
+                (
+                    client_id,
+                    sale_id,
+                    amount,
+                    amount,
+                    purchased_weight,
+                    f"{self.marker}_legacy_payment_{position}",
+                    self.currency_id,
+                ),
+            )
+            self.payment_ids.append(payment_id)
+            payment_ids.append(payment_id)
+        return sale_id, payment_ids
+
+    def _refund_request(self, location_id):
+        return {
+            "location_id": location_id,
+            "reason": f"{self.marker} archived receipt checked",
+        }
+
+    def _delete_as(self, operator_id, payment_id, manual_refund=None, db=None):
+        token = active_user_id.set(operator_id)
+        try:
+            return ClientPaymentManager(db or self.db).delete_payment(payment_id, manual_refund=manual_refund)
+        finally:
+            active_user_id.reset(token)
+
+    def test_unlinked_legacy_sale_payment_is_refused_without_any_mutation(self):
+        sale_id, (payment_id,) = self._create_legacy_sale([(30, 3)])
+        before = self._read_one(
+            "SELECT paid_amount, paid_weight, payment_status FROM Sales WHERE id = %s",
+            (sale_id,),
+        )
+
+        self.assertFalse(ClientPaymentManager(self.db).delete_payment(payment_id))
+
+        after = self._read_one(
+            "SELECT paid_amount, paid_weight, payment_status FROM Sales WHERE id = %s",
+            (sale_id,),
+        )
+        self.assertEqual(after, before)
+        self.assertIsNotNone(self._read_one("SELECT id FROM ClientPayments WHERE id = %s", (payment_id,)))
+        self.assertEqual(
+            self._read_all("SELECT id FROM MoneyTransactions WHERE related_sale_id = %s", (sale_id,)),
+            [],
+        )
+
+    def test_admin_regularization_persists_refund_audit_and_recalculates_sale(self):
+        admin_id = self._create_operator()
+        location_id = self._create_location()
+        sale_id, (payment_id,) = self._create_legacy_sale([(30, 3)])
+
+        self.assertTrue(
+            self._delete_as(admin_id, payment_id, self._refund_request(location_id))
+        )
+
+        self.assertIsNone(self._read_one("SELECT id FROM ClientPayments WHERE id = %s", (payment_id,)))
+        sale = self._read_one(
+            "SELECT paid_amount, paid_weight, remaining_weight, payment_status FROM Sales WHERE id = %s",
+            (sale_id,),
+        )
+        self.assertEqual(float(sale["paid_amount"]), 0.0)
+        self.assertEqual(float(sale["paid_weight"]), 0.0)
+        self.assertEqual(float(sale["remaining_weight"]), 10.0)
+        self.assertEqual(sale["payment_status"], "Unpaid")
+
+        refund = self._read_one(
+            """
+                SELECT amount, transaction_type, description, related_payment_id,
+                       related_sale_id, location_id, user_id
+                FROM MoneyTransactions
+                WHERE description LIKE %s
+            """,
+            (f"%{self.marker}%",),
+        )
+        self.assertEqual(float(refund["amount"]), -30.0)
+        self.assertEqual(refund["transaction_type"], "REFUND")
+        self.assertIsNone(refund["related_payment_id"])
+        self.assertEqual(refund["related_sale_id"], sale_id)
+        self.assertEqual(refund["location_id"], location_id)
+        self.assertEqual(refund["user_id"], admin_id)
+        self.assertIn(str(payment_id), refund["description"])
+
+        audit = self._read_one(
+            """
+                SELECT user_id, details
+                FROM SystemLogs
+                WHERE action = 'LEGACY_PAYMENT_REFUND' AND details LIKE %s
+            """,
+            (f"%{self.marker}%",),
+        )
+        details = json.loads(audit["details"])
+        self.assertEqual(audit["user_id"], admin_id)
+        self.assertEqual(details["payment_id"], payment_id)
+        self.assertEqual(details["sale_id"], sale_id)
+        self.assertEqual(details["operator_id"], admin_id)
+        self.assertEqual(details["reason"], self._refund_request(location_id)["reason"])
+
+    def test_unprivileged_operator_cannot_regularize_unlinked_sale_payment(self):
+        sales_user_id = self._create_operator(role="Sales")
+        location_id = self._create_location()
+        sale_id, (payment_id,) = self._create_legacy_sale([(30, 3)])
+
+        self.assertFalse(
+            self._delete_as(sales_user_id, payment_id, self._refund_request(location_id))
+        )
+
+        sale = self._read_one(
+            "SELECT paid_amount, payment_status FROM Sales WHERE id = %s",
+            (sale_id,),
+        )
+        self.assertEqual(float(sale["paid_amount"]), 30.0)
+        self.assertEqual(sale["payment_status"], "Partial")
+        self.assertIsNotNone(self._read_one("SELECT id FROM ClientPayments WHERE id = %s", (payment_id,)))
+        self.assertEqual(
+            self._read_all("SELECT id FROM MoneyTransactions WHERE description LIKE %s", (f"%{self.marker}%",)),
+            [],
+        )
+
+    def test_inactive_location_cannot_be_used_for_legacy_regularization(self):
+        admin_id = self._create_operator()
+        inactive_location_id = self._create_location(is_active=False)
+        sale_id, (payment_id,) = self._create_legacy_sale([(30, 3)])
+
+        self.assertFalse(
+            self._delete_as(admin_id, payment_id, self._refund_request(inactive_location_id))
+        )
+
+        sale = self._read_one(
+            "SELECT paid_amount, payment_status FROM Sales WHERE id = %s",
+            (sale_id,),
+        )
+        self.assertEqual(float(sale["paid_amount"]), 30.0)
+        self.assertEqual(sale["payment_status"], "Partial")
+        self.assertIsNotNone(self._read_one("SELECT id FROM ClientPayments WHERE id = %s", (payment_id,)))
+        self.assertEqual(
+            self._read_all("SELECT id FROM MoneyTransactions WHERE description LIKE %s", (f"%{self.marker}%",)),
+            [],
+        )
+
+    def test_regularization_rolls_back_if_cash_or_audit_insert_fails(self):
+        for rejected_fragment in ("INSERT INTO MoneyTransactions", "INSERT INTO SystemLogs"):
+            with self.subTest(rejected_fragment=rejected_fragment):
+                admin_id = self._create_operator()
+                location_id = self._create_location()
+                sale_id, (payment_id,) = self._create_legacy_sale([(30, 3)])
+                failing_db = FailingCommittedDatabase(rejected_fragment)
+
+                self.assertFalse(
+                    self._delete_as(
+                        admin_id,
+                        payment_id,
+                        self._refund_request(location_id),
+                        db=failing_db,
+                    )
+                )
+
+                sale = self._read_one(
+                    "SELECT paid_amount, paid_weight, payment_status FROM Sales WHERE id = %s",
+                    (sale_id,),
+                )
+                self.assertEqual(float(sale["paid_amount"]), 30.0)
+                self.assertEqual(float(sale["paid_weight"]), 3.0)
+                self.assertEqual(sale["payment_status"], "Partial")
+                self.assertIsNotNone(
+                    self._read_one("SELECT id FROM ClientPayments WHERE id = %s", (payment_id,))
+                )
+                self.assertEqual(
+                    self._read_all("SELECT id FROM MoneyTransactions WHERE related_sale_id = %s", (sale_id,)),
+                    [],
+                )
+                self.assertEqual(
+                    self._read_all(
+                        "SELECT id FROM SystemLogs WHERE action = 'LEGACY_PAYMENT_REFUND' AND details LIKE %s",
+                        (f"%{self.marker}%",),
+                    ),
+                    [],
+                )
+
+    def test_regularizing_one_of_multiple_payments_leaves_other_balance_intact(self):
+        admin_id = self._create_operator()
+        location_id = self._create_location()
+        sale_id, payment_ids = self._create_legacy_sale([(30, 3), (20, 2)])
+        deleted_id, remaining_id = payment_ids
+
+        self.assertTrue(
+            self._delete_as(admin_id, deleted_id, self._refund_request(location_id))
+        )
+
+        remaining = self._read_one(
+            "SELECT id, amount FROM ClientPayments WHERE id = %s",
+            (remaining_id,),
+        )
+        self.assertEqual(remaining["id"], remaining_id)
+        self.assertEqual(float(remaining["amount"]), 20.0)
+        self.assertIsNone(self._read_one("SELECT id FROM ClientPayments WHERE id = %s", (deleted_id,)))
+        sale = self._read_one(
+            "SELECT paid_amount, paid_weight, remaining_weight, payment_status FROM Sales WHERE id = %s",
+            (sale_id,),
+        )
+        self.assertEqual(float(sale["paid_amount"]), 20.0)
+        self.assertEqual(float(sale["paid_weight"]), 2.0)
+        self.assertEqual(float(sale["remaining_weight"]), 8.0)
+        self.assertEqual(sale["payment_status"], "Partial")
+        refunds = self._read_all(
+            "SELECT amount FROM MoneyTransactions WHERE description LIKE %s",
+            (f"%{self.marker}%",),
+        )
+        self.assertEqual([float(row["amount"]) for row in refunds], [-30.0])
 
 
 if __name__ == "__main__":
