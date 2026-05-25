@@ -1,0 +1,483 @@
+import datetime
+import os
+import sys
+import types
+import unittest
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import (
+    QApplication,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QWidget,
+)
+
+try:
+    import qtawesome  # noqa: F401
+except ModuleNotFoundError:
+    qtawesome = types.ModuleType("qtawesome")
+    qtawesome.icon = lambda *_args, **_kwargs: QIcon()
+    sys.modules["qtawesome"] = qtawesome
+
+from tests.support import FakeConnection, FakeDB, ScriptedCursor
+from ui.dialogs.audit_dialog import AuditDialog
+from ui.dialogs.client_selection import ClientSelectionDialog
+from ui.dialogs.close_session import CloseSessionDialog
+from ui.dialogs.customer_detail_dialog._actions import ActionHandler
+from ui.dialogs.customer_detail_dialog._data_loader import DataLoader
+from ui.dialogs.customer_detail_dialog.dialogs import DepositSelectionDialog, PrintChoiceDialog
+
+
+def text_widget(value=""):
+    widget = MagicMock()
+    widget.text.return_value = value
+    return widget
+
+
+class QtWidgetTestCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.icon_patch = patch("qtawesome.icon", return_value=QIcon())
+        self.icon_patch.start()
+        self.addCleanup(self.icon_patch.stop)
+
+
+class ClientSelectionWorkflowTests(QtWidgetTestCase):
+    def test_initial_page_loads_client_and_select_action_preserves_identifier(self):
+        customers = MagicMock()
+        customers.get_clients_paginated.return_value = [
+            {"id": 7, "name": "Aya", "phone": "0550"}
+        ]
+        dialog = ClientSelectionDialog(SimpleNamespace(customers=customers))
+        self.addCleanup(dialog.close)
+
+        self.assertEqual(dialog.table.rowCount(), 1)
+        self.assertEqual(dialog.table.item(0, 0).text(), "Aya")
+        self.assertFalse(dialog.has_more_data)
+        dialog.accept = MagicMock()
+
+        dialog.select_client(7)
+
+        self.assertEqual(dialog.selected_client_id, 7)
+        dialog.accept.assert_called_once_with()
+
+    def test_search_reset_passes_trimmed_text_and_resets_page_offset(self):
+        customers = MagicMock()
+        customers.get_clients_paginated.return_value = []
+        dialog = ClientSelectionDialog(SimpleNamespace(customers=customers))
+        self.addCleanup(dialog.close)
+        customers.get_clients_paginated.reset_mock()
+        dialog.current_offset = 100
+        dialog.has_more_data = False
+        dialog.inp_search.setText("  Nad  ")
+
+        dialog.load_clients(reset=True)
+
+        customers.get_clients_paginated.assert_called_once_with(
+            search_text="Nad", limit=50, offset=0
+        )
+        self.assertEqual(dialog.current_offset, 0)
+
+    def test_new_client_requires_name_and_accepts_created_identifier(self):
+        customers = MagicMock()
+        dialog = SimpleNamespace(
+            inp_new_name=text_widget(" "),
+            inp_new_phone=text_widget("0550"),
+            inp_new_address=text_widget("Algiers"),
+            manager=SimpleNamespace(customers=customers),
+            accept=MagicMock(),
+        )
+
+        with patch("ui.dialogs.client_selection.QMessageBox.warning") as warning:
+            ClientSelectionDialog.save_new_client(dialog)
+        warning.assert_called_once()
+        customers.add_customer.assert_not_called()
+
+        dialog.inp_new_name.text.return_value = " Aya "
+        customers.add_customer.return_value = 18
+        ClientSelectionDialog.save_new_client(dialog)
+
+        customers.add_customer.assert_called_once_with(
+            name="Aya", phone="0550", address="Algiers"
+        )
+        self.assertEqual(dialog.selected_client_id, 18)
+        dialog.accept.assert_called_once_with()
+
+    def test_scroll_at_end_requests_next_page_only_when_idle(self):
+        bar = SimpleNamespace(maximum=lambda: 100)
+        dialog = SimpleNamespace(
+            table=SimpleNamespace(verticalScrollBar=lambda: bar),
+            has_more_data=True,
+            is_loading=False,
+            load_clients=MagicMock(),
+        )
+
+        ClientSelectionDialog.on_table_scroll(dialog, 100)
+        dialog.is_loading = True
+        ClientSelectionDialog.on_table_scroll(dialog, 100)
+
+        dialog.load_clients.assert_called_once_with(reset=False)
+
+
+class CustomerDataLoaderTests(QtWidgetTestCase):
+    def _dialog(self, payments):
+        return SimpleNamespace(
+            manager=SimpleNamespace(client_payments=payments),
+            selected_customer_id=6,
+            current_available_versements=[],
+            tbl_active=QTableWidget(0, 6),
+            tbl_ongoing=QTableWidget(0, 6),
+            lbl_balance=QLabel(),
+            btn_print_a4=QPushButton(),
+            btn_print_ticket=QPushButton(),
+            _delete_payment=MagicMock(),
+            _actions=SimpleNamespace(cancel_sale_acompte=MagicMock()),
+        )
+
+    def test_active_versement_displays_operation_number_and_remaining_gold_weight(self):
+        payments = MagicMock()
+        payments.get_available_deposits.return_value = [{
+            "id": 11,
+            "operation_number": "VRS-000011",
+            "payment_date": datetime.datetime(2026, 5, 24, 13, 0),
+            "amount": 1000,
+            "used_amount": 250,
+            "remaining_amount": 750,
+            "metal_rate_at_payment": 250,
+        }]
+        dialog = self._dialog(payments)
+
+        DataLoader(dialog).load_active_versements()
+
+        self.assertIn("VRS-000011", dialog.tbl_active.item(0, 0).text())
+        self.assertEqual(dialog.tbl_active.item(0, 4).text(), "3.000 g")
+        self.assertIn("750.00 DA", dialog.lbl_balance.text())
+        self.assertIn("3.000 g", dialog.lbl_balance.text())
+        self.assertTrue(dialog.btn_print_a4.isEnabled())
+
+    def test_no_available_versement_disables_global_print_buttons(self):
+        payments = MagicMock()
+        payments.get_available_deposits.return_value = []
+        dialog = self._dialog(payments)
+
+        DataLoader(dialog).load_active_versements()
+
+        self.assertFalse(dialog.btn_print_a4.isEnabled())
+        self.assertFalse(dialog.btn_print_ticket.isEnabled())
+        self.assertIn("Aucun solde", dialog.lbl_balance.text())
+
+    def test_ongoing_product_acompte_shows_sale_and_distinct_versement_numbers(self):
+        payments = MagicMock()
+        payments.get_ongoing_product_acomptes.return_value = [{
+            "sale_id": 321,
+            "inventory_id": 5,
+            "product_name": "Chain",
+            "barcode": "C-1",
+            "payment_date": datetime.datetime(2026, 5, 24, 10, 0),
+            "operation_number": "VRS-000003",
+            "amount": 500,
+            "purchased_weight": 1.25,
+        }]
+        dialog = self._dialog(payments)
+
+        DataLoader(dialog).load_ongoing_acomptes()
+
+        self.assertEqual(dialog.tbl_ongoing.item(0, 2).text(), "#00321\nVRS-000003")
+        self.assertIn("Chain", dialog.tbl_ongoing.item(0, 1).text())
+        self.assertEqual(dialog.tbl_ongoing.item(0, 4).text(), "1.250 g")
+
+    def test_history_grouping_keeps_product_sales_separate_from_free_payments(self):
+        rows = [
+            {"sale_id": 3, "inventory_id": 7, "product_name": "Ring", "barcode": "R", "amount": 10},
+            {"sale_id": 3, "inventory_id": 7, "product_name": "Ring", "barcode": "R", "amount": 20},
+            {"sale_id": None, "amount": 25},
+        ]
+
+        grouped, free = DataLoader._group_payments(rows)
+
+        self.assertEqual(grouped["3_7"]["total_amount"], 30.0)
+        self.assertEqual(len(grouped["3_7"]["payments"]), 2)
+        self.assertEqual(free, [{"sale_id": None, "amount": 25}])
+
+    def test_history_filter_selects_matching_product_but_retains_free_rows(self):
+        rows = [
+            {"sale_id": 3, "inventory_id": 7, "amount": 10},
+            {"sale_id": 3, "inventory_id": 8, "amount": 20},
+            {"sale_id": None, "amount": 25},
+        ]
+
+        filtered = DataLoader._filter_payments(rows, "3_7")
+
+        self.assertEqual(filtered, [rows[0], rows[2]])
+
+
+class CustomerActionWorkflowTests(unittest.TestCase):
+    def _dialog(self):
+        return SimpleNamespace(
+            selected_customer_id=6,
+            manager=SimpleNamespace(
+                client_payments=MagicMock(),
+                customers=MagicMock(),
+                cash_box=MagicMock(),
+            ),
+            _load_all_data=MagicMock(),
+        )
+
+    def test_weighted_free_deposit_records_payment_and_cashbox_link(self):
+        dialog = self._dialog()
+        dialog.manager.client_payments.add_payment.return_value = 41
+        data = {
+            "amount": 1500,
+            "notes": "Advance",
+            "track_weight": True,
+            "metal_rate_at_payment": 500,
+            "metal_purity_at_payment": 750,
+            "purchased_weight": 3,
+            "apply_caisse": True,
+            "location_id": 2,
+            "currency_id": 1,
+        }
+
+        success = ActionHandler(dialog)._handle_deposit(data)
+
+        self.assertTrue(success)
+        payment_args = dialog.manager.client_payments.add_payment.call_args.kwargs
+        self.assertEqual(payment_args["payment_type"], "VERSEMENT_LIBRE")
+        self.assertIn("Poids acquis: 3.000 g", payment_args["notes"])
+        cash_args = dialog.manager.cash_box.add_transaction.call_args.kwargs
+        self.assertEqual(cash_args["related_payment_id"], 41)
+        self.assertEqual(cash_args["client_id"], 6)
+
+    def test_invalid_weighted_deposit_is_rejected_before_payment_write(self):
+        dialog = self._dialog()
+        data = {
+            "amount": 100,
+            "notes": "",
+            "track_weight": True,
+            "metal_rate_at_payment": 0,
+            "metal_purity_at_payment": 750,
+            "purchased_weight": 0,
+        }
+
+        with patch("ui.dialogs.customer_detail_dialog._actions.QMessageBox.warning") as warning:
+            success = ActionHandler(dialog)._handle_deposit(data)
+
+        self.assertFalse(success)
+        warning.assert_called_once()
+        dialog.manager.client_payments.add_payment.assert_not_called()
+
+    def test_foreign_deposit_posts_customer_wallet_and_optional_cash_movement(self):
+        dialog = self._dialog()
+        dialog.manager.customers.add_transaction.return_value = 91
+        data = {
+            "amount": 12,
+            "currency_id": 4,
+            "notes": "EUR deposit",
+            "apply_caisse": True,
+            "location_id": 3,
+        }
+
+        success = ActionHandler(dialog)._handle_foreign_transaction("DEPOSIT", data)
+
+        self.assertEqual(success, 91)
+        dialog.manager.customers.add_transaction.assert_called_once_with(
+            6, "DEPOSIT", 12, 4, "EUR deposit"
+        )
+        self.assertEqual(
+            dialog.manager.cash_box.add_transaction.call_args.kwargs["transaction_type"],
+            "DEPOSIT",
+        )
+
+    def test_withdrawal_consumes_payment_and_wallet_rows_then_records_cash_out(self):
+        dialog = self._dialog()
+        connection = FakeConnection(ScriptedCursor())
+        dialog.manager.db = FakeDB(connection)
+        dialog.manager.client_payments.add_payment.return_value = 51
+        data = {
+            "amount": 70,
+            "notes": "Return",
+            "selected_deposits": [
+                {"id": 9, "remaining_amount": 30},
+                {"id": -999999, "remaining_amount": 40},
+            ],
+            "apply_caisse": True,
+            "location_id": 2,
+            "currency_id": 1,
+        }
+
+        success = ActionHandler(dialog)._handle_withdrawal(data)
+
+        self.assertTrue(success)
+        dialog.manager.client_payments.consume_payment.assert_any_call(9, 30.0)
+        dialog.manager.client_payments.consume_payment.assert_any_call(51, 70)
+        self.assertEqual(connection.commits, 1)
+        self.assertIn("ClientWalletTransactions", connection.cursor_instance.executed[0][0])
+        self.assertEqual(
+            dialog.manager.cash_box.add_transaction.call_args.kwargs["transaction_type"],
+            "WITHDRAWAL",
+        )
+
+    def test_deleting_linked_payment_refunds_cash_and_refreshes_display(self):
+        dialog = self._dialog()
+        dialog.manager.client_payments.delete_payment.return_value = True
+
+        with (
+            patch("ui.dialogs.customer_detail_dialog._actions.QMessageBox.question", return_value=QMessageBox.Yes),
+            patch("ui.dialogs.customer_detail_dialog._actions.QMessageBox.information"),
+        ):
+            ActionHandler(dialog).delete_payment({"id": 12, "amount": 75})
+
+        dialog.manager.client_payments.delete_payment.assert_called_once_with(12)
+        cash_args = dialog.manager.cash_box.add_transaction.call_args.kwargs
+        self.assertEqual(cash_args["amount"], -75.0)
+        self.assertEqual(cash_args["transaction_type"], "REFUND")
+        dialog._load_all_data.assert_called_once_with()
+
+    def test_deleting_wallet_versement_uses_wallet_cancellation_without_refund_posting(self):
+        dialog = self._dialog()
+        dialog.manager.customers.cancel_versement.return_value = True
+
+        with (
+            patch("ui.dialogs.customer_detail_dialog._actions.QMessageBox.question", return_value=QMessageBox.Yes),
+            patch("ui.dialogs.customer_detail_dialog._actions.QMessageBox.information"),
+        ):
+            ActionHandler(dialog).delete_payment({"id": -17, "amount": 40})
+
+        dialog.manager.customers.cancel_versement.assert_called_once_with(17)
+        dialog.manager.cash_box.add_transaction.assert_not_called()
+
+    def test_cancelling_product_acompte_returns_it_to_free_balance_and_refreshes(self):
+        dialog = self._dialog()
+        dialog.manager.sales = MagicMock()
+        dialog.manager.sales.delete_sale.return_value = True
+
+        with (
+            patch("ui.dialogs.customer_detail_dialog._actions.QMessageBox.question", return_value=QMessageBox.Yes),
+            patch("ui.dialogs.customer_detail_dialog._actions.QMessageBox.information"),
+        ):
+            ActionHandler(dialog).cancel_sale_acompte(321)
+
+        dialog.manager.sales.delete_sale.assert_called_once_with(321)
+        dialog._load_all_data.assert_called_once_with()
+
+
+class CustomerMiniDialogsTests(QtWidgetTestCase):
+    def test_deposit_selection_returns_checked_rows_and_total(self):
+        first = {"id": 1, "payment_date": "2026-05-01", "remaining_amount": 25}
+        second = {"id": 2, "payment_date": "2026-05-02", "remaining_amount": 40}
+        dialog = DepositSelectionDialog([first, second], [second])
+        self.addCleanup(dialog.close)
+
+        self.assertEqual(dialog.get_selected(), [second])
+        self.assertIn("40.00 DA", dialog.lbl_total.text())
+
+    def test_print_choice_exposes_facture_and_versement_options_separately(self):
+        paid_dialog = PrintChoiceDialog(True)
+        self.addCleanup(paid_dialog.close)
+        paid_dialog.chk_remise.setChecked(False)
+
+        paid_dialog._choose(False, False)
+
+        self.assertFalse(paid_dialog.is_acompte)
+        self.assertFalse(paid_dialog.show_history)
+        self.assertFalse(paid_dialog.show_discount)
+
+        versement_dialog = PrintChoiceDialog(False)
+        self.addCleanup(versement_dialog.close)
+        versement_dialog._choose(True, True)
+        self.assertTrue(versement_dialog.is_acompte)
+        self.assertFalse(versement_dialog.show_discount)
+
+
+class TillAuditAndCloseDialogTests(QtWidgetTestCase):
+    def _manager(self):
+        currencies = [{"id": 1, "code": "DZD", "symbol": "DA"}]
+        return SimpleNamespace(
+            currencies=SimpleNamespace(get_all_currencies=lambda: currencies),
+            cash_box=SimpleNamespace(get_balance=lambda **_kwargs: 100.0),
+            sessions=MagicMock(),
+            current_user={"id": 8},
+        )
+
+    def _pos_parent(self):
+        parent = QWidget()
+        parent.session_info = {"location_id": 3}
+        parent.current_user_id = 9
+        self.addCleanup(parent.close)
+        return parent
+
+    def test_close_session_returns_physical_counts_and_requires_confirmation_for_gap(self):
+        dialog = CloseSessionDialog(self._manager(), 10, "Sales", self._pos_parent())
+        self.addCleanup(dialog.close)
+        spin = dialog.table.cellWidget(0, 2)
+        spin.setValue(75.0)
+        dialog.txt_notes.setText("counted")
+        dialog.accept = MagicMock()
+
+        with patch(
+            "ui.dialogs.close_session.QMessageBox.warning",
+            side_effect=[QMessageBox.No, QMessageBox.Yes],
+        ):
+            dialog.validate_and_accept()
+            dialog.validate_and_accept()
+
+        dialog.accept.assert_called_once_with()
+        counts, notes = dialog.get_data()
+        self.assertEqual(counts, {1: 75.0})
+        self.assertEqual(notes, "counted")
+
+    def test_audit_uses_parent_location_and_records_default_note(self):
+        manager = self._manager()
+        manager.sessions.perform_multi_currency_audit.return_value = True
+        dialog = AuditDialog(manager, 20, self._pos_parent())
+        self.addCleanup(dialog.close)
+        dialog.accept = MagicMock()
+
+        dialog.save_audit()
+
+        manager.sessions.perform_multi_currency_audit.assert_called_once_with(
+            20, 9, {1: 100.0}, "Audit rapide (Spot Check)"
+        )
+        dialog.accept.assert_called_once_with()
+
+    def test_major_audit_difference_can_be_cancelled_without_database_write(self):
+        manager = self._manager()
+        dialog = AuditDialog(manager, 20, self._pos_parent())
+        self.addCleanup(dialog.close)
+        dialog.table.cellWidget(0, 2).setValue(50.0)
+        dialog.close_keyboard = MagicMock()
+
+        with patch(
+            "ui.dialogs.audit_dialog.QMessageBox.warning",
+            return_value=QMessageBox.No,
+        ):
+            dialog.save_audit()
+
+        dialog.close_keyboard.assert_called_once_with()
+        manager.sessions.perform_multi_currency_audit.assert_not_called()
+
+    def test_failed_audit_save_reports_error_and_keeps_dialog_open(self):
+        manager = self._manager()
+        manager.sessions.perform_multi_currency_audit.return_value = False
+        dialog = AuditDialog(manager, 20, self._pos_parent())
+        self.addCleanup(dialog.close)
+        dialog.accept = MagicMock()
+
+        with patch("ui.dialogs.audit_dialog.QMessageBox.critical") as critical:
+            dialog.save_audit()
+
+        critical.assert_called_once()
+        dialog.accept.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
