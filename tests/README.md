@@ -13,9 +13,9 @@ python -m unittest discover -s tests
 
 | المؤشر | القيمة |
 | --- | ---: |
-| ملفات الاختبار `test_*.py` | 45 |
-| حالات الاختبار المكتشفة | 716 |
-| الحالات الناجحة المنفذة | 702 |
+| ملفات الاختبار `test_*.py` | 46 |
+| حالات الاختبار المكتشفة | 736 |
+| الحالات الناجحة المنفذة | 722 |
 | الحالات المتجاوزة `skipped` | 14 |
 | حالات الفشل | 0 |
 | الأخطاء | 0 |
@@ -42,6 +42,7 @@ line/branch coverage محسوبة** لأن حزمة `coverage.py` غير مثب�
 | التقارير والتاريخ والإحصاءات | التقارير، سجل المبيعات والجلسات، الإنجازات، الإحصاءات والسجلات | `test_history_reports_ui_workflows.py`, `test_statistics_manager.py`, `test_audit_deposits_and_sale_items.py` |
 | الإعدادات والأمان والتطبيق | إعدادات UI والطابعات وDuckDNS، الصلاحيات والأمان، API والتهيئة والتشغيل والطباعة | `test_settings_ui_workflows.py`, `test_duckdns_updater.py`, `test_security_and_permissions.py`, `test_root_config_network_security.py`, `test_root_web_api.py`, `test_root_runtime_and_printing.py`, `test_facades_and_logging.py` |
 | أدوات الواجهة | الآلة الحاسبة ولوحة المعلومات ولوحة المفاتيح الرقمية والافتراضية وطباعة الملصقات | `test_ui_tools_dashboard_logic.py`, `test_virtual_keyboard_logic.py`, `test_virtual_numpad_logic.py`, `test_label_printing_logic.py` |
+| النسخ الاحتياطي وبنية قاعدة البيانات | تصدير واستعادة CSV/ZIP، عرض الأرشيف، إنشاء الاتصال وإعداداته، فهارس المخزون وعامل النسخ التلقائي | `test_database_backup_archive_workflows.py`, `test_master_data_and_treasury.py` |
 | تكامل قاعدة البيانات الحقيقي | قراءة وكتابة rollback وتدفقات commit على MySQL المضبوطة محليا | `test_database_live_integration.py`, `test_database_live_committed_workflows.py` |
 
 ## جميع ملفات الاختبار
@@ -51,6 +52,7 @@ test_audit_deposits_and_sale_items.py
 test_clients_and_payments.py
 test_customer_session_dialog_workflows.py
 test_daily_sales_activity.py
+test_database_backup_archive_workflows.py
 test_database_live_committed_workflows.py
 test_database_live_integration.py
 test_database_sales_extended.py
