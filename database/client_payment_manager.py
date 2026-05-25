@@ -65,6 +65,83 @@ class ClientPaymentManager:
             logging.error(f"Error adding payment for client {client_id}: {e}")
             return None
 
+    def add_free_deposit(self, client_id: int, amount: float, user_id: Optional[int] = None,
+                         notes: str = "", metal_rate_at_payment: float = 0.0,
+                         purchased_weight: float = 0.0,
+                         metal_purity_at_payment: float = 0.0,
+                         cash_transaction: Optional[Dict] = None) -> Optional[int]:
+        """
+        Records a free versement and its optional cash-box movement atomically.
+
+        When a cash movement is requested, neither record is committed unless
+        both writes succeed. This prevents available client credit without the
+        corresponding physical receipt in the register.
+        """
+        conn = None
+        try:
+            amount = float(amount or 0)
+            if amount <= 0:
+                logging.warning(f"Rejected non-positive free deposit for client {client_id}: {amount}")
+                return None
+
+            if cash_transaction is not None and not cash_transaction.get('location_id'):
+                logging.warning(f"Rejected cash-linked free deposit without location for client {client_id}.")
+                return None
+
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor()
+            operation_id = ensure_versement_operation(
+                cursor,
+                client_id=client_id,
+                payment_type='VERSEMENT_LIBRE',
+            )
+            if not operation_id:
+                conn.rollback()
+                logging.error(f"Unable to create versement operation for free deposit of client {client_id}.")
+                return None
+            cursor.execute("""
+                INSERT INTO ClientPayments
+                (client_id, versement_operation_id, amount, payment_type, user_id, notes,
+                 metal_rate_at_payment, purchased_weight, metal_purity_at_payment)
+                VALUES (%s, %s, %s, 'VERSEMENT_LIBRE', %s, %s, %s, %s, %s)
+            """, (
+                client_id, operation_id, amount, user_id, notes,
+                metal_rate_at_payment, purchased_weight, metal_purity_at_payment
+            ))
+            payment_id = cursor.lastrowid
+            attach_source_payment_to_operation(cursor, operation_id, payment_id)
+
+            if cash_transaction is not None:
+                cursor.execute("""
+                    INSERT INTO MoneyTransactions
+                    (transaction_date, location_id, currency_id, amount, transaction_type,
+                     description, session_id, related_payment_id, client_id, user_id)
+                    VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """, (
+                    cash_transaction['location_id'],
+                    cash_transaction.get('currency_id') or 1,
+                    amount,
+                    cash_transaction.get('transaction_type') or 'PAYMENT',
+                    cash_transaction.get('description') or f"Versement Libre | {notes}",
+                    cash_transaction.get('session_id'),
+                    payment_id,
+                    client_id,
+                    user_id,
+                ))
+
+            conn.commit()
+            logging.info(f"Free deposit of {amount} added atomically for client {client_id} (ID: {payment_id}).")
+            return payment_id
+        except Exception as e:
+            if conn:
+                conn.rollback()
+            logging.error(f"Error adding free deposit for client {client_id}: {e}")
+            return None
+        finally:
+            if conn:
+                conn.close()
+
 
     def consume_payment(self, payment_id: int, amount_to_use: float) -> bool:
         """

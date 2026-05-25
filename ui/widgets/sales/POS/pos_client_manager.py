@@ -188,31 +188,32 @@ class POSClientManager:
             )
             notes = f"{notes} | {weight_note}"
 
-        payment_id = self.manager.client_payments.add_payment(
+        cash_transaction = None
+        if data['apply_caisse']:
+            cash_transaction = {
+                'location_id': data.get('location_id'),
+                'currency_id': 1,
+                'transaction_type': 'PAYMENT',
+                'description': f"Versement Libre Client | {notes}",
+                'session_id': self.session_info['id'],
+            }
+
+        payment_id = self.manager.client_payments.add_free_deposit(
             client_id=client_id,
             amount=amount,
-            payment_type='VERSEMENT_LIBRE',
             user_id=self.session_info['user_id'],
             notes=notes,
             metal_rate_at_payment=metal_rate,
             purchased_weight=purchased_weight,
-            metal_purity_at_payment=metal_purity
+            metal_purity_at_payment=metal_purity,
+            cash_transaction=cash_transaction,
         )
         if payment_id:
-            if data['apply_caisse'] and data['location_id']:
-                self.manager.cash_box.add_transaction(
-                    location_id=data['location_id'],
-                    currency_id=1,
-                    amount=amount,
-                    transaction_type='PAYMENT',
-                    description=f"Versement Libre Client | {notes}",
-                    session_id=self.session_info['id'],
-                    related_payment_id=payment_id,
-                    client_id=client_id
-                )
             msg = f"Versement de {amount:,.2f} DA enregistre avec succes."
             if purchased_weight > 0:
                 msg += f"\nPoids acquis: {purchased_weight:.3f} g"
             QMessageBox.information(self, "Succes", msg)
             self.set_current_client(client_id)
+        else:
+            QMessageBox.warning(self, "Erreur", "Impossible d'enregistrer le versement et son mouvement de caisse.")
         return

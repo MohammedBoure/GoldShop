@@ -70,27 +70,28 @@ class ActionHandler:
             )
             notes = f"{notes} | {weight_note}" if notes else weight_note
 
-        pid = d.manager.client_payments.add_payment(
+        cash_transaction = None
+        if data['apply_caisse']:
+            cash_transaction = {
+                'location_id': data.get('location_id'),
+                'currency_id': data['currency_id'],
+                'transaction_type': 'PAYMENT',
+                'description': f"Versement Libre | {notes}",
+            }
+
+        pid = d.manager.client_payments.add_free_deposit(
             client_id=d.selected_customer_id,
             amount=data['amount'],
-            payment_type='VERSEMENT_LIBRE',
             notes=notes,
             metal_rate_at_payment=metal_rate,
             purchased_weight=purchased_weight,
-            metal_purity_at_payment=metal_purity
+            metal_purity_at_payment=metal_purity,
+            cash_transaction=cash_transaction,
         )
-        if pid and data['apply_caisse'] and data['location_id']:
-            try:
-                d.manager.cash_box.add_transaction(
-                    location_id=data['location_id'], currency_id=data['currency_id'],
-                    amount=data['amount'], transaction_type='PAYMENT',
-                    description=f"Versement Libre | {notes}",
-                    related_payment_id=pid,
-                    client_id=d.selected_customer_id
-                )
-            except Exception:
-                pass
-        return bool(pid)
+        if not pid:
+            QMessageBox.warning(d, "Erreur", "Impossible d'enregistrer le versement et son mouvement de caisse.")
+            return False
+        return True
 
     def _handle_withdrawal(self, data) -> bool:
         d = self.dlg

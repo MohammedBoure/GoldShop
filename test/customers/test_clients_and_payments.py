@@ -166,6 +166,76 @@ class ClientPaymentManagerTests(unittest.TestCase):
         self.assertEqual(cursor.executed[1][1], (14, 77))
         self.assertEqual(conn.commits, 1)
 
+    @patch("database.client_payment_manager.attach_source_payment_to_operation")
+    @patch("database.client_payment_manager.ensure_versement_operation", return_value=77)
+    def test_free_deposit_commits_payment_and_cash_movement_in_one_transaction(self, _ensure, attach):
+        cursor = ScriptedCursor(lastrowid=14)
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        payment_id = manager.add_free_deposit(
+            3,
+            75,
+            user_id=8,
+            notes="counter deposit",
+            cash_transaction={
+                "location_id": 2,
+                "currency_id": 1,
+                "transaction_type": "PAYMENT",
+                "description": "Versement Libre | counter deposit",
+                "session_id": 9,
+            },
+        )
+
+        self.assertEqual(payment_id, 14)
+        self.assertEqual(conn.transactions, 1)
+        self.assertEqual(conn.commits, 1)
+        self.assertEqual(conn.rollbacks, 0)
+        self.assertTrue(conn.closed)
+        self.assertIn("ClientPayments", cursor.executed[0][0])
+        self.assertIn("MoneyTransactions", cursor.executed[1][0])
+        self.assertEqual(
+            cursor.executed[1][1],
+            (2, 1, 75.0, "PAYMENT", "Versement Libre | counter deposit", 9, 14, 3, 8),
+        )
+        attach.assert_called_once_with(cursor, 77, 14)
+
+    @patch("database.client_payment_manager.attach_source_payment_to_operation")
+    @patch("database.client_payment_manager.ensure_versement_operation", return_value=77)
+    def test_free_deposit_rolls_back_payment_if_cash_movement_fails(self, _ensure, _attach):
+        cursor = ScriptedCursor(responses=[[], RuntimeError("cash insert failed")], lastrowid=14)
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        payment_id = manager.add_free_deposit(
+            3,
+            75,
+            cash_transaction={"location_id": 2, "currency_id": 1},
+        )
+
+        self.assertIsNone(payment_id)
+        self.assertEqual(conn.commits, 0)
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertTrue(conn.closed)
+        self.assertIn("ClientPayments", cursor.executed[0][0])
+        self.assertIn("MoneyTransactions", cursor.executed[1][0])
+
+    def test_free_deposit_rejects_cash_recording_without_location(self):
+        manager = ClientPaymentManager(FakeDB())
+
+        self.assertIsNone(manager.add_free_deposit(3, 75, cash_transaction={"currency_id": 1}))
+
+    @patch("database.client_payment_manager.ensure_versement_operation", return_value=None)
+    def test_free_deposit_rolls_back_when_operation_number_cannot_be_created(self, _ensure):
+        cursor = ScriptedCursor()
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        self.assertIsNone(manager.add_free_deposit(3, 75))
+        self.assertEqual(conn.commits, 0)
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertFalse(any("ClientPayments" in query for query, _params in cursor.executed))
+
     def test_consume_payment_rejects_invalid_amount_and_accepts_wallet_marker(self):
         manager = ClientPaymentManager(FakeDB())
         self.assertFalse(manager.consume_payment(3, 0))

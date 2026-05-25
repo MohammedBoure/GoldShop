@@ -254,7 +254,7 @@ class CustomerActionWorkflowTests(unittest.TestCase):
 
     def test_weighted_free_deposit_records_payment_and_cashbox_link(self):
         dialog = self._dialog()
-        dialog.manager.client_payments.add_payment.return_value = 41
+        dialog.manager.client_payments.add_free_deposit.return_value = 41
         data = {
             "amount": 1500,
             "notes": "Advance",
@@ -270,12 +270,13 @@ class CustomerActionWorkflowTests(unittest.TestCase):
         success = ActionHandler(dialog)._handle_deposit(data)
 
         self.assertTrue(success)
-        payment_args = dialog.manager.client_payments.add_payment.call_args.kwargs
-        self.assertEqual(payment_args["payment_type"], "VERSEMENT_LIBRE")
+        payment_args = dialog.manager.client_payments.add_free_deposit.call_args.kwargs
         self.assertIn("Poids acquis: 3.000 g", payment_args["notes"])
-        cash_args = dialog.manager.cash_box.add_transaction.call_args.kwargs
-        self.assertEqual(cash_args["related_payment_id"], 41)
-        self.assertEqual(cash_args["client_id"], 6)
+        cash_args = payment_args["cash_transaction"]
+        self.assertEqual(cash_args["location_id"], 2)
+        self.assertEqual(cash_args["currency_id"], 1)
+        self.assertEqual(cash_args["transaction_type"], "PAYMENT")
+        dialog.manager.cash_box.add_transaction.assert_not_called()
 
     def test_invalid_weighted_deposit_is_rejected_before_payment_write(self):
         dialog = self._dialog()
@@ -293,7 +294,29 @@ class CustomerActionWorkflowTests(unittest.TestCase):
 
         self.assertFalse(success)
         warning.assert_called_once()
-        dialog.manager.client_payments.add_payment.assert_not_called()
+        dialog.manager.client_payments.add_free_deposit.assert_not_called()
+
+    def test_failed_atomic_free_deposit_is_reported_without_separate_cash_write(self):
+        dialog = self._dialog()
+        dialog.manager.client_payments.add_free_deposit.return_value = None
+        data = {
+            "amount": 1500,
+            "notes": "Advance",
+            "track_weight": False,
+            "metal_rate_at_payment": 0,
+            "metal_purity_at_payment": 0,
+            "purchased_weight": 0,
+            "apply_caisse": True,
+            "location_id": 2,
+            "currency_id": 1,
+        }
+
+        with patch("ui.dialogs.customer_detail_dialog._actions.QMessageBox.warning") as warning:
+            success = ActionHandler(dialog)._handle_deposit(data)
+
+        self.assertFalse(success)
+        warning.assert_called_once()
+        dialog.manager.cash_box.add_transaction.assert_not_called()
 
     def test_foreign_deposit_posts_customer_wallet_and_optional_cash_movement(self):
         dialog = self._dialog()

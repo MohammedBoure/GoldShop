@@ -394,6 +394,45 @@ class POSClientLogicTests(unittest.TestCase):
         harness.lbl_client_balance.show.assert_called_once_with()
         harness.btn_select_client.setText.assert_called_once_with(" Nadia (Réservé)")
 
+    def test_free_versement_posts_payment_and_cash_entry_atomically(self):
+        harness = ClientLogicHarness()
+        harness.current_client_id = 7
+        harness.session_info = {"id": 10, "user_id": 4, "location_id": 2}
+        harness.manager.treasury = MagicMock()
+        harness.manager.treasury.get_all_locations.return_value = [{"id": 2}]
+        harness.manager.currencies = MagicMock()
+        harness.manager.currencies.get_all_currencies.return_value = [{"id": 1, "code": "DZD"}]
+        harness.manager.cash_box = MagicMock()
+        harness.manager.client_payments.add_free_deposit.return_value = 81
+        harness.set_current_client = MagicMock()
+        transaction_dialog = MagicMock()
+        transaction_dialog.exec.return_value = True
+        transaction_dialog.get_data.return_value = {
+            "amount": 100,
+            "currency_code": "DZD",
+            "currency_id": 1,
+            "notes": "Advance",
+            "track_weight": False,
+            "metal_rate_at_payment": 0,
+            "metal_purity_at_payment": 0,
+            "purchased_weight": 0,
+            "apply_caisse": True,
+            "location_id": 2,
+        }
+
+        with (
+            patch("ui.dialogs.customer_detail_dialog.dialogs.TransactionDialog", return_value=transaction_dialog),
+            patch("ui.widgets.sales.POS.pos_client_manager.QMessageBox.information"),
+        ):
+            harness.add_client_versement()
+
+        kwargs = harness.manager.client_payments.add_free_deposit.call_args.kwargs
+        self.assertEqual(kwargs["client_id"], 7)
+        self.assertEqual(kwargs["cash_transaction"]["session_id"], 10)
+        self.assertEqual(kwargs["cash_transaction"]["location_id"], 2)
+        harness.manager.cash_box.add_transaction.assert_not_called()
+        harness.set_current_client.assert_called_once_with(7)
+
 
 class SessionLogicHarness(POSSessionManager):
     def __init__(self, is_open):
