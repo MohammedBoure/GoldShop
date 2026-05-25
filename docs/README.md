@@ -1,0 +1,50 @@
+# وثائق GoldShop
+
+هذا المجلد هو المرجع التشغيلي والتقني لتطبيق GoldShop. توثق الملفات
+السلوك الموجود في الكود بتاريخ **2026-05-25**، وتفصل بين الوظائف المنفذة
+والتوصيات اللازمة قبل التشغيل التجاري.
+
+## مسار القراءة
+
+| القارئ | ابدأ من | ثم اقرأ |
+| --- | --- | --- |
+| مستخدم المحل | [دليل المستخدم](user-guide.md) | [المبيعات والدفعات](sales-and-versements.md) |
+| مسؤول التثبيت | [التثبيت والإعداد](installation-and-configuration.md) | [النسخ والتشغيل](backup-and-operations.md) |
+| مسؤول الوصول والصلاحيات | [الويب والأمان](web-api-and-security.md)، [المستخدمون والصلاحيات](permissions-and-users.md) | [جاهزية الإنتاج](production-readiness.md) |
+| مطور | [المعمارية](architecture.md) | [نموذج البيانات](data-model.md)، [التطوير والاختبارات](development-and-testing.md) |
+
+## الفهرس
+
+| الملف | الهدف |
+| --- | --- |
+| [installation-and-configuration.md](installation-and-configuration.md) | تثبيت البيئة، إعداد MySQL، `config.json`، الطابعات وبناء الإصدار التنفيذي |
+| [user-guide.md](user-guide.md) | شرح أقسام الواجهة وسير العمل اليومي في المحل |
+| [sales-and-versements.md](sales-and-versements.md) | المعنى المحاسبي للمبيعات والدفعات والوثائق والأرقام |
+| [architecture.md](architecture.md) | مكونات التطبيق وتدفق التشغيل والملفات الرئيسة |
+| [data-model.md](data-model.md) | الجداول الأساسية والعلاقات والحالات المستخدمة |
+| [web-api-and-security.md](web-api-and-security.md) | واجهة الويب، API، الحماية، اللغات وDuckDNS |
+| [permissions-and-users.md](permissions-and-users.md) | حسابات سطح المكتب وشجرة الصلاحيات والملفات الجاهزة |
+| [backup-and-operations.md](backup-and-operations.md) | النسخ الاحتياطي، الأرشيف، السجلات والصيانة |
+| [development-and-testing.md](development-and-testing.md) | تنظيم الكود، الاختبارات، البناء وإرشادات التغيير |
+| [production-readiness.md](production-readiness.md) | قائمة تحقق ومخاطر يجب إغلاقها قبل نشر فعلي |
+
+## مصادر الحقيقة في الكود
+
+| الموضوع | الملف الرئيس |
+| --- | --- |
+| بدء التطبيق | `main.py` |
+| واجهة الويب وAPI | `app.py` |
+| إعدادات ملف JSON | `config.py`, `ui/widgets/settings/settings_tab.py` |
+| اتصال MySQL وتهيئة المخطط | `database/base/connection.py`, `database/base/schema_initializer.py` |
+| المبيعات | `database/sales_manager/` |
+| الدفعات وترقيم VRS | `database/client_payment_manager.py`, `database/versement_operations.py` |
+| الطباعة وPDF | `ui/tools/invoice_generator.py`, `ui/tools/print_functions.py` |
+| الصلاحيات | `permissions_catalog.py`, `permission_profiles.py` |
+| النسخ الاحتياطي | `database/base/backup_manager.py`, `database/auto_backup_worker.py` |
+| الاختبارات | `test/README.md` |
+
+## مبدأ التوثيق
+
+لا تعتبر عبارة في هذه الوثائق ضمانا قانونيا أو محاسبيا. التطبيق يتعامل مع
+عمليات الذهب والمخزون والديون، لكن مالك المتجر مسؤول عن التحقق من المتطلبات
+القانونية والضريبية المحلية، وعن النسخ الاحتياطي وأمان الوصول والبيانات.

@@ -1,0 +1,152 @@
+# نموذج البيانات
+
+ينشئ `database/base/schema_initializer.py` الجداول والـ views والفهارس
+المعرّفة في `database/base/tables.py` و`database/base/views_indexes.py`.
+يخزن `AppMetadata` بصمة المخطط لمنع إعادة تنفيذ كل خطوات التهيئة دون حاجة.
+
+## البيانات المرجعية
+
+| الجدول | الوظيفة |
+| --- | --- |
+| `Users` | المستخدم، hash كلمة المرور، الدور والصلاحيات JSON |
+| `MetalTypes` | المعدن، العيار `purity_value` ونوعه ذهب/فضة |
+| `Categories` | تصنيفات المنتجات واسم العرض في الفاتورة |
+| `ProductNames` | تسميات المنتجات المتكررة |
+| `StorageLocations` | مواقع المخزون |
+| `Currencies` | العملات/المعادن وأسعار التحويل، ومنها `DZD`, `OR`, `ARG` |
+| `TreasuryLocations` | خزنة `SAFE` أو صندوق `REGISTER` |
+| `ExpenseCategories` | تصنيفات المصروفات |
+| `InvoiceNotes` | نصوص جاهزة على الفواتير |
+
+## العملاء والموردون
+
+| الجدول | الوظيفة |
+| --- | --- |
+| `Clients` | بيانات العملاء؛ السجل `id=1` هو عميل البيع العابر الافتراضي |
+| `Suppliers` | المورد أو الحرفي ونوعه وعياره الأساس |
+| `PartnerInitialBalances` | الأرصدة الافتتاحية بعملة أو معدن |
+| `SupplierTransactions` | حركات المورد النقدية والمعدنية والتسويات |
+
+## المخزون والبيع
+
+### `Inventory`
+
+يمثل القطعة أو الرصيد المخزني:
+
+| الحقل/المجموعة | المعنى |
+| --- | --- |
+| `item_type` | `WEIGHT` أو `PIECE` |
+| `weight`, `remaining_weight` | الوزن الأصلي والمتبقي |
+| `quantity`, `remaining_quantity` | الكمية الأصلية والمتبقية |
+| `metal_cost_per_gram`, `labor_cost_per_gram` | تكلفة المعدن والمصنعية |
+| `selling_price`, `profit_margin`, `margin_type` | التسعير |
+| `status` | `Available`, `Sold`, `Partially_Sold`, `Reserved`, `Scrap`, `Repair`, `Lost` |
+| `reserved_for_client_id` | العميل المرتبط بجزء غير مسلم |
+
+### `Sales`
+
+رأس الفاتورة:
+
+- العميل والتاريخ والعملة.
+- المبلغ الإجمالي والخصم والنهائي والمدفوع.
+- `remaining_amount` محسوب في MySQL.
+- الوزن المدفوع والمتبقي.
+- حالة الدفع: `Paid`, `Partial`, `Unpaid`.
+
+### `SaleItems`
+
+يربط الفاتورة بالمخزون ويحفظ:
+
+- سعر ووزن المنتج المباع.
+- التكلفة وسعر المعدن وقت البيع.
+- الوزن المدفوع للعنصر.
+- هل سلم العنصر وتاريخ التسليم.
+
+## الدفعات والوثائق
+
+### `VersementOperations`
+
+عملية المستند المرئي:
+
+| الحقل | المعنى |
+| --- | --- |
+| `operation_number` | الرقم المرئي مثل `VRS-000324` |
+| `client_id` | صاحب العملية |
+| `sale_id` | الفاتورة المرتبطة، أو `NULL` للدفعة الحرة |
+| `source_payment_id` | أصل العملية الحرة عند الحاجة |
+| `operation_type` | `PRODUCT`, `FREE`, `GENERAL` |
+
+توجد علاقة فريدة بين العميل والبيع، لذلك دفعات المنتج ذات البيع الواحد
+يمكن تجميعها تحت عملية مستند واحدة.
+
+### `ClientPayments`
+
+السطر المالي التفصيلي للدفعة:
+
+| الحقل | المعنى |
+| --- | --- |
+| `sale_id`, `inventory_id` | البيع/المنتج إن كان الدفع مرتبطا به |
+| `versement_operation_id` | الوثيقة التي تجمع السطر |
+| `amount`, `used_amount` | المبلغ الأصلي والمستهلك |
+| `remaining_amount` | قيمة محسوبة: المتاح الباقي |
+| `payment_state` | `UNUSED`, `PARTIALLY_USED`, `FULLY_USED` محسوبة |
+| `payment_type` | مثل `VERSEMENT_LIBRE`, `ACOMPTE_PRODUIT`, `PAIEMENT_FACTURE` |
+| `metal_rate_at_payment`, `purchased_weight`, `metal_purity_at_payment` | معلومات الدفع الموزون |
+| `source_payment_id` | versement سابق استعمل في دفع جديد |
+
+### `ClientWalletTransactions`
+
+مسار رصيد/أمانات توافقي يستخدم للإيداع والسحب وبعض فائض الدفعات. لا
+يمتلك كل سجل فيه عملية `VersementOperations`، ولذلك ليس لكل حركة محفظة
+رقم `VRS`.
+
+## الخزينة والجلسات
+
+| الجدول | الوظيفة |
+| --- | --- |
+| `TreasuryMetals` | قطع أو أوزان المعدن الفعلي داخل موقع خزينة |
+| `RegisterSessions` | جلسة صندوق مفتوحة/مغلقة لمستخدم وموقع |
+| `SessionReconciliations` | المتوقع والمعدود والفارق عند الإغلاق |
+| `SessionAudits`, `SessionAuditDetails` | عمليات تدقيق الجلسة والعملات |
+| `MoneyTransactions` | الحركة النقدية العامة والروابط ببيع/مصروف/دفعة/مورد |
+| `Expenses` | المصروف وتصنيفه وعملته وموقعه |
+
+## الخدمات والتتبع
+
+| الجدول | الوظيفة |
+| --- | --- |
+| `Repairs` | إصلاحات العميل وحالاتها والحرفي |
+| `ClientGoldDeposits` | ودائع ذهب عينية وحالة الإرجاع |
+| `ProductHistory` | تاريخ تغييرات المنتج والإلغاء |
+| `SystemLogs` | سجلات النظام والإجراءات |
+| `BlackMarketRates` | أسعار سوق العملات المسترجعة |
+
+## Views وفهارس الأداء
+
+| العنصر | الغرض |
+| --- | --- |
+| `SupplierBalanceView` | جمع رصيد المورد النقدي والذهب والفضة |
+| `ZakatEstimationView` | تقدير الوزن/النقد/المستحقات ذات الصلة بالزكاة |
+| فهارس `Inventory` | البحث بالباركود وحالة المخزون والوزن/الكمية الواقعية |
+| فهرس `Sales.sale_date` | استعلامات التاريخ |
+| فهارس الحركات | المورد والخزينة والتواريخ |
+
+## علاقات أساسية
+
+```text
+Clients      1 --- * Sales       1 --- * SaleItems * --- 1 Inventory
+Clients      1 --- * ClientPayments * --- 0..1 VersementOperations
+Sales        1 --- * ClientPayments
+Users        1 --- * RegisterSessions --- * MoneyTransactions
+Suppliers    1 --- * SupplierTransactions
+TreasuryLocations 1 --- * MoneyTransactions / TreasuryMetals
+```
+
+## قواعد يجب الحفاظ عليها عند التطوير
+
+- لا تعدل `remaining_amount` أو `payment_state` يدويا؛ هما generated.
+- أي دفع مرتبط ببيع يجب أن يحدث المال والوزن وحالة التسليم بصورة متناسقة.
+- أي إلغاء بيع يجب أن يعيد المخزون ويراجع أثر الصندوق والدفعات المصدرية.
+- أي `versement` مرئي يراد البحث عنه برقم يجب ربطه بـ
+  `VersementOperations`.
+- عمليات raw connection يجب أن تغلق الاتصال وتعمل rollback عند الفشل.
