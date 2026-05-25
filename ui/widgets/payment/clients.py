@@ -27,6 +27,7 @@ class ClientExcelTab(QWidget):
         self.is_loading = False
         self.has_more_data = True
         self.loaded_documents = []
+        self.loaded_document_keys = set()
         
         self.search_timer = QTimer(self)
         self.search_timer.setSingleShot(True)
@@ -285,6 +286,7 @@ class ClientExcelTab(QWidget):
             self.has_more_data = True
             self.tbl.setRowCount(0)
             self.loaded_documents = []
+            self.loaded_document_keys = set()
             self._update_loaded_summary()
             
         if not self.has_more_data or self.is_loading:
@@ -329,15 +331,25 @@ class ClientExcelTab(QWidget):
             if not transactions:
                 self.has_more_data = False
             else:
-                self.tbl.setUpdatesEnabled(False)
-                try:
-                    self._append_data_to_table(transactions)
-                finally:
-                    self.tbl.setUpdatesEnabled(True)
-                self.loaded_documents.extend(transactions)
-                self._update_loaded_summary()
+                raw_count = len(transactions)
+                unique_transactions = []
+                for transaction in transactions:
+                    document_key = self._document_key(transaction)
+                    if document_key in self.loaded_document_keys:
+                        continue
+                    self.loaded_document_keys.add(document_key)
+                    unique_transactions.append(transaction)
+
+                if unique_transactions:
+                    self.tbl.setUpdatesEnabled(False)
+                    try:
+                        self._append_data_to_table(unique_transactions)
+                    finally:
+                        self.tbl.setUpdatesEnabled(True)
+                    self.loaded_documents.extend(unique_transactions)
+                    self._update_loaded_summary()
                 self.current_offset += self.page_limit
-                if len(transactions) < self.page_limit:
+                if raw_count < self.page_limit:
                     self.has_more_data = False
 
         except Exception as e:
@@ -345,6 +357,19 @@ class ClientExcelTab(QWidget):
             logging.error(f"Error loading lazy data: {e}")
         finally:
             self.is_loading = False
+
+    @staticmethod
+    def _document_key(transaction):
+        document_type = transaction.get('document_type') or transaction.get('record_type') or ''
+        document_number = transaction.get('NO')
+        if document_number:
+            return document_type, str(document_number)
+        return (
+            document_type,
+            transaction.get('payment_id'),
+            transaction.get('sale_id'),
+            transaction.get('Dates'),
+        )
 
     def _append_data_to_table(self, data):
         start_row = self.tbl.rowCount()

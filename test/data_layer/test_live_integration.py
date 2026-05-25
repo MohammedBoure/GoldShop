@@ -25,6 +25,7 @@ from database.supplier_manager import SupplierManager
 from database.system_log_manager import SystemLogManager
 from database.treasury_manager import TreasuryManager
 from database.treasury_metals_manager import TreasuryMetalsManager
+from database.versement_operations import ensure_versement_operation, format_versement_operation_number
 
 
 LIVE_DB_ENABLED = os.environ.get("GOLDSHOP_RUN_LIVE_DB_TESTS") == "1"
@@ -226,6 +227,70 @@ class LiveDatabaseRollbackWriteIntegrationTests(unittest.TestCase):
 
         cursor.execute("SELECT status FROM TreasuryMetals WHERE id = %s", (metal_id,))
         self.assertEqual(cursor.fetchone()["status"], "CONSUMED")
+
+    def test_facture_vrs_and_cash_link_remain_separate_and_queryable(self):
+        dzd_id, location_id = self._existing_reference_ids()
+        cursor = self.db.connection.cursor(dictionary=True)
+        cursor.execute(
+            "INSERT INTO Clients (name, notes) VALUES (%s, %s)",
+            (self.marker, self.marker),
+        )
+        client_id = cursor.lastrowid
+        cursor.execute(
+            """
+            INSERT INTO Sales
+                (client_id, currency_id, total_amount, final_amount, paid_amount,
+                 total_weight, paid_weight, remaining_weight, payment_status)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (client_id, dzd_id, 100, 100, 25, 1, 0.25, 0.75, "Partial"),
+        )
+        sale_id = cursor.lastrowid
+        operation_id = ensure_versement_operation(
+            cursor,
+            client_id=client_id,
+            sale_id=sale_id,
+            payment_type="ACOMPTE_PRODUIT",
+        )
+        operation_number = format_versement_operation_number(operation_id)
+        cursor.execute(
+            """
+            INSERT INTO ClientPayments
+                (client_id, sale_id, versement_operation_id, amount, used_amount,
+                 payment_type, notes, purchased_weight)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (client_id, sale_id, operation_id, 25, 25, "ACOMPTE_PRODUIT", self.marker, 0.25),
+        )
+        payment_id = cursor.lastrowid
+        cursor.execute(
+            """
+            INSERT INTO MoneyTransactions
+                (location_id, currency_id, amount, transaction_type, description,
+                 related_sale_id, related_payment_id, client_id)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (location_id, dzd_id, 25, "VERSEMENT_CLIENT", self.marker, sale_id, payment_id, client_id),
+        )
+
+        details = SaleReader(self.db).get_sale_details(sale_id)
+        documents = SaleReader(self.db).get_excel_style_transactions_paginated(
+            search_text=operation_number,
+            start_date="1900-01-01",
+            end_date="2999-12-31",
+            limit=10,
+        )
+        cursor.execute(
+            "SELECT related_payment_id FROM MoneyTransactions WHERE description = %s",
+            (self.marker,),
+        )
+
+        self.assertEqual(details["payments_history"][0]["operation_number"], operation_number)
+        self.assertNotEqual(operation_number, f"{sale_id:05d}")
+        by_type = {row["document_type"]: row["NO"] for row in documents}
+        self.assertEqual(by_type["FACTURE"], f"{sale_id:05d}")
+        self.assertEqual(by_type["VERSEMENT"], operation_number)
+        self.assertEqual(cursor.fetchone()["related_payment_id"], payment_id)
 
 
 @unittest.skipUnless(

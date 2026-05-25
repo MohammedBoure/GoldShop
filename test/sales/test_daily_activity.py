@@ -196,6 +196,67 @@ class DailySalesActivityTests(unittest.TestCase):
         self.assertEqual(actions.current_page, 1)
         actions.load_sales.assert_called_once_with(reset=False)
 
+    def test_large_virtual_register_fetches_and_renders_only_one_bounded_page(self):
+        virtual_total = 5000
+
+        def fetch_page(**kwargs):
+            start = kwargs["offset"] + 1
+            end = min(virtual_total + 1, start + kwargs["limit"])
+            return [{"id": row_id, "client_name": "Aya"} for row_id in range(start, end)]
+
+        table = Mock()
+        view = SimpleNamespace(
+            is_loading_sales=False,
+            current_page=0,
+            page_size=50,
+            has_next_sales_page=True,
+            period_start=SimpleNamespace(toString=lambda _fmt: "2026-05-01 00:00:00"),
+            period_end=SimpleNamespace(toString=lambda _fmt: "2026-05-24 23:59:59"),
+            search_client=SimpleNamespace(text=lambda: ""),
+            btn_previous_page=Mock(),
+            btn_next_page=Mock(),
+            lbl_results=Mock(),
+            table=table,
+            _fetch_sales_activity=Mock(side_effect=fetch_page),
+            _fill_row=Mock(),
+        )
+
+        DailySalesActions.load_sales(view)
+
+        fetch_kwargs = view._fetch_sales_activity.call_args.kwargs
+        self.assertEqual((fetch_kwargs["limit"], fetch_kwargs["offset"]), (51, 0))
+        table.setRowCount.assert_called_once_with(50)
+        self.assertEqual(view._fill_row.call_count, 50)
+        self.assertTrue(view.has_next_sales_page)
+
+    def test_failed_large_query_releases_guard_and_allows_a_followup_page_load(self):
+        table = Mock()
+        view = SimpleNamespace(
+            is_loading_sales=False,
+            current_page=0,
+            page_size=50,
+            has_next_sales_page=True,
+            period_start=SimpleNamespace(toString=lambda _fmt: "2026-05-01 00:00:00"),
+            period_end=SimpleNamespace(toString=lambda _fmt: "2026-05-24 23:59:59"),
+            search_client=SimpleNamespace(text=lambda: ""),
+            btn_previous_page=Mock(),
+            btn_next_page=Mock(),
+            lbl_results=Mock(),
+            table=table,
+            _fetch_sales_activity=Mock(side_effect=[RuntimeError("slow query"), [{"id": 1}]]),
+            _fill_row=Mock(),
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "slow query"):
+            DailySalesActions.load_sales(view)
+        self.assertFalse(view.is_loading_sales)
+
+        DailySalesActions.load_sales(view)
+
+        self.assertEqual(view._fetch_sales_activity.call_count, 2)
+        table.setRowCount.assert_called_once_with(1)
+        self.assertFalse(view.is_loading_sales)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -509,6 +509,40 @@ class ClientExcelTabTests(QtWidgetTestCase):
             2,
         )
 
+    def test_overlapping_lazy_pages_do_not_duplicate_numbered_documents(self):
+        tab, manager = self.make_tab()
+        tab.page_limit = 2
+        manager.sales.get_excel_style_transactions_paginated.side_effect = [
+            self.rows()[:2],
+            [self.rows()[1], self.rows()[2]],
+        ]
+
+        tab.load_excel_data(reset=True)
+        tab.load_excel_data(reset=False)
+
+        shown_numbers = [tab.tbl.item(row, 0).text() for row in range(tab.tbl.rowCount())]
+        self.assertEqual(shown_numbers, ["00321", "VRS-000004", "VRS-000005"])
+        self.assertEqual(len(tab.loaded_documents), 3)
+        self.assertIn("Versements : 2", tab.lbl_summary.text())
+
+    def test_current_month_filter_changes_both_dates_with_one_reload(self):
+        tab, manager = self.make_tab()
+        manager.sales.get_excel_style_transactions_paginated.return_value = []
+
+        tab._show_current_month()
+
+        manager.sales.get_excel_style_transactions_paginated.assert_called_once()
+        kwargs = manager.sales.get_excel_style_transactions_paginated.call_args.kwargs
+        self.assertEqual(kwargs["start_date"][:7], kwargs["end_date"][:7])
+
+    def test_pending_lazy_load_does_not_issue_a_second_backend_request(self):
+        tab, manager = self.make_tab()
+        tab.is_loading = True
+
+        tab.load_excel_data(reset=False)
+
+        manager.sales.get_excel_style_transactions_paginated.assert_not_called()
+
     def test_data_load_failure_releases_loading_guard_without_adding_rows(self):
         tab, manager = self.make_tab()
         manager.sales.get_excel_style_transactions_paginated.side_effect = RuntimeError("db unavailable")

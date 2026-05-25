@@ -341,6 +341,14 @@ PAYMENT_TABLE_QUERIES = [
         INDEX idx_versement_operation_client (client_id),
         INDEX idx_versement_operation_number (operation_number)
     );""",
+    """ALTER TABLE VersementOperations ADD COLUMN operation_number VARCHAR(30) UNIQUE AFTER id;""",
+    """ALTER TABLE VersementOperations ADD COLUMN sale_id INT NULL AFTER client_id;""",
+    """ALTER TABLE VersementOperations ADD COLUMN source_payment_id INT NULL AFTER sale_id;""",
+    """ALTER TABLE VersementOperations ADD COLUMN operation_type ENUM('PRODUCT', 'FREE', 'GENERAL') DEFAULT 'GENERAL' AFTER source_payment_id;""",
+    """ALTER TABLE VersementOperations ADD COLUMN created_at DATETIME DEFAULT CURRENT_TIMESTAMP AFTER operation_type;""",
+    """ALTER TABLE VersementOperations ADD COLUMN updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP AFTER created_at;""",
+    """ALTER TABLE VersementOperations ADD UNIQUE KEY uq_versement_operation_client_sale (client_id, sale_id);""",
+    """ALTER TABLE VersementOperations ADD UNIQUE KEY uq_versement_operation_source_payment (source_payment_id);""",
 
     """CREATE TABLE IF NOT EXISTS ClientPayments (
         id INT PRIMARY KEY AUTO_INCREMENT,
@@ -526,12 +534,15 @@ FINANCIAL_TABLE_QUERIES = [
         FOREIGN KEY (related_sale_id) REFERENCES Sales(id) ON DELETE SET NULL,
         FOREIGN KEY (related_expense_id) REFERENCES Expenses(id) ON DELETE SET NULL,
         FOREIGN KEY (related_supplier_transaction_id) REFERENCES SupplierTransactions(id) ON DELETE SET NULL,
-        FOREIGN KEY (related_payment_id) REFERENCES ClientPayments(id) ON DELETE SET NULL,
+        CONSTRAINT fk_money_transactions_payment FOREIGN KEY (related_payment_id) REFERENCES ClientPayments(id) ON DELETE SET NULL,
         FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE SET NULL,
         FOREIGN KEY (client_id) REFERENCES Clients(id) ON DELETE SET NULL
     );""",
     """ALTER TABLE MoneyTransactions ADD COLUMN client_id INT NULL AFTER transaction_date;""",
+    """ALTER TABLE MoneyTransactions ADD COLUMN related_payment_id INT NULL AFTER related_supplier_transaction_id;""",
     """ALTER TABLE MoneyTransactions ADD CONSTRAINT fk_money_transactions_client FOREIGN KEY (client_id) REFERENCES Clients(id) ON DELETE SET NULL;""",
+    """ALTER TABLE MoneyTransactions ADD CONSTRAINT fk_money_transactions_payment FOREIGN KEY (related_payment_id) REFERENCES ClientPayments(id) ON DELETE SET NULL;""",
+    """ALTER TABLE MoneyTransactions ADD INDEX idx_money_transactions_payment (related_payment_id);""",
 ]
 
 # ============================================================

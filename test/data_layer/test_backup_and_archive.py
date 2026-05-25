@@ -17,6 +17,8 @@ from database.base import connection as connection_module
 from database.base.archive_view_manager import ArchiveViewManager
 from database.base.backup_manager import BackupManager
 from database.base.connection import ConnectionManager, ensure_database_exists, load_db_config
+from database.base.schema_initializer import SchemaInitializer
+from database.base.tables import FINANCIAL_TABLE_QUERIES, PAYMENT_TABLE_QUERIES
 from database.base.views_indexes import INDEX_QUERIES, VIEW_QUERIES
 from test.support import FakeConnection, FakeDB, ScriptedCursor
 
@@ -24,6 +26,36 @@ from test.support import FakeConnection, FakeDB, ScriptedCursor
 class ConnectedRaw(FakeConnection):
     def is_connected(self):
         return not self.closed
+
+
+class SchemaCursor(ScriptedCursor):
+    def nextset(self):
+        return False
+
+
+class RestoreChainCursor(ScriptedCursor):
+    def __init__(self, columns):
+        super().__init__()
+        self.columns = columns
+        self.inserts = {}
+
+    def execute(self, query, params=None):
+        self.executed.append((query, params))
+        if query == "SHOW TABLES":
+            self._active = [(table,) for table in self.columns]
+        elif query.startswith("SHOW COLUMNS FROM `"):
+            table = query.split("`")[1]
+            self._active = [(column,) for column in self.columns[table]]
+        elif "information_schema.COLUMNS" in query:
+            self._active = [("",)]
+        else:
+            self._active = []
+
+    def executemany(self, query, params):
+        rows = list(params)
+        self.executed.append((query, rows))
+        table = query.split("`")[1]
+        self.inserts[table] = rows
 
 
 class FakeEngineConnection:
@@ -141,6 +173,68 @@ class BackupCsvWorkflowTests(TemporaryWorkingDirectoryTestCase):
         self.assertTrue(connection.closed)
         self.assertFalse((self.root / "temp_restore_csv").exists())
 
+    def test_csv_restore_preserves_linked_facture_versement_and_treasury_chain(self):
+        input_zip = self.make_csv_zip(
+            "operational_restore.zip",
+            {
+                "Clients": pd.DataFrame([{"id": 41, "name": "__CODEX_RESTORE_CLIENT"}]),
+                "TreasuryLocations": pd.DataFrame([{"id": 7, "name": "__CODEX_SAFE", "type": "SAFE"}]),
+                "Sales": pd.DataFrame([{"id": 321, "client_id": 41, "total_amount": 100, "final_amount": 100}]),
+                "VersementOperations": pd.DataFrame([{
+                    "id": 1,
+                    "operation_number": "VRS-000001",
+                    "client_id": 41,
+                    "sale_id": 321,
+                    "operation_type": "PRODUCT",
+                }]),
+                "ClientPayments": pd.DataFrame([{
+                    "id": 55,
+                    "client_id": 41,
+                    "sale_id": 321,
+                    "versement_operation_id": 1,
+                    "amount": 25,
+                }]),
+                "MoneyTransactions": pd.DataFrame([{
+                    "id": 77,
+                    "location_id": 7,
+                    "currency_id": 1,
+                    "amount": 25,
+                    "transaction_type": "VERSEMENT_CLIENT",
+                    "related_sale_id": 321,
+                    "related_payment_id": 55,
+                }]),
+            },
+        )
+        columns = {
+            "Clients": ["id", "name"],
+            "TreasuryLocations": ["id", "name", "type"],
+            "Sales": ["id", "client_id", "total_amount", "final_amount"],
+            "VersementOperations": ["id", "operation_number", "client_id", "sale_id", "operation_type"],
+            "ClientPayments": ["id", "client_id", "sale_id", "versement_operation_id", "amount"],
+            "MoneyTransactions": [
+                "id", "location_id", "currency_id", "amount", "transaction_type",
+                "related_sale_id", "related_payment_id",
+            ],
+        }
+        cursor = RestoreChainCursor(columns)
+        connection = ConnectedRaw(cursor)
+
+        ok, _message = BackupManager(FakeDB(connection)).restore_database_csv(str(input_zip))
+
+        self.assertTrue(ok)
+        insert_order = [
+            query.split("`")[1]
+            for query, _params in cursor.executed
+            if query.startswith("INSERT INTO `")
+        ]
+        self.assertEqual(
+            insert_order,
+            ["TreasuryLocations", "Clients", "Sales", "VersementOperations", "ClientPayments", "MoneyTransactions"],
+        )
+        self.assertEqual(cursor.inserts["VersementOperations"][0][1], "VRS-000001")
+        self.assertEqual(cursor.inserts["ClientPayments"][0][3], 1)
+        self.assertEqual(cursor.inserts["MoneyTransactions"][0][-1], 55)
+
     def test_csv_restore_rejects_backup_with_only_empty_tables(self):
         input_zip = self.make_csv_zip(
             "empty.zip", {"Users": pd.DataFrame(columns=["id", "username"])}
@@ -203,6 +297,49 @@ class BackupCsvWorkflowTests(TemporaryWorkingDirectoryTestCase):
         with zipfile.ZipFile(archives[0]) as archive:
             self.assertEqual(archive.namelist(), ["Users.csv"])
         self.assertFalse((self.root / "temp_auto_backup_csv").exists())
+
+
+class LegacySchemaUpgradeTests(unittest.TestCase):
+    def test_forced_upgrade_issues_versement_backfill_and_cash_link_migrations(self):
+        cursor = SchemaCursor()
+
+        SchemaInitializer(FakeDB(FakeConnection(cursor))).initialize(force=True)
+
+        statements = "\n".join(query for query, _params in cursor.executed)
+        self.assertIn("CREATE TABLE IF NOT EXISTS VersementOperations", statements)
+        self.assertIn("ALTER TABLE VersementOperations ADD COLUMN operation_number", statements)
+        self.assertIn("uq_versement_operation_source_payment", statements)
+        self.assertIn("INSERT IGNORE INTO VersementOperations", statements)
+        self.assertIn("SET cp.versement_operation_id = vo.id", statements)
+        self.assertIn("ADD COLUMN related_payment_id", statements)
+        self.assertIn("fk_money_transactions_payment", statements)
+
+    def test_initializer_second_run_with_current_fingerprint_skips_backfill(self):
+        initial_cursor = SchemaCursor()
+        fingerprint = SchemaInitializer._schema_fingerprint()
+        current_cursor = SchemaCursor(responses=[[], (fingerprint,), []])
+        manager = SchemaInitializer(
+            FakeDB(FakeConnection(initial_cursor), FakeConnection(current_cursor))
+        )
+
+        manager.initialize(force=True)
+        manager.initialize()
+
+        first_statements = "\n".join(query for query, _params in initial_cursor.executed)
+        second_statements = "\n".join(query for query, _params in current_cursor.executed)
+        self.assertIn("INSERT IGNORE INTO VersementOperations", first_statements)
+        self.assertNotIn("INSERT IGNORE INTO VersementOperations", second_statements)
+        self.assertIn("SELECT meta_value FROM AppMetadata", second_statements)
+
+    def test_legacy_payment_upgrade_links_rows_without_automatic_deletion(self):
+        payment_sql = "\n".join(PAYMENT_TABLE_QUERIES)
+        financial_sql = "\n".join(FINANCIAL_TABLE_QUERIES)
+
+        self.assertIn("INSERT IGNORE INTO VersementOperations", payment_sql)
+        self.assertIn("WHERE cp.versement_operation_id IS NULL", payment_sql)
+        self.assertNotIn("DELETE FROM ClientPayments", payment_sql)
+        self.assertIn("related_payment_id", financial_sql)
+        self.assertIn("REFERENCES ClientPayments", financial_sql)
 
 
 class ArchiveViewWorkflowTests(TemporaryWorkingDirectoryTestCase):
