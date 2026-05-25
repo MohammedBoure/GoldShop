@@ -13,9 +13,9 @@ python -m unittest discover -s tests
 
 | المؤشر | القيمة |
 | --- | ---: |
-| ملفات الاختبار `test_*.py` | 47 |
-| حالات الاختبار المكتشفة | 763 |
-| الحالات الناجحة المنفذة | 749 |
+| ملفات الاختبار `test_*.py` | 48 |
+| حالات الاختبار المكتشفة | 783 |
+| الحالات الناجحة المنفذة | 769 |
 | الحالات المتجاوزة `skipped` | 14 |
 | حالات الفشل | 0 |
 | الأخطاء | 0 |
@@ -33,9 +33,9 @@ line/branch coverage محسوبة** لأن حزمة `coverage.py` غير مثب�
 
 | المجال | ما تتم تغطيته | ملفات الاختبار |
 | --- | --- | --- |
-| المبيعات والفواتير والـ Versements | إنشاء/قراءة البيع، الدفعات والعربون، ترقيم `facture` و`VRS`، PDF والطباعة الحرارية، قائمة المبيعات ونوافذ التفاصيل | `test_sales_processing.py`, `test_database_sales_extended.py`, `test_invoice_documents.py`, `test_daily_sales_activity.py`, `test_sales_views_and_dialogs.py` |
+| المبيعات والفواتير والـ Versements | إنشاء/قراءة البيع، الدفعات والعربون، ترقيم `facture` و`VRS`، PDF والطباعة الحرارية، طباعة مستندات العميل، قائمة المبيعات ونوافذ التفاصيل | `test_sales_processing.py`, `test_database_sales_extended.py`, `test_invoice_documents.py`, `test_daily_sales_activity.py`, `test_sales_views_and_dialogs.py`, `test_customer_print_and_correction_workflows.py` |
 | نقطة البيع POS | المخزون والباركود، السلة والخصم، الدفع المتعدد والمحفظة، تحويل وزن الذهب، الجلسة وواجهات POS، الدفعة التاريخية | `test_pos_inventory_loader.py`, `test_pos_payment_logic.py`, `test_payment_dialog_workflows.py`, `test_pos_views_and_session_workflows.py` |
-| العملاء والدفعات والصندوق | العملاء، الرصيد والدفعات، `versement` الحر، عرض رقم العملية، التدقيق وإغلاق الصندوق والمستخدمين والجلسات | `test_clients_and_payments.py`, `test_customer_session_dialog_workflows.py`, `test_operations_and_reports.py`, `test_database_users_sessions_extended.py` |
+| العملاء والدفعات والصندوق | العملاء، الرصيد والدفعات، `versement` الحر، شاشة التفاصيل وسجل الوثائق وتصحيح البيع، التدقيق وإغلاق الصندوق والمستخدمين والجلسات | `test_clients_and_payments.py`, `test_customer_session_dialog_workflows.py`, `test_customer_print_and_correction_workflows.py`, `test_operations_and_reports.py`, `test_database_users_sessions_extended.py` |
 | المالية والخزينة | حركات الصندوق، المعادن الفيزيائية، التحويلات، مصروفات، واجهات الخزينة وحواراتها | `test_master_data_and_treasury.py`, `test_financial_utilities.py`, `test_managers_and_ui_helpers.py`, `test_finance_ui_logic.py`, `test_finance_dialog_workflows.py` |
 | المخزون والبيانات المرجعية | إضافة وتعديل وحجز المنتجات، التسعير، قائمة المخزون وفلاترها، نموذج الدفعات وجدول الجلسة، التصنيفات والمعادن والعملات والمواقع والملاحظات | `test_inventory_and_sale_writer_extended.py`, `test_inventory_form_logic.py`, `test_inventory_tabs_and_listing_workflows.py`, `test_product_dialog_workflows.py`, `test_price_update_dialog_logic.py`, `test_master_data_ui_workflows.py`, `test_database_services_reference_extended.py` |
 | الموردون والخدمات | أرصدة الموردين وتسوياتهم، واجهات وحوارات المورد، الإصلاحات والحرفيون | `test_supplier_manager.py`, `test_database_supplier_extended.py`, `test_supplier_dialog_workflows.py`, `test_partners_view_logic.py`, `test_services_ui_logic.py` |
@@ -50,6 +50,7 @@ line/branch coverage محسوبة** لأن حزمة `coverage.py` غير مثب�
 ```text
 test_audit_deposits_and_sale_items.py
 test_clients_and_payments.py
+test_customer_print_and_correction_workflows.py
 test_customer_session_dialog_workflows.py
 test_daily_sales_activity.py
 test_database_backup_archive_workflows.py
