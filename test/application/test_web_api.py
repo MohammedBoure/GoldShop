@@ -110,6 +110,18 @@ class AppHelperTests(unittest.TestCase):
 class AuthenticatedApiTests(unittest.TestCase):
     def setUp(self):
         root_app.flask_app.config.update(TESTING=True)
+        for manager in (
+            root_app.sale_reader,
+            root_app.payment_manager,
+            root_app.inventory_manager,
+            root_app.client_manager,
+            root_app.supplier_manager,
+            root_app.stats_manager,
+            root_app.repair_manager,
+            root_app.treasury_manager,
+            root_app.reports_manager,
+        ):
+            manager.reset_mock(return_value=True, side_effect=True)
         self.patchers = [
             patch.object(root_app, "web_password_configured", return_value=True),
             patch.object(root_app, "verify_web_password", return_value=True),
@@ -187,6 +199,275 @@ class AuthenticatedApiTests(unittest.TestCase):
         self.assertEqual(kwargs["sort_col"], 0)
         self.assertEqual(kwargs["min_weight"], 1.25)
         self.assertTrue(payload["meta"]["has_more"])
+
+    def test_sales_routes_forward_filters_return_details_and_report_missing_sale(self):
+        rows = [{"sale_id": 13, "payment_status": "Partial"}]
+        root_app.sale_reader.get_excel_style_transactions_paginated.return_value = rows
+        response = self.client.get(
+            "/api/v1/sales?page=2&per_page=999&search=Aya&debt_status=WITH_DEBT"
+            "&payment_type=FACTURE&start_date=2026-05-01&end_date=2026-05-20"
+        )
+        payload = response.get_json()
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(payload["data"], rows)
+        self.assertEqual(payload["meta"]["per_page"], 200)
+        self.assertEqual(payload["meta"]["returned"], 1)
+        root_app.sale_reader.get_excel_style_transactions_paginated.assert_called_once_with(
+            search_text="Aya",
+            debt_status="WITH_DEBT",
+            payment_type="FACTURE",
+            start_date="2026-05-01",
+            end_date="2026-05-20",
+            limit=200,
+            offset=200,
+        )
+
+        root_app.sale_reader.get_sale_details.return_value = {"id": 13, "items": [{"id": 2}]}
+        detail = self.client.get("/api/v1/sales/13")
+        self.assertEqual(detail.get_json()["data"]["items"][0]["id"], 2)
+        root_app.sale_reader.get_sale_details.assert_called_once_with(13)
+
+        root_app.sale_reader.get_sale_details.return_value = None
+        missing = self.client.get("/api/v1/sales/999")
+        self.assertEqual(missing.status_code, 404)
+        self.assertFalse(missing.get_json()["success"])
+
+    def test_client_routes_cover_listing_balances_payments_and_unpaid_sales(self):
+        root_app.client_manager.get_clients_paginated.return_value = [{"id": 7, "name": "Aya"}]
+        with patch.object(root_app, "_fetch_one", return_value={"total": 41}) as fetch_one:
+            listing = self.client.get("/api/v1/clients?page=2&per_page=999&search=Aya")
+        listing_payload = listing.get_json()
+        self.assertEqual(listing_payload["data"][0]["name"], "Aya")
+        self.assertEqual(listing_payload["meta"]["total"], 41)
+        root_app.client_manager.get_clients_paginated.assert_called_once_with(
+            search_text="Aya", limit=200, offset=200
+        )
+        self.assertEqual(fetch_one.call_args.args[1], ["%Aya%", "%Aya%"])
+
+        root_app.client_manager.get_client_by_id.return_value = {"id": 7, "name": "Aya"}
+        root_app.client_manager.get_client_current_balances.return_value = [{"name": "DZD", "balance": 90}]
+        root_app.payment_manager.get_payments_by_client.return_value = [{"id": 21, "amount": 10}]
+        root_app.sale_reader.get_unpaid_items_for_client.return_value = [{"sale_id": 4}]
+        self.assertEqual(self.client.get("/api/v1/clients/7").get_json()["data"]["name"], "Aya")
+        self.assertEqual(self.client.get("/api/v1/clients/7/balances").get_json()["data"][0]["balance"], 90)
+        self.assertEqual(self.client.get("/api/v1/clients/7/payments").get_json()["data"][0]["id"], 21)
+        self.assertEqual(self.client.get("/api/v1/clients/7/unpaid-sales").get_json()["data"][0]["sale_id"], 4)
+
+        with (
+            patch.object(root_app, "_fetch_rows", return_value=[{"id": 14, "client_id": 7}]) as fetch_rows,
+            patch.object(root_app, "_fetch_one", return_value={"total": 1}),
+        ):
+            sales = self.client.get("/api/v1/clients/7/sales?page=1&per_page=10")
+        self.assertEqual(sales.get_json()["data"][0]["id"], 14)
+        self.assertEqual(fetch_rows.call_args.args[1], (7, 10, 0))
+
+    def test_client_subresources_return_404_before_child_lookups(self):
+        root_app.client_manager.get_client_by_id.return_value = None
+        for path in (
+            "/api/v1/clients/404",
+            "/api/v1/clients/404/balances",
+            "/api/v1/clients/404/payments",
+            "/api/v1/clients/404/unpaid-sales",
+            "/api/v1/clients/404/sales",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(path).status_code, 404)
+        root_app.client_manager.get_client_current_balances.assert_not_called()
+        root_app.payment_manager.get_payments_by_client.assert_not_called()
+        root_app.sale_reader.get_unpaid_items_for_client.assert_not_called()
+
+    def test_supplier_routes_filter_page_return_balances_history_and_missing_resource(self):
+        root_app.supplier_manager.get_all_suppliers.return_value = [
+            {"id": 1, "name": "Atelier Ali", "phone": "100"},
+            {"id": 2, "name": "Ali Or", "phone": "200"},
+            {"id": 3, "name": "Samir", "phone": "300"},
+        ]
+        listing = self.client.get("/api/v1/suppliers?search=ali&page=2&per_page=1")
+        self.assertEqual(listing.get_json()["data"], [{"id": 2, "name": "Ali Or", "phone": "200"}])
+        self.assertEqual(listing.get_json()["meta"]["total"], 2)
+
+        root_app.supplier_manager.get_supplier_current_balances.return_value = [{"code": "OR", "balance": 2.5}]
+        root_app.supplier_manager.get_supplier_history.return_value = [{"type": "PAYMENT_CASH"}]
+        with patch.object(root_app, "_fetch_one", side_effect=[{"id": 2, "name": "Ali"}, {"id": 2}, {"id": 2}]):
+            detail = self.client.get("/api/v1/suppliers/2")
+            balances = self.client.get("/api/v1/suppliers/2/balances")
+            history = self.client.get(
+                "/api/v1/suppliers/2/history?start_date=2026-05-01&end_date=2026-05-25"
+            )
+        self.assertEqual(detail.get_json()["data"]["name"], "Ali")
+        self.assertEqual(balances.get_json()["data"][0]["code"], "OR")
+        self.assertEqual(history.get_json()["meta"]["total"], 1)
+        root_app.supplier_manager.get_supplier_history.assert_called_once_with(
+            2, start_date="2026-05-01", end_date="2026-05-25"
+        )
+
+        with patch.object(root_app, "_fetch_one", return_value=None):
+            self.assertEqual(self.client.get("/api/v1/suppliers/88").status_code, 404)
+            self.assertEqual(self.client.get("/api/v1/suppliers/88/balances").status_code, 404)
+            self.assertEqual(self.client.get("/api/v1/suppliers/88/history").status_code, 404)
+
+    def test_payments_route_builds_filtered_paginated_read_query_and_ignores_bad_id(self):
+        with (
+            patch.object(root_app, "_fetch_one", return_value={"total": 225}) as fetch_one,
+            patch.object(root_app, "_fetch_rows", return_value=[{"id": 31, "operation_number": "VRS-000031"}]) as fetch_rows,
+        ):
+            response = self.client.get(
+                "/api/v1/payments?page=2&per_page=999&search=Aya&client_id=bad&sale_id=9"
+                "&payment_type=VERSEMENT_LIBRE&start_date=2026-05-01&end_date=2026-05-25"
+            )
+        payload = response.get_json()
+        self.assertEqual(payload["data"][0]["operation_number"], "VRS-000031")
+        self.assertEqual(payload["meta"]["per_page"], 200)
+        count_params = fetch_one.call_args.args[1]
+        self.assertEqual(
+            count_params,
+            ["%Aya%", "%Aya%", "%Aya%", 9, "VERSEMENT_LIBRE", "2026-05-01", "2026-05-25"],
+        )
+        self.assertEqual(fetch_rows.call_args.args[1][-2:], [200, 200])
+
+    def test_expenses_route_forwards_filters_and_clamps_pagination(self):
+        with (
+            patch.object(root_app, "_fetch_one", return_value={"total": 4}) as fetch_one,
+            patch.object(root_app, "_fetch_rows", return_value=[{"id": 5, "expense_type": "OPERATIONAL"}]) as fetch_rows,
+        ):
+            response = self.client.get(
+                "/api/v1/expenses?page=0&per_page=999&start_date=2026-05-01&end_date=2026-05-25"
+                "&expense_type=OPERATIONAL&category_id=bad&location_id=2&currency_id=1&search=loyer"
+            )
+        payload = response.get_json()
+        self.assertEqual(payload["data"][0]["id"], 5)
+        self.assertEqual(payload["meta"]["page"], 1)
+        self.assertEqual(
+            fetch_one.call_args.args[1],
+            ["2026-05-01", "2026-05-25", "OPERATIONAL", 2, 1, "%loyer%", "%loyer%", "%loyer%"],
+        )
+        self.assertEqual(fetch_rows.call_args.args[1][-2:], [200, 0])
+
+    def test_repairs_routes_forward_range_status_return_stats_and_missing_repair(self):
+        root_app.repair_manager.get_repairs_count.return_value = 450
+        root_app.repair_manager.get_all_repairs.return_value = [{"id": 4, "status": "Ready"}]
+        response = self.client.get(
+            "/api/v1/repairs?page=2&per_page=999&status=Ready"
+            "&start_date=2026-05-01&end_date=2026-05-25"
+        )
+        self.assertTrue(response.get_json()["meta"]["has_more"])
+        root_app.repair_manager.get_repairs_count.assert_called_once_with(
+            status_filter="Ready", start_date="2026-05-01", end_date="2026-05-25"
+        )
+        root_app.repair_manager.get_all_repairs.assert_called_once_with(
+            status_filter="Ready", start_date="2026-05-01", end_date="2026-05-25",
+            limit=200, offset=200
+        )
+
+        root_app.repair_manager.get_repair_by_id.return_value = {"id": 4, "status": "Ready"}
+        root_app.repair_manager.get_repair_statistics.return_value = {"total_revenue": 100}
+        self.assertEqual(self.client.get("/api/v1/repairs/4").get_json()["data"]["id"], 4)
+        stats = self.client.get("/api/v1/repairs/stats?start_date=2026-05-01&end_date=2026-05-25")
+        self.assertEqual(stats.get_json()["data"]["total_revenue"], 100)
+        root_app.repair_manager.get_repair_statistics.assert_called_once_with(
+            start_date="2026-05-01", end_date="2026-05-25"
+        )
+        root_app.repair_manager.get_repair_by_id.return_value = None
+        self.assertEqual(self.client.get("/api/v1/repairs/404").status_code, 404)
+
+    def test_treasury_routes_cover_locations_balances_and_filtered_transactions(self):
+        root_app.treasury_manager.get_all_locations.return_value = [{"id": 2, "type": "REGISTER"}]
+        root_app.treasury_manager.get_all_balances.return_value = [{"location_id": 2, "balance": 90}]
+        locations = self.client.get("/api/v1/treasury/locations?type=REGISTER&include_inactive=true")
+        balances = self.client.get("/api/v1/treasury/balances")
+        self.assertEqual(locations.get_json()["meta"]["total"], 1)
+        self.assertEqual(balances.get_json()["data"][0]["balance"], 90)
+        root_app.treasury_manager.get_all_locations.assert_called_once_with(
+            type_filter="REGISTER", only_active=False
+        )
+
+        with (
+            patch.object(root_app, "_fetch_one", return_value={"total": 300}) as fetch_one,
+            patch.object(root_app, "_fetch_rows", return_value=[{"id": 1, "amount": -25}]) as fetch_rows,
+        ):
+            transactions = self.client.get(
+                "/api/v1/treasury/transactions?page=2&per_page=999&location_id=2&currency_id=1"
+                "&transaction_type=EXPENSE&start_date=2026-05-01&end_date=2026-05-25"
+            )
+        self.assertEqual(transactions.get_json()["data"][0]["amount"], -25)
+        self.assertEqual(
+            fetch_one.call_args.args[1],
+            [2, 1, "EXPENSE", "2026-05-01", "2026-05-25"],
+        )
+        self.assertEqual(fetch_rows.call_args.args[1][-2:], [200, 200])
+
+    def test_daily_and_range_reports_forward_dates_and_return_payload(self):
+        root_app.reports_manager.get_daily_summary.return_value = {"sales_total": 30}
+        root_app.reports_manager.get_custom_range_summary.return_value = {"sales_total": 75}
+        daily = self.client.get("/api/v1/reports/daily?date=2026-05-24")
+        range_response = self.client.get("/api/v1/reports/range?start_date=2026-05-01")
+        self.assertEqual(daily.get_json()["data"]["sales_total"], 30)
+        self.assertEqual(daily.get_json()["meta"]["date"], "2026-05-24")
+        self.assertEqual(range_response.get_json()["data"]["sales_total"], 75)
+        root_app.reports_manager.get_daily_summary.assert_called_once_with("2026-05-24")
+        root_app.reports_manager.get_custom_range_summary.assert_called_once_with("2026-05-01", "2026-05-01")
+
+    def test_search_returns_all_business_result_groups_and_clamps_limit(self):
+        result_sets = [
+            [{"id": 1, "name": "Aya"}],
+            [{"id": 2, "name": "Bague"}],
+            [{"id": 3, "name": "Atelier Aya"}],
+            [{"id": 4, "client_name": "Aya"}],
+        ]
+        with patch.object(root_app, "_fetch_rows", side_effect=result_sets) as fetch_rows:
+            response = self.client.get("/api/v1/search?q=Aya&limit=999")
+        payload = response.get_json()
+        self.assertEqual(payload["data"]["clients"][0]["name"], "Aya")
+        self.assertEqual(payload["data"]["inventory"][0]["name"], "Bague")
+        self.assertEqual(payload["data"]["suppliers"][0]["id"], 3)
+        self.assertEqual(payload["data"]["sales"][0]["id"], 4)
+        self.assertEqual(payload["meta"], {"q": "Aya", "limit": 50})
+        self.assertEqual(fetch_rows.call_count, 4)
+        for call in fetch_rows.call_args_list:
+            self.assertEqual(call.args[1], ("%Aya%", "%Aya%", 50))
+
+    def test_business_api_failures_return_safe_json_errors(self):
+        cases = [
+            ("/api/v1/sales", root_app.sale_reader.get_excel_style_transactions_paginated),
+            ("/api/v1/clients", root_app.client_manager.get_clients_paginated),
+            ("/api/v1/suppliers", root_app.supplier_manager.get_all_suppliers),
+            ("/api/v1/repairs", root_app.repair_manager.get_repairs_count),
+            ("/api/v1/treasury/locations", root_app.treasury_manager.get_all_locations),
+            ("/api/v1/treasury/balances", root_app.treasury_manager.get_all_balances),
+            ("/api/v1/reports/daily", root_app.reports_manager.get_daily_summary),
+        ]
+        for path, method in cases:
+            with self.subTest(path=path):
+                method.side_effect = RuntimeError("manager unavailable")
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 500)
+                self.assertFalse(response.get_json()["success"])
+                self.assertIn("error", response.get_json())
+                method.reset_mock(side_effect=True)
+
+        for path in ("/api/v1/payments", "/api/v1/expenses", "/api/v1/treasury/transactions"):
+            with self.subTest(path=path), patch.object(root_app, "_fetch_one", side_effect=RuntimeError("db unavailable")):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 500)
+                self.assertFalse(response.get_json()["success"])
+        with patch.object(root_app, "_fetch_rows", side_effect=RuntimeError("db unavailable")):
+            self.assertEqual(self.client.get("/api/v1/search?q=Aya").status_code, 500)
+
+    def test_primary_html_pages_render_expected_templates_without_api_authentication(self):
+        pages = {
+            "/sales": "sales.html",
+            "/versements": "versements.html",
+            "/inventory": "inventory.html",
+            "/finance": "finance.html",
+        }
+        with patch.object(root_app, "render_template", side_effect=lambda name: f"rendered:{name}") as render:
+            for path, template in pages.items():
+                with self.subTest(path=path):
+                    response = self.client.get(path)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.get_data(as_text=True), f"rendered:{template}")
+        self.assertEqual([call.args[0] for call in render.call_args_list], list(pages.values()))
+        self.verify.assert_not_called()
 
     def test_gold_price_update_deduplicates_target_metals_and_can_skip_currency_update(self):
         reference = {"id": 1, "purity_value": 750, "metal_category": "GOLD"}
