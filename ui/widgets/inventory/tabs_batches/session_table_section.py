@@ -30,6 +30,7 @@ class SessionTableSection(QGroupBox):
     def __init__(self, manager, parent=None):
         super().__init__("📦 Articles ajoutés lors de cette session", parent)
         self.manager = manager
+        self._items = []
         self.setStyleSheet(
             "QGroupBox { font-weight: bold; font-size: 16px; color: #2c3e50;"
             " border: 2px solid #bdc3c7; border-radius: 8px;"
@@ -149,8 +150,6 @@ class SessionTableSection(QGroupBox):
     # ----------------------------------------------------------
     # API عام
     # ----------------------------------------------------------
-    _items: list = []   # مرجع مشترك — يُهيَّأ في refresh()
-
     def set_items(self, items: list):
         self._items = items
         self._refresh_table()
