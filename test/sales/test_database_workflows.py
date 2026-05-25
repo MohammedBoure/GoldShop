@@ -398,7 +398,7 @@ class SaleWriterExtendedTests(unittest.TestCase):
         self.assertEqual(conn.rollbacks, 1)
 
     @patch("database.sales_manager.sale_writer.ensure_versement_operation", return_value=47)
-    def test_force_correction_decrease_records_signed_withdrawal_adjustment(self, _ensure):
+    def test_force_correction_decrease_records_cash_withdrawal_without_negative_versement(self, ensure):
         cursor = ScriptedCursor(responses=[{"paid_amount": 80, "client_id": 2}, [], [], []])
         writer = SaleWriter(FakeDB(FakeConnection(cursor)))
         writer._sync_sale_items_and_inventory = Mock()
@@ -415,12 +415,11 @@ class SaleWriterExtendedTests(unittest.TestCase):
         money_params = next(
             params for query, params in cursor.executed if "INSERT INTO MoneyTransactions" in query
         )
-        payment_params = next(
-            params for query, params in cursor.executed if "INSERT INTO ClientPayments" in query
-        )
         self.assertEqual(money_params[0:2], (-30.0, "SALE_CORRECTION_WITHDRAWAL"))
-        self.assertEqual(payment_params[3:5], (-30.0, -30.0))
-        self.assertEqual(payment_params[5:], ("Correction Admin: Paid amount entered twice", 7))
+        self.assertFalse(
+            any("INSERT INTO ClientPayments" in query for query, _params in cursor.executed)
+        )
+        ensure.assert_not_called()
 
     def test_sync_returns_without_updates_when_sale_has_no_items(self):
         cursor = ScriptedCursor(responses=[[]])

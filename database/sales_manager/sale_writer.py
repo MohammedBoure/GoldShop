@@ -496,25 +496,28 @@ class SaleWriter:
                     operator_id,
                 ))
 
-                operation_id = ensure_versement_operation(
-                    cursor,
-                    client_id=client_id,
-                    sale_id=sale_id,
-                    payment_type='CORRECTION_ADMIN',
-                )
-                cursor.execute("""
-                    INSERT INTO ClientPayments
-                    (client_id, sale_id, versement_operation_id, amount, used_amount, payment_type, notes, user_id)
-                    VALUES (%s, %s, %s, %s, %s, 'CORRECTION_ADMIN', %s, %s)
-                """, (
-                    client_id,
-                    sale_id,
-                    operation_id,
-                    money_difference,
-                    money_difference,
-                    f"Correction Admin: {reason}",
-                    operator_id,
-                ))
+                # A payment document represents collected funds; a reduction is
+                # audited by the cash withdrawal and SystemLogs, never a negative versement.
+                if money_difference > 0:
+                    operation_id = ensure_versement_operation(
+                        cursor,
+                        client_id=client_id,
+                        sale_id=sale_id,
+                        payment_type='CORRECTION_ADMIN',
+                    )
+                    cursor.execute("""
+                        INSERT INTO ClientPayments
+                        (client_id, sale_id, versement_operation_id, amount, used_amount, payment_type, notes, user_id)
+                        VALUES (%s, %s, %s, %s, %s, 'CORRECTION_ADMIN', %s, %s)
+                    """, (
+                        client_id,
+                        sale_id,
+                        operation_id,
+                        money_difference,
+                        money_difference,
+                        f"Correction Admin: {reason}",
+                        operator_id,
+                    ))
 
             if replacement_item and new_inv_id != replacement_item['inventory_id']:
                 old_inv_id = replacement_item['inventory_id']
