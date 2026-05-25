@@ -1,0 +1,279 @@
+import unittest
+from unittest.mock import Mock, patch
+
+from database.sales_manager.sale_payment_processor import SalePaymentProcessor
+from database.sales_manager.sale_writer import SaleWriter
+from tests.support import FakeConnection, FakeDB, ScriptedCursor
+
+
+class InstallmentPaymentExtendedTests(unittest.TestCase):
+    @patch("database.sales_manager.sale_payment_processor.ensure_versement_operation", return_value=61)
+    def test_partial_allocation_updates_item_and_deposits_unallocated_balance(self, _ensure):
+        cursor = ScriptedCursor(
+            responses=[
+                [],
+                {"total_amount": 100, "final_amount": 100},
+                [{
+                    "sale_item_id": 9,
+                    "inventory_id": 4,
+                    "sold_price": 100,
+                    "sold_weight": 10,
+                    "item_paid_weight": 0,
+                    "is_delivered": False,
+                }],
+                [],
+                [],
+                {"final_amount": 100, "paid_amount": 60, "remaining_weight": 4},
+                [],
+                [],
+                [],
+                [],
+            ]
+        )
+        conn = FakeConnection(cursor)
+        manager = SalePaymentProcessor(FakeDB(conn))
+        manager.recalculate_sale_status = Mock(return_value=True)
+
+        result = manager.process_installment_payment(
+            3, 100, [{"sale_id": 7, "amount_allocated": 60, "inventory_ids": "4,5"}],
+            session_id=8, user_id=2, current_gold_rate=10,
+        )
+
+        self.assertTrue(result)
+        self.assertEqual(cursor.executed[3][1], (6.0, False, False, 9))
+        self.assertEqual(cursor.executed[4][1], (6.0, "Partially_Sold", 4))
+        self.assertEqual(cursor.executed[7][1][2], 61)
+        self.assertIn("ClientWalletTransactions", cursor.executed[8][0])
+        self.assertEqual(cursor.executed[8][1], (3, 40.0, 2))
+        manager.recalculate_sale_status.assert_called_once_with(7)
+        self.assertEqual(conn.commits, 1)
+
+    @patch("database.sales_manager.sale_payment_processor.ensure_versement_operation", return_value=62)
+    def test_final_installment_marks_delivered_item_and_paid_document(self, _ensure):
+        cursor = ScriptedCursor(
+            responses=[
+                [],
+                {"total_amount": 100, "final_amount": 100},
+                [{
+                    "sale_item_id": 5,
+                    "inventory_id": 6,
+                    "sold_price": 100,
+                    "sold_weight": 5,
+                    "item_paid_weight": 0,
+                    "is_delivered": False,
+                }],
+                [],
+                [],
+                {"final_amount": 100, "paid_amount": 100, "remaining_weight": 0},
+                [],
+                [],
+                [],
+            ]
+        )
+        manager = SalePaymentProcessor(FakeDB(FakeConnection(cursor)))
+        manager.recalculate_sale_status = Mock(return_value=True)
+
+        self.assertTrue(manager.process_installment_payment(
+            2, 100, [{"sale_id": 11, "amount_allocated": 100}], 4, current_gold_rate=20
+        ))
+        self.assertEqual(cursor.executed[3][1], (5.0, True, True, 5))
+        self.assertEqual(cursor.executed[4][1], (5.0, "Sold", 6))
+        self.assertEqual(cursor.executed[6][1], ("Paid", 11))
+        self.assertEqual(cursor.executed[7][1][6], "PAIEMENT_FACTURE")
+
+    def test_zero_allocation_creates_only_free_wallet_deposit_and_cash_entry(self):
+        cursor = ScriptedCursor()
+        manager = SalePaymentProcessor(FakeDB(FakeConnection(cursor)))
+
+        self.assertTrue(manager.process_installment_payment(
+            2, 30, [{"sale_id": 4, "amount_allocated": 0}], 5, user_id=9
+        ))
+        self.assertEqual(len(cursor.executed), 2)
+        self.assertIn("ClientWalletTransactions", cursor.executed[0][0])
+        self.assertIn("MoneyTransactions", cursor.executed[1][0])
+
+    def test_installment_failure_returns_false(self):
+        cursor = ScriptedCursor(responses=[RuntimeError("broken update")])
+        manager = SalePaymentProcessor(FakeDB(FakeConnection(cursor)))
+
+        self.assertFalse(manager.process_installment_payment(
+            2, 10, [{"sale_id": 1, "amount_allocated": 10}], 1
+        ))
+
+
+class ReservedPaymentExtendedTests(unittest.TestCase):
+    @patch("database.sales_manager.sale_payment_processor.ensure_versement_operation", return_value=70)
+    def test_reserved_payment_clamps_delivery_weight_and_updates_effective_rate(self, _ensure):
+        cursor = ScriptedCursor(
+            responses=[
+                [],
+                [],
+                {"sold_weight": 5, "item_paid_weight": 4},
+                [],
+                [],
+                [],
+            ],
+            lastrowid=33,
+        )
+        conn = FakeConnection(cursor)
+        manager = SalePaymentProcessor(FakeDB(conn))
+        manager.recalculate_sale_status = Mock(return_value=True)
+
+        self.assertTrue(manager.process_reserved_item_payment(
+            2, 8, 12, 100, 5, 2, 45, 3, "Ring", source_payment_id=9,
+            metal_purity_at_payment=750,
+        ))
+
+        self.assertEqual(cursor.executed[1][1], (5, 5, 12))
+        self.assertEqual(cursor.executed[3][1], (5.0, True, True, 12, 8))
+        self.assertIn("status = 'Sold'", cursor.executed[4][0])
+        self.assertEqual(cursor.executed[5][1], (100.0, 1.0, 750, 33))
+        manager.recalculate_sale_status.assert_called_once_with(12)
+        self.assertEqual(conn.commits, 1)
+        self.assertTrue(conn.closed)
+
+    @patch("database.sales_manager.sale_payment_processor.ensure_versement_operation", return_value=71)
+    def test_reserved_payment_without_matching_item_still_records_payment(self, _ensure):
+        cursor = ScriptedCursor(responses=[[], None, []], lastrowid=15)
+        manager = SalePaymentProcessor(FakeDB(FakeConnection(cursor)))
+        manager.recalculate_sale_status = Mock(return_value=True)
+
+        self.assertTrue(manager.process_reserved_item_payment(
+            2, 8, 12, 30, 0, 0, 20, 3, "Ring"
+        ))
+        self.assertEqual(cursor.executed[2][1], (20, 0, 0.0, 15))
+        manager.recalculate_sale_status.assert_called_once_with(12)
+
+    def test_recalculation_without_payments_marks_sale_unpaid(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {"total_amount": 50, "final_amount": 50, "total_weight": 2},
+                {"total_paid": None, "total_paid_weight": None},
+                [],
+            ]
+        )
+        manager = SalePaymentProcessor(FakeDB(FakeConnection(cursor)))
+
+        self.assertTrue(manager.recalculate_sale_status(6))
+        self.assertEqual(cursor.executed[2][1], (0.0, 0.0, 2.0, "Unpaid", 6))
+
+
+class SaleWriterExtendedTests(unittest.TestCase):
+    def test_anonymous_unpaid_sale_uses_walk_in_client_without_wallet_deposit(self):
+        cursor = ScriptedCursor(responses=[[], [], None, [], []], lastrowid=90)
+        writer = SaleWriter(FakeDB(FakeConnection(cursor)))
+        item = {
+            "id": 3,
+            "item_type": "WEIGHT",
+            "selling_price": 100,
+            "weight": 2,
+            "metal_cost_per_gram": 20,
+            "labor_cost_per_gram": 5,
+        }
+
+        self.assertEqual(writer.create_sale_transaction(None, [item], 0, 0), (True, 90))
+        self.assertEqual(cursor.executed[0][1][0], 1)
+        self.assertEqual(cursor.executed[0][1][-1], "Unpaid")
+        self.assertFalse(any("ClientWalletTransactions" in query for query, _params in cursor.executed))
+
+    def test_create_sale_rolls_back_when_insert_fails(self):
+        cursor = ScriptedCursor(responses=[RuntimeError("sale insert failed")])
+        conn = FakeConnection(cursor)
+        writer = SaleWriter(FakeDB(conn))
+
+        result, message = writer.create_sale_transaction(2, [], 0, 0)
+
+        self.assertFalse(result)
+        self.assertIn("sale insert failed", message)
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertTrue(conn.closed)
+
+    @patch("database.sales_manager.sale_writer.attach_source_payment_to_operation")
+    @patch("database.sales_manager.sale_writer.ensure_versement_operation", return_value=42)
+    def test_delete_paid_customer_sale_refunds_and_converts_payments_to_free_versements(
+        self, _ensure, attach
+    ):
+        cursor = ScriptedCursor(
+            responses=[
+                {"client_id": 2, "paid_amount": 80},
+                [{"inventory_id": 7, "sold_weight": 2, "sold_price": 100}],
+                {"weight": 2, "selling_price": 100},
+                [],
+                [],
+                [{"location_id": 4, "currency_id": 1, "amount": 80, "session_id": 6}],
+                {"id": 10},
+                [],
+                [{"source_payment_id": 17, "amount": 30}],
+                [],
+                [{"id": 18}],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+                [],
+            ]
+        )
+        conn = FakeConnection(cursor)
+        writer = SaleWriter(FakeDB(conn))
+
+        self.assertTrue(writer.delete_sale(5))
+
+        queries = [query for query, _params in cursor.executed]
+        self.assertTrue(any("'REFUND'" in query for query in queries))
+        self.assertTrue(any("payment_type = 'VERSEMENT_LIBRE'" in query for query in queries))
+        self.assertTrue(any("'DEPOSIT'" in query for query in queries))
+        attach.assert_called_once_with(cursor, 42, 18)
+        self.assertEqual(conn.commits, 1)
+
+    @patch("database.sales_manager.sale_writer.ensure_versement_operation", return_value=45)
+    def test_force_correction_records_amount_delta_and_swaps_inventory(self, _ensure):
+        cursor = ScriptedCursor(
+            responses=[
+                {"paid_amount": 50, "client_id": 2},
+                [],
+                [],
+                [],
+                {"id": 4, "inventory_id": 8},
+                [],
+                [],
+            ]
+        )
+        conn = FakeConnection(cursor)
+        writer = SaleWriter(FakeDB(conn))
+        writer._sync_sale_items_and_inventory = Mock()
+        corrected = {
+            "final_amount": 120,
+            "paid_amount": 80,
+            "total_weight": 6,
+            "paid_weight": 4,
+            "remaining_weight": 2,
+            "payment_status": "Partial",
+            "new_inventory_id": 9,
+        }
+
+        self.assertTrue(writer.force_correct_sale_and_item(3, corrected))
+        self.assertEqual(cursor.executed[2][1][0:2], (30.0, "SALE_CORRECTION_DEPOSIT"))
+        self.assertEqual(cursor.executed[3][1][3:5], (30.0, 30.0))
+        self.assertEqual(cursor.executed[6][1], (9, 4))
+        writer._sync_sale_items_and_inventory.assert_called_once_with(cursor, 3, 6.0, 2.0, "Partial")
+        self.assertEqual(conn.commits, 1)
+
+    def test_force_correction_rejects_missing_sale_and_rolls_back(self):
+        cursor = ScriptedCursor(responses=[None])
+        conn = FakeConnection(cursor)
+        writer = SaleWriter(FakeDB(conn))
+
+        self.assertFalse(writer.force_correct_sale_and_item(999, {"paid_amount": 0}))
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertTrue(conn.closed)
+
+    def test_sync_returns_without_updates_when_sale_has_no_items(self):
+        cursor = ScriptedCursor(responses=[[]])
+        SaleWriter(None)._sync_sale_items_and_inventory(cursor, 7, 2, 1, "Partial")
+        self.assertEqual(len(cursor.executed), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
