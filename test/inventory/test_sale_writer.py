@@ -253,6 +253,7 @@ class SaleWriterTransactionTests(unittest.TestCase):
         conn = FakeConnection(cursor)
         writer = SaleWriter(FakeDB(conn))
         self.assertFalse(writer.delete_sale(99))
+        self.assertEqual(conn.rollbacks, 1)
         self.assertTrue(conn.closed)
 
     def test_delete_unpaid_sale_clears_rows_after_no_refunds_are_needed(self):

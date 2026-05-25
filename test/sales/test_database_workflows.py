@@ -190,7 +190,7 @@ class SaleWriterExtendedTests(unittest.TestCase):
 
     @patch("database.sales_manager.sale_writer.attach_source_payment_to_operation")
     @patch("database.sales_manager.sale_writer.ensure_versement_operation", return_value=42)
-    def test_delete_paid_customer_sale_refunds_and_converts_payments_to_free_versements(
+    def test_delete_paid_customer_sale_returns_source_and_deposits_only_direct_payment(
         self, _ensure, attach
     ):
         cursor = ScriptedCursor(
@@ -205,7 +205,7 @@ class SaleWriterExtendedTests(unittest.TestCase):
                 [],
                 [{"source_payment_id": 17, "amount": 30}],
                 [],
-                [{"id": 18}],
+                [{"id": 18, "amount": 50}],
                 [],
                 [],
                 [],
@@ -224,6 +224,13 @@ class SaleWriterExtendedTests(unittest.TestCase):
         self.assertTrue(any("'REFUND'" in query for query in queries))
         self.assertTrue(any("payment_type = 'VERSEMENT_LIBRE'" in query for query in queries))
         self.assertTrue(any("'DEPOSIT'" in query for query in queries))
+        deposit_query, deposit_params = next(
+            (query, params)
+            for query, params in cursor.executed
+            if "'DEPOSIT'" in query and "MoneyTransactions" in query
+        )
+        self.assertIn("related_payment_id", deposit_query)
+        self.assertEqual(deposit_params, (4, 50.0, "Transfert vers Versement Libre (Annulation Vente #5)", 10, 18, 2))
         attach.assert_called_once_with(cursor, 42, 18)
         self.assertEqual(conn.commits, 1)
 

@@ -105,13 +105,14 @@ class ClientPaymentManager:
             remaining = amount_total - used_so_far
 
             # 3. التحقق من الرصيد مع هامش تسامح بسيط جداً لتفادي البقايا الوهمية
-            if remaining >= (amount_needed - Decimal('0.05')):
+            if remaining > Decimal('0.00') and remaining >= (amount_needed - Decimal('0.05')):
+                amount_to_apply = min(amount_needed, remaining)
                 # 4. التحديث الآن آمن 100%
                 cursor.execute("""
                     UPDATE ClientPayments 
                     SET used_amount = used_amount + %s 
                     WHERE id = %s
-                """, (float(amount_needed), payment_id))
+                """, (float(amount_to_apply), payment_id))
                 
                 conn.commit()
                 return True
@@ -385,6 +386,16 @@ class ClientPaymentManager:
                     # 🟢 ب. تحديث المخزون بدقة (Inventory) باستخدام الدالة الجديدة
                     self._distribute_remaining_weight_to_inventory(cursor, sale_id, new_remaining_weight)
 
+            source_payment_id = int(payment.get('source_payment_id') or 0)
+            if source_payment_id > 0:
+                cursor.execute("""
+                    UPDATE ClientPayments
+                    SET used_amount = GREATEST(0, used_amount - %s)
+                    WHERE id = %s
+                """, (float(payment.get('amount') or 0), source_payment_id))
+
+            self._reverse_linked_cash_transactions(cursor, payment)
+
             # 3. حذف الدفعة من السجل
             cursor.execute("DELETE FROM ClientPayments WHERE id = %s", (payment_id,))
             conn.commit()
@@ -396,6 +407,41 @@ class ClientPaymentManager:
             return False
         finally:
             if conn: conn.close()
+
+    @staticmethod
+    def _reverse_linked_cash_transactions(cursor, payment: Dict) -> None:
+        """
+        Reverse only cash entries explicitly linked to the payment being deleted.
+        Payments funded from a stored balance must not create a cash refund.
+        """
+        payment_id = payment['id']
+        cursor.execute("""
+            SELECT location_id, currency_id, amount, session_id, related_sale_id, client_id
+            FROM MoneyTransactions
+            WHERE related_payment_id = %s AND amount > 0
+        """, (payment_id,))
+        transactions = cursor.fetchall()
+
+        for transaction in transactions:
+            amount = float(transaction.get('amount') or 0)
+            if amount <= 0:
+                continue
+            related_sale_id = transaction.get('related_sale_id') or payment.get('sale_id')
+            client_id = transaction.get('client_id') or payment.get('client_id')
+            cursor.execute("""
+                INSERT INTO MoneyTransactions
+                (transaction_date, client_id, location_id, currency_id, amount,
+                 transaction_type, description, session_id, related_sale_id)
+                VALUES (NOW(), %s, %s, %s, %s, 'REFUND', %s, %s, %s)
+            """, (
+                client_id,
+                transaction['location_id'],
+                transaction['currency_id'],
+                -amount,
+                f"Annulation Paiement #{payment_id}",
+                transaction.get('session_id'),
+                related_sale_id,
+            ))
 
     def _distribute_remaining_weight_to_inventory(self, cursor, sale_id: int, total_remaining_weight: float):
         """

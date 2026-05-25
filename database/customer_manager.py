@@ -341,12 +341,25 @@ class CustomerManager:
                 cursor.execute("DELETE FROM ClientWalletTransactions WHERE id = %s", (transaction_id,))
                 
                 # 3. حذف العملية المقابلة لها في الصندوق (MoneyTransactions)
-                # نستخدم الوصف أو معرف العملية للربط
+                # لا يوجد رابط مباشر قديم لهذه العمليات، فنضيق المطابقة قدر الإمكان.
+                cash_type = 'DEPOSIT' if trans['transaction_type'] == 'DEPOSIT' else 'WITHDRAWAL'
+                cash_amount = float(trans['amount']) if cash_type == 'DEPOSIT' else -float(trans['amount'])
                 cursor.execute("""
                     DELETE FROM MoneyTransactions 
-                    WHERE client_id = %s AND amount = %s AND transaction_date >= %s 
+                    WHERE client_id = %s
+                      AND currency_id = %s
+                      AND amount = %s
+                      AND transaction_type = %s
+                      AND transaction_date >= %s
+                    ORDER BY transaction_date ASC
                     LIMIT 1
-                """, (trans['client_id'], trans['amount'], trans['transaction_date']))
+                """, (
+                    trans['client_id'],
+                    trans['currency_id'],
+                    cash_amount,
+                    cash_type,
+                    trans['transaction_date'],
+                ))
                 
                 conn.commit()
                 return True

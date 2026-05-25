@@ -132,7 +132,8 @@ class ActionHandler:
                 d.manager.cash_box.add_transaction(
                     location_id=data['location_id'], currency_id=data['currency_id'],
                     amount=data['amount'], transaction_type='WITHDRAWAL',
-                    description=f"Restitution Versement | {data['notes']}"
+                    description=f"Restitution Versement | {data['notes']}",
+                    client_id=d.selected_customer_id
                 )
             except Exception:
                 pass
@@ -150,7 +151,8 @@ class ActionHandler:
                     location_id=data['location_id'], currency_id=data['currency_id'],
                     amount=data['amount'],
                     transaction_type='DEPOSIT' if action_type == 'DEPOSIT' else 'WITHDRAWAL',
-                    description=f"Amanat | {data['notes']}"
+                    description=f"Amanat | {data['notes']}",
+                    client_id=d.selected_customer_id
                 )
             except Exception:
                 pass
@@ -193,21 +195,6 @@ class ActionHandler:
             else:
                 # It is a standard sale payment (Acompte)
                 ok = d.manager.client_payments.delete_payment(payment_id)
-                
-                # IMPORTANT FIX: You must also remove the cash from MoneyTransactions
-                # If the cash box isn't updated, the system will have fake money.
-                if ok:
-                    try:
-                        # Assuming location_id 2 (Register) and currency_id 1 (DZD) as default
-                        d.manager.cash_box.add_transaction(
-                            location_id=2, 
-                            currency_id=1,
-                            amount=-amount, 
-                            transaction_type='REFUND',
-                            description=f"Annulation Acompte (Paiement #{payment_id})"
-                        )
-                    except Exception as e:
-                        print(f"Error updating cashbox after deleting payment: {e}")
 
             if ok:
                 QMessageBox.information(d, "Succès", "Paiement supprimé.")

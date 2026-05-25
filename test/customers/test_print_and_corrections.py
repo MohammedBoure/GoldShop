@@ -490,6 +490,34 @@ class ClientExcelTabTests(QtWidgetTestCase):
         self.assertEqual(tab.load_excel_data.call_count, 1)
         tab.load_excel_data.assert_called_with(reset=False)
 
+    def test_pagination_appends_documents_and_stops_after_short_page(self):
+        tab, manager = self.make_tab()
+        tab.page_limit = 2
+        manager.sales.get_excel_style_transactions_paginated.side_effect = [
+            self.rows()[:2],
+            self.rows()[2:],
+        ]
+
+        tab.load_excel_data(reset=True)
+        tab.load_excel_data(reset=False)
+
+        self.assertEqual(tab.tbl.rowCount(), 3)
+        self.assertEqual(tab.current_offset, 4)
+        self.assertFalse(tab.has_more_data)
+        self.assertEqual(
+            manager.sales.get_excel_style_transactions_paginated.call_args_list[1].kwargs["offset"],
+            2,
+        )
+
+    def test_data_load_failure_releases_loading_guard_without_adding_rows(self):
+        tab, manager = self.make_tab()
+        manager.sales.get_excel_style_transactions_paginated.side_effect = RuntimeError("db unavailable")
+
+        tab.load_excel_data(reset=True)
+
+        self.assertFalse(tab.is_loading)
+        self.assertEqual(tab.tbl.rowCount(), 0)
+
     def test_correction_dialog_is_permission_gated_then_refreshes_after_acceptance(self):
         denied, _manager = self.make_tab(can_correct_sales=False)
         with patch.object(clients_module.QMessageBox, "warning") as warning:
@@ -519,6 +547,16 @@ class ClientExcelTabTests(QtWidgetTestCase):
         dialog.return_value.showMaximized.assert_called_once_with()
         dialog.return_value.exec.assert_called_once_with()
         tab.load_excel_data.assert_called_once_with(reset=True)
+
+    def test_unlinked_versement_cannot_open_facture_payments(self):
+        tab, _manager = self.make_tab()
+        tab._append_data_to_table([self.rows()[2]])
+        tab.tbl.selectRow(0)
+
+        with patch.object(clients_module.QMessageBox, "information") as information:
+            tab._open_selected_sale_payments()
+
+        information.assert_called_once()
 
 
 class SaleCorrectionDialogTests(QtWidgetTestCase):
@@ -585,6 +623,72 @@ class SaleCorrectionDialogTests(QtWidgetTestCase):
 
         warning.assert_called_once()
         manager.sales.force_correct_sale_and_item.assert_not_called()
+
+    def test_declined_or_nonnumeric_correction_never_reaches_sales_service(self):
+        dialog, manager = self.make_dialog()
+        with patch.object(correction_module.QMessageBox, "question", return_value=QMessageBox.No):
+            dialog.save_correction()
+        manager.sales.force_correct_sale_and_item.assert_not_called()
+
+        dialog.inp_paid_amount.setText("not-a-number")
+        with (
+            patch.object(correction_module.QMessageBox, "question", return_value=QMessageBox.Yes),
+            patch.object(correction_module.QMessageBox, "warning") as warning,
+        ):
+            dialog.save_correction()
+
+        warning.assert_called_once()
+        manager.sales.force_correct_sale_and_item.assert_not_called()
+
+    def test_negative_weight_and_overpaid_weight_are_rejected(self):
+        negative, negative_manager = self.make_dialog()
+        negative.inp_paid_weight.setText("-1")
+        with (
+            patch.object(correction_module.QMessageBox, "question", return_value=QMessageBox.Yes),
+            patch.object(correction_module.QMessageBox, "warning") as warning,
+        ):
+            negative.save_correction()
+        warning.assert_called_once()
+        negative_manager.sales.force_correct_sale_and_item.assert_not_called()
+
+        overpaid, overpaid_manager = self.make_dialog()
+        overpaid.inp_paid_weight.setText("4.1")
+        with (
+            patch.object(correction_module.QMessageBox, "question", return_value=QMessageBox.Yes),
+            patch.object(correction_module.QMessageBox, "warning") as warning,
+        ):
+            overpaid.save_correction()
+        warning.assert_called_once()
+        overpaid_manager.sales.force_correct_sale_and_item.assert_not_called()
+
+    def test_correction_classifies_unpaid_and_paid_boundary_values(self):
+        unpaid, unpaid_manager = self.make_dialog()
+        unpaid_manager.sales.force_correct_sale_and_item.return_value = True
+        unpaid.inp_paid_amount.setText("0")
+        unpaid.inp_paid_weight.setText("0")
+        with (
+            patch.object(correction_module.QMessageBox, "question", return_value=QMessageBox.Yes),
+            patch.object(correction_module.QMessageBox, "information"),
+        ):
+            unpaid.save_correction()
+        self.assertEqual(
+            unpaid_manager.sales.force_correct_sale_and_item.call_args.args[1]["payment_status"],
+            "Unpaid",
+        )
+
+        paid, paid_manager = self.make_dialog()
+        paid_manager.sales.force_correct_sale_and_item.return_value = True
+        paid.inp_paid_amount.setText("199.96")
+        paid.inp_paid_weight.setText("3.996")
+        with (
+            patch.object(correction_module.QMessageBox, "question", return_value=QMessageBox.Yes),
+            patch.object(correction_module.QMessageBox, "information"),
+        ):
+            paid.save_correction()
+        self.assertEqual(
+            paid_manager.sales.force_correct_sale_and_item.call_args.args[1]["payment_status"],
+            "Paid",
+        )
 
     def test_reserved_replacement_for_other_customer_is_rejected(self):
         candidate = FakeConnection(

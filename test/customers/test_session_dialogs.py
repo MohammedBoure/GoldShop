@@ -163,6 +163,8 @@ class CustomerDataLoaderTests(QtWidgetTestCase):
         self.assertIn("750.00 DA", dialog.lbl_balance.text())
         self.assertIn("3.000 g", dialog.lbl_balance.text())
         self.assertTrue(dialog.btn_print_a4.isEnabled())
+        dialog.tbl_active.cellWidget(0, 5).findChild(QPushButton).click()
+        dialog._delete_payment.assert_called_once_with(payments.get_available_deposits.return_value[0])
 
     def test_no_available_versement_disables_global_print_buttons(self):
         payments = MagicMock()
@@ -174,6 +176,22 @@ class CustomerDataLoaderTests(QtWidgetTestCase):
         self.assertFalse(dialog.btn_print_a4.isEnabled())
         self.assertFalse(dialog.btn_print_ticket.isEnabled())
         self.assertIn("Aucun solde", dialog.lbl_balance.text())
+
+    def test_aggregate_wallet_balance_has_no_direct_delete_button(self):
+        payments = MagicMock()
+        payments.get_available_deposits.return_value = [{
+            "id": -999999,
+            "payment_date": datetime.datetime(2026, 5, 24, 13, 0),
+            "amount": 100,
+            "used_amount": 0,
+            "remaining_amount": 100,
+        }]
+        dialog = self._dialog(payments)
+
+        DataLoader(dialog).load_active_versements()
+
+        self.assertEqual(dialog.tbl_active.cellWidget(0, 5).findChildren(QPushButton), [])
+        dialog._delete_payment.assert_not_called()
 
     def test_ongoing_product_acompte_shows_sale_and_distinct_versement_numbers(self):
         payments = MagicMock()
@@ -194,6 +212,8 @@ class CustomerDataLoaderTests(QtWidgetTestCase):
         self.assertEqual(dialog.tbl_ongoing.item(0, 2).text(), "#00321\nVRS-000003")
         self.assertIn("Chain", dialog.tbl_ongoing.item(0, 1).text())
         self.assertEqual(dialog.tbl_ongoing.item(0, 4).text(), "1.250 g")
+        dialog.tbl_ongoing.cellWidget(0, 5).findChild(QPushButton).click()
+        dialog._actions.cancel_sale_acompte.assert_called_once_with(321)
 
     def test_history_grouping_keeps_product_sales_separate_from_free_payments(self):
         rows = [
@@ -296,6 +316,10 @@ class CustomerActionWorkflowTests(unittest.TestCase):
             dialog.manager.cash_box.add_transaction.call_args.kwargs["transaction_type"],
             "DEPOSIT",
         )
+        self.assertEqual(
+            dialog.manager.cash_box.add_transaction.call_args.kwargs["client_id"],
+            6,
+        )
 
     def test_withdrawal_consumes_payment_and_wallet_rows_then_records_cash_out(self):
         dialog = self._dialog()
@@ -325,8 +349,12 @@ class CustomerActionWorkflowTests(unittest.TestCase):
             dialog.manager.cash_box.add_transaction.call_args.kwargs["transaction_type"],
             "WITHDRAWAL",
         )
+        self.assertEqual(
+            dialog.manager.cash_box.add_transaction.call_args.kwargs["client_id"],
+            6,
+        )
 
-    def test_deleting_linked_payment_refunds_cash_and_refreshes_display(self):
+    def test_deleting_payment_delegates_atomic_cash_reversal_and_refreshes_display(self):
         dialog = self._dialog()
         dialog.manager.client_payments.delete_payment.return_value = True
 
@@ -337,10 +365,35 @@ class CustomerActionWorkflowTests(unittest.TestCase):
             ActionHandler(dialog).delete_payment({"id": 12, "amount": 75})
 
         dialog.manager.client_payments.delete_payment.assert_called_once_with(12)
-        cash_args = dialog.manager.cash_box.add_transaction.call_args.kwargs
-        self.assertEqual(cash_args["amount"], -75.0)
-        self.assertEqual(cash_args["transaction_type"], "REFUND")
+        dialog.manager.cash_box.add_transaction.assert_not_called()
         dialog._load_all_data.assert_called_once_with()
+
+    def test_refused_payment_deletion_does_not_change_data_or_refresh(self):
+        dialog = self._dialog()
+
+        with patch(
+            "ui.dialogs.customer_detail_dialog._actions.QMessageBox.question",
+            return_value=QMessageBox.No,
+        ):
+            ActionHandler(dialog).delete_payment({"id": 12, "amount": 75})
+
+        dialog.manager.client_payments.delete_payment.assert_not_called()
+        dialog.manager.customers.cancel_versement.assert_not_called()
+        dialog._load_all_data.assert_not_called()
+
+    def test_failed_standard_payment_deletion_warns_without_refresh(self):
+        dialog = self._dialog()
+        dialog.manager.client_payments.delete_payment.return_value = False
+
+        with (
+            patch("ui.dialogs.customer_detail_dialog._actions.QMessageBox.question", return_value=QMessageBox.Yes),
+            patch("ui.dialogs.customer_detail_dialog._actions.QMessageBox.warning") as warning,
+        ):
+            ActionHandler(dialog).delete_payment({"id": 12, "amount": 75})
+
+        warning.assert_called_once()
+        dialog._load_all_data.assert_not_called()
+        dialog.manager.cash_box.add_transaction.assert_not_called()
 
     def test_deleting_wallet_versement_uses_wallet_cancellation_without_refund_posting(self):
         dialog = self._dialog()
@@ -355,6 +408,19 @@ class CustomerActionWorkflowTests(unittest.TestCase):
         dialog.manager.customers.cancel_versement.assert_called_once_with(17)
         dialog.manager.cash_box.add_transaction.assert_not_called()
 
+    def test_failed_wallet_versement_deletion_warns_without_refresh(self):
+        dialog = self._dialog()
+        dialog.manager.customers.cancel_versement.return_value = False
+
+        with (
+            patch("ui.dialogs.customer_detail_dialog._actions.QMessageBox.question", return_value=QMessageBox.Yes),
+            patch("ui.dialogs.customer_detail_dialog._actions.QMessageBox.warning") as warning,
+        ):
+            ActionHandler(dialog).delete_payment({"id": -17, "amount": 40})
+
+        warning.assert_called_once()
+        dialog._load_all_data.assert_not_called()
+
     def test_cancelling_product_acompte_returns_it_to_free_balance_and_refreshes(self):
         dialog = self._dialog()
         dialog.manager.sales = MagicMock()
@@ -368,6 +434,28 @@ class CustomerActionWorkflowTests(unittest.TestCase):
 
         dialog.manager.sales.delete_sale.assert_called_once_with(321)
         dialog._load_all_data.assert_called_once_with()
+
+    def test_failed_or_refused_acompte_cancellation_does_not_refresh(self):
+        dialog = self._dialog()
+        dialog.manager.sales = MagicMock()
+
+        with patch(
+            "ui.dialogs.customer_detail_dialog._actions.QMessageBox.question",
+            return_value=QMessageBox.No,
+        ):
+            ActionHandler(dialog).cancel_sale_acompte(321)
+        dialog.manager.sales.delete_sale.assert_not_called()
+
+        dialog.manager.sales.delete_sale.return_value = False
+        with (
+            patch("ui.dialogs.customer_detail_dialog._actions.QMessageBox.question", return_value=QMessageBox.Yes),
+            patch("ui.dialogs.customer_detail_dialog._actions.QMessageBox.warning") as warning,
+        ):
+            ActionHandler(dialog).cancel_sale_acompte(321)
+
+        dialog.manager.sales.delete_sale.assert_called_once_with(321)
+        warning.assert_called_once()
+        dialog._load_all_data.assert_not_called()
 
 
 class CustomerMiniDialogsTests(QtWidgetTestCase):

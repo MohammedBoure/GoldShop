@@ -204,6 +204,7 @@ class SaleWriter:
             cursor.execute("SELECT client_id, paid_amount FROM Sales WHERE id = %s", (sale_id,))
             sale_info = cursor.fetchone()
             if not sale_info:
+                conn.rollback()
                 return False
             client_id   = sale_info['client_id']
             paid_amount = float(sale_info['paid_amount'] or 0)
@@ -280,7 +281,7 @@ class SaleWriter:
                     """, (float(source_use['amount'] or 0), source_use['source_payment_id']))
 
                 cursor.execute("""
-                    SELECT id
+                    SELECT id, amount
                     FROM ClientPayments
                     WHERE sale_id = %s
                       AND (source_payment_id IS NULL OR source_payment_id <= 0)
@@ -318,13 +319,26 @@ class SaleWriter:
                         """, (libre_operation_id, payment_id))
                         attach_source_payment_to_operation(cursor, libre_operation_id, payment_id)
 
-                if payments:
+                if payments and converted_payments:
                     loc_id = payments[0]['location_id']
-                    cursor.execute("""
-                        INSERT INTO MoneyTransactions
-                        (transaction_date, location_id, currency_id, amount, transaction_type, description, session_id)
-                        VALUES (NOW(), %s, 1, %s, 'DEPOSIT', %s, %s)
-                    """, (loc_id, paid_amount, f"Transfert vers Versement Libre (Annulation Vente #{sale_id})", target_sess_id))
+                    for payment in converted_payments:
+                        payment_id = payment.get('id') if isinstance(payment, dict) else payment[0]
+                        direct_amount = float(payment.get('amount') or 0) if isinstance(payment, dict) else 0.0
+                        if direct_amount <= 0.001:
+                            continue
+                        cursor.execute("""
+                            INSERT INTO MoneyTransactions
+                            (transaction_date, location_id, currency_id, amount, transaction_type,
+                             description, session_id, related_payment_id, client_id)
+                            VALUES (NOW(), %s, 1, %s, 'DEPOSIT', %s, %s, %s, %s)
+                        """, (
+                            loc_id,
+                            direct_amount,
+                            f"Transfert vers Versement Libre (Annulation Vente #{sale_id})",
+                            target_sess_id,
+                            payment_id,
+                            client_id,
+                        ))
 
             cursor.execute("UPDATE MoneyTransactions SET related_sale_id = NULL WHERE related_sale_id = %s", (sale_id,))
             cursor.execute("DELETE FROM SaleItems WHERE sale_id = %s", (sale_id,))
