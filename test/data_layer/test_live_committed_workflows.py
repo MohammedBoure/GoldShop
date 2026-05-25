@@ -240,6 +240,56 @@ class LiveCommittedWorkflowTests(unittest.TestCase):
         self.assertTrue(inventory.update_remaining_stock(item_id, sold_weight=0.5))
         self.assertEqual(float(inventory.get_item_by_id(item_id)["remaining_weight"]), 1.5)
 
+    def test_artisan_cash_payment_is_committed_as_negative_treasury_movement(self):
+        suppliers = SupplierManager(self.db)
+        cash = CashBoxManager(self.db)
+        location_id = self._reference_id("TreasuryLocations", "is_active = 1")
+        currency_id = self._reference_id("Currencies", "code = 'DZD'")
+        user_id = self._reference_id("Users", "is_active = 1")
+        artisan_id = suppliers.add_supplier(self.marker, "000", "live artisan", 1)
+        self.supplier_ids.append(artisan_id)
+        with self.db.get_db_connection() as connection:
+            cursor = connection.cursor()
+            cursor.execute(
+                "UPDATE Suppliers SET supplier_type='ARTISAN', specialization=%s WHERE id=%s",
+                (self.marker, artisan_id),
+            )
+            connection.commit()
+
+        balance_before = cash.get_balance(location_id, currency_id)
+        success, _message = suppliers.process_multi_mode_settlement(
+            artisan_id,
+            {
+                "items": [{
+                    "mode": "MONEY",
+                    "source_id": currency_id,
+                    "source_name": "DZD",
+                    "value": 12.5,
+                    "paid_value": 12.5,
+                    "note": self.marker,
+                }],
+                "coffre_id": location_id,
+                "apply_to_coffre": True,
+                "is_purchase": False,
+            },
+            user_id=user_id,
+        )
+
+        self.assertTrue(success)
+        self.assertAlmostEqual(cash.get_balance(location_id, currency_id), balance_before - 12.5)
+        history = suppliers.get_supplier_history(artisan_id)
+        payment = next(row for row in history if row["description"] == self.marker)
+        self.assertEqual(payment["money_delta"], -12.5)
+        cash_row = self._read_one(
+            """
+                SELECT amount, transaction_type
+                FROM MoneyTransactions
+                WHERE description LIKE %s AND transaction_type = 'SUPPLIER_PAYMENT'
+            """,
+            (f"%{self.marker}%",),
+        )
+        self.assertEqual(float(cash_row["amount"]), -12.5)
+
     def test_expense_and_repair_commit_workflows_are_reportable(self):
         expense_categories = ExpenseCategoryManager(self.db)
         expenses = ExpenseManager(self.db)

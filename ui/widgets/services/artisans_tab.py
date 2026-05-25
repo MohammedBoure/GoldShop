@@ -10,6 +10,9 @@ from PySide6.QtCore import Qt, QDate
 from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 import datetime
+import math
+import re
+from database.system_logger import active_user_id
 from ui.deferred_loading import defer_initial_load
 from .repairs_dialog import TopTouchDialog
 # ============================================================
@@ -122,12 +125,32 @@ class ArtisanPaymentDialog(TopTouchDialog):
             'note': self.inp_note.text()
         }
 
+    def accept(self):
+        amount = float(self.spin_amount.value() or 0)
+        if not math.isfinite(amount) or amount <= 0:
+            QMessageBox.warning(self, "Attention", "Le montant ou poids doit etre superieur a zero.")
+            return
+        if not self.combo_currency.currentData():
+            QMessageBox.warning(self, "Attention", "Veuillez selectionner une devise ou un metal.")
+            return
+        if not self.combo_source.currentData():
+            QMessageBox.warning(self, "Attention", "Veuillez selectionner une caisse.")
+            return
+        super().accept()
+
 class ArtisansTab(QWidget):
     def __init__(self, manager):
         super().__init__()
         self.manager = manager
         self.selected_artisan_id = None
         self.selected_artisan_name = ""
+        self.editing_artisan_id = None
+        self.editing_artisan_data = None
+        self.all_artisans = []
+        self.filtered_artisans = []
+        self.current_page = 1
+        self.page_size = 50
+        self.total_pages = 1
         self.init_ui()
 
     def init_ui(self):
@@ -140,6 +163,11 @@ class ArtisansTab(QWidget):
         left_layout = QVBoxLayout(left_widget)
         left_layout.setContentsMargins(0, 0, 0, 0)
 
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText("Rechercher nom, telephone ou specialite")
+        self.search_input.textChanged.connect(self.apply_artisan_filter)
+        left_layout.addWidget(self.search_input)
+
         self.table_artisans = QTableWidget()
         self.table_artisans.setColumnCount(4)
         self.table_artisans.setHorizontalHeaderLabels(["Nom", "Or (g)", "Argent 🥈 (g)", "Espèces (DA)"])
@@ -151,21 +179,48 @@ class ArtisansTab(QWidget):
         left_layout.addWidget(QLabel("<b>Liste des Artisans</b>"))
         left_layout.addWidget(self.table_artisans)
 
-        grp_add = QGroupBox("Nouveau Artisan")
-        form_layout = QFormLayout(grp_add)
+        pagination_layout = QHBoxLayout()
+        self.btn_prev_page = QPushButton("Precedent")
+        self.btn_next_page = QPushButton("Suivant")
+        self.lbl_page_info = QLabel("Page 1 / 1")
+        self.btn_prev_page.clicked.connect(self.prev_page)
+        self.btn_next_page.clicked.connect(self.next_page)
+        pagination_layout.addWidget(self.btn_prev_page)
+        pagination_layout.addWidget(self.lbl_page_info)
+        pagination_layout.addWidget(self.btn_next_page)
+        pagination_layout.addStretch()
+        left_layout.addLayout(pagination_layout)
+
+        self.grp_artisan = QGroupBox("Nouveau Artisan")
+        form_layout = QFormLayout(self.grp_artisan)
         self.inp_name = QLineEdit(); self.inp_name.setPlaceholderText("Nom")
         self.inp_phone = QLineEdit(); self.inp_phone.setPlaceholderText("Tél")
         self.inp_spec = QLineEdit(); self.inp_spec.setPlaceholderText("Spécialité")
-        btn_save = QPushButton("Ajouter")
-        btn_save.setIcon(qta.icon("fa5s.plus", color="white"))
-        btn_save.setStyleSheet("background-color: #27ae60; color: white;")
-        btn_save.clicked.connect(self.save_artisan)
+        self.btn_save = QPushButton("Ajouter")
+        self.btn_save.setIcon(qta.icon("fa5s.plus", color="white"))
+        self.btn_save.setStyleSheet("background-color: #27ae60; color: white;")
+        self.btn_save.clicked.connect(self.save_artisan)
+        self.btn_cancel_edit = QPushButton("Annuler modification")
+        self.btn_cancel_edit.clicked.connect(self.cancel_edit)
+        self.btn_cancel_edit.setVisible(False)
 
         form_layout.addRow("Nom:", self.inp_name)
         form_layout.addRow("Tél:", self.inp_phone)
         form_layout.addRow("Spécialité:", self.inp_spec)
-        form_layout.addRow(btn_save)
-        left_layout.addWidget(grp_add)
+        form_layout.addRow(self.btn_save)
+        form_layout.addRow(self.btn_cancel_edit)
+        left_layout.addWidget(self.grp_artisan)
+
+        artisan_actions = QHBoxLayout()
+        self.btn_edit = QPushButton("Modifier")
+        self.btn_delete = QPushButton("Supprimer")
+        self.btn_edit.setEnabled(False)
+        self.btn_delete.setEnabled(False)
+        self.btn_edit.clicked.connect(self.start_edit_artisan)
+        self.btn_delete.clicked.connect(self.delete_artisan)
+        artisan_actions.addWidget(self.btn_edit)
+        artisan_actions.addWidget(self.btn_delete)
+        left_layout.addLayout(artisan_actions)
 
         right_widget = QWidget()
         right_layout = QVBoxLayout(right_widget)
@@ -241,10 +296,29 @@ class ArtisansTab(QWidget):
             self.load_artisan_history(self.selected_artisan_id)
 
     def load_artisans_list(self):
-        self.table_artisans.setRowCount(0)
         all_suppliers = self.manager.suppliers.get_all_suppliers()
-        artisans = [s for s in all_suppliers if s.get('supplier_type') in ['ARTISAN', 'BOTH']]
+        self.all_artisans = [s for s in all_suppliers if s.get('supplier_type') in ['ARTISAN', 'BOTH']]
+        self.apply_artisan_filter(reset_page=False)
 
+    def apply_artisan_filter(self, _text=None, reset_page=True):
+        if reset_page:
+            self.current_page = 1
+        query = self.search_input.text().strip().lower()
+        self.filtered_artisans = [
+            artisan for artisan in self.all_artisans
+            if not query or query in " ".join(
+                str(artisan.get(key, "") or "").lower()
+                for key in ("name", "phone", "specialization")
+            )
+        ]
+        self.total_pages = max(1, math.ceil(len(self.filtered_artisans) / self.page_size))
+        self.current_page = min(max(self.current_page, 1), self.total_pages)
+        self.render_artisans_page()
+
+    def render_artisans_page(self):
+        self.table_artisans.setRowCount(0)
+        start = (self.current_page - 1) * self.page_size
+        artisans = self.filtered_artisans[start:start + self.page_size]
         for row, art in enumerate(artisans):
             self.table_artisans.insertRow(row)
             self.table_artisans.setItem(row, 0, QTableWidgetItem(art['name']))
@@ -285,6 +359,19 @@ class ArtisansTab(QWidget):
 
             art['balances_text'] = f"Or: {gold_bal:.2f}g | Argent: {silver_bal:.2f}g | DA: {money_bal:,.2f}"
             self.table_artisans.item(row, 0).setData(Qt.UserRole, art)
+        self.lbl_page_info.setText(f"Page {self.current_page} / {self.total_pages}")
+        self.btn_prev_page.setEnabled(self.current_page > 1)
+        self.btn_next_page.setEnabled(self.current_page < self.total_pages)
+
+    def prev_page(self):
+        if self.current_page > 1:
+            self.current_page -= 1
+            self.render_artisans_page()
+
+    def next_page(self):
+        if self.current_page < self.total_pages:
+            self.current_page += 1
+            self.render_artisans_page()
 
     def on_artisan_click(self):
         row = self.table_artisans.currentRow()
@@ -296,6 +383,8 @@ class ArtisansTab(QWidget):
 
         self.lbl_history_title.setText(f"Historique: {self.selected_artisan_name}")
         self.btn_pay.setEnabled(True)
+        self.btn_edit.setEnabled(True)
+        self.btn_delete.setEnabled(True)
         self.load_artisan_history(self.selected_artisan_id)
 
     def load_artisan_history(self, artisan_id):
@@ -358,7 +447,13 @@ class ArtisansTab(QWidget):
 
         if dlg.exec():
             data = dlg.get_data()
-            amount = data['amount']
+            amount = float(data.get('amount') or 0)
+            if not math.isfinite(amount) or amount <= 0:
+                QMessageBox.warning(self, "Attention", "Le montant ou poids doit etre superieur a zero.")
+                return
+            if not data.get('source_id') or not data.get('currency_id'):
+                QMessageBox.warning(self, "Attention", "Veuillez selectionner une source et une devise.")
+                return
 
             try:
                 transaction_mode = 'METAL' if data['currency_code'] in ['OR', 'ARG'] else 'MONEY'
@@ -368,43 +463,132 @@ class ArtisansTab(QWidget):
                         'mode': transaction_mode,
                         'source_id': data['currency_id'],
                         'source_name': data['currency_code'],
-                        'value': amount
+                        'value': amount,
+                        'paid_value': amount,
+                        'note': data.get('note', '')
                     }],
                     'coffre_id': data['source_id'],
                     'apply_to_coffre': True,
                     'is_purchase': False
                 }
 
+                operator_id = active_user_id.get() or 1
                 success, msg = self.manager.suppliers.process_multi_mode_settlement(
-                    self.selected_artisan_id, settlement_data, user_id=1
+                    self.selected_artisan_id, settlement_data, user_id=operator_id
                 )
 
                 if success:
                     self.load_artisans_list()
                     self.load_artisan_history(self.selected_artisan_id)
+                    QMessageBox.information(self, "Succes", "Paiement artisan enregistre.")
                 else:
                     QMessageBox.warning(self, "Erreur", msg)
 
             except Exception as e:
                 QMessageBox.critical(self, "Erreur", f"Erreur lors du paiement: {e}")
 
-    def save_artisan(self):
+    def _valid_artisan_form(self):
         name = self.inp_name.text().strip()
         if not name:
             QMessageBox.warning(self, "Attention", "Nom obligatoire")
+            return None
+        phone = self.inp_phone.text().strip()
+        if phone and not re.fullmatch(r"[+0-9()\-\s.]{3,30}", phone):
+            QMessageBox.warning(self, "Attention", "Numero de telephone invalide.")
+            return None
+        return name, phone, self.inp_spec.text().strip()
+
+    def _update_artisan_metadata(self, artisan_id, specialization):
+        with self.manager.db.get_db_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("UPDATE Suppliers SET supplier_type='ARTISAN', specialization=%s WHERE id=%s",
+                           (specialization, artisan_id))
+            conn.commit()
+
+    def save_artisan(self):
+        fields = self._valid_artisan_form()
+        if not fields:
             return
+        name, phone, specialization = fields
 
         try:
-            sid = self.manager.suppliers.add_supplier(name, self.inp_phone.text(), "", 1, 0, 0, 0)
+            if self.editing_artisan_id:
+                data = self.editing_artisan_data or {}
+                sid = self.editing_artisan_id
+                saved = self.manager.suppliers.update_supplier(
+                    sid,
+                    name,
+                    phone,
+                    "",
+                    data.get('base_metal_type_id') or 1,
+                    float(data.get('initial_balance_gold') or 0),
+                    float(data.get('initial_balance_money') or 0),
+                    float(data.get('initial_balance_silver') or 0),
+                )
+            else:
+                sid = self.manager.suppliers.add_supplier(name, phone, "", 1, 0, 0, 0)
+                saved = bool(sid)
             if sid:
-                with self.manager.db.get_db_connection() as conn:
-                    cursor = conn.cursor()
-                    cursor.execute("UPDATE Suppliers SET supplier_type='ARTISAN', specialization=%s WHERE id=%s",
-                                   (self.inp_spec.text(), sid))
-                    conn.commit()
-
-                self.inp_name.clear(); self.inp_phone.clear(); self.inp_spec.clear()
+                if not saved:
+                    QMessageBox.warning(self, "Erreur", "Impossible de modifier l'artisan.")
+                    return
+                self._update_artisan_metadata(sid, specialization)
+                is_edit = self.editing_artisan_id is not None
+                self.cancel_edit()
                 self.load_artisans_list()
-                QMessageBox.information(self, "Succès", "Artisan ajouté.")
+                message = "Artisan modifie." if is_edit else "Artisan ajoute."
+                QMessageBox.information(self, "Succes", message)
+            else:
+                QMessageBox.warning(self, "Erreur", "Impossible d'ajouter l'artisan.")
         except Exception as e:
             QMessageBox.critical(self, "Erreur", str(e))
+
+    def start_edit_artisan(self):
+        row = self.table_artisans.currentRow()
+        if row < 0:
+            return
+        data = self.table_artisans.item(row, 0).data(Qt.UserRole)
+        self.editing_artisan_id = data['id']
+        self.editing_artisan_data = data
+        self.inp_name.setText(data.get('name', ''))
+        self.inp_phone.setText(data.get('phone', '') or '')
+        self.inp_spec.setText(data.get('specialization', '') or '')
+        self.grp_artisan.setTitle("Modifier Artisan")
+        self.btn_save.setText("Enregistrer")
+        self.btn_cancel_edit.setVisible(True)
+
+    def cancel_edit(self):
+        self.editing_artisan_id = None
+        self.editing_artisan_data = None
+        self.inp_name.clear()
+        self.inp_phone.clear()
+        self.inp_spec.clear()
+        self.grp_artisan.setTitle("Nouveau Artisan")
+        self.btn_save.setText("Ajouter")
+        self.btn_cancel_edit.setVisible(False)
+
+    def delete_artisan(self):
+        if not self.selected_artisan_id:
+            return
+        response = QMessageBox.question(
+            self,
+            "Confirmation",
+            f"Supprimer l'artisan {self.selected_artisan_name} ?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if response != QMessageBox.Yes:
+            return
+        if not self.manager.suppliers.delete_supplier(self.selected_artisan_id):
+            QMessageBox.warning(self, "Erreur", "Suppression refusee: des operations sont liees a cet artisan.")
+            return
+        self.selected_artisan_id = None
+        self.selected_artisan_name = ""
+        self.btn_pay.setEnabled(False)
+        self.btn_edit.setEnabled(False)
+        self.btn_delete.setEnabled(False)
+        self.lbl_history_title.setText("Selectionnez un artisan")
+        self.table_history.setRowCount(0)
+        self.cancel_edit()
+        self.load_artisans_list()
+        QMessageBox.information(self, "Succes", "Artisan supprime.")

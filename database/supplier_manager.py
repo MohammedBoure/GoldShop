@@ -1,6 +1,7 @@
 # database/supplier_manager.py
 
 import logging
+import math
 from typing import Dict, List, Optional, Tuple
 
 from .system_logger import log_methods
@@ -557,6 +558,19 @@ class SupplierManager:
                 coffre_id = data.get("coffre_id")
                 apply_to_coffre = bool(data.get("apply_to_coffre", True))
                 is_purchase = bool(data.get("is_purchase", False))
+
+                if not items:
+                    return False, "Aucun reglement fournisseur a enregistrer."
+
+                for item in items:
+                    val = self._to_float(item.get("value"))
+                    paid_val = self._to_float(item.get("paid_value", val))
+                    if not math.isfinite(val) or val <= 0:
+                        return False, "Le montant ou poids doit etre superieur a zero."
+                    if apply_to_coffre and coffre_id and (
+                        not math.isfinite(paid_val) or paid_val <= 0
+                    ):
+                        return False, "Le mouvement de caisse doit etre superieur a zero."
 
                 base_curr_id, base_rate = self._get_base_currency(cursor)
 

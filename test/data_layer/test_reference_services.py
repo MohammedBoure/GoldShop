@@ -6,6 +6,7 @@ from database.metal_type_manager import MetalTypeManager
 from database.repair_manager import RepairManager
 from database.sale_item_manager import SaleItemManager
 from database.storage_location_manager import StorageLocationManager
+from database.supplier_manager import SupplierManager
 from database.treasury_manager import TreasuryManager
 from test.support import FakeConnection, FakeDB, ScriptedCursor
 
@@ -202,6 +203,90 @@ class SaleItemRefundExtendedTests(unittest.TestCase):
         manager = SaleItemManager(FakeDB(FakeConnection(ScriptedCursor(responses=[None]))))
         with self.assertRaises(ValueError):
             manager.check_and_deliver_item(99)
+
+
+class ArtisanSettlementSafetyTests(unittest.TestCase):
+    def test_cash_payment_records_debit_and_negative_cashbox_movement(self):
+        cursor = ScriptedCursor(responses=[(1, 1.0), [], []], lastrowid=31)
+        conn = FakeConnection(cursor)
+        manager = SupplierManager(FakeDB(conn))
+
+        success, _message = manager.process_multi_mode_settlement(
+            4,
+            {
+                "items": [{"mode": "MONEY", "source_id": 1, "source_name": "DZD", "value": 125}],
+                "coffre_id": 2,
+                "apply_to_coffre": True,
+                "is_purchase": False,
+            },
+            user_id=7,
+        )
+
+        self.assertTrue(success)
+        ledger_params = cursor.executed[1][1]
+        cash_params = cursor.executed[2][1]
+        self.assertEqual(ledger_params[1], "PAYMENT_CASH")
+        self.assertEqual(ledger_params[6:8], (125.0, 0.0))
+        self.assertEqual(cash_params[0:4], (2, 1, -125.0, "SUPPLIER_PAYMENT"))
+        self.assertEqual(conn.commits, 1)
+
+    def test_nonpositive_settlement_is_rejected_before_any_query_or_insert(self):
+        for value in (0, -1, float("nan")):
+            with self.subTest(value=value):
+                cursor = ScriptedCursor()
+                conn = FakeConnection(cursor)
+                manager = SupplierManager(FakeDB(conn))
+
+                success, _message = manager.process_multi_mode_settlement(
+                    4,
+                    {"items": [{"mode": "MONEY", "source_id": 1, "value": value}]},
+                    user_id=7,
+                )
+
+                self.assertFalse(success)
+                self.assertEqual(cursor.executed, [])
+                self.assertEqual(conn.commits, 0)
+
+    def test_invalid_second_settlement_item_prevents_first_item_write(self):
+        cursor = ScriptedCursor()
+        conn = FakeConnection(cursor)
+        manager = SupplierManager(FakeDB(conn))
+
+        success, _message = manager.process_multi_mode_settlement(
+            4,
+            {
+                "items": [
+                    {"mode": "MONEY", "source_id": 1, "value": 50},
+                    {"mode": "METAL", "source_id": 4, "source_name": "OR", "value": 0},
+                ]
+            },
+            user_id=7,
+        )
+
+        self.assertFalse(success)
+        self.assertEqual(cursor.executed, [])
+        self.assertEqual(conn.commits, 0)
+
+    def test_cashbox_write_failure_rolls_back_artisan_settlement(self):
+        cursor = ScriptedCursor(responses=[(1, 1.0), [], RuntimeError("cash write failed")])
+        conn = FakeConnection(cursor)
+        manager = SupplierManager(FakeDB(conn))
+
+        success, message = manager.process_multi_mode_settlement(
+            4,
+            {
+                "items": [{"mode": "MONEY", "source_id": 1, "source_name": "DZD", "value": 50}],
+                "coffre_id": 2,
+                "apply_to_coffre": True,
+                "is_purchase": False,
+            },
+            user_id=7,
+        )
+
+        self.assertFalse(success)
+        self.assertIn("cash write failed", message)
+        self.assertEqual(conn.commits, 0)
+        self.assertEqual(conn.rollbacks, 1)
 
 
 if __name__ == "__main__":
