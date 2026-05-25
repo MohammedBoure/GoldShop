@@ -1,0 +1,629 @@
+import datetime
+import json
+import os
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QPoint, Qt, QDate
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QTreeWidgetItem
+
+try:
+    import qtawesome as qta
+except ModuleNotFoundError:
+    qta = types.ModuleType("qtawesome")
+    qta.icon = lambda *_args, **_kwargs: QIcon()
+    sys.modules["qtawesome"] = qta
+
+from test.support import FakeConnection, FakeDB, ScriptedCursor
+from ui.dialogs.customer_detail_dialog import customer_detail_dialog as detail_module
+from ui.dialogs.customer_detail_dialog import _print_handler as print_module
+from ui.dialogs.customer_detail_dialog import _ui_builder as builder_module
+from ui.dialogs.customer_detail_dialog._print_handler import PrintHandler
+from ui.dialogs.customer_detail_dialog._ui_builder import UIBuilder
+from ui.dialogs.customer_detail_dialog.customer_detail_dialog import CustomerDetailDialog
+from ui.widgets.payment import clients as clients_module
+from ui.widgets.payment import correction_dialog as correction_module
+from ui.widgets.payment.clients import ClientExcelTab
+from ui.widgets.payment.correction_dialog import SaleCorrectionDialog
+
+
+def customer_manager():
+    return SimpleNamespace(
+        client_payments=MagicMock(),
+        sales=MagicMock(),
+        invoice_notes=MagicMock(),
+    )
+
+
+def payment_dialog(manager=None):
+    return SimpleNamespace(
+        customer={"name": "Aya", "phone": "0550"},
+        selected_customer_id=8,
+        current_available_versements=[],
+        manager=manager or customer_manager(),
+    )
+
+
+class QtWidgetTestCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.icon_patch = patch.object(qta, "icon", return_value=QIcon())
+        self.icon_patch.start()
+        self.addCleanup(self.icon_patch.stop)
+
+    def keep_widget(self, widget):
+        self.addCleanup(widget.close)
+        return widget
+
+
+class CustomerDialogAndBuilderTests(QtWidgetTestCase):
+    def test_dialog_builds_customer_panels_and_loads_data_once(self):
+        manager = customer_manager()
+        with patch.object(detail_module.DataLoader, "load_all") as load_all:
+            dialog = self.keep_widget(
+                CustomerDetailDialog({"id": 4, "name": "Aya", "phone": "0550"}, manager)
+            )
+
+        self.assertEqual(dialog.selected_customer_id, 4)
+        self.assertEqual(dialog.lbl_name.text(), "Aya")
+        self.assertEqual(dialog.tabs.count(), 2)
+        self.assertEqual(dialog.tbl_active.columnCount(), 6)
+        self.assertEqual(dialog.tbl_ongoing.columnCount(), 6)
+        self.assertEqual(dialog.combo_filter_history.currentData(), "ALL")
+        load_all.assert_called_once_with()
+
+    def test_dialog_compatibility_methods_delegate_to_helper_components(self):
+        manager = customer_manager()
+        with patch.object(detail_module.DataLoader, "load_all"):
+            dialog = self.keep_widget(CustomerDetailDialog({"id": 4, "name": "Aya"}, manager))
+        dialog._data = MagicMock()
+        dialog._actions = MagicMock()
+        dialog._printer = MagicMock()
+        dialog._printer.get_config.return_value = {"shop_name": "Gold"}
+
+        dialog._load_active_versements()
+        dialog._load_ongoing_acomptes()
+        dialog._load_history()
+        dialog._apply_history_filter(2)
+        dialog._open_transaction("DEPOSIT")
+        dialog._delete_payment({"id": 2})
+        dialog._print_global_versement()
+        dialog._print_thermal_global()
+        dialog._print_single({"sale_id": 7}, True)
+        dialog._print_all_ongoing_acomptes(False)
+        dialog._show_product_details_dialog(7)
+
+        dialog._data.load_active_versements.assert_called_once_with()
+        dialog._data.load_ongoing_acomptes.assert_called_once_with()
+        self.assertEqual(dialog._data.load_history.call_count, 2)
+        dialog._actions.open_transaction.assert_called_once_with("DEPOSIT")
+        dialog._actions.delete_payment.assert_called_once_with({"id": 2})
+        dialog._printer.print_single.assert_called_once_with({"sale_id": 7}, True)
+        dialog._actions.show_product_details_dialog.assert_called_once_with(7)
+        self.assertEqual(dialog._config(), {"shop_name": "Gold"})
+
+    def test_header_buttons_and_history_context_menu_dispatch_actions(self):
+        manager = customer_manager()
+        with patch.object(detail_module.DataLoader, "load_all"):
+            dialog = self.keep_widget(CustomerDetailDialog({"id": 4, "name": "Aya"}, manager))
+        dialog._open_transaction = MagicMock()
+        dialog.btn_deposit.click()
+        dialog.btn_withdraw.click()
+        dialog._open_transaction.assert_any_call("DEPOSIT")
+        dialog._open_transaction.assert_any_call("WITHDRAWAL")
+
+        item = QTreeWidgetItem(dialog.tree_history)
+        item.setData(0, Qt.UserRole, 321)
+        dialog.tree_history.itemAt = MagicMock(return_value=item)
+        dialog._show_product_details_dialog = MagicMock()
+        action = object()
+        menu = MagicMock()
+        menu.addAction.return_value = action
+        menu.exec.return_value = action
+        with patch.object(UIBuilder, "_make_context_menu", return_value=menu):
+            dialog._ui._show_history_context_menu(QPoint(0, 0))
+
+        dialog._show_product_details_dialog.assert_called_once_with(321)
+
+
+class PrintHandlerWorkflowTests(QtWidgetTestCase):
+    def test_config_and_weight_conversion_handle_rates_and_legacy_weight(self):
+        handler = PrintHandler(payment_dialog())
+        original_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as directory:
+            os.chdir(directory)
+            try:
+                Path("config.json").write_text(
+                    json.dumps({"invoice_path": "docs", "shop_name": "Gold"}),
+                    encoding="utf-8",
+                )
+                self.assertEqual(handler.get_config()["invoice_path"], "docs")
+            finally:
+                os.chdir(original_cwd)
+
+        rows = handler._versements_with_print_weight(
+            [
+                {"amount": 100, "remaining_amount": 50, "metal_rate_at_payment": 25},
+                {"amount": 100, "remaining_amount": 25, "purchased_weight": 4},
+                {"amount": 30, "remaining_amount": 10},
+            ]
+        )
+        self.assertEqual([row["weight"] for row in rows], [2.0, 1.0, 0.0])
+
+    def test_global_pdf_passes_remaining_weight_and_opens_generated_receipt(self):
+        dialog = payment_dialog()
+        dialog.customer = {"name": "Ay/a", "phone": "0550"}
+        dialog.current_available_versements = [
+            {
+                "id": 11,
+                "operation_number": "VRS-000011",
+                "amount": 100,
+                "remaining_amount": 50,
+                "metal_rate_at_payment": 25,
+            }
+        ]
+        handler = PrintHandler(dialog)
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            handler, "get_config", return_value={"invoice_path": directory}
+        ), patch.object(
+            print_module.ReceiptGenerator,
+            "generate_global_versement_receipt",
+            return_value=str(Path(directory) / "receipt.pdf"),
+        ) as generate, patch.object(print_module.QDesktopServices, "openUrl") as open_url:
+            handler.print_global_versement()
+
+        data, output = generate.call_args.args
+        self.assertEqual(data["versements"][0]["operation_number"], "VRS-000011")
+        self.assertEqual(data["versements"][0]["weight"], 2.0)
+        self.assertIn(os.path.join("Aya", ""), output)
+        open_url.assert_called_once()
+
+    def test_global_thermal_print_includes_numbered_versements_and_theme(self):
+        dialog = payment_dialog()
+        dialog.current_available_versements = [
+            {"operation_number": "VRS-000012", "amount": 40, "remaining_amount": 40}
+        ]
+        handler = PrintHandler(dialog)
+        with patch.object(handler, "get_config", return_value={"thermal_config": {"print_profile": "compact"}}), patch.object(
+            print_module.win32print, "GetDefaultPrinter", return_value="Thermal"
+        ), patch.object(print_module, "calculate_and_print") as calculate:
+            handler.print_thermal_global()
+
+        package = calculate.call_args.args[0]
+        self.assertEqual(package["versements"][0]["operation_number"], "VRS-000012")
+        self.assertEqual(calculate.call_args.args[3], "Thermal")
+        self.assertEqual(calculate.call_args.kwargs["theme"], "compact")
+
+    def test_all_ongoing_pdf_aggregates_items_and_vrs_history(self):
+        manager = customer_manager()
+        manager.client_payments.get_ongoing_product_acomptes.return_value = [
+            {
+                "sale_id": 321,
+                "product_name": "Chain",
+                "amount": 50,
+                "purchased_weight": 0.5,
+                "sold_weight": 2.0,
+                "sold_price": 200,
+            },
+            {
+                "sale_id": 321,
+                "product_name": "Ring",
+                "amount": 30,
+                "purchased_weight": 0.3,
+                "sold_weight": 1.0,
+                "sold_price": 100,
+            },
+        ]
+        manager.client_payments.get_payments_by_client.return_value = [
+            {
+                "id": 5,
+                "sale_id": 321,
+                "operation_number": "VRS-000005",
+                "payment_date": datetime.datetime(2026, 5, 24, 8, 0),
+                "amount": 80,
+                "purchased_weight": 0.8,
+            }
+        ]
+        handler = PrintHandler(payment_dialog(manager))
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            handler, "get_config", return_value={"invoice_path": directory}
+        ), patch.object(
+            print_module.ReceiptGenerator,
+            "generate_product_versement_receipt",
+            return_value=str(Path(directory) / "ongoing.pdf"),
+        ) as generate, patch.object(print_module.QDesktopServices, "openUrl"):
+            handler.print_all_ongoing_acomptes()
+
+        package = generate.call_args.args[0]
+        self.assertEqual(package["sale_id"], 321)
+        self.assertEqual(package["total_price"], 300)
+        self.assertEqual(package["total_paid"], 80)
+        self.assertEqual(package["exact_paid_weight"], 0.8)
+        self.assertEqual(package["versements"][0]["operation_number"], "VRS-000005")
+        self.assertEqual(package["product_name"], "Articles Multiples")
+
+    def test_payment_helpers_filter_by_inventory_and_keep_operation_identity(self):
+        related = PrintHandler._get_related_payments(
+            [
+                {"sale_id": 7, "inventory_id": 2, "payment_date": 2},
+                {"sale_id": 7, "inventory_id": 1, "payment_date": 3},
+                {"sale_id": 7, "inventory_id": 1, "payment_date": 1},
+                {"sale_id": 8, "inventory_id": 1, "payment_date": 0},
+            ],
+            7,
+            "Chain",
+            1,
+        )
+        self.assertEqual([row["payment_date"] for row in related], [1, 3])
+        history = PrintHandler._build_payment_history(
+            [
+                {
+                    "id": -8,
+                    "operation_number": "VRS-000008",
+                    "versement_operation_id": 8,
+                    "payment_date": "2026-05-24",
+                    "amount": 90,
+                }
+            ],
+            avg_ppg=45,
+        )
+        self.assertEqual(history[0]["id"], 8)
+        self.assertEqual(history[0]["operation_number"], "VRS-000008")
+        self.assertEqual(history[0]["weight"], 2)
+
+    def test_fetch_sale_items_selects_product_and_allocates_discounted_value(self):
+        manager = customer_manager()
+        manager.sales.get_sale_details.return_value = {
+            "total_amount": 300,
+            "final_amount": 270,
+            "items": [
+                {
+                    "inventory_id": 2,
+                    "item_name": "Chain",
+                    "sold_price": 200,
+                    "sold_weight": 4,
+                    "item_paid_weight": 2,
+                    "is_delivered": True,
+                },
+                {
+                    "inventory_id": 3,
+                    "item_name": "Ring",
+                    "sold_price": 100,
+                    "sold_weight": 1,
+                    "is_delivered": False,
+                },
+            ],
+        }
+        handler = PrintHandler(payment_dialog(manager))
+
+        items, brut, net, avg_ppg, weight, paid_weight, delivered = handler._fetch_sale_items(
+            321, target_inventory_id=2
+        )
+
+        self.assertEqual([item["name"] for item in items], ["Chain"])
+        self.assertEqual(brut, 200)
+        self.assertEqual(net, 180)
+        self.assertEqual(avg_ppg, 45)
+        self.assertEqual(weight, 4)
+        self.assertEqual(paid_weight, 2)
+        self.assertTrue(delivered)
+        self.assertEqual(items[0]["allocated_payment"], 90)
+
+    def test_single_print_flow_passes_vrs_history_and_edited_notes_to_pdf(self):
+        manager = customer_manager()
+        manager.client_payments.get_payments_by_client.return_value = [
+            {
+                "id": 4,
+                "sale_id": 7,
+                "inventory_id": 2,
+                "operation_number": "VRS-000004",
+                "payment_date": datetime.datetime(2026, 5, 24),
+                "amount": 60,
+                "purchased_weight": 1,
+            }
+        ]
+        handler = PrintHandler(payment_dialog(manager))
+        handler._fetch_sale_items = MagicMock(
+            return_value=(
+                [{"name": "Chain", "custom_note": ""}],
+                100,
+                90,
+                60,
+                1.5,
+                1,
+                False,
+            )
+        )
+        choice = MagicMock(
+            is_acompte=True, show_history=True, show_discount=False
+        )
+        choice.exec.return_value = True
+        item_dialog = MagicMock()
+        item_dialog.exec.return_value = True
+        item_dialog.get_modified_items.return_value = [{"custom_note": "Certificate"}]
+
+        with patch.object(print_module, "PrintChoiceDialog", return_value=choice), patch.object(
+            print_module, "InvoiceItemsDialog", return_value=item_dialog
+        ), patch.object(handler, "_print_single_pdf") as render:
+            handler.print_single(
+                {"sale_id": 7, "product_name": "Chain", "inventory_id": 2},
+                is_thermal=False,
+            )
+
+        args = render.call_args.args
+        final_history = args[9]
+        items = args[10]
+        self.assertEqual(final_history[0]["operation_number"], "VRS-000004")
+        self.assertEqual(items[0]["custom_note"], "Certificate")
+        self.assertEqual(args[8], 30)
+
+
+class ClientExcelTabTests(QtWidgetTestCase):
+    def make_tab(self, can_correct_sales=False):
+        manager = SimpleNamespace(sales=MagicMock())
+        with patch.object(clients_module, "defer_initial_load") as deferred:
+            tab = self.keep_widget(
+                ClientExcelTab(manager, current_user={"id": 1}, can_correct_sales=can_correct_sales)
+            )
+        deferred.assert_called_once_with(tab, tab.refresh_data)
+        return tab, manager
+
+    @staticmethod
+    def rows():
+        date = datetime.datetime(2026, 5, 24, 11, 30)
+        return [
+            {
+                "NO": "00321",
+                "record_type": "SALE",
+                "document_type": "FACTURE",
+                "sale_id": 321,
+                "client_id": 8,
+                "Nom": "Aya",
+                "Dates": date,
+                "Objets": "Chain",
+                "Poids": 2,
+                "Prix": 200,
+                "Vers": 50,
+                "Reste_DA": 150,
+                "Reste_g": 1.5,
+                "Etat": "Partial",
+            },
+            {
+                "NO": "VRS-000004",
+                "record_type": "PAYMENT",
+                "document_type": "VERSEMENT",
+                "versement_type": "FACTURE",
+                "sale_id": 321,
+                "facture_number": "00321",
+                "payment_id": 4,
+                "client_id": 8,
+                "Nom": "Aya",
+                "Dates": date,
+                "Objets": "Facture N 00321",
+                "Poids": 1,
+                "Vers": 50,
+                "Reste_DA": 150,
+                "Reste_g": 1.5,
+                "Etat": "Partial",
+            },
+            {
+                "NO": "VRS-000005",
+                "record_type": "PAYMENT",
+                "document_type": "VERSEMENT",
+                "versement_type": "LIBRE",
+                "client_id": 8,
+                "Nom": "Aya",
+                "Dates": date,
+                "Objets": "Versement libre",
+                "Poids": 0.5,
+                "Vers": 75,
+                "Disponible": 60,
+                "Etat": "UNUSED",
+            },
+        ]
+
+    def test_loading_documents_forwards_filters_and_keeps_vrs_as_primary_number(self):
+        tab, manager = self.make_tab()
+        manager.sales.get_excel_style_transactions_paginated.return_value = self.rows()
+        tab.search_bar.setText("  Aya  ")
+        tab.combo_debt.blockSignals(True)
+        tab.combo_type.blockSignals(True)
+        tab.combo_debt.setCurrentIndex(1)
+        tab.combo_type.setCurrentIndex(2)
+        tab.combo_debt.blockSignals(False)
+        tab.combo_type.blockSignals(False)
+        tab.date_start.blockSignals(True)
+        tab.date_end.blockSignals(True)
+        tab.date_start.setDate(QDate(2026, 5, 1))
+        tab.date_end.setDate(QDate(2026, 5, 24))
+        tab.date_start.blockSignals(False)
+        tab.date_end.blockSignals(False)
+
+        tab.load_excel_data(reset=True)
+
+        kwargs = manager.sales.get_excel_style_transactions_paginated.call_args.kwargs
+        self.assertEqual(kwargs["search_text"], "Aya")
+        self.assertEqual(kwargs["debt_status"], "WITH_DEBT")
+        self.assertEqual(kwargs["payment_type"], "VERSEMENT")
+        self.assertEqual((kwargs["start_date"], kwargs["end_date"]), ("2026-05-01", "2026-05-24"))
+        self.assertEqual(tab.tbl.item(1, 0).text(), "VRS-000004")
+        self.assertEqual(tab.tbl.item(1, 2).text(), "00321")
+        self.assertEqual(tab.tbl.item(2, 2).text(), "-")
+        self.assertIn("Factures : 1", tab.lbl_summary.text())
+        self.assertIn("Versements : 2", tab.lbl_summary.text())
+        self.assertIn("60.00 DA", tab.lbl_summary.text())
+
+    def test_selection_opens_sale_payments_for_linked_vrs_and_details_for_free_vrs(self):
+        tab, _manager = self.make_tab()
+        tab._append_data_to_table(self.rows()[1:])
+        tab._open_sale_payments = MagicMock()
+        tab._open_selected_client_details = MagicMock()
+
+        tab.tbl.selectRow(0)
+        tab._open_selected_document()
+        tab._open_sale_payments.assert_called_once_with(321)
+        self.assertTrue(tab.btn_sale_payments.isEnabled())
+
+        tab.tbl.selectRow(1)
+        tab._open_selected_document()
+        tab._open_selected_client_details.assert_called_once_with()
+        self.assertFalse(tab.btn_sale_payments.isEnabled())
+
+    def test_lazy_scroll_loads_next_page_only_when_more_data_is_available(self):
+        tab, _manager = self.make_tab()
+        tab.tbl.verticalScrollBar().setMaximum(100)
+        tab.load_excel_data = MagicMock()
+
+        tab._on_table_scroll(55)
+        tab._on_table_scroll(49)
+        self.assertEqual(tab.load_excel_data.call_count, 1)
+        tab.load_excel_data.assert_called_with(reset=False)
+
+    def test_correction_dialog_is_permission_gated_then_refreshes_after_acceptance(self):
+        denied, _manager = self.make_tab(can_correct_sales=False)
+        with patch.object(clients_module.QMessageBox, "warning") as warning:
+            denied._open_correction_dialog(321)
+        warning.assert_called_once()
+
+        allowed, _manager = self.make_tab(can_correct_sales=True)
+        allowed.load_excel_data = MagicMock()
+        with patch("ui.widgets.payment.correction_dialog.SaleCorrectionDialog") as dialog:
+            dialog.return_value.exec.return_value = True
+            allowed._open_correction_dialog(321)
+        dialog.assert_called_once_with(321, allowed.manager, allowed)
+        allowed.load_excel_data.assert_called_once_with(reset=True)
+
+    def test_client_details_look_up_selected_customer_and_reload_after_close(self):
+        cursor = ScriptedCursor(responses=[{"id": 8, "name": "Aya"}])
+        tab, _manager = self.make_tab()
+        tab.manager.db = FakeDB(FakeConnection(cursor))
+        tab._append_data_to_table([self.rows()[0]])
+        tab.tbl.selectRow(0)
+        tab.load_excel_data = MagicMock()
+
+        with patch("ui.dialogs.customer_detail_dialog.CustomerDetailDialog") as dialog:
+            tab._open_selected_client_details()
+
+        dialog.assert_called_once_with({"id": 8, "name": "Aya"}, tab.manager, parent=tab)
+        dialog.return_value.showMaximized.assert_called_once_with()
+        dialog.return_value.exec.assert_called_once_with()
+        tab.load_excel_data.assert_called_once_with(reset=True)
+
+
+class SaleCorrectionDialogTests(QtWidgetTestCase):
+    def make_dialog(self, extra_connections=()):
+        load_cursor = ScriptedCursor(
+            responses=[
+                {
+                    "client_id": 8,
+                    "final_amount": 200,
+                    "paid_amount": 50,
+                    "total_weight": 4,
+                    "paid_weight": 1,
+                },
+                {"id": 11, "name": "Chain", "barcode": "C-1"},
+            ]
+        )
+        manager = SimpleNamespace(
+            db=FakeDB(FakeConnection(load_cursor), *extra_connections),
+            sales=MagicMock(),
+        )
+        dialog = self.keep_widget(SaleCorrectionDialog(321, manager))
+        return dialog, manager
+
+    def test_load_data_and_live_remainder_calculations_show_current_sale(self):
+        dialog, _manager = self.make_dialog()
+
+        self.assertEqual(dialog.sale_client_id, 8)
+        self.assertEqual(dialog.current_inventory_id, 11)
+        self.assertIn("Chain", dialog.lbl_current_product.text())
+        self.assertEqual(dialog.lbl_rest_money.text(), "150.00")
+        self.assertEqual(dialog.lbl_rest_weight.text(), "3.00")
+        dialog.inp_paid_amount.setText("80")
+        dialog.inp_paid_weight.setText("2.5")
+        self.assertEqual(dialog.lbl_rest_money.text(), "120.00")
+        self.assertEqual(dialog.lbl_rest_weight.text(), "1.50")
+
+    def test_partial_correction_calculates_status_and_calls_sales_service(self):
+        dialog, manager = self.make_dialog()
+        manager.sales.force_correct_sale_and_item.return_value = True
+        dialog.inp_paid_amount.setText("80")
+        dialog.inp_paid_weight.setText("2")
+        dialog.accept = MagicMock()
+
+        with patch.object(correction_module.QMessageBox, "question", return_value=QMessageBox.Yes), patch.object(
+            correction_module.QMessageBox, "information"
+        ):
+            dialog.save_correction()
+
+        data = manager.sales.force_correct_sale_and_item.call_args.args[1]
+        self.assertEqual(data["payment_status"], "Partial")
+        self.assertEqual(data["remaining_amount"], 120)
+        self.assertEqual(data["remaining_weight"], 2)
+        self.assertIsNone(data["new_inventory_id"])
+        dialog.accept.assert_called_once_with()
+
+    def test_overpayment_is_rejected_before_persisting_correction(self):
+        dialog, manager = self.make_dialog()
+        dialog.inp_paid_amount.setText("250")
+
+        with patch.object(correction_module.QMessageBox, "question", return_value=QMessageBox.Yes), patch.object(
+            correction_module.QMessageBox, "warning"
+        ) as warning:
+            dialog.save_correction()
+
+        warning.assert_called_once()
+        manager.sales.force_correct_sale_and_item.assert_not_called()
+
+    def test_reserved_replacement_for_other_customer_is_rejected(self):
+        candidate = FakeConnection(
+            ScriptedCursor(
+                responses=[{"id": 12, "status": "Reserved", "reserved_for_client_id": 99}]
+            )
+        )
+        dialog, manager = self.make_dialog((candidate,))
+        dialog.inp_new_barcode.setText("NEW-1")
+
+        with patch.object(correction_module.QMessageBox, "question", return_value=QMessageBox.Yes), patch.object(
+            correction_module.QMessageBox, "warning"
+        ) as warning:
+            dialog.save_correction()
+
+        warning.assert_called_once()
+        manager.sales.force_correct_sale_and_item.assert_not_called()
+
+    def test_available_replacement_is_forwarded_and_failed_save_keeps_dialog_open(self):
+        candidate = FakeConnection(
+            ScriptedCursor(
+                responses=[{"id": 12, "status": "Available", "reserved_for_client_id": None}]
+            )
+        )
+        dialog, manager = self.make_dialog((candidate,))
+        manager.sales.force_correct_sale_and_item.return_value = False
+        dialog.inp_new_barcode.setText("NEW-1")
+        dialog.accept = MagicMock()
+
+        with patch.object(correction_module.QMessageBox, "question", return_value=QMessageBox.Yes), patch.object(
+            correction_module.QMessageBox, "warning"
+        ) as warning:
+            dialog.save_correction()
+
+        data = manager.sales.force_correct_sale_and_item.call_args.args[1]
+        self.assertEqual(data["new_inventory_id"], 12)
+        warning.assert_called_once()
+        dialog.accept.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

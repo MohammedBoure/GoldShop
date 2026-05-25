@@ -1,0 +1,96 @@
+# اختبارات GoldShop
+
+هذا المجلد يحتوي على حزمة اختبارات التطبيق الآلية المبنية على `unittest`.
+تم تنظيم الملفات حسب المجال الوظيفي بدلا من وضعها كلها في الجذر.
+آخر تحديث لهذه الوثيقة: **2026-05-25**.
+
+## التشغيل السريع
+
+لتشغيل الحزمة المعتادة الآمنة:
+
+```powershell
+python -m unittest discover -s test -t .
+```
+
+استخدام `-t .` يجعل الوحدات تحمل بأسمائها الكاملة مثل
+`test.sales.test_processing` ويحافظ على وضوح الاستيرادات المشتركة من
+`test.support`.
+
+## النتيجة الحالية
+
+تم التحقق بالأمر أعلاه بعد إعادة التنظيم:
+
+| المؤشر | القيمة |
+| --- | ---: |
+| ملفات الاختبار `test_*.py` | 49 |
+| حالات الاختبار المكتشفة | 806 |
+| الحالات الناجحة المنفذة | 792 |
+| الحالات المتجاوزة `skipped` | 14 |
+| حالات الفشل | 0 |
+| الأخطاء | 0 |
+| النتيجة | `OK (skipped=14)` |
+
+الاختبارات المتجاوزة افتراضيا هي اختبارات قاعدة البيانات الحقيقية التي تتطلب
+تشغيلا صريحا عبر `GOLDSHOP_RUN_LIVE_DB_TESTS=1`.
+
+## بنية المجلدات
+
+| المجلد | المسؤولية | ملفات الاختبار |
+| --- | --- | --- |
+| `application/` | التهيئة، الشبكة، الأمان، API، DuckDNS والتشغيل والطباعة | `test_config_network_security.py`, `test_duckdns_updater.py`, `test_facades_and_logging.py`, `test_runtime_and_printing.py`, `test_security_and_permissions.py`, `test_web_api.py` |
+| `customers/` | العملاء، الدفعات، مستندات العميل وحوارات الجلسة | `test_clients_and_payments.py`, `test_print_and_corrections.py`, `test_session_dialogs.py` |
+| `data_layer/` | النسخ الاحتياطي، المراجع، المستخدمون واختبارات MySQL الحقيقية | `test_backup_and_archive.py`, `test_live_committed_workflows.py`, `test_live_integration.py`, `test_reference_services.py`, `test_users_and_sessions.py` |
+| `finance/` | الخزينة، البيانات المالية الأساسية، الحوارات والتقارير المالية | `test_dialogs.py`, `test_operations_and_reports.py`, `test_treasury_and_master_data.py`, `test_ui.py`, `test_utilities.py` |
+| `inventory/` | المنتج، المخزون، التسعير وكتابة البيع المرتبطة بالمخزون | `test_form.py`, `test_price_update_dialog.py`, `test_product_dialogs.py`, `test_sale_writer.py`, `test_tabs_and_listing.py` |
+| `pos/` | نقطة البيع، تحميل المخزون، الدفع والجلسات | `test_inventory_loader.py`, `test_payment_dialogs.py`, `test_payment_logic.py`, `test_views_and_sessions.py` |
+| `reports/` | واجهات التقارير والإحصاءات | `test_history_ui.py`, `test_statistics.py` |
+| `sales/` | البيع، الفاتورة، `versement`، نشاط المبيعات وحواراتها | `test_audit_deposits_and_sale_items.py`, `test_daily_activity.py`, `test_database_workflows.py`, `test_documents.py`, `test_processing.py`, `test_views_and_dialogs.py` |
+| `suppliers/` | الموردون، الشركاء والخدمات | `test_database_workflows.py`, `test_dialogs.py`, `test_manager.py`, `test_partners_view.py`, `test_services_ui.py` |
+| `interface/` | أدوات الواجهة العامة، الإعدادات والطباعة ولوحات الإدخال | `test_auxiliary_dialogs_and_tools.py`, `test_label_printing.py`, `test_managers_and_helpers.py`, `test_master_data.py`, `test_settings.py`, `test_tools_dashboard.py`, `test_virtual_keyboard.py`, `test_virtual_numpad.py` |
+
+بقي الملف `support.py` في جذر `test/` لأنه يوفر doubles ومساعدات مشتركة
+لعدة مجالات. أسماء `data_layer` و`interface` مقصودة حتى لا تحجب حزمتَي
+الإنتاج `database` و`ui` أثناء اكتشاف الاختبارات.
+
+## التغطية الوظيفية
+
+| المجال | ما تتم تغطيته |
+| --- | --- |
+| المبيعات والفواتير والـ Versements | إنشاء وقراءة البيع، الدفعات والعربون، ترقيم `facture` و`VRS`، PDF، الطباعة الحرارية وقائمة المبيعات |
+| نقطة البيع POS | المخزون والباركود، السلة والخصم، الدفع المتعدد والمحفظة، تحويل وزن الذهب والجلسة |
+| العملاء والصندوق | العملاء، الرصيد والدفعات، `versement` الحر، شاشة التفاصيل، تصحيح البيع وإغلاق الصندوق |
+| المالية والخزينة | حركات الصندوق، المعادن الفيزيائية، التحويلات، المصروفات وواجهات الخزينة |
+| المخزون والبيانات المرجعية | إضافة وتعديل وحجز المنتجات، التسعير، التصنيفات والمعادن والعملات والمواقع |
+| الموردون والخدمات | أرصدة الموردين وتسوياتهم، الإصلاحات والحرفيون وواجهات الشركاء |
+| التطبيق والأمان | الصلاحيات، الإعدادات، API، الشبكة، DuckDNS، التهيئة والطباعة |
+| التخزين والتكامل | النسخ والاستعادة والأرشيف واختبارات قاعدة البيانات الحقيقية |
+
+التغطية أعلاه وصف وظيفي للمسارات المختبرة. لا توجد حاليا نسبة
+line/branch coverage محسوبة لأن حزمة `coverage.py` غير مثبتة في بيئة
+التشغيل الحالية.
+
+## قاعدة البيانات الحقيقية
+
+لتشغيل اختبارات MySQL الإضافية:
+
+```powershell
+$env:GOLDSHOP_RUN_LIVE_DB_TESTS = "1"
+python -m unittest discover -s test -t .
+```
+
+`data_layer/test_live_integration.py` يعيد العمليات الكتابية عبر rollback.
+أما `data_layer/test_live_committed_workflows.py` فيثبت العمليات فعليا ثم
+يحذف سجلات الاختبار المعلمة، وقد تتقدم قيم `AUTO_INCREMENT`.
+
+## قياس نسبة تغطية الأسطر
+
+بعد تثبيت `coverage.py` في بيئة التطوير:
+
+```powershell
+python -m coverage run -m unittest discover -s test -t .
+python -m coverage report -m
+python -m coverage html
+```
+
+عند إنشاء التقرير، ينبغي تحديث جدول النتيجة أعلاه وإضافة نسبة `TOTAL`
+الفعلية.

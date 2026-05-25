@@ -1,0 +1,454 @@
+import json
+import os
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import mysql.connector
+import pandas as pd
+
+from database.auto_backup_worker import AutoBackupWorker
+from database.base import archive_view_manager as archive_module
+from database.base import backup_manager as backup_module
+from database.base import connection as connection_module
+from database.base.archive_view_manager import ArchiveViewManager
+from database.base.backup_manager import BackupManager
+from database.base.connection import ConnectionManager, ensure_database_exists, load_db_config
+from database.base.views_indexes import INDEX_QUERIES, VIEW_QUERIES
+from test.support import FakeConnection, FakeDB, ScriptedCursor
+
+
+class ConnectedRaw(FakeConnection):
+    def is_connected(self):
+        return not self.closed
+
+
+class FakeEngineConnection:
+    def __init__(self):
+        self.closed = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.close()
+        return False
+
+    def close(self):
+        self.closed = True
+
+
+class FakeEngine:
+    def __init__(self, connection=None):
+        self.connection = connection or FakeEngineConnection()
+
+    def connect(self):
+        return self.connection
+
+
+class TemporaryWorkingDirectoryTestCase(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp_dir.name)
+        self.original_cwd = os.getcwd()
+        os.chdir(self.root)
+
+    def tearDown(self):
+        os.chdir(self.original_cwd)
+        self.temp_dir.cleanup()
+
+    def make_csv_zip(self, zip_name, files):
+        zip_path = self.root / zip_name
+        with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as archive:
+            for table_name, frame in files.items():
+                csv_path = self.root / f"{table_name}.csv"
+                frame.to_csv(csv_path, index=False)
+                archive.write(csv_path, csv_path.name)
+                csv_path.unlink()
+        return zip_path
+
+
+class BackupCsvWorkflowTests(TemporaryWorkingDirectoryTestCase):
+    def test_csv_backup_exports_schema_order_and_removes_temporary_files(self):
+        connection = FakeEngineConnection()
+        db = SimpleNamespace(engine=FakeEngine(connection))
+        manager = BackupManager(db)
+        exported_tables = []
+
+        def read_table(statement, _connection):
+            query = str(statement)
+            table_name = "Users" if "`Users`" in query else "CustomEvents"
+            exported_tables.append(table_name)
+            return pd.DataFrame([{"id": 1, "name": table_name}])
+
+        output = self.root / "backup.zip"
+        inspector = SimpleNamespace(get_table_names=lambda: ["CustomEvents", "Users"])
+        with patch.object(backup_module.sqlalchemy, "inspect", return_value=inspector), patch.object(
+            pd, "read_sql_query", side_effect=read_table
+        ):
+            ok, message = manager.backup_database_csv(str(output))
+
+        self.assertTrue(ok)
+        self.assertIn("backup.zip", message)
+        self.assertEqual(exported_tables, ["Users", "CustomEvents"])
+        with zipfile.ZipFile(output) as archive:
+            self.assertEqual(set(archive.namelist()), {"Users.csv", "CustomEvents.csv"})
+        self.assertTrue(connection.closed)
+        self.assertFalse((self.root / "temp_backup_csv").exists())
+
+    def test_csv_backup_reports_engine_connection_failure_and_cleans_up(self):
+        engine = MagicMock()
+        engine.connect.side_effect = RuntimeError("engine unavailable")
+        manager = BackupManager(SimpleNamespace(engine=engine))
+
+        ok, message = manager.backup_database_csv(str(self.root / "failure.zip"))
+
+        self.assertFalse(ok)
+        self.assertIn("engine unavailable", message)
+        self.assertFalse((self.root / "temp_backup_csv").exists())
+
+    def test_csv_restore_inserts_valid_columns_and_closes_connection(self):
+        input_zip = self.make_csv_zip(
+            "restore.zip", {"Users": pd.DataFrame([{"id": 1, "username": "admin"}])}
+        )
+        cursor = ScriptedCursor(
+            responses=[
+                [],
+                [("Users",)],
+                [],
+                [("id",), ("username",)],
+                [("",)],
+                [("",)],
+                [],
+            ]
+        )
+        connection = ConnectedRaw(cursor)
+        manager = BackupManager(FakeDB(connection))
+
+        ok, message = manager.restore_database_csv(str(input_zip))
+
+        self.assertTrue(ok)
+        self.assertEqual(message, "CSV Restore Success.")
+        insert_calls = [
+            params for sql, params in cursor.executed if sql.startswith("INSERT INTO `Users`")
+        ]
+        self.assertEqual(insert_calls, [[(1, "admin")]])
+        self.assertEqual(connection.transactions, 1)
+        self.assertEqual(connection.commits, 1)
+        self.assertTrue(connection.closed)
+        self.assertFalse((self.root / "temp_restore_csv").exists())
+
+    def test_csv_restore_rejects_backup_with_only_empty_tables(self):
+        input_zip = self.make_csv_zip(
+            "empty.zip", {"Users": pd.DataFrame(columns=["id", "username"])}
+        )
+        connection = ConnectedRaw(ScriptedCursor(responses=[[], []]))
+
+        ok, message = BackupManager(FakeDB(connection)).restore_database_csv(str(input_zip))
+
+        self.assertFalse(ok)
+        self.assertEqual(message, "Backup file is empty.")
+        self.assertEqual(connection.commits, 0)
+        self.assertTrue(connection.closed)
+
+    def test_csv_restore_reports_invalid_archive_before_database_access(self):
+        invalid_zip = self.root / "invalid.zip"
+        invalid_zip.write_text("not a zip file", encoding="utf-8")
+        db = FakeDB()
+
+        ok, message = BackupManager(db).restore_database_csv(str(invalid_zip))
+
+        self.assertFalse(ok)
+        self.assertIn("Restore failed:", message)
+        self.assertEqual(db.connection_calls, 0)
+
+    def test_export_and_purge_archives_old_rows_before_deleting_them(self):
+        engine = FakeEngine()
+        delete_connection = FakeConnection(ScriptedCursor())
+        db = FakeDB(delete_connection)
+        db.engine = engine
+        output = self.root / "old_logs.zip"
+        old_transactions = pd.DataFrame([{"id": 4, "transaction_date": "2020-01-01"}])
+
+        with patch.object(pd, "read_sql", side_effect=[old_transactions, pd.DataFrame()]):
+            ok, message = BackupManager(db).export_and_purge_tables(str(output), days_to_keep=90)
+
+        self.assertTrue(ok)
+        self.assertIn(str(output), message)
+        self.assertEqual(len(delete_connection.cursor_instance.executed), 2)
+        self.assertEqual(delete_connection.commits, 1)
+        with zipfile.ZipFile(output) as archive:
+            self.assertEqual(archive.namelist(), ["SupplierTransactions.csv"])
+
+    def test_auto_backup_replaces_previous_archive_and_writes_csv_zip(self):
+        target = self.root / "safe"
+        previous_dir = target / "Auto_Backups"
+        previous_dir.mkdir(parents=True)
+        (previous_dir / "old.zip").write_bytes(b"old")
+        db = SimpleNamespace(engine=FakeEngine())
+        inspector = SimpleNamespace(get_table_names=lambda: ["Users"])
+
+        with patch.object(backup_module.sqlalchemy, "inspect", return_value=inspector), patch.object(
+            pd, "read_sql_query", return_value=pd.DataFrame([{"id": 1}])
+        ):
+            ok = BackupManager(db).create_auto_backup(str(target))
+
+        self.assertTrue(ok)
+        archives = list(previous_dir.glob("*.zip"))
+        self.assertEqual(len(archives), 1)
+        self.assertNotEqual(archives[0].name, "old.zip")
+        with zipfile.ZipFile(archives[0]) as archive:
+            self.assertEqual(archive.namelist(), ["Users.csv"])
+        self.assertFalse((self.root / "temp_auto_backup_csv").exists())
+
+
+class ArchiveViewWorkflowTests(TemporaryWorkingDirectoryTestCase):
+    def test_activate_and_deactivate_routes_tables_through_archive_copy(self):
+        input_zip = self.make_csv_zip(
+            "history.zip", {"Sales": pd.DataFrame([{"id": 12, "total_amount": 30.0}])}
+        )
+        activation_connection = ConnectedRaw(ScriptedCursor())
+        deactivation_connection = ConnectedRaw(
+            ScriptedCursor(responses=[[("ARCHIVE_VIEW_Sales",)]])
+        )
+        manager = ArchiveViewManager(FakeDB(activation_connection, deactivation_connection))
+        flag_path = self.root / "archive.flag"
+
+        with patch.object(archive_module, "ARCHIVE_VIEW_FLAG_FILE", str(flag_path)):
+            ok, message = manager.activate_archive_view(str(input_zip))
+
+            self.assertTrue(ok)
+            self.assertIn("Activated", message)
+            self.assertTrue(flag_path.exists())
+            self.assertTrue(manager.is_archive_view_mode())
+            self.assertEqual(manager.get_table("Sales"), "ARCHIVE_VIEW_Sales")
+            self.assertEqual(
+                manager.get_archive_view_tables(), {"Sales": "ARCHIVE_VIEW_Sales"}
+            )
+
+            ok, message = manager.deactivate_archive_view()
+
+        self.assertTrue(ok)
+        self.assertEqual(message, "Archive closed.")
+        self.assertFalse(flag_path.exists())
+        self.assertEqual(manager.get_table("Sales"), "Sales")
+        executed_sql = [sql for sql, _params in activation_connection.cursor_instance.executed]
+        self.assertIn("CREATE TABLE ARCHIVE_VIEW_Sales LIKE Sales", executed_sql)
+        self.assertTrue(any(sql.startswith("INSERT INTO ARCHIVE_VIEW_Sales") for sql in executed_sql))
+        self.assertEqual(activation_connection.commits, 1)
+        self.assertEqual(deactivation_connection.commits, 1)
+
+    def test_archive_view_rejects_second_activation_without_database_access(self):
+        manager = ArchiveViewManager(FakeDB())
+        manager.is_archive_mode = True
+
+        ok, message = manager.activate_archive_view(str(self.root / "unused.zip"))
+
+        self.assertFalse(ok)
+        self.assertEqual(message, "Archive mode already active.")
+
+
+class ConnectionManagerUnitTests(unittest.TestCase):
+    def setUp(self):
+        self.original_pool = ConnectionManager._pool
+        self.original_engine = ConnectionManager._engine
+        ConnectionManager._pool = None
+        ConnectionManager._engine = None
+
+    def tearDown(self):
+        ConnectionManager._pool = self.original_pool
+        ConnectionManager._engine = self.original_engine
+
+    @staticmethod
+    def db_config():
+        return {
+            "host": "server",
+            "user": "gold",
+            "password": "p@ss/word",
+            "database": "Jewellery",
+            "port": 3307,
+        }
+
+    def test_initialization_creates_shared_pool_and_encoded_engine_url_once(self):
+        pool = MagicMock()
+        engine = object()
+        with patch.object(
+            connection_module.pooling, "MySQLConnectionPool", return_value=pool
+        ) as pool_factory, patch.object(
+            connection_module, "create_engine", return_value=engine
+        ) as engine_factory:
+            first = ConnectionManager(self.db_config())
+            second = ConnectionManager(self.db_config())
+
+        self.assertIs(first.engine, engine)
+        self.assertIs(second.engine, engine)
+        pool_factory.assert_called_once()
+        self.assertEqual(pool_factory.call_args.kwargs["database"], "Jewellery")
+        engine_factory.assert_called_once()
+        self.assertIn("p%40ss%2Fword", engine_factory.call_args.args[0])
+
+    def test_connection_context_commits_and_closes_successful_work(self):
+        connection = ConnectedRaw(ScriptedCursor())
+        ConnectionManager._pool = SimpleNamespace(get_connection=lambda: connection)
+        manager = ConnectionManager.__new__(ConnectionManager)
+
+        with manager.get_db_connection() as acquired:
+            self.assertIs(acquired, connection)
+
+        self.assertEqual(connection.commits, 1)
+        self.assertEqual(connection.rollbacks, 0)
+        self.assertTrue(connection.closed)
+
+    def test_connection_context_rolls_back_connector_errors(self):
+        connection = ConnectedRaw(ScriptedCursor())
+        ConnectionManager._pool = SimpleNamespace(get_connection=lambda: connection)
+        manager = ConnectionManager.__new__(ConnectionManager)
+
+        with self.assertRaises(mysql.connector.Error):
+            with manager.get_db_connection():
+                raise mysql.connector.Error("database unavailable")
+
+        self.assertEqual(connection.commits, 0)
+        self.assertEqual(connection.rollbacks, 1)
+        self.assertTrue(connection.closed)
+
+    def test_load_db_config_reads_environment_values_and_port(self):
+        values = {
+            "DB_HOST": "db-host",
+            "DB_USER": "operator",
+            "DB_PASSWORD": "secret",
+            "DB_NAME": "shop",
+            "DB_PORT": "3310",
+        }
+        with patch.dict(os.environ, values, clear=True), patch.object(
+            connection_module, "get_external_path", return_value="isolated.env"
+        ), patch.object(connection_module, "load_dotenv") as load_dotenv:
+            config = load_db_config()
+
+        load_dotenv.assert_called_once_with("isolated.env")
+        self.assertEqual(
+            config,
+            {
+                "host": "db-host",
+                "user": "operator",
+                "password": "secret",
+                "database": "shop",
+                "port": 3310,
+            },
+        )
+
+    def test_ensure_database_exists_connects_without_database_name(self):
+        connection = MagicMock()
+        cursor = MagicMock()
+        connection.__enter__.return_value = connection
+        connection.cursor.return_value = cursor
+
+        with patch.object(
+            connection_module.mysql.connector, "connect", return_value=connection
+        ) as connect:
+            ensure_database_exists(self.db_config())
+
+        self.assertNotIn("database", connect.call_args.kwargs)
+        self.assertTrue(connect.call_args.kwargs["use_pure"])
+        statement = cursor.execute.call_args.args[0]
+        self.assertIn("CREATE DATABASE IF NOT EXISTS Jewellery", statement)
+
+
+class ViewsAndIndexesTests(unittest.TestCase):
+    def test_zakat_view_uses_remaining_stock_for_weight_and_piece_inventory(self):
+        zakat_view = next(query for query in VIEW_QUERIES if "ZakatEstimationView" in query)
+
+        self.assertIn("remaining_weight", zakat_view)
+        self.assertIn("remaining_quantity", zakat_view)
+        self.assertIn("Partially_Sold", zakat_view)
+
+    def test_inventory_filter_indexes_support_real_stock_queries(self):
+        statements = "\n".join(INDEX_QUERIES)
+
+        self.assertIn("idx_inv_real_stock_weight", statements)
+        self.assertIn("idx_inv_real_stock_piece", statements)
+        self.assertIn("idx_inv_category_status", statements)
+        self.assertIn("idx_inv_metal_status", statements)
+        self.assertIn("idx_inv_location_status", statements)
+
+
+class AutoBackupWorkerTests(TemporaryWorkingDirectoryTestCase):
+    def make_worker(self, file_name="config.json"):
+        backup = MagicMock()
+        data_manager = SimpleNamespace(db=SimpleNamespace(_backup=backup))
+        worker = AutoBackupWorker(data_manager, str(self.root / file_name))
+        return worker, backup
+
+    def test_missing_configuration_sleeps_then_can_stop_cleanly(self):
+        worker, backup = self.make_worker()
+        sleep_calls = []
+
+        def stop_after_sleep(seconds):
+            sleep_calls.append(seconds)
+            worker.running = False
+
+        worker._sleep_check = stop_after_sleep
+        worker.run()
+
+        self.assertEqual(sleep_calls, [60])
+        backup.create_multi_backup.assert_not_called()
+
+    def test_legacy_backup_path_is_converted_to_list_and_uses_interval(self):
+        config_path = self.root / "auto.json"
+        config_path.write_text(
+            json.dumps(
+                {
+                    "auto_backup_enabled": True,
+                    "auto_backup_interval": 1.5,
+                    "auto_backup_password": "pw",
+                    "backup_path": "safe-folder",
+                }
+            ),
+            encoding="utf-8",
+        )
+        worker, backup = self.make_worker("auto.json")
+        sleep_calls = []
+
+        def stop_after_sleep(seconds):
+            sleep_calls.append(seconds)
+            worker.running = False
+
+        worker._sleep_check = stop_after_sleep
+        worker.run()
+
+        backup.create_multi_backup.assert_called_once_with(
+            ["safe-folder"], "pw", is_auto=True
+        )
+        self.assertEqual(sleep_calls, [90])
+
+    def test_invalid_configuration_is_logged_and_retried_later(self):
+        (self.root / "broken.json").write_text("{", encoding="utf-8")
+        worker, backup = self.make_worker("broken.json")
+
+        def stop_after_sleep(_seconds):
+            worker.running = False
+
+        worker._sleep_check = stop_after_sleep
+        with self.assertLogs(level="ERROR") as captured:
+            worker.run()
+
+        backup.create_multi_backup.assert_not_called()
+        self.assertTrue(any("auto-backup" in entry for entry in captured.output))
+
+    def test_stop_waits_for_running_background_thread_with_timeout(self):
+        worker, _backup = self.make_worker()
+
+        with patch.object(worker, "isRunning", return_value=True), patch.object(
+            worker, "wait"
+        ) as wait:
+            worker.stop()
+
+        self.assertFalse(worker.running)
+        wait.assert_called_once_with(5000)
+
+
+if __name__ == "__main__":
+    unittest.main()
