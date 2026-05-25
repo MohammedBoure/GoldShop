@@ -1,0 +1,317 @@
+import datetime
+import os
+import sys
+import types
+import unittest
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QDateTime
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QApplication, QDialog
+
+try:
+    import qtawesome  # noqa: F401
+except ModuleNotFoundError:
+    qtawesome = types.ModuleType("qtawesome")
+    qtawesome.icon = lambda *_args, **_kwargs: QIcon()
+    sys.modules["qtawesome"] = qtawesome
+
+from ui.widgets.sales.sales.daily_sales_actions import DailySalesActions
+from ui.widgets.sales.sales.daily_sales_dialog import DailySalesDialog
+from ui.widgets.sales.sales.daily_sales_ui import DailySalesUI, SalesPeriodDialog
+from ui.widgets.sales.sales.invoice_dialogs import AddNoteDialog, InvoiceItemsDialog
+from ui.widgets.sales.sales.payment_history_dialog import PaymentHistoryDialog
+from ui.widgets.sales.sales.sale_details_dialog import SaleDetailsDialog
+
+
+class QtWidgetTestCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.icon_patch = patch("qtawesome.icon", return_value=QIcon())
+        self.icon_patch.start()
+        self.addCleanup(self.icon_patch.stop)
+
+
+class ScrollBar:
+    def __init__(self, value, minimum=0, maximum=200):
+        self._value = value
+        self._minimum = minimum
+        self._maximum = maximum
+
+    def value(self):
+        return self._value
+
+    def minimum(self):
+        return self._minimum
+
+    def maximum(self):
+        return self._maximum
+
+    def setValue(self, value):
+        self._value = value
+
+
+class DailySalesUIBehaviorTests(QtWidgetTestCase):
+    def test_period_dialog_returns_date_and_time_values(self):
+        start = QDateTime.fromString("2026-05-01 08:15", "yyyy-MM-dd HH:mm")
+        end = QDateTime.fromString("2026-05-05 18:30", "yyyy-MM-dd HH:mm")
+        dialog = SalesPeriodDialog(start, end)
+        self.addCleanup(dialog.close)
+
+        selected_start, selected_end = dialog.selected_range()
+
+        self.assertEqual(selected_start.toString("yyyy-MM-dd HH:mm"), "2026-05-01 08:15")
+        self.assertEqual(selected_end.toString("yyyy-MM-dd HH:mm"), "2026-05-05 18:30")
+
+    def test_accepting_period_updates_filter_and_reloads_from_first_page(self):
+        original_start = QDateTime.fromString("2026-04-01 00:00", "yyyy-MM-dd HH:mm")
+        original_end = QDateTime.fromString("2026-04-02 23:59", "yyyy-MM-dd HH:mm")
+        new_start = QDateTime.fromString("2026-05-10 09:00", "yyyy-MM-dd HH:mm")
+        new_end = QDateTime.fromString("2026-05-10 21:00", "yyyy-MM-dd HH:mm")
+        view = SimpleNamespace(
+            period_start=original_start,
+            period_end=original_end,
+            _update_period_button_text=MagicMock(),
+            load_sales=MagicMock(),
+        )
+
+        with patch("ui.widgets.sales.sales.daily_sales_ui.SalesPeriodDialog") as dialog_type:
+            dialog_type.return_value.exec.return_value = QDialog.Accepted
+            dialog_type.return_value.selected_range.return_value = (new_start, new_end)
+            DailySalesUI.open_period_dialog(view)
+
+        self.assertEqual(view.period_start, new_start)
+        self.assertEqual(view.period_end, new_end)
+        view._update_period_button_text.assert_called_once_with()
+        view.load_sales.assert_called_once_with(reset=True)
+
+    def test_invalid_period_warns_without_refreshing_results(self):
+        start = QDateTime.fromString("2026-05-12 15:00", "yyyy-MM-dd HH:mm")
+        end = QDateTime.fromString("2026-05-12 09:00", "yyyy-MM-dd HH:mm")
+        view = SimpleNamespace(
+            period_start=end,
+            period_end=start,
+            _update_period_button_text=MagicMock(),
+            load_sales=MagicMock(),
+        )
+
+        with (
+            patch("ui.widgets.sales.sales.daily_sales_ui.SalesPeriodDialog") as dialog_type,
+            patch("ui.widgets.sales.sales.daily_sales_ui.QMessageBox.warning") as warning,
+        ):
+            dialog_type.return_value.exec.return_value = QDialog.Accepted
+            dialog_type.return_value.selected_range.return_value = (start, end)
+            DailySalesUI.open_period_dialog(view)
+
+        warning.assert_called_once()
+        view._update_period_button_text.assert_not_called()
+        view.load_sales.assert_not_called()
+
+    def test_safe_scroll_moves_half_a_page_and_clamps_boundaries(self):
+        bar = ScrollBar(30)
+        view = SimpleNamespace(
+            table=SimpleNamespace(
+                verticalScrollBar=lambda: bar,
+                viewport=lambda: SimpleNamespace(height=lambda: 100),
+            )
+        )
+
+        DailySalesUI.safe_scroll(view, "up")
+        self.assertEqual(bar.value(), 0)
+
+        bar._value = 180
+        DailySalesUI.safe_scroll(view, "down")
+        self.assertEqual(bar.value(), 200)
+
+
+class DailySalesDialogBehaviorTests(QtWidgetTestCase):
+    def test_virtual_keyboard_is_reused_and_closed_when_visible(self):
+        view = SimpleNamespace(vkb=None)
+        keyboard = MagicMock()
+        keyboard.isVisible.return_value = True
+
+        with patch("ui.widgets.sales.sales.daily_sales_dialog.VirtualKeyboardDialog", return_value=keyboard) as kb_type:
+            DailySalesDialog.show_virtual_keyboard(view)
+            DailySalesDialog.show_virtual_keyboard(view)
+            DailySalesDialog._close_keyboard(view)
+
+        kb_type.assert_called_once_with(view)
+        self.assertEqual(keyboard.show.call_count, 2)
+        self.assertEqual(keyboard.raise_.call_count, 2)
+        keyboard.close.assert_called_once_with()
+
+    def test_repeated_load_is_ignored_while_current_refresh_is_running(self):
+        view = SimpleNamespace(is_loading_sales=True, current_page=3, _fetch_sales_activity=MagicMock())
+
+        DailySalesActions.load_sales(view, reset=True)
+
+        self.assertEqual(view.current_page, 3)
+        view._fetch_sales_activity.assert_not_called()
+
+
+class SaleDetailsDialogBehaviorTests(QtWidgetTestCase):
+    def test_sale_details_renders_inventory_context_for_sold_item(self):
+        inventory = MagicMock()
+        inventory.get_item_by_id.return_value = {
+            "category_name": "Bracelet",
+            "metal_type_name": "Gold 18k",
+            "supplier_name": "Atlas",
+        }
+        details = {
+            "id": 18,
+            "items": [{"inventory_id": 7, "item_name": "Chain", "sold_weight": 2.5, "sold_price": 3000}],
+        }
+
+        dialog = SaleDetailsDialog(SimpleNamespace(inventory=inventory), details)
+        self.addCleanup(dialog.close)
+
+        self.assertIn("Chain", dialog.table.item(0, 1).text())
+        self.assertIn("Bracelet", dialog.table.item(0, 1).text())
+        self.assertEqual(dialog.table.item(0, 3).text(), "2.50 g")
+
+    def test_single_label_uses_sold_price_and_weight_from_sale(self):
+        full_item = {"barcode": "B-7", "selling_price": 10, "weight": 1}
+        inventory = MagicMock()
+        inventory.get_item_by_id.return_value = full_item
+        dialog = SimpleNamespace(
+            manager=SimpleNamespace(inventory=inventory),
+            get_label_config=lambda: {"printer_name": "Label"},
+        )
+        sold_item = {"inventory_id": 7, "sold_price": 8500, "sold_weight": 3.4}
+
+        with patch("ui.widgets.sales.sales.sale_details_dialog.LabelPrintPreviewDialog") as preview:
+            SaleDetailsDialog.open_single_barcode_dialog(dialog, sold_item)
+
+        passed_item = preview.call_args.args[1]
+        self.assertEqual(passed_item["selling_price"], 8500)
+        self.assertEqual(passed_item["weight"], 3.4)
+        preview.return_value.exec.assert_called_once_with()
+
+    def test_batch_label_print_warns_when_no_printer_is_configured(self):
+        dialog = SimpleNamespace(
+            details={"items": [{"barcode": "A"}]},
+            get_label_config=lambda: {"printer_name": ""},
+        )
+
+        with (
+            patch("ui.widgets.sales.sales.sale_details_dialog.QMessageBox.warning") as warning,
+            patch("ui.widgets.sales.sales.sale_details_dialog.LocalLabelPrinter.send_to_printer") as send,
+        ):
+            SaleDetailsDialog.open_all_barcodes_dialog(dialog)
+
+        warning.assert_called_once()
+        send.assert_not_called()
+
+    def test_batch_label_print_reports_service_failure_without_raising(self):
+        dialog = SimpleNamespace(
+            details={"items": [{"barcode": "A", "sold_price": 50}]},
+            manager=SimpleNamespace(inventory=MagicMock()),
+            get_label_config=lambda: {"printer_name": "Label"},
+        )
+
+        with (
+            patch("ui.widgets.sales.sales.sale_details_dialog.LocalLabelPrinter.create_jewelry_label", side_effect=OSError("offline")),
+            patch("ui.widgets.sales.sales.sale_details_dialog.QMessageBox.information") as information,
+            patch("builtins.print"),
+        ):
+            SaleDetailsDialog.open_all_barcodes_dialog(dialog)
+
+        information.assert_called_once()
+        self.assertIn("0/1", information.call_args.args[2])
+
+
+class InvoiceDialogsBehaviorTests(QtWidgetTestCase):
+    def test_invoice_items_uses_saved_notes_and_pdf_history_preference(self):
+        manager = SimpleNamespace(invoice_notes=SimpleNamespace(get_all_notes=lambda: ["Gift", "Sized"]))
+        sale = {"id": 3, "items": [{"item_name": "Ring"}]}
+
+        with patch(
+            "ui.widgets.sales.sales.invoice_dialogs.PdfHelper.load_pdf_config",
+            return_value=({}, {"display": {"show_history": False}}),
+        ):
+            dialog = InvoiceItemsDialog(sale, manager)
+        self.addCleanup(dialog.close)
+
+        dialog.inputs[0].setCurrentText("Gift")
+        self.assertEqual(dialog.get_modified_items()[0]["custom_note"], "Gift")
+        self.assertFalse(dialog.should_show_history())
+        self.assertNotIn("custom_note", sale["items"][0])
+
+    def test_adding_note_updates_each_item_selector(self):
+        note_store = SimpleNamespace(add_note=MagicMock(return_value=True))
+        inputs = [MagicMock(), MagicMock()]
+        dialog = SimpleNamespace(
+            manager=SimpleNamespace(invoice_notes=note_store),
+            inputs=inputs,
+            saved_notes=["", "Old"],
+        )
+
+        with (
+            patch("ui.widgets.sales.sales.invoice_dialogs.AddNoteDialog") as note_dialog,
+            patch("ui.widgets.sales.sales.invoice_dialogs.QMessageBox.information") as information,
+        ):
+            note_dialog.return_value.exec.return_value = QDialog.Accepted
+            note_dialog.return_value.get_text.return_value = "New"
+            InvoiceItemsDialog.add_new_note_to_db(dialog)
+
+        note_store.add_note.assert_called_once_with("New")
+        self.assertEqual(dialog.saved_notes, ["", "New", "Old"])
+        for combo in inputs:
+            combo.addItems.assert_called_once_with(["", "New", "Old"])
+            combo.setCurrentText.assert_called_once_with("New")
+        information.assert_called_once()
+
+    def test_add_note_text_is_trimmed_before_storage(self):
+        dialog = SimpleNamespace(input_note=SimpleNamespace(text=lambda: "  Resized  "))
+
+        self.assertEqual(AddNoteDialog.get_text(dialog), "Resized")
+
+
+class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
+    def test_history_displays_distinct_versement_number_and_related_payment(self):
+        payment = {
+            "id": 12,
+            "operation_number": "VRS-000003",
+            "payment_date": datetime.datetime(2026, 5, 24, 13, 15),
+            "amount": 9000,
+            "weight": 1.25,
+            "note": "Advance",
+        }
+        manager = SimpleNamespace(
+            sales=SimpleNamespace(
+                get_sale_details=lambda _sale_id: {"client_name": "Aya", "payments_history": [payment]}
+            )
+        )
+
+        dialog = PaymentHistoryDialog(321, manager)
+        self.addCleanup(dialog.close)
+
+        self.assertEqual(dialog.table.item(0, 0).text(), "VRS-000003\nPaiement #12")
+        self.assertEqual(dialog.table.item(0, 1).text(), "2026-05-24 13:15")
+        self.assertIn("Vente #00321", dialog.windowTitle())
+
+    def test_missing_sale_details_opens_empty_history_instead_of_crashing(self):
+        manager = SimpleNamespace(sales=SimpleNamespace(get_sale_details=lambda _sale_id: None))
+
+        dialog = PaymentHistoryDialog(404, manager)
+        self.addCleanup(dialog.close)
+
+        self.assertEqual(dialog.table.rowCount(), 0)
+
+    def test_receipt_request_preserves_sale_id_when_delegating_to_parent(self):
+        parent = MagicMock()
+        view = SimpleNamespace(parent=lambda: parent, sale_id=321)
+
+        PaymentHistoryDialog.print_receipt_via_parent(view)
+
+        parent.print_versement_receipt.assert_called_once_with(321)
+
+
+if __name__ == "__main__":
+    unittest.main()

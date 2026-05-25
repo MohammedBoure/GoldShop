@@ -47,7 +47,7 @@ class PaymentHistoryDialog(QDialog):
         lbl_title = QLabel(f"📜 Détails des paiements pour la Vente #{self.sale_id:05d}")
         lbl_title.setStyleSheet("font-size: 18px; font-weight: bold; color: #2c3e50;")
         
-        client_name = self.sale_details.get('client_name') or 'Passager'
+        client_name = (self.sale_details or {}).get('client_name') or 'Passager'
         lbl_client = QLabel(f"Client : {client_name}")
         lbl_client.setStyleSheet("font-size: 16px; font-weight: bold; color: #2980b9;")
         
