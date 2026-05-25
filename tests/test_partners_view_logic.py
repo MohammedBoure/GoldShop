@@ -6,6 +6,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from PySide6.QtWidgets import QMessageBox
+
 try:
     import qtawesome  # noqa: F401
 except ModuleNotFoundError:
@@ -141,6 +143,109 @@ class SupplierEditingLogicTests(unittest.TestCase):
 
         warning.assert_called_once()
         view.manager.suppliers.add_supplier.assert_not_called()
+
+    def test_filter_table_combines_name_search_and_gold_debt_mode(self):
+        first = MagicMock()
+        first.data.return_value = {"name": "Atelier Gold", "live_gold": 3}
+        second = MagicMock()
+        second.data.return_value = {"name": "Atelier Silver", "live_gold": 0}
+        table = MagicMock()
+        table.rowCount.return_value = 2
+        table.item.side_effect = lambda row, _column: [first, second][row]
+        view = SimpleNamespace(
+            search_input=self._field("atelier"),
+            radio_debt_money=MagicMock(),
+            radio_debt_gold=MagicMock(),
+            radio_debt_silver=MagicMock(),
+            table=table,
+        )
+        view.radio_debt_money.isChecked.return_value = False
+        view.radio_debt_gold.isChecked.return_value = True
+
+        SuppliersView.filter_table(view)
+
+        table.setRowHidden.assert_any_call(0, False)
+        table.setRowHidden.assert_any_call(1, True)
+
+    def test_delete_supplier_refreshes_form_after_confirmed_delete(self):
+        view = self._view()
+        view.current_edit_id = 12
+        view.manager.suppliers.delete_supplier.return_value = True
+
+        with patch(
+            "ui.widgets.partners.suppliers_view.QMessageBox.question",
+            return_value=QMessageBox.Yes,
+        ):
+            SuppliersView.delete_supplier(view)
+
+        view.manager.suppliers.delete_supplier.assert_called_once_with(12)
+        view.load_data.assert_called_once_with()
+        view.clear_form.assert_called_once_with()
+
+    def _settlement_view(self):
+        view = self._view()
+        view.current_edit_id = 12
+        view.current_supplier = {"base_metal_type_id": 4}
+        view.manager.treasury_metals = MagicMock()
+        view.manager.cash_box = MagicMock()
+        view.manager.suppliers.get_supplier_current_balances.return_value = {}
+        view.manager.suppliers.process_multi_mode_settlement.return_value = (True, "ok")
+        view._supplier_purity = lambda _supplier: 750.0
+        return view
+
+    def test_supplier_purchase_adds_received_physical_metal_to_safe(self):
+        view = self._settlement_view()
+        data = {
+            "apply_to_coffre": True,
+            "is_purchase": True,
+            "coffre_id": 6,
+            "supplier_purity": 750,
+            "items": [{
+                "mode": "METAL", "source_id": 2, "paid_value": 5.5,
+                "titre_paye": 875, "is_assayed": True, "note": "new",
+            }],
+        }
+        dialog = MagicMock()
+        dialog.exec.return_value = True
+        dialog.get_final_data.return_value = data
+
+        with (
+            patch("ui.widgets.partners.supplier_dialogs.SupplierTransactionDialog", return_value=dialog),
+            patch("ui.widgets.partners.suppliers_view.QMessageBox.information"),
+        ):
+            SuppliersView.open_transaction_dialog(view)
+
+        kwargs = view.manager.treasury_metals.add_metal.call_args.kwargs
+        self.assertEqual(kwargs["location_id"], 6)
+        self.assertEqual(kwargs["gross_weight"], 5.5)
+        self.assertEqual(kwargs["purity"], 875)
+
+    def test_supplier_payment_consumes_pieces_and_posts_assay_adjustment(self):
+        view = self._settlement_view()
+        data = {
+            "apply_to_coffre": True,
+            "is_purchase": False,
+            "coffre_id": 6,
+            "supplier_purity": 750,
+            "items": [{
+                "mode": "METAL", "source_id": 2, "paid_value": 5,
+                "titre_paye": 875, "metal_ids": [31, 32], "is_casse": True,
+                "perte": 0.4, "value": 5.4, "note": "out",
+            }],
+        }
+        dialog = MagicMock()
+        dialog.exec.return_value = True
+        dialog.get_final_data.return_value = data
+
+        with (
+            patch("ui.widgets.partners.supplier_dialogs.SupplierTransactionDialog", return_value=dialog),
+            patch("ui.widgets.partners.suppliers_view.QMessageBox.information"),
+        ):
+            SuppliersView.open_transaction_dialog(view)
+
+        self.assertEqual(view.manager.treasury_metals.consume_metal.call_count, 2)
+        view.manager.cash_box.add_transaction.assert_called_once()
+        self.assertEqual(view.manager.cash_box.add_transaction.call_args.kwargs["amount"], -0.4)
 
 
 if __name__ == "__main__":

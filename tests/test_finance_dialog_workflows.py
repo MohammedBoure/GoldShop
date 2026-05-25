@@ -4,6 +4,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
 
 try:
@@ -14,7 +15,7 @@ except ModuleNotFoundError:
     sys.modules["qtawesome"] = qtawesome
 
 from ui.widgets.finance.transaction_dialog import TransactionDialog
-from ui.widgets.finance.transfer_dialog import TransferDialog
+from ui.widgets.finance.transfer_dialog import MetalSelectionDialog, TransferDialog
 
 
 def value_widget(value=0.0):
@@ -198,8 +199,80 @@ class CurrencyCombo:
         return self.entries[index][1]
 
 
+class MetalSelectionHarness:
+    toggle_row_selection = MetalSelectionDialog.toggle_row_selection
+    load_data = MetalSelectionDialog.load_data
+    accept_selection = MetalSelectionDialog.accept_selection
+
+    def __init__(self):
+        self.manager = SimpleNamespace(treasury_metals=MagicMock())
+        self.loc_id = 4
+        self.curr_id = 2
+        self.table = MagicMock()
+        self.selected_ids = []
+        self.total_weight = 0.0
+        self.accept = MagicMock()
+
+
+class MetalSelectionLogicTests(unittest.TestCase):
+    def test_load_data_maps_available_piece_rows(self):
+        dialog = MetalSelectionHarness()
+        dialog.manager.treasury_metals.get_available_metals.return_value = [{
+            "id": 7, "added_at": "2026-05-25 10:00", "gross_weight": 3,
+            "loss_weight": 0.1, "net_weight": 2.9, "purity": 750,
+            "is_assayed": True, "description": "piece",
+        }]
+
+        dialog.load_data()
+
+        dialog.manager.treasury_metals.get_available_metals.assert_called_once_with(4, 2)
+        dialog.table.setRowCount.assert_called_once_with(1)
+        self.assertEqual(dialog.table.setItem.call_count, 8)
+
+    def test_touching_non_checkbox_column_toggles_selection(self):
+        dialog = MetalSelectionHarness()
+        item = MagicMock()
+        item.checkState.return_value = Qt.Unchecked
+        dialog.table.item.return_value = item
+
+        dialog.toggle_row_selection(0, 3)
+
+        item.setCheckState.assert_called_once()
+
+    def test_accept_selection_collects_checked_piece_weights(self):
+        dialog = MetalSelectionHarness()
+        dialog.table.rowCount.return_value = 2
+        selected = MagicMock()
+        selected.checkState.return_value = Qt.Checked
+        selected.data.side_effect = lambda role: 7 if role == Qt.UserRole else 2.9
+        ignored = MagicMock()
+        ignored.checkState.return_value = Qt.Unchecked
+        dialog.table.item.side_effect = [selected, ignored]
+
+        dialog.accept_selection()
+
+        self.assertEqual(dialog.selected_ids, [7])
+        self.assertEqual(dialog.total_weight, 2.9)
+        dialog.accept.assert_called_once_with()
+
+    def test_accept_selection_requires_at_least_one_piece(self):
+        dialog = MetalSelectionHarness()
+        dialog.table.rowCount.return_value = 1
+        item = MagicMock()
+        item.checkState.return_value = Qt.Unchecked
+        dialog.table.item.return_value = item
+
+        with patch("ui.widgets.finance.transfer_dialog.QMessageBox.warning") as warning:
+            dialog.accept_selection()
+
+        warning.assert_called_once()
+        dialog.accept.assert_not_called()
+
+
 class TransferHarness:
+    load_data = TransferDialog.load_data
     on_curr_changed = TransferDialog.on_curr_changed
+    open_metal_selection = TransferDialog.open_metal_selection
     add_all_balances_to_queue = TransferDialog.add_all_balances_to_queue
     add_to_queue = TransferDialog.add_to_queue
     do_batch_transfer = TransferDialog.do_batch_transfer
@@ -224,6 +297,26 @@ class TransferHarness:
 
 
 class TransferDialogLogicTests(unittest.TestCase):
+    def test_load_data_selects_first_cash_and_safe_locations(self):
+        dialog = TransferHarness()
+        dialog.combo_from = MagicMock()
+        dialog.combo_to = MagicMock()
+        dialog.combo_curr = MagicMock()
+        dialog.on_curr_changed = MagicMock()
+        dialog.manager.treasury.get_all_locations.return_value = [
+            {"id": 4, "type": "CASH", "name": "Desk"},
+            {"id": 9, "type": "SAFE", "name": "Safe"},
+        ]
+        dialog.manager.currencies = MagicMock()
+        dialog.manager.currencies.get_all_currencies.return_value = [{"id": 1, "code": "DZD"}]
+
+        dialog.load_data()
+
+        dialog.combo_from.setCurrentIndex.assert_called_once_with(0)
+        dialog.combo_to.setCurrentIndex.assert_called_once_with(1)
+        dialog.combo_curr.addItem.assert_called_once_with("DZD", 1)
+        dialog.on_curr_changed.assert_called_once_with()
+
     def test_add_all_balances_queues_cash_and_available_metal_pieces(self):
         dialog = TransferHarness()
         dialog.manager.treasury.get_all_balances.return_value = [
@@ -282,6 +375,33 @@ class TransferDialogLogicTests(unittest.TestCase):
             dialog.add_to_queue()
 
         dialog.close_keyboard.assert_called_once_with()
+        warning.assert_called_once()
+        dialog._add_item_to_table.assert_not_called()
+
+    def test_metal_selector_adds_chosen_piece_ids_to_queue(self):
+        dialog = TransferHarness()
+        dialog.combo_curr = combo_widget("OR", 2)
+        selector = MagicMock()
+        selector.exec.return_value = True
+        selector.selected_ids = [11, 12]
+        selector.total_weight = 4.5
+
+        with patch(
+            "ui.widgets.finance.transfer_dialog.MetalSelectionDialog",
+            return_value=selector,
+        ):
+            dialog.open_metal_selection()
+
+        dialog._add_item_to_table.assert_called_once_with(4.5, 2, "OR", metal_ids=[11, 12])
+
+    def test_metal_selector_rejects_currency_already_in_queue(self):
+        dialog = TransferHarness()
+        dialog.combo_curr = combo_widget("OR", 2)
+        dialog.transfers_queue = [{"currency_id": 2}]
+
+        with patch("ui.widgets.finance.transfer_dialog.QMessageBox.warning") as warning:
+            dialog.open_metal_selection()
+
         warning.assert_called_once()
         dialog._add_item_to_table.assert_not_called()
 

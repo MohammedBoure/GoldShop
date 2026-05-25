@@ -1,0 +1,111 @@
+import sys
+import types
+import unittest
+from unittest.mock import MagicMock, patch
+
+try:
+    import qtawesome  # noqa: F401
+except ModuleNotFoundError:
+    qtawesome = types.ModuleType("qtawesome")
+    qtawesome.icon = lambda *_args, **_kwargs: None
+    sys.modules["qtawesome"] = qtawesome
+
+from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+
+
+class KeyboardHarness:
+    toggle_direct_mode = VirtualKeyboardDialog.toggle_direct_mode
+    add_char = VirtualKeyboardDialog.add_char
+    backspace = VirtualKeyboardDialog.backspace
+    simulate_enter = VirtualKeyboardDialog.simulate_enter
+    toggle_shift = VirtualKeyboardDialog.toggle_shift
+    move_left = VirtualKeyboardDialog.move_left
+    move_right = VirtualKeyboardDialog.move_right
+
+    def __init__(self, target=None):
+        self.direct_mode = True
+        self.is_shifted = False
+        self.btn_mode = MagicMock()
+        self.btn_mode.isChecked.return_value = True
+        self.btn_accept = MagicMock()
+        self.btn_cancel = MagicMock()
+        self.btn_shift = MagicMock()
+        self.display = MagicMock()
+        self.letter_buttons = [(MagicMock(), "a"), (MagicMock(), "b")]
+        self.get_target = MagicMock(return_value=target)
+        self.accept = MagicMock()
+
+
+class VirtualKeyboardLogicTests(unittest.TestCase):
+    def test_toggle_buffered_mode_displays_editor_and_validate_button(self):
+        keyboard = KeyboardHarness()
+        keyboard.btn_mode.isChecked.return_value = False
+
+        keyboard.toggle_direct_mode()
+
+        self.assertFalse(keyboard.direct_mode)
+        keyboard.display.setVisible.assert_called_once_with(True)
+        keyboard.btn_accept.setVisible.assert_called_once_with(True)
+
+    def test_buffered_entry_applies_shift_and_backspace_to_display(self):
+        keyboard = KeyboardHarness()
+        keyboard.direct_mode = False
+        keyboard.is_shifted = True
+
+        keyboard.add_char("a")
+        keyboard.backspace()
+
+        keyboard.display.insert.assert_called_once_with("A")
+        keyboard.display.backspace.assert_called_once_with()
+
+    def test_direct_entry_and_backspace_operate_on_active_input(self):
+        target = MagicMock()
+        keyboard = KeyboardHarness(target)
+
+        keyboard.add_char("B")
+        keyboard.backspace()
+
+        target.setFocus.assert_called()
+        target.insert.assert_called_once_with("b")
+        target.backspace.assert_called_once_with()
+
+    def test_direct_enter_posts_keypress_and_release(self):
+        target = MagicMock()
+        keyboard = KeyboardHarness(target)
+
+        with patch("ui.tools.virtual_keyboard.QApplication.postEvent") as post_event:
+            keyboard.simulate_enter()
+
+        self.assertEqual(post_event.call_count, 2)
+        target.setFocus.assert_called_once_with()
+
+    def test_buffered_enter_delegates_to_accept(self):
+        keyboard = KeyboardHarness()
+        keyboard.direct_mode = False
+
+        keyboard.simulate_enter()
+
+        keyboard.accept.assert_called_once_with()
+
+    def test_shift_updates_visible_letter_keys(self):
+        keyboard = KeyboardHarness()
+
+        keyboard.toggle_shift()
+
+        self.assertTrue(keyboard.is_shifted)
+        keyboard.letter_buttons[0][0].setText.assert_called_once_with("A")
+        keyboard.letter_buttons[1][0].setText.assert_called_once_with("B")
+
+    def test_cursor_navigation_in_buffered_mode_moves_display_cursor(self):
+        keyboard = KeyboardHarness()
+        keyboard.direct_mode = False
+
+        keyboard.move_left()
+        keyboard.move_right()
+
+        keyboard.display.cursorBackward.assert_called_once_with(False)
+        keyboard.display.cursorForward.assert_called_once_with(False)
+
+
+if __name__ == "__main__":
+    unittest.main()
