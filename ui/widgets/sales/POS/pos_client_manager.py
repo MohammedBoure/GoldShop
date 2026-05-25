@@ -155,22 +155,26 @@ class POSClientManager:
             return
 
         if data.get('currency_code') != 'DZD':
-            success = self.manager.customers.add_transaction(
-                client_id, 'DEPOSIT', amount, data['currency_id'], data['notes'],
-                self.session_info.get('user_id', 1)
+            cash_transaction = None
+            if data['apply_caisse']:
+                cash_transaction = {
+                    'location_id': data.get('location_id'),
+                    'description': f"Amanat Client | {data['notes']}",
+                    'session_id': self.session_info.get('id'),
+                }
+            success = self.manager.customers.add_amanat_transaction(
+                client_id,
+                'DEPOSIT',
+                amount,
+                data['currency_id'],
+                data['notes'],
+                self.session_info.get('user_id', 1),
+                cash_transaction=cash_transaction,
             )
-            if success and data['apply_caisse'] and data['location_id']:
-                self.manager.cash_box.add_transaction(
-                    location_id=data['location_id'],
-                    currency_id=data['currency_id'],
-                    amount=amount,
-                    transaction_type='DEPOSIT',
-                    description=f"Amanat Client | {data['notes']}",
-                    session_id=self.session_info.get('id'),
-                    client_id=client_id
-                )
             if success:
                 self.set_current_client(client_id)
+            else:
+                QMessageBox.warning(self, "Erreur", "Impossible d'enregistrer l'opération et son mouvement de caisse.")
             return
 
         metal_rate = float(data.get('metal_rate_at_payment') or 0)

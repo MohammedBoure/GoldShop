@@ -672,6 +672,104 @@ class CustomerWalletTests(unittest.TestCase):
         self.assertEqual(cursor.executed[1][1], (1, 1, "WITHDRAWAL", 20, "Règlement de dette", 1))
         self.assertEqual(len(cursor.executed), 2)
 
+    def test_foreign_amanat_deposit_commits_wallet_and_cash_in_one_transaction(self):
+        cursor = ScriptedCursor(lastrowid=91)
+        conn = FakeConnection(cursor)
+        manager = CustomerManager(FakeDB(conn))
+
+        transaction_id = manager.add_amanat_transaction(
+            6,
+            "DEPOSIT",
+            12,
+            3,
+            "EUR deposit",
+            8,
+            cash_transaction={
+                "location_id": 4,
+                "description": "Amanat | EUR deposit",
+                "session_id": 9,
+            },
+        )
+
+        self.assertEqual(transaction_id, 91)
+        self.assertEqual(conn.transactions, 1)
+        self.assertEqual(conn.commits, 1)
+        self.assertEqual(conn.rollbacks, 0)
+        self.assertEqual(cursor.executed[0][1], (6, 3, "DEPOSIT", 12.0, "EUR deposit", 8))
+        self.assertEqual(
+            cursor.executed[1][1],
+            (4, 3, 12.0, "DEPOSIT", "Amanat | EUR deposit", 9, 6, 8),
+        )
+        self.assertTrue(conn.closed)
+
+    def test_foreign_amanat_withdrawal_checks_balance_and_posts_negative_cash(self):
+        cursor = ScriptedCursor(
+            responses=[
+                [
+                    {"transaction_type": "DEPOSIT", "amount": 40, "description": "EUR deposit"},
+                    {"transaction_type": "WITHDRAWAL", "amount": 5, "description": "Earlier return"},
+                ],
+                [],
+                [],
+            ],
+            lastrowid=92,
+        )
+        conn = FakeConnection(cursor)
+        manager = CustomerManager(FakeDB(conn))
+
+        transaction_id = manager.add_amanat_transaction(
+            6,
+            "WITHDRAWAL",
+            20,
+            3,
+            "EUR return",
+            8,
+            cash_transaction={"location_id": 4, "description": "Amanat | EUR return"},
+        )
+
+        self.assertEqual(transaction_id, 92)
+        self.assertIn("FOR UPDATE", cursor.executed[0][0])
+        self.assertEqual(cursor.executed[1][1], (6, 3, "WITHDRAWAL", 20.0, "EUR return", 8))
+        self.assertEqual(
+            cursor.executed[2][1],
+            (4, 3, -20.0, "WITHDRAWAL", "Amanat | EUR return", None, 6, 8),
+        )
+        self.assertEqual(conn.commits, 1)
+
+    def test_foreign_amanat_cash_failure_rolls_back_wallet_movement(self):
+        cursor = ScriptedCursor(responses=[[], RuntimeError("cash write failed")], lastrowid=91)
+        conn = FakeConnection(cursor)
+        manager = CustomerManager(FakeDB(conn))
+
+        transaction_id = manager.add_amanat_transaction(
+            6,
+            "DEPOSIT",
+            12,
+            3,
+            "EUR deposit",
+            cash_transaction={"location_id": 4},
+        )
+
+        self.assertIsNone(transaction_id)
+        self.assertEqual(conn.commits, 0)
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertIn("ClientWalletTransactions", cursor.executed[0][0])
+        self.assertIn("MoneyTransactions", cursor.executed[1][0])
+
+    def test_foreign_amanat_withdrawal_rejects_debt_payment_as_available_balance(self):
+        cursor = ScriptedCursor(
+            responses=[[
+                {"transaction_type": "DEPOSIT", "amount": 100, "description": "REGLEMENT_DETTE|Gold"},
+                {"transaction_type": "DEPOSIT", "amount": 10, "description": "Amanat"},
+            ]]
+        )
+        conn = FakeConnection(cursor)
+        manager = CustomerManager(FakeDB(conn))
+
+        self.assertIsNone(manager.add_amanat_transaction(6, "WITHDRAWAL", 20, 4, "Gold return"))
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertEqual(len(cursor.executed), 1)
+
     def test_cash_debt_payment_consumes_debt_and_saves_surplus_as_amanat(self):
         cursor = ScriptedCursor(
             responses=[

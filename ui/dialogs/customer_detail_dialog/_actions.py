@@ -121,23 +121,25 @@ class ActionHandler:
         return True
 
     def _handle_foreign_transaction(self, action_type, data) -> bool:
-        d       = self.dlg
-        success = d.manager.customers.add_transaction(
-            d.selected_customer_id, action_type,
-            data['amount'], data['currency_id'], data['notes']
+        d = self.dlg
+        cash_transaction = None
+        if data['apply_caisse']:
+            cash_transaction = {
+                'location_id': data.get('location_id'),
+                'description': f"Amanat | {data['notes']}",
+            }
+        success = d.manager.customers.add_amanat_transaction(
+            d.selected_customer_id,
+            action_type,
+            data['amount'],
+            data['currency_id'],
+            data['notes'],
+            cash_transaction=cash_transaction,
         )
-        if success and data['apply_caisse'] and data['location_id']:
-            try:
-                d.manager.cash_box.add_transaction(
-                    location_id=data['location_id'], currency_id=data['currency_id'],
-                    amount=data['amount'],
-                    transaction_type='DEPOSIT' if action_type == 'DEPOSIT' else 'WITHDRAWAL',
-                    description=f"Amanat | {data['notes']}",
-                    client_id=d.selected_customer_id
-                )
-            except Exception:
-                pass
-        return success
+        if not success:
+            QMessageBox.warning(d, "Erreur", "Impossible d'enregistrer l'opération et son mouvement de caisse.")
+            return False
+        return True
 
     def _prompt_print_after_deposit(self):
         d   = self.dlg

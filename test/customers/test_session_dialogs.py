@@ -320,7 +320,7 @@ class CustomerActionWorkflowTests(unittest.TestCase):
 
     def test_foreign_deposit_posts_customer_wallet_and_optional_cash_movement(self):
         dialog = self._dialog()
-        dialog.manager.customers.add_transaction.return_value = 91
+        dialog.manager.customers.add_amanat_transaction.return_value = 91
         data = {
             "amount": 12,
             "currency_id": 4,
@@ -331,18 +331,34 @@ class CustomerActionWorkflowTests(unittest.TestCase):
 
         success = ActionHandler(dialog)._handle_foreign_transaction("DEPOSIT", data)
 
-        self.assertEqual(success, 91)
-        dialog.manager.customers.add_transaction.assert_called_once_with(
-            6, "DEPOSIT", 12, 4, "EUR deposit"
-        )
-        self.assertEqual(
-            dialog.manager.cash_box.add_transaction.call_args.kwargs["transaction_type"],
-            "DEPOSIT",
-        )
-        self.assertEqual(
-            dialog.manager.cash_box.add_transaction.call_args.kwargs["client_id"],
+        self.assertTrue(success)
+        dialog.manager.customers.add_amanat_transaction.assert_called_once_with(
             6,
+            "DEPOSIT",
+            12,
+            4,
+            "EUR deposit",
+            cash_transaction={"location_id": 3, "description": "Amanat | EUR deposit"},
         )
+        dialog.manager.cash_box.add_transaction.assert_not_called()
+
+    def test_failed_foreign_wallet_and_cash_transaction_warns_without_separate_cash_write(self):
+        dialog = self._dialog()
+        dialog.manager.customers.add_amanat_transaction.return_value = None
+        data = {
+            "amount": 12,
+            "currency_id": 4,
+            "notes": "Gold return",
+            "apply_caisse": True,
+            "location_id": 3,
+        }
+
+        with patch("ui.dialogs.customer_detail_dialog._actions.QMessageBox.warning") as warning:
+            success = ActionHandler(dialog)._handle_foreign_transaction("WITHDRAWAL", data)
+
+        self.assertFalse(success)
+        warning.assert_called_once()
+        dialog.manager.cash_box.add_transaction.assert_not_called()
 
     def test_withdrawal_consumes_payment_and_wallet_rows_then_records_cash_out(self):
         dialog = self._dialog()

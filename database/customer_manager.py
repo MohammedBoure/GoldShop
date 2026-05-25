@@ -1,6 +1,7 @@
 # database/managers/customer_manager.py
 
 import logging
+import math
 from typing import List, Dict, Optional
 from .system_logger import log_methods 
 
@@ -243,6 +244,87 @@ class CustomerManager:
 
         except Exception as e:
             return None
+
+    def add_amanat_transaction(self, client_id: int, trans_type: str, amount: float,
+                               currency_id: int, description: str = "", user_id: int = 1,
+                               cash_transaction: Optional[Dict] = None) -> Optional[int]:
+        """
+        Stores an amanat movement and its optional treasury movement atomically.
+
+        This is intended for ordinary wallet deposits/withdrawals, including
+        non-DZD currencies. Debt-settlement flows remain in add_transaction().
+        """
+        conn = None
+        try:
+            amount = float(amount or 0)
+            if trans_type not in ('DEPOSIT', 'WITHDRAWAL') or not math.isfinite(amount) or amount <= 0:
+                return None
+            if cash_transaction is not None and not cash_transaction.get('location_id'):
+                logging.warning(f"Rejected cash-linked amanat without location for client {client_id}.")
+                return None
+
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+
+            if trans_type == 'WITHDRAWAL':
+                cursor.execute("""
+                    SELECT transaction_type, amount, description
+                    FROM ClientWalletTransactions
+                    WHERE client_id = %s AND currency_id = %s
+                    FOR UPDATE
+                """, (client_id, currency_id))
+                available = 0.0
+                for row in cursor.fetchall():
+                    row_amount = float(row.get('amount') or 0)
+                    row_description = str(row.get('description') or '')
+                    if (
+                        row.get('transaction_type') == 'DEPOSIT'
+                        and not row_description.startswith('REGLEMENT_DETTE|')
+                        and not row_description.startswith('ACOMPTE_VENTE|')
+                    ):
+                        available += row_amount
+                    elif row.get('transaction_type') == 'WITHDRAWAL':
+                        available -= row_amount
+                if amount > available + 0.001:
+                    conn.rollback()
+                    return None
+
+            cursor.execute("""
+                INSERT INTO ClientWalletTransactions
+                (client_id, currency_id, transaction_type, amount, description, user_id, transaction_date)
+                VALUES (%s, %s, %s, %s, %s, %s, NOW())
+            """, (client_id, currency_id, trans_type, amount, description, user_id))
+            transaction_id = cursor.lastrowid
+
+            if cash_transaction is not None:
+                cash_amount = amount if trans_type == 'DEPOSIT' else -amount
+                cursor.execute("""
+                    INSERT INTO MoneyTransactions
+                    (transaction_date, location_id, currency_id, amount, transaction_type,
+                     description, session_id, client_id, user_id)
+                    VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s)
+                """, (
+                    cash_transaction['location_id'],
+                    currency_id,
+                    cash_amount,
+                    trans_type,
+                    cash_transaction.get('description') or f"Amanat | {description}",
+                    cash_transaction.get('session_id'),
+                    client_id,
+                    user_id,
+                ))
+
+            conn.commit()
+            return transaction_id
+        except Exception as e:
+            if conn:
+                conn.rollback()
+            logging.error(f"Error storing atomic amanat transaction for client {client_id}: {e}")
+            return None
+        finally:
+            if conn:
+                conn.close()
 
     def get_customer_history(self, client_id: int) -> List[Dict]:
         try:

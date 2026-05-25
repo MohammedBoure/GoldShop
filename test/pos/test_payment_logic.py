@@ -433,6 +433,38 @@ class POSClientLogicTests(unittest.TestCase):
         harness.manager.cash_box.add_transaction.assert_not_called()
         harness.set_current_client.assert_called_once_with(7)
 
+    def test_foreign_amanat_deposit_posts_wallet_and_cash_atomically(self):
+        harness = ClientLogicHarness()
+        harness.current_client_id = 7
+        harness.session_info = {"id": 10, "user_id": 4, "location_id": 2}
+        harness.manager.treasury = MagicMock()
+        harness.manager.treasury.get_all_locations.return_value = [{"id": 2}]
+        harness.manager.currencies = MagicMock()
+        harness.manager.currencies.get_all_currencies.return_value = [{"id": 3, "code": "EUR"}]
+        harness.manager.cash_box = MagicMock()
+        harness.manager.customers.add_amanat_transaction.return_value = 91
+        harness.set_current_client = MagicMock()
+        transaction_dialog = MagicMock()
+        transaction_dialog.exec.return_value = True
+        transaction_dialog.get_data.return_value = {
+            "amount": 12,
+            "currency_code": "EUR",
+            "currency_id": 3,
+            "notes": "Foreign deposit",
+            "apply_caisse": True,
+            "location_id": 2,
+        }
+
+        with patch("ui.dialogs.customer_detail_dialog.dialogs.TransactionDialog", return_value=transaction_dialog):
+            harness.add_client_versement()
+
+        args = harness.manager.customers.add_amanat_transaction.call_args
+        self.assertEqual(args.args, (7, "DEPOSIT", 12.0, 3, "Foreign deposit", 4))
+        self.assertEqual(args.kwargs["cash_transaction"]["location_id"], 2)
+        self.assertEqual(args.kwargs["cash_transaction"]["session_id"], 10)
+        harness.manager.cash_box.add_transaction.assert_not_called()
+        harness.set_current_client.assert_called_once_with(7)
+
 
 class SessionLogicHarness(POSSessionManager):
     def __init__(self, is_open):
