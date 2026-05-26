@@ -30,7 +30,7 @@ class MainWindowPagesMixin:
         widget = None
 
         if page_id == 0:
-            from .widgets.dashboard.dashboard_view import DashboardView
+            from ui.widgets.dashboard.dashboard_view import DashboardView
 
             widget = self._scope_widget(DashboardView(self.data_manager), "nav_dashboard", "Tableau de Bord")
 
@@ -41,7 +41,7 @@ class MainWindowPagesMixin:
 
             if self.has_permission("tab_inv_list"):
                 def make_inventory_list():
-                    from .widgets.inventory.inventory_list import InventoryListTab
+                    from ui.widgets.inventory.inventory_list import InventoryListTab
 
                     tab = InventoryListTab(self.data_manager)
                     inventory_tabs["list"] = tab
@@ -54,7 +54,7 @@ class MainWindowPagesMixin:
 
             if self.has_permission("tab_inv_form"):
                 def make_inventory_form():
-                    from .widgets.inventory.tabs_batches.tabs_batches import InventoryFormTab
+                    from ui.widgets.inventory.tabs_batches.tabs_batches import InventoryFormTab
 
                     tab = InventoryFormTab(self.data_manager)
                     inventory_tabs["form"] = tab
@@ -74,13 +74,13 @@ class MainWindowPagesMixin:
             widget = tabs if tabs.count() > 0 else None
 
         elif page_id == 2:
-            from .widgets.sales.sales_view import SalesView
+            from ui.widgets.sales.sales_view import SalesView
 
             widget = self._scope_widget(SalesView(self.data_manager, self.current_user), "nav_sales", "Point de Vente")
 
         elif page_id == 3:
-            from .widgets.partners.clients_tab import ClientsTab
-            from .widgets.partners.suppliers_view import SuppliersView
+            from ui.widgets.partners.clients_tab import ClientsTab
+            from ui.widgets.partners.suppliers_view import SuppliersView
 
             tabs = QTabWidget()
             if self.has_permission("tab_clients"):
@@ -90,8 +90,8 @@ class MainWindowPagesMixin:
             widget = tabs if tabs.count() > 0 else None
 
         elif page_id == 4:
-            from .widgets.services.artisans_tab import ArtisansTab
-            from .widgets.services.repairs_view import RepairsView
+            from ui.widgets.services.artisans_tab import ArtisansTab
+            from ui.widgets.services.repairs_view import RepairsView
 
             tabs = QTabWidget()
             if self.has_permission("tab_repairs"):
@@ -101,10 +101,10 @@ class MainWindowPagesMixin:
             widget = tabs if tabs.count() > 0 else None
 
         elif page_id == 5:
-            from .widgets.finance.cashbox_view import CashBoxView
-            from .widgets.finance.expenses_view import ExpensesView
-            from .widgets.finance.treasury_dashboard import TreasuryDashboard
-            from .widgets.finance.treasury_operations_tab import TreasuryOperationsTab
+            from ui.widgets.finance.cashbox_view import CashBoxView
+            from ui.widgets.finance.expenses_view import ExpensesView
+            from ui.widgets.finance.treasury_dashboard import TreasuryDashboard
+            from ui.widgets.finance.treasury_operations_tab import TreasuryOperationsTab
 
             tabs = QTabWidget()
             if self.has_permission("finance_view"):
@@ -123,14 +123,14 @@ class MainWindowPagesMixin:
             widget = tabs if tabs.count() > 0 else None
 
         elif page_id == 6:
-            from .widgets.master_data.categories_tab import CategoriesTab
-            from .widgets.master_data.currencies_tab import CurrenciesTab
-            from .widgets.master_data.expense_categories_tab import ExpenseCategoriesTab
-            from .widgets.master_data.invoice_notes_tab import InvoiceNotesTab
-            from .widgets.master_data.locations_tab import LocationsTab
-            from .widgets.master_data.metals_tab import MetalsTab
-            from .widgets.master_data.product_names_tab import ProductNamesTab
-            from .widgets.master_data.treasury_locations_tab import TreasuryLocationsTab
+            from ui.widgets.master_data.categories_tab import CategoriesTab
+            from ui.widgets.master_data.currencies_tab import CurrenciesTab
+            from ui.widgets.master_data.expense_categories_tab import ExpenseCategoriesTab
+            from ui.widgets.master_data.invoice_notes_tab import InvoiceNotesTab
+            from ui.widgets.master_data.locations_tab import LocationsTab
+            from ui.widgets.master_data.metals_tab import MetalsTab
+            from ui.widgets.master_data.product_names_tab import ProductNamesTab
+            from ui.widgets.master_data.treasury_locations_tab import TreasuryLocationsTab
 
             tabs = QTabWidget()
             if self.has_permission("tab_metals"):
@@ -177,7 +177,7 @@ class MainWindowPagesMixin:
 
             if self.has_permission("tab_config"):
                 def make_settings_tab():
-                    from .widgets.settings.settings_tab import SettingsTab
+                    from ui.widgets.settings.settings_tab import SettingsTab
 
                     return SettingsTab(self.data_manager)
 
@@ -185,7 +185,7 @@ class MainWindowPagesMixin:
 
             if self.has_permission("tab_users"):
                 def make_users_tab():
-                    from .widgets.settings.users_view import UsersManagementView
+                    from ui.widgets.settings.users_view import UsersManagementView
 
                     return UsersManagementView(self.data_manager)
 
@@ -193,7 +193,7 @@ class MainWindowPagesMixin:
 
             if self.has_permission("tab_system_logs") or self.has_permission("tab_config"):
                 def make_system_logs_tab():
-                    from .widgets.settings.system_logs_tab import SystemLogsTab
+                    from ui.widgets.settings.system_logs_tab import SystemLogsTab
 
                     return SystemLogsTab(self.data_manager)
 
@@ -208,14 +208,14 @@ class MainWindowPagesMixin:
             widget = tabs if tabs.count() > 0 else None
 
         elif page_id == 8:
-            from .widgets.reports.reports_view import ReportsView
+            from ui.widgets.reports.reports_view import ReportsView
 
             widget = self._scope_widget(ReportsView(self.data_manager), "nav_reports", "Rapports")
 
         elif page_id == 9:
-            from .widgets.history.achievements_tab import AchievementsTab
-            from .widgets.history.sales_history import SalesHistoryTab
-            from .widgets.history.session_history import SessionHistoryTab
+            from ui.widgets.history.achievements_tab import AchievementsTab
+            from ui.widgets.history.sales_history import SalesHistoryTab
+            from ui.widgets.history.session_history import SessionHistoryTab
 
             tabs = QTabWidget()
             if self.has_permission("tab_hist_sessions"):
@@ -245,12 +245,12 @@ class MainWindowPagesMixin:
             widget = tabs if tabs.count() > 0 else None
 
         elif page_id == 10:
-            from .tools.market_view import MarketView
+            from ui.tools.market_view import MarketView
 
             widget = self._scope_widget(MarketView(self.data_manager), "nav_market", "Marche")
 
         elif page_id == 11:
-            from .widgets.payment.clients import ClientExcelTab
+            from ui.widgets.payment.clients import ClientExcelTab
 
             can_correct_sales = self.current_user.get("role") == "Admin" or self.has_permission("act_sale_correction")
             widget = self._scope_widget(

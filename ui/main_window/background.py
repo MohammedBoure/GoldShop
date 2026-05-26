@@ -21,7 +21,7 @@ class MainWindowBackgroundMixin:
         self.auto_backup_thread.start()
 
     def setup_duckdns_timer(self):
-        from duckdns_updater import normalize_duckdns_config
+        from services.duckdns import normalize_duckdns_config
 
         config = self._load_json_config()
         duckdns_config = normalize_duckdns_config(config.get("duckdns"))
@@ -44,7 +44,7 @@ class MainWindowBackgroundMixin:
         if getattr(self, "_duckdns_update_running", False):
             return
 
-        from duckdns_updater import normalize_duckdns_config
+        from services.duckdns import normalize_duckdns_config
 
         duckdns_config = normalize_duckdns_config(self._load_json_config().get("duckdns"))
         if not duckdns_config.get("enabled") or not duckdns_config.get("domain") or not duckdns_config.get("token"):
@@ -60,7 +60,7 @@ class MainWindowBackgroundMixin:
         thread.start()
 
     def _duckdns_update_background(self, duckdns_config):
-        from duckdns_updater import update_duckdns_record
+        from services.duckdns import update_duckdns_record
 
         try:
             result = update_duckdns_record(duckdns_config)
@@ -82,7 +82,7 @@ class MainWindowBackgroundMixin:
             return {}
 
     def _persist_duckdns_result(self, result):
-        from duckdns_updater import normalize_duckdns_config
+        from services.duckdns import normalize_duckdns_config
 
         config = self._load_json_config()
         duckdns_config = normalize_duckdns_config(config.get("duckdns"))

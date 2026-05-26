@@ -8,11 +8,11 @@ from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QApplication, QHeaderView, QToolTip, QWidget
 
-from ui.auto_permissions_binding import AutoPermissionBindingMixin
-from ui.auto_permissions_dialog import TechnicalKeyDialog
-from ui.auto_permissions_discovery import AutoPermissionDiscoveryMixin
-from ui.auto_permissions_registry import AutoPermissionRegistry
-from ui.auto_permissions_support import (
+from ui.auto_permissions.binding import AutoPermissionBindingMixin
+from ui.auto_permissions.dialog import TechnicalKeyDialog
+from ui.auto_permissions.discovery import AutoPermissionDiscoveryMixin
+from ui.auto_permissions.registry import AutoPermissionRegistry
+from ui.auto_permissions.support import (
     BUTTON_TYPES,
     TABLE_TYPES,
     _DIRTY_PROP,

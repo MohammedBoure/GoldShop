@@ -5,8 +5,8 @@ from __future__ import annotations
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QWidget
 
-from permissions_catalog import is_static_permission_key
-from ui.auto_permissions_support import (
+from permissions.catalog import is_static_permission_key
+from ui.auto_permissions.support import (
     TABLE_TYPES,
     _AUTO_CONTAINER_KEY_PROP,
     _AUTO_CONTAINER_LABEL_PROP,

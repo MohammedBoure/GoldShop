@@ -19,9 +19,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from permissions_catalog import is_static_permission_key
-from ui.auto_permissions_registry import _auto_child_key, _is_generated_auto_key
-from ui.auto_permissions_support import (
+from permissions.catalog import is_static_permission_key
+from ui.auto_permissions.registry import _auto_child_key, _is_generated_auto_key
+from ui.auto_permissions.support import (
     AUTO_PERMISSION_INTERNAL_CLASSES,
     DATA_CONTAINER_TYPES,
     DISPLAY_LABEL_ATTR_PREFIXES,

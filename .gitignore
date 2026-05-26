@@ -3,7 +3,7 @@ ProjectLens/
 project_snapshots/
 data/
 venv/
-app.log
+app.log*
 .env
 config.json
 inventory_last_state.json
@@ -12,3 +12,4 @@ screenshots&data/
 factures/
 runtime/auto_permissions_registry.json
 config/permission_profiles.json
+exel/

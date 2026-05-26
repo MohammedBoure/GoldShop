@@ -6,7 +6,7 @@ import qtawesome as qta
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QLabel, QTabWidget, QVBoxLayout, QWidget
 
-from permissions_catalog import expand_permission_keys
+from permissions.catalog import expand_permission_keys
 from ui.auto_permissions import TABLE_TYPES, set_permission_scope
 from ui.ui_customization import is_layout_hidden, layout_structure
 

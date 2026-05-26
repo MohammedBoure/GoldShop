@@ -10,10 +10,10 @@ import re
 import uuid
 from pathlib import Path
 
-from permissions_catalog import get_auto_permissions_registry_path, is_static_permission_key
+from permissions.catalog import get_auto_permissions_registry_path, is_static_permission_key
 
 try:
-    from permissions_catalog import invalidate_permission_catalog_cache
+    from permissions.catalog import invalidate_permission_catalog_cache
 except ImportError:  # Backward compatibility with the uncached permission catalog.
     def invalidate_permission_catalog_cache():
         return None

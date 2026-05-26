@@ -20,16 +20,16 @@ from database.sales_manager.sale_reader import SaleReader
 from database.statistics_manager import StatisticsManager
 from database.supplier_manager import SupplierManager
 from database.treasury_manager import TreasuryManager
-from web_security import (
+from web.security import (
     clear_failed_logins,
     login_is_rate_limited,
     record_failed_login,
     verify_web_password,
     web_password_configured,
 )
-from web_routes_core import register_core_routes
-from web_routes_operations import register_operation_routes
-from web_routes_partners import register_partner_routes
+from web.routes.core import register_core_routes
+from web.routes.operations import register_operation_routes
+from web.routes.partners import register_partner_routes
 
 
 logger = logging.getLogger("JEWELLERY_SYS")

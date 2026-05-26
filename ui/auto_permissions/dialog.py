@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from ui.auto_permissions_support import _format_technical_key_details
+from ui.auto_permissions.support import _format_technical_key_details
 from ui.dialog_theme import apply_dialog_theme
 
 

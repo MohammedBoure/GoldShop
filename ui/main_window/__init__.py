@@ -21,10 +21,10 @@ from PySide6.QtWidgets import (
 from database import active_user_id
 from ui.auto_permissions import AutoPermissionController
 from ui.dialog_theme import apply_dialog_theme
-from ui.main_window_appearance import MainWindowAppearanceMixin, get_resource_path
-from ui.main_window_background import MainWindowBackgroundMixin
-from ui.main_window_pages import MainWindowPagesMixin
-from ui.main_window_permissions import MainWindowPermissionsMixin
+from ui.main_window.appearance import MainWindowAppearanceMixin, get_resource_path
+from ui.main_window.background import MainWindowBackgroundMixin
+from ui.main_window.pages import MainWindowPagesMixin
+from ui.main_window.permissions import MainWindowPermissionsMixin
 
 
 class ToolsDialog(QDialog):
@@ -192,7 +192,7 @@ class MainWindow(
 
     def open_numpad(self):
         if not hasattr(self, "numpad_dialog") or self.numpad_dialog is None:
-            from .tools.virtual_numpad import VirtualNumpad
+            from ui.tools.virtual_numpad import VirtualNumpad
 
             self.numpad_dialog = VirtualNumpad("Pavé Numérique", allow_decimal=True, parent=self)
 
@@ -203,7 +203,7 @@ class MainWindow(
 
     def open_keyboard(self):
         if not hasattr(self, "keyboard_dialog") or self.keyboard_dialog is None:
-            from .tools.virtual_keyboard import VirtualKeyboardDialog
+            from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 
             self.keyboard_dialog = VirtualKeyboardDialog(parent=self)
 
@@ -219,7 +219,7 @@ class MainWindow(
 
     def open_global_audit(self):
         if not hasattr(self, "audit_dialog") or self.audit_dialog is None:
-            from .tools.audit_tool import GlobalAuditDialog
+            from ui.tools.audit_tool import GlobalAuditDialog
 
             self.audit_dialog = GlobalAuditDialog(self.data_manager, self.current_user, self)
         self._bind_scoped_dialog(self.audit_dialog, "tool_audit", "Controle caisse")
@@ -251,7 +251,7 @@ class MainWindow(
 
     def open_zakat(self):
         if not hasattr(self, "zakat_dialog") or self.zakat_dialog is None:
-            from .tools.zakat_calculator import ZakatCalculatorDialog
+            from ui.tools.zakat_calculator import ZakatCalculatorDialog
 
             self.zakat_dialog = ZakatCalculatorDialog(self.data_manager, self)
         self._bind_scoped_dialog(self.zakat_dialog, "tool_zakat", "Calculateur zakat")
@@ -261,7 +261,7 @@ class MainWindow(
 
     def open_calculator(self):
         if not hasattr(self, "calc_dialog") or self.calc_dialog is None:
-            from .tools.gold_calculator import GoldCalculatorDialog
+            from ui.tools.gold_calculator import GoldCalculatorDialog
 
             self.calc_dialog = GoldCalculatorDialog(self)
         self._bind_scoped_dialog(self.calc_dialog, "tool_calculator", "Calculatrice or")
