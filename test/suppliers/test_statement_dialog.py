@@ -11,6 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QDate
 from PySide6.QtWidgets import QApplication
 
+from database.system_logger import active_user_id
 from ui.widgets.partners.supplier_statement_dialog import (
     SupplierDebtSummaryDialog,
     SupplierStatementDialog,
@@ -59,6 +60,10 @@ class SupplierStatementDialogTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def setUp(self):
+        token = active_user_id.set(9)
+        self.addCleanup(active_user_id.reset, token)
+
     def make_manager(self):
         statements = MagicMock()
         statements.get_supplier_statement.return_value = sample_statement()
@@ -94,7 +99,8 @@ class SupplierStatementDialogTests(unittest.TestCase):
         dialog.select_row(0, 0)
 
         manager.supplier_statements.get_supplier_statement.assert_called_with(
-            2, QDate(2026, 1, 1).toPython(), QDate(2026, 1, 31).toPython(), 10
+            2, QDate(2026, 1, 1).toPython(), QDate(2026, 1, 31).toPython(), 10,
+            user_id=9,
         )
         self.assertEqual(dialog.table.item(0, 3).text(), "LEGACY_IMPORT")
         self.assertEqual(dialog.table.item(0, 4).text(), "IMPORT / A REVOIR")
@@ -117,7 +123,7 @@ class SupplierStatementDialogTests(unittest.TestCase):
                 dialog.export_statement()
 
         manager.supplier_statements.export_statement_xlsx.assert_called_once_with(
-            dialog.statement, path
+            dialog.statement, path, user_id=9
         )
 
     def test_debt_summary_dialog_displays_equivalent_750_and_exports(self):
@@ -132,7 +138,9 @@ class SupplierStatementDialogTests(unittest.TestCase):
             return_value=("summary.xlsx", "xlsx"),
         ), patch("ui.widgets.partners.supplier_statement_dialog.QMessageBox.information"):
             dialog.export_report()
-        manager.supplier_statements.export_debt_summary_xlsx.assert_called_once()
+        manager.supplier_statements.export_debt_summary_xlsx.assert_called_once_with(
+            dialog.report, "summary.xlsx", user_id=9
+        )
 
 
 if __name__ == "__main__":

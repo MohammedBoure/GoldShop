@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from decimal import Decimal
 from pathlib import Path
+from unittest.mock import patch
 
 from openpyxl import load_workbook
 
@@ -26,6 +27,18 @@ ACCOUNTS = [
         "reference_metal_name": "Gold", "metal_category": "GOLD", "is_active": True,
     },
 ]
+
+ADMIN = {"id": 9, "role": "Admin", "is_active": True, "permissions": "[]"}
+
+
+class AuthorizedStatementMixin:
+    def setUp(self):
+        permission_patch = patch(
+            "database.supplier_statement_manager.require_supplier_permission",
+            return_value=ADMIN,
+        )
+        permission_patch.start()
+        self.addCleanup(permission_patch.stop)
 
 
 def transaction(trans_id, account_id, date, operation_id=None, weight=0, money=0):
@@ -80,7 +93,7 @@ def line(operation_id, account_id, code, operation_date, source="MANUAL", status
     }
 
 
-class SupplierStatementManagerTests(unittest.TestCase):
+class SupplierStatementManagerTests(AuthorizedStatementMixin, unittest.TestCase):
     def make_statement_manager(self, transactions, operation_lines, initial=None):
         cursor = ScriptedCursor(
             responses=[
@@ -122,7 +135,7 @@ class SupplierStatementManagerTests(unittest.TestCase):
         ]
         manager, _cursor = self.make_statement_manager(transactions, operations, initial)
 
-        statement = manager.get_supplier_statement(2, "2026-02-01", "2026-02-28")
+        statement = manager.get_supplier_statement(2, "2026-02-01", "2026-02-28", user_id=9)
 
         self.assertEqual(statement["opening_balance"]["gold_weight"], Decimal("3.000"))
         self.assertEqual(statement["opening_balance"]["money_dzd"], Decimal("10.00"))
@@ -146,7 +159,7 @@ class SupplierStatementManagerTests(unittest.TestCase):
             [line(101, 10, "LOCAL", datetime.date(2026, 2, 3))],
         )
 
-        statement = manager.get_supplier_statement(2, "2026-02-01", "2026-02-28", 10)
+        statement = manager.get_supplier_statement(2, "2026-02-01", "2026-02-28", 10, user_id=9)
 
         self.assertEqual(len(statement["documents"]), 1)
         self.assertEqual(statement["closing_balance"]["gold_weight"], Decimal("2.000"))
@@ -160,7 +173,7 @@ class SupplierStatementManagerTests(unittest.TestCase):
         draft["reversed_operation_id"] = 100
         manager, _cursor = self.make_statement_manager([], [draft])
 
-        statement = manager.get_supplier_statement(2, "2026-02-01", "2026-02-28", 10)
+        statement = manager.get_supplier_statement(2, "2026-02-01", "2026-02-28", 10, user_id=9)
 
         document = statement["documents"][0]
         self.assertTrue(document["requires_review"])
@@ -168,7 +181,7 @@ class SupplierStatementManagerTests(unittest.TestCase):
         self.assertEqual(statement["closing_balance"]["gold_weight"], Decimal("0.000"))
 
 
-class SupplierPayableSummaryTests(unittest.TestCase):
+class SupplierPayableSummaryTests(AuthorizedStatementMixin, unittest.TestCase):
     def test_summary_converts_original_gold_by_account_purity_to_750(self):
         suppliers = [{"id": 2, "name": "Supplier A", "base_purity": 750}]
         accounts = [
@@ -183,7 +196,7 @@ class SupplierPayableSummaryTests(unittest.TestCase):
         cursor = ScriptedCursor(responses=[suppliers, accounts, [], transactions])
         manager = SupplierStatementManager(FakeDB(FakeConnection(cursor)))
 
-        report = manager.get_supplier_debt_summary()
+        report = manager.get_supplier_debt_summary(user_id=9)
         rows = {row["account_code"]: row for row in report["rows"]}
 
         self.assertEqual(rows["LOCAL"]["gold_weight"], Decimal("10.000"))
@@ -193,9 +206,11 @@ class SupplierPayableSummaryTests(unittest.TestCase):
         self.assertTrue(all(query.lstrip().upper().startswith("SELECT") for query, _params in cursor.executed))
 
 
-class SupplierStatementExportTests(unittest.TestCase):
+class SupplierStatementExportTests(AuthorizedStatementMixin, unittest.TestCase):
     def setUp(self):
+        AuthorizedStatementMixin.setUp(self)
         self.manager = SupplierStatementManager(FakeDB())
+        self.manager._require_export_permission = lambda _user_id: None
 
     def test_statement_export_contains_reviewable_commercial_columns(self):
         statement = {
@@ -221,7 +236,7 @@ class SupplierStatementExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "statement.xlsx"
 
-            self.manager.export_statement_xlsx(statement, path)
+            self.manager.export_statement_xlsx(statement, path, user_id=9)
 
             sheet = load_workbook(path).active
             values = [cell.value for cell in sheet[9]]
@@ -244,7 +259,7 @@ class SupplierStatementExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "reconciliation.xlsx"
 
-            self.manager.export_reconciliation_xlsx(report, path)
+            self.manager.export_reconciliation_xlsx(report, path, user_id=9)
 
             sheet = load_workbook(path).active
             self.assertEqual(sheet["B1"].value, "FAIL")

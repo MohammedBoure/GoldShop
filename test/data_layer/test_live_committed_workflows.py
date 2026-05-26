@@ -366,6 +366,7 @@ class LiveCommittedWorkflowTests(unittest.TestCase):
                 "is_purchase": False,
             },
             user_id=user_id,
+            artisan_compatibility=True,
         )
 
         self.assertTrue(success)

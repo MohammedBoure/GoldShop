@@ -5,12 +5,14 @@ from PySide6.QtWidgets import (
     QHeaderView, QPushButton, QLineEdit, QFormLayout, QGroupBox, QCheckBox,
     QMessageBox, QComboBox, QDoubleSpinBox, QTextEdit, QLabel, QAbstractItemView,
     QRadioButton, QButtonGroup, QDialog, QDialogButtonBox, QDateEdit, QFrame,
-    QApplication, QScrollArea
+    QApplication, QScrollArea, QInputDialog
 )
 from PySide6.QtCore import Qt, QDate, QSize
 from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 import datetime
+
+from database.system_logger import active_user_id
 
 # استدعاء نافذة اختيار القطع الفيزيائية ولوحات المفاتيح
 from ui.widgets.finance.transfer_dialog import MetalSelectionDialog
@@ -284,6 +286,7 @@ class SupplierHistoryDialog(QDialog):
 
         bold_font   = QFont("Segoe UI", 12, QFont.Bold)
         normal_font = QFont("Segoe UI", 12)
+        shown_reversal_operations = set()
 
         for row_idx, item in enumerate(history):
             self.table.insertRow(row_idx)
@@ -363,55 +366,65 @@ class SupplierHistoryDialog(QDialog):
             layout_btns.setSpacing(10)
             layout_btns.setAlignment(Qt.AlignCenter)
 
-            btn_edit = QPushButton()
-            btn_edit.setIcon(qta.icon("fa5s.pen", color="white"))
-            btn_edit.setFixedSize(45, 45)
-            btn_edit.setStyleSheet("QPushButton { background-color: #2980b9; border-radius: 6px; } QPushButton:hover { background-color: #3498db; }")
-            btn_edit.clicked.connect(lambda _, d=item: self.open_edit_dialog(d))
-
-            btn_del = QPushButton()
-            btn_del.setIcon(qta.icon("fa5s.trash", color="white"))
-            btn_del.setFixedSize(45, 45)
-            btn_del.setStyleSheet("QPushButton { background-color: #c0392b; border-radius: 6px; } QPushButton:hover { background-color: #e74c3c; }")
-            btn_del.clicked.connect(lambda _, rid=item['id']: self.delete_record(rid))
-
-            if operation_id:
-                btn_edit.setEnabled(False)
-                btn_del.setEnabled(False)
-                btn_edit.setToolTip("Modifier le document structure depuis son workflow.")
-                btn_del.setToolTip("Un document structure ne se supprime pas comme une ligne legacy.")
-
-            layout_btns.addWidget(btn_edit)
-            layout_btns.addWidget(btn_del)
+            if operation_id and operation_id not in shown_reversal_operations:
+                btn_reverse = QPushButton()
+                btn_reverse.setIcon(qta.icon("fa5s.undo", color="white"))
+                btn_reverse.setFixedSize(45, 45)
+                btn_reverse.setProperty("permission_key", "supplier_operation_reverse")
+                btn_reverse.setToolTip("Contrepasser le document en conservant son origine.")
+                btn_reverse.setStyleSheet(
+                    "QPushButton { background-color: #c0392b; border-radius: 6px; } "
+                    "QPushButton:hover { background-color: #e74c3c; }"
+                )
+                btn_reverse.clicked.connect(
+                    lambda _, op_id=operation_id: self.reverse_operation(op_id)
+                )
+                layout_btns.addWidget(btn_reverse)
+                shown_reversal_operations.add(operation_id)
+            else:
+                immutable = QLabel("Archive")
+                immutable.setToolTip(
+                    "Les mouvements financiers publies ne se modifient ni ne se suppriment directement."
+                )
+                layout_btns.addWidget(immutable)
             self.table.setCellWidget(row_idx, 9, cell_widget)
 
     def open_edit_dialog(self, item_data):
-        dlg = SupplierEditTransactionDialog(item_data, self)
-        if dlg.exec():
-            new_data = dlg.get_data()
-            success = self.manager.suppliers.update_transaction(
-                item_data['id'],
-                new_amount=new_data.get('amount'),
-                new_notes=new_data.get('notes'),
-                new_weight=new_data.get('weight'),
-                new_money=new_data.get('money')
-            )
-            if success:
-                self.load_history()
-            else:
-                QMessageBox.critical(self, "Erreur", "Erreur lors de la modification.")
+        QMessageBox.warning(
+            self,
+            "Ecriture protegee",
+            "Une ligne financiere publiee ne se modifie pas directement. "
+            "Utilisez une contrepassation documentee.",
+        )
 
     def delete_record(self, trans_id):
-        confirm = QMessageBox.question(
-            self, "Confirmation",
-            "⚠️ Supprimer cette opération ?\nLe solde sera recalculé.",
-            QMessageBox.Yes | QMessageBox.No
+        QMessageBox.warning(
+            self,
+            "Ecriture protegee",
+            "La suppression directe d'un mouvement fournisseur est interdite. "
+            "Utilisez une contrepassation documentee.",
         )
-        if confirm == QMessageBox.Yes:
-            if self.manager.suppliers.delete_transaction(trans_id):
-                self.load_history()
-            else:
-                QMessageBox.warning(self, "Erreur", "Impossible de supprimer.")
+
+    def reverse_operation(self, operation_id):
+        user_id = active_user_id.get()
+        if not user_id:
+            QMessageBox.critical(self, "Autorisation", "Une session utilisateur est requise.")
+            return
+        reason, accepted = QInputDialog.getText(
+            self, "Contrepassation", "Motif obligatoire de la contrepassation :"
+        )
+        if not accepted or not reason.strip():
+            return
+        success, message, _new_id = self.manager.supplier_operations.post_reversal(
+            operation_id, user_id, reason.strip()
+        )
+        if not success:
+            QMessageBox.critical(self, "Contrepassation impossible", message)
+            return
+        self.load_history()
+        QMessageBox.information(
+            self, "Contrepassation", "Document contrepasse et origine conservee."
+        )
 
 
 # =============================================================================

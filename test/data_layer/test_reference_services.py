@@ -220,6 +220,7 @@ class ArtisanSettlementSafetyTests(unittest.TestCase):
                 "is_purchase": False,
             },
             user_id=7,
+            artisan_compatibility=True,
         )
 
         self.assertTrue(success)
@@ -241,6 +242,7 @@ class ArtisanSettlementSafetyTests(unittest.TestCase):
                     4,
                     {"items": [{"mode": "MONEY", "source_id": 1, "value": value}]},
                     user_id=7,
+                    artisan_compatibility=True,
                 )
 
                 self.assertFalse(success)
@@ -261,6 +263,7 @@ class ArtisanSettlementSafetyTests(unittest.TestCase):
                 ]
             },
             user_id=7,
+            artisan_compatibility=True,
         )
 
         self.assertFalse(success)
@@ -281,6 +284,7 @@ class ArtisanSettlementSafetyTests(unittest.TestCase):
                 "is_purchase": False,
             },
             user_id=7,
+            artisan_compatibility=True,
         )
 
         self.assertFalse(success)

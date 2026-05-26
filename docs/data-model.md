@@ -55,8 +55,11 @@
 - يسجل `money_amount` في هذه المرحلة بالدينار `DZD` فقط؛ لا تنشر الخدمة
   عملة أجنبية قبل إضافة تحويل صريح ومراجعته.
 - تنشئ العمليات `POSTED` فقط قيود `SupplierTransactions`. المسودات لا
-  تؤثر في الرصيد، ولا تدعم هذه المرحلة عكس السند إلا بإضافة قيد عكسي
-  موثق مستقبلا.
+  تؤثر في الرصيد. لا يعدل أو يحذف قيد منشور أو سطر legacy مباشرة؛
+  يصحح السند القابل للعكس بسند `REVERSAL` منشور يحفظ الأصل والسبب.
+- ترفض خدمة العكس العام سندا مرتبطا بحركة `MoneyTransactions` أو قطعة
+  `TreasuryMetals` أو منتج `Inventory`، لأن تصحيحه يحتاج مسارا ذرياً
+  يعكس الأصل المادي أو النقدي معه ولا يجوز أن يعكس الدين وحده.
 - يسجل السند `created_by_user_id` عند الإنشاء، و`posted_by_user_id` مع
   `posted_at` عند إنشاء أثر الرصيد، ولا تستخدم الخدمة مستخدما افتراضيا.
 - تدعم خدمة التسوية الذرية `CASH_PAYMENT` و`METAL_PAYMENT` و
@@ -97,7 +100,8 @@
 - تحفظ خدمة `LegacySupplierImportManager` ملف المورد القديم في staging للمراجعة
   فقط: يفحص `checksum` لمنع تكرار الرفع، ويحفظ التقرير والأسطر في
   `LegacyImportBatches` و`LegacyImportRows` تحت صلاحية
-  `act_sup_legacy_import`. إعادة بناء preview لنفس الملف تتطلب تأكيدا صريحا.
+  `supplier_import_stage`. تقبل الخدمة منح `act_sup_legacy_import` القديم
+  مؤقتا للتوافق. إعادة بناء preview لنفس الملف تتطلب تأكيدا صريحا.
 - لا تنشر عملية staging وحدها أسطرها إلى `SupplierOperations` أو
   `SupplierTransactions`. تحفظ أوراق `OUT_OF_SCOPE` كقرار نطاق فقط، وتبقى قوالب `Ballo` و`Badi`
   أو الأقسام الغامضة كعلامة `NEEDS_REVIEW` بلا قيم خام حتى يطلب المستخدم
@@ -117,12 +121,25 @@
 - يقارن تقرير الاعتماد عدد الأسطر، الوزن الخام والمحاسبي، المبلغ والأجرة
   والفروق لكل حساب وللإجمالي. حد فرق الوزن `0.001 g` وحد فرق المال
   `0.01 DA`; تجاوزهما يمنع النشر إلا بصلاحية
-  `act_sup_legacy_override` وسبب محفوظ مع batch.
+  `supplier_reconciliation_override` وسبب محفوظ مع batch.
 - إذا لم يحمل السطر القديم عيار إدخال مستقلا، يعامل النشر وزن `Poids`
   بوحدة عيار الحساب المراجع، ولا يفترض تحويلا معدنياً غير ظاهر في المصدر.
 - إنشاء مورد أو حساب مقترح يحدث داخل transaction النشر وبعد التحقق من
   mapping فقط، مع إعادة استعمال المورد/الحساب الموجودين عند تطابقهما.
   لا تنشر صفوف `OUT_OF_SCOPE`.
+- تتحقق طبقة التنفيذ من المستخدم النشط وصلاحيات
+  `supplier_operation_create`, `supplier_payment_post`,
+  `supplier_statement_view`, `supplier_statement_export`,
+  `supplier_import_stage`, `supplier_import_publish`,
+  `supplier_reconciliation_override` و`supplier_operation_reverse`.
+  تسجل عمليات الإنشاء/النشر/الدفع والعكس ومرحلة الاستيراد والـ override
+  في `SystemLogs` بالمستخدم والمرجع والسبب داخل المعاملة المالكة للعملية.
+- يبقى `SupplierManager.process_multi_mode_settlement` توافقيا لتدفقات
+  الحرفيين فقط عند تمرير `artisan_compatibility=True` مع مستخدم فعلي؛
+  ويرفض استخدامه كمنفذ مباشر لتجاوز خدمة سندات المورد.
+- تستمر شاشة الحرفيين في استخدام التسوية الذرية للخزنة مع سياق
+  `artisan_compatibility=True` وصلاحية `act_artisan_pay`، فلا تفقد
+  هوية المنفذ ولا تحتاج صلاحية دفتر المورد.
 - توفر `SupplierStatementManager` كشف حساب قراءة فقط بفترة وحساب فرعي
   أو إجمالي المورد. يبدأ برصيد أول المدة، ويعرض سندات
   `SupplierOperations` وسطور `Poids / Afaçon / Montant` ومصدرها وحالتها
@@ -268,3 +285,5 @@ TreasuryLocations 1 --- * MoneyTransactions / TreasuryMetals
 - أي `versement` مرئي يراد البحث عنه برقم يجب ربطه بـ
   `VersementOperations`.
 - عمليات raw connection يجب أن تغلق الاتصال وتعمل rollback عند الفشل.
+- أرصدة `PartnerInitialBalances` القديمة لا يعاد حذفها وكتابتها من بطاقة
+  المورد؛ يعالج التصحيح المالي بسند مدقق يحافظ على الأثر السابق.

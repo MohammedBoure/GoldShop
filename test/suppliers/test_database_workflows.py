@@ -21,7 +21,7 @@ class SupplierCrudExtendedTests(unittest.TestCase):
         self.assertEqual(cursor.executed[3][1], (14, 1.25))
         self.assertEqual(conn.commits, 1)
 
-    def test_update_supplier_replaces_opening_balances(self):
+    def test_update_supplier_preserves_historical_opening_balances(self):
         cursor = ScriptedCursor()
         conn = FakeConnection(cursor)
         manager = SupplierManager(FakeDB(conn))
@@ -29,9 +29,8 @@ class SupplierCrudExtendedTests(unittest.TestCase):
         self.assertTrue(manager.update_supplier(8, "Refined", "1", "A", 3, 2, 75, 0))
 
         self.assertEqual(cursor.executed[0][1], ("Refined", "1", "A", 3, 8))
-        self.assertEqual(cursor.executed[1][1], (8,))
-        self.assertEqual(cursor.executed[2][1], (8, 75.0))
-        self.assertEqual(cursor.executed[3][1], (8, 3, 2.0))
+        self.assertEqual(len(cursor.executed), 1)
+        self.assertNotIn("PartnerInitialBalances", cursor.executed[0][0])
         self.assertEqual(conn.commits, 1)
 
     def test_delete_supplier_is_blocked_when_transactions_exist(self):
@@ -44,14 +43,23 @@ class SupplierCrudExtendedTests(unittest.TestCase):
         self.assertEqual(conn.commits, 0)
 
     def test_delete_empty_supplier_clears_balances_then_supplier(self):
-        cursor = ScriptedCursor(responses=[(0,), [], []])
+        cursor = ScriptedCursor(responses=[(0,), (0,), [], []])
         conn = FakeConnection(cursor)
         manager = SupplierManager(FakeDB(conn))
 
         self.assertTrue(manager.delete_supplier(5))
-        self.assertIn("PartnerInitialBalances", cursor.executed[1][0])
-        self.assertIn("DELETE FROM Suppliers", cursor.executed[2][0])
+        self.assertIn("PartnerInitialBalances", cursor.executed[2][0])
+        self.assertIn("DELETE FROM Suppliers", cursor.executed[3][0])
         self.assertEqual(conn.commits, 1)
+
+    def test_delete_supplier_is_blocked_when_historical_opening_balance_exists(self):
+        cursor = ScriptedCursor(responses=[(0,), (1,)])
+        conn = FakeConnection(cursor)
+        manager = SupplierManager(FakeDB(conn))
+
+        self.assertFalse(manager.delete_supplier(5))
+        self.assertEqual(len(cursor.executed), 2)
+        self.assertEqual(conn.commits, 0)
 
     def test_supplier_listing_uses_initial_metal_as_fallback_only_when_needed(self):
         cursor = ScriptedCursor(
@@ -94,88 +102,53 @@ class SupplierCrudExtendedTests(unittest.TestCase):
         self.assertIn("so.status = 'POSTED'", cursor.executed[0][0])
         self.assertIn("so.operation_type AS supplier_operation_type", cursor.executed[0][0])
 
-    def test_delete_transaction_removes_treasury_link_first(self):
-        cursor = ScriptedCursor()
-        conn = FakeConnection(cursor)
-        manager = SupplierManager(FakeDB(conn))
+    def test_delete_transaction_is_refused_without_erasing_financial_evidence(self):
+        manager = SupplierManager(FakeDB())
 
-        self.assertTrue(manager.delete_transaction(44))
-        self.assertIn("MoneyTransactions", cursor.executed[0][0])
-        self.assertIn("SupplierTransactions", cursor.executed[1][0])
-        self.assertEqual(conn.commits, 1)
+        self.assertFalse(manager.delete_transaction(44))
+        self.assertEqual(manager.db.connection_calls, 0)
 
 
 class SupplierTransactionUpdateExtendedTests(unittest.TestCase):
-    def test_currency_payment_update_preserves_debit_direction(self):
-        current = {
-            "type": "PAYMENT_CASH",
-            "currency_id": 1,
-            "amount": 20,
-            "amount_debit": 20,
-            "amount_credit": 0,
-            "accounted_weight_debit": 0,
-            "accounted_weight_credit": 0,
-            "description": "old",
-        }
-        cursor = ScriptedCursor(responses=[current, [], []])
-        manager = SupplierManager(FakeDB(FakeConnection(cursor)))
+    def test_currency_payment_update_is_refused_in_favour_of_reversal(self):
+        manager = SupplierManager(FakeDB())
 
-        self.assertTrue(manager.update_transaction(3, new_amount=55, new_notes="corrected"))
+        self.assertFalse(manager.update_transaction(3, new_amount=55, new_notes="corrected"))
+        self.assertEqual(manager.db.connection_calls, 0)
 
-        ledger_params = cursor.executed[1][1]
-        cash_params = cursor.executed[2][1]
-        self.assertEqual(ledger_params[:3], (55.0, 55.0, 0.0))
-        self.assertEqual(cash_params, (-55.0, "corrected", 3))
+    def test_fixing_update_is_not_allowed_to_rewrite_cash_evidence(self):
+        manager = SupplierManager(FakeDB())
 
-    def test_fixing_update_derives_cash_amount_from_weight_and_labor_price(self):
-        current = {
-            "type": "PAYMENT_FIXING",
-            "currency_id": None,
-            "metal_type_id": 1,
-            "amount": 2,
-            "amount_debit": 0,
-            "amount_credit": 0,
-            "accounted_weight_debit": 2,
-            "accounted_weight_credit": 0,
-            "raw_weight": 2,
-            "labor_price_per_gram": 125,
-            "description": "fix",
-        }
-        cursor = ScriptedCursor(responses=[current, [], []])
-        manager = SupplierManager(FakeDB(FakeConnection(cursor)))
+        self.assertFalse(manager.update_transaction(9, new_weight=3))
+        self.assertEqual(manager.db.connection_calls, 0)
 
-        self.assertTrue(manager.update_transaction(9, new_weight=3))
+    def test_fixing_price_rows_also_require_documented_reversal(self):
+        manager = SupplierManager(FakeDB())
 
-        self.assertEqual(cursor.executed[1][1][3:6], (3.0, 0.0, 3.0))
-        self.assertEqual(cursor.executed[2][1][0], -375.0)
-
-    def test_fixing_update_uses_dedicated_price_before_legacy_fallback(self):
-        current = {
-            "type": "PAYMENT_FIXING",
-            "metal_type_id": 1,
-            "amount_debit": 0,
-            "amount_credit": 0,
-            "accounted_weight_debit": 2,
-            "accounted_weight_credit": 0,
-            "fixing_price_per_gram": 200,
-            "labor_price_per_gram": 125,
-        }
-        cursor = ScriptedCursor(responses=[current, [], []])
-        manager = SupplierManager(FakeDB(FakeConnection(cursor)))
-
-        self.assertTrue(manager.update_transaction(10, new_weight=3))
-
-        self.assertEqual(cursor.executed[2][1][0], -600.0)
+        self.assertFalse(manager.update_transaction(10, new_weight=3))
+        self.assertEqual(manager.db.connection_calls, 0)
 
     def test_update_missing_transaction_returns_false_without_write(self):
-        cursor = ScriptedCursor(responses=[None])
-        manager = SupplierManager(FakeDB(FakeConnection(cursor)))
+        manager = SupplierManager(FakeDB())
 
         self.assertFalse(manager.update_transaction(99, new_money=1))
-        self.assertEqual(len(cursor.executed), 1)
+        self.assertEqual(manager.db.connection_calls, 0)
 
 
 class SupplierSettlementExtendedTests(unittest.TestCase):
+    def test_legacy_settlement_path_cannot_bypass_audited_supplier_service(self):
+        manager = SupplierManager(FakeDB())
+
+        success, message = manager.process_multi_mode_settlement(
+            2,
+            {"items": [{"mode": "MONEY", "source_id": 1, "value": 10}], "is_purchase": False},
+            1,
+        )
+
+        self.assertFalse(success)
+        self.assertIn("audited supplier operation service", message)
+        self.assertEqual(manager.db.connection_calls, 0)
+
     def test_foreign_currency_money_is_converted_to_base_currency(self):
         cursor = ScriptedCursor(responses=[(1, 2), (10,), []])
         conn = FakeConnection(cursor)
@@ -189,6 +162,7 @@ class SupplierSettlementExtendedTests(unittest.TestCase):
                 "is_purchase": True,
             },
             1,
+            artisan_compatibility=True,
         )
 
         self.assertTrue(result)
@@ -219,6 +193,7 @@ class SupplierSettlementExtendedTests(unittest.TestCase):
                 "is_purchase": False,
             },
             8,
+            artisan_compatibility=True,
         )
 
         self.assertTrue(result)
@@ -237,6 +212,7 @@ class SupplierSettlementExtendedTests(unittest.TestCase):
             2,
             {"items": [{"mode": "MONEY", "source_id": 1, "value": 10}], "is_purchase": False},
             1,
+            artisan_compatibility=True,
         )
 
         self.assertFalse(result)

@@ -18,6 +18,7 @@ from ui.widgets.partners.supplier_dialogs import (
     SupplierTransactionDialog,
     _get_supplier_purity,
 )
+from database.system_logger import active_user_id
 
 
 def checked(value=False):
@@ -258,32 +259,44 @@ class SupplierHistoryActionTests(unittest.TestCase):
         self.assertEqual(result[1]["_running_weight"], 2.0)
         self.assertEqual(result[1]["_running_money"], 30.0)
 
-    def test_history_edit_updates_transaction_and_reloads(self):
+    def test_history_edit_is_blocked_without_rewriting_published_transaction(self):
         history = SimpleNamespace(manager=SimpleNamespace(suppliers=MagicMock()), load_history=MagicMock())
-        history.manager.suppliers.update_transaction.return_value = True
-        editor = MagicMock()
-        editor.exec.return_value = True
-        editor.get_data.return_value = {"amount": 5, "notes": "n", "weight": 2, "money": None}
 
-        with patch.object(supplier_dialogs, "SupplierEditTransactionDialog", return_value=editor):
+        with patch("ui.widgets.partners.supplier_dialogs.QMessageBox.warning") as warning:
             SupplierHistoryDialog.open_edit_dialog(history, {"id": 8})
 
-        history.manager.suppliers.update_transaction.assert_called_once_with(
-            8, new_amount=5, new_notes="n", new_weight=2, new_money=None
-        )
-        history.load_history.assert_called_once_with()
+        warning.assert_called_once()
+        history.manager.suppliers.update_transaction.assert_not_called()
+        history.load_history.assert_not_called()
 
-    def test_history_delete_reload_occurs_after_confirmed_delete(self):
+    def test_history_delete_is_blocked_without_erasing_financial_evidence(self):
         history = SimpleNamespace(manager=SimpleNamespace(suppliers=MagicMock()), load_history=MagicMock())
-        history.manager.suppliers.delete_transaction.return_value = True
 
-        with patch(
-            "ui.widgets.partners.supplier_dialogs.QMessageBox.question",
-            return_value=supplier_dialogs.QMessageBox.Yes,
-        ):
+        with patch("ui.widgets.partners.supplier_dialogs.QMessageBox.warning") as warning:
             SupplierHistoryDialog.delete_record(history, 10)
 
-        history.manager.suppliers.delete_transaction.assert_called_once_with(10)
+        warning.assert_called_once()
+        history.manager.suppliers.delete_transaction.assert_not_called()
+        history.load_history.assert_not_called()
+
+    def test_history_reversal_uses_authenticated_user_and_documented_reason(self):
+        service = MagicMock()
+        service.post_reversal.return_value = (True, "ok", 51)
+        history = SimpleNamespace(
+            manager=SimpleNamespace(supplier_operations=service),
+            load_history=MagicMock(),
+        )
+        token = active_user_id.set(7)
+        try:
+            with (
+                patch.object(supplier_dialogs.QInputDialog, "getText", return_value=("Erreur source", True)),
+                patch.object(supplier_dialogs.QMessageBox, "information"),
+            ):
+                SupplierHistoryDialog.reverse_operation(history, 44)
+        finally:
+            active_user_id.reset(token)
+
+        service.post_reversal.assert_called_once_with(44, 7, "Erreur source")
         history.load_history.assert_called_once_with()
 
 

@@ -61,6 +61,7 @@ class SupplierLedgerDialogTests(unittest.TestCase):
     def test_receipt_account_selector_supports_local_and_import(self):
         dialog = self.make_receipt()
 
+        self.assertEqual(dialog.btn_save.property("permission_key"), "supplier_operation_create")
         self.assertEqual(dialog.combo_account.count(), 2)
         self.assertEqual(dialog.combo_account.currentData()["account_code"], "LOCAL")
         dialog.combo_account.setCurrentIndex(1)
@@ -108,6 +109,7 @@ class SupplierLedgerDialogTests(unittest.TestCase):
             [{"id": 1, "name": "Or", "purity_value": 750}],
         )
         self.addCleanup(dialog.close)
+        self.assertEqual(dialog.btn_save.property("permission_key"), "supplier_operation_create")
 
         token = active_user_id.set(9)
         try:

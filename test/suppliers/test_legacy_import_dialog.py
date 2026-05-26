@@ -68,6 +68,11 @@ class SupplierLegacyImportDialogTests(unittest.TestCase):
     def test_staging_preview_displays_rows_without_publish_action(self):
         dialog, service = self.make_dialog()
         dialog.inp_path.setText("anonymous.xls")
+        self.assertEqual(dialog.btn_stage.property("permission_key"), "supplier_import_stage")
+        self.assertEqual(dialog.btn_publish.property("permission_key"), "supplier_import_publish")
+        self.assertEqual(
+            dialog.chk_override.property("permission_key"), "supplier_reconciliation_override"
+        )
 
         token = active_user_id.set(9)
         try:
@@ -184,17 +189,21 @@ class SupplierLegacyImportDialogTests(unittest.TestCase):
         finally:
             active_user_id.reset(token)
 
-        with (
-            patch(
-                "ui.widgets.partners.supplier_import_dialog.QFileDialog.getSaveFileName",
-                return_value=("report.xlsx", "xlsx"),
-            ),
-            patch("ui.widgets.partners.supplier_import_dialog.QMessageBox.information"),
-        ):
-            dialog.export_reconciliation_report()
+        token = active_user_id.set(9)
+        try:
+            with (
+                patch(
+                    "ui.widgets.partners.supplier_import_dialog.QFileDialog.getSaveFileName",
+                    return_value=("report.xlsx", "xlsx"),
+                ),
+                patch("ui.widgets.partners.supplier_import_dialog.QMessageBox.information"),
+            ):
+                dialog.export_reconciliation_report()
+        finally:
+            active_user_id.reset(token)
 
         dialog.manager.supplier_statements.export_reconciliation_xlsx.assert_called_once_with(
-            dialog.reconciliation_report, "report.xlsx"
+            dialog.reconciliation_report, "report.xlsx", user_id=9
         )
 
 

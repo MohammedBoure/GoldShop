@@ -99,9 +99,9 @@ python -m coverage html
 | المبيعات | البيع الكامل والجزئي والخصم والإلغاء وربط الصندوق |
 | `versement` | حر ومنتج، `VRS`، الطباعة، الاستهلاك والإلغاء والفائض |
 | الخزينة | حركة المال أو المعدن والتحويل وحالات الفشل/rollback |
-| استيراد دفتر المورد القديم | fixture مجهول، التصنيف و`LOCAL/IMPORT`، checksum، guard الصلاحية، staging دون نشر، ثم publish ذري مع reconciliation/tolerances/rollback وعدم نشر `OUT_OF_SCOPE` |
+| استيراد دفتر المورد القديم | fixture مجهول، التصنيف و`LOCAL/IMPORT`، checksum، صلاحيات `supplier_import_stage` و`supplier_import_publish` و`override`، staging دون نشر، ثم publish ذري مع reconciliation/tolerances/rollback وعدم نشر `OUT_OF_SCOPE` |
 | كشف المورد والتقارير | رصيد أول/آخر المدة والرصيد الجاري، حركات legacy، فصل `LOCAL/IMPORT`، مكافئ الذهب `750‰`، وتصدير XLSX بلا بيانات تشغيلية في fixtures |
-| الصلاحيات | admin ومستخدم مقيد وحجب عناصر UI |
+| صلاحيات دفتر المورد والتدقيق | مستخدم مخول/مرفوض للإنشاء والدفع والعكس والكشف/التصدير والاستيراد والنشر، إخفاء/تعطيل UI، `SystemLogs` مع المستخدم والسبب والمرجع، رفض التعديل/الحذف المباشر وrollback |
 | API | المصادقة، القراءة، الحظر، validation وCORS عند تغييره |
 | النسخ | إنشاء ZIP والاستعادة والتنظيف وفشل المسار |
 

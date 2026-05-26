@@ -24,6 +24,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from database.system_logger import active_user_id
+
 
 class SupplierStatementDialog(QDialog):
     """Display operation lines and running balances as an Excel replacement."""
@@ -52,6 +54,7 @@ class SupplierStatementDialog(QDialog):
         actions = QHBoxLayout()
         self.btn_load = QPushButton("Afficher")
         self.btn_export = QPushButton("Exporter XLSX")
+        self.btn_export.setProperty("permission_key", "supplier_statement_export")
         self.btn_close = QPushButton("Fermer")
         self.btn_load.clicked.connect(self.load_statement)
         self.btn_export.clicked.connect(self.export_statement)
@@ -118,9 +121,10 @@ class SupplierStatementDialog(QDialog):
                 self.date_from.date().toPython(),
                 self.date_to.date().toPython(),
                 self.combo_account.currentData(),
+                user_id=active_user_id.get(),
             )
-        except ValueError as exc:
-            QMessageBox.warning(self, "Periode invalide", str(exc))
+        except (PermissionError, ValueError) as exc:
+            QMessageBox.warning(self, "Acces au releve", str(exc))
             return
         if not self.statement:
             QMessageBox.critical(self, "Erreur", "Impossible de produire le releve fournisseur.")
@@ -214,7 +218,9 @@ class SupplierStatementDialog(QDialog):
         if not path:
             return
         try:
-            self.manager.supplier_statements.export_statement_xlsx(self.statement, path)
+            self.manager.supplier_statements.export_statement_xlsx(
+                self.statement, path, user_id=active_user_id.get()
+            )
         except Exception as exc:
             QMessageBox.critical(self, "Export", f"Echec export XLSX: {exc}")
             return
@@ -242,6 +248,7 @@ class SupplierDebtSummaryDialog(QDialog):
         actions = QHBoxLayout()
         refresh = QPushButton("Actualiser")
         export = QPushButton("Exporter XLSX")
+        export.setProperty("permission_key", "supplier_statement_export")
         close = QPushButton("Fermer")
         refresh.clicked.connect(self.load_report)
         export.clicked.connect(self.export_report)
@@ -254,7 +261,13 @@ class SupplierDebtSummaryDialog(QDialog):
         self.load_report()
 
     def load_report(self):
-        self.report = self.manager.supplier_statements.get_supplier_debt_summary()
+        try:
+            self.report = self.manager.supplier_statements.get_supplier_debt_summary(
+                user_id=active_user_id.get()
+            )
+        except PermissionError as exc:
+            QMessageBox.warning(self, "Acces au rapport", str(exc))
+            self.report = {"rows": [], "totals": {}}
         self.table.setRowCount(0)
         for record in self.report.get("rows") or []:
             row = self.table.rowCount()
@@ -288,7 +301,9 @@ class SupplierDebtSummaryDialog(QDialog):
         if not path:
             return
         try:
-            self.manager.supplier_statements.export_debt_summary_xlsx(self.report, path)
+            self.manager.supplier_statements.export_debt_summary_xlsx(
+                self.report, path, user_id=active_user_id.get()
+            )
         except Exception as exc:
             QMessageBox.critical(self, "Export", f"Echec export XLSX: {exc}")
             return

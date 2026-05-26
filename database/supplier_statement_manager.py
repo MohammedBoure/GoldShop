@@ -10,6 +10,11 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
 from .supplier_manager import SupplierManager
+from .supplier_security import (
+    SUPPLIER_STATEMENT_EXPORT,
+    SUPPLIER_STATEMENT_VIEW,
+    require_supplier_permission,
+)
 
 
 class SupplierStatementManager:
@@ -112,6 +117,7 @@ class SupplierStatementManager:
         start_date,
         end_date,
         supplier_account_id: Optional[int] = None,
+        user_id: int = None,
     ) -> Dict[str, Any]:
         """Return a period statement with operation detail and running balances."""
         start = self._date(start_date)
@@ -122,6 +128,7 @@ class SupplierStatementManager:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
+                require_supplier_permission(cursor, user_id, SUPPLIER_STATEMENT_VIEW)
                 cursor.execute(
                     """
                     SELECT s.id, s.name, s.phone, s.base_metal_type_id,
@@ -376,11 +383,12 @@ class SupplierStatementManager:
             "includes_legacy": any(row["source_kind"] == "LEGACY_TRANSACTION" for row in ordered_documents),
         }
 
-    def get_supplier_debt_summary(self) -> Dict[str, Any]:
+    def get_supplier_debt_summary(self, user_id: int = None) -> Dict[str, Any]:
         """Return balances by supplier/account with a 750-per-mille gold equivalent."""
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
+                require_supplier_permission(cursor, user_id, SUPPLIER_STATEMENT_VIEW)
                 cursor.execute(
                     """
                     SELECT s.id, s.name, s.base_metal_type_id, mt.purity_value AS base_purity
@@ -524,7 +532,13 @@ class SupplierStatementManager:
             values = [len(str(cell.value or "")) for cell in column]
             sheet.column_dimensions[column[0].column_letter].width = min(max(values + [10]) + 2, 48)
 
-    def export_statement_xlsx(self, statement: Dict[str, Any], output_path) -> str:
+    def _require_export_permission(self, user_id: int) -> None:
+        with self.db.get_db_connection() as conn:
+            cursor = conn.cursor(dictionary=True)
+            require_supplier_permission(cursor, user_id, SUPPLIER_STATEMENT_EXPORT)
+
+    def export_statement_xlsx(self, statement: Dict[str, Any], output_path, user_id: int = None) -> str:
+        self._require_export_permission(user_id)
         Workbook, Font, PatternFill = self._load_workbook()
         workbook = Workbook()
         sheet = workbook.active
@@ -582,7 +596,8 @@ class SupplierStatementManager:
         workbook.save(path)
         return path
 
-    def export_debt_summary_xlsx(self, report: Dict[str, Any], output_path) -> str:
+    def export_debt_summary_xlsx(self, report: Dict[str, Any], output_path, user_id: int = None) -> str:
+        self._require_export_permission(user_id)
         Workbook, Font, PatternFill = self._load_workbook()
         workbook = Workbook()
         sheet = workbook.active
@@ -614,7 +629,8 @@ class SupplierStatementManager:
         workbook.save(path)
         return path
 
-    def export_reconciliation_xlsx(self, report: Dict[str, Any], output_path) -> str:
+    def export_reconciliation_xlsx(self, report: Dict[str, Any], output_path, user_id: int = None) -> str:
+        self._require_export_permission(user_id)
         Workbook, Font, PatternFill = self._load_workbook()
         workbook = Workbook()
         sheet = workbook.active

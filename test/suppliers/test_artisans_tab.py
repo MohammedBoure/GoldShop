@@ -332,6 +332,7 @@ class ArtisanPaymentActionTests(QtArtisanTestCase):
         settlement = call.args[1]
         self.assertEqual(call.args[0], 3)
         self.assertEqual(call.args[2], 19)
+        self.assertTrue(call.kwargs["artisan_compatibility"])
         self.assertEqual(settlement["items"][0], {
             "mode": "MONEY",
             "source_id": 1,

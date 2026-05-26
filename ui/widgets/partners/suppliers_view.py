@@ -144,34 +144,40 @@ class SuppliersView(QWidget):
         self.btn_trans.setIcon(qta.icon("fa5s.exchange-alt", color="white"))
         self.btn_trans.setStyleSheet("background-color: #8e44ad; color: white; font-weight: bold; padding: 10px; border-radius: 5px;")
         self.btn_trans.clicked.connect(self.open_transaction_dialog)
+        self.btn_trans.setProperty("permission_key", "supplier_payment_post")
         self.btn_trans.setEnabled(False)
 
         self.btn_history = QPushButton(" Historique")
         self.btn_history.setIcon(qta.icon("fa5s.history", color="white"))
         self.btn_history.setStyleSheet("background-color: #34495e; color: white; font-weight: bold; padding: 10px; border-radius: 5px;")
         self.btn_history.clicked.connect(self.open_history_dialog)
+        self.btn_history.setProperty("permission_key", "supplier_statement_view")
         self.btn_history.setEnabled(False)
 
         self.btn_statement = QPushButton(" Releve / Export")
         self.btn_statement.setStyleSheet("background-color: #2471a3; color: white; font-weight: bold; padding: 10px; border-radius: 5px;")
         self.btn_statement.clicked.connect(self.open_statement_dialog)
+        self.btn_statement.setProperty("permission_key", "supplier_statement_view")
         self.btn_statement.setEnabled(False)
 
         self.btn_accounts = QPushButton(" Comptes LOCAL / IMPORT")
         self.btn_accounts.clicked.connect(self.open_accounts_dialog)
+        self.btn_accounts.setProperty("permission_key", "supplier_operation_create")
         self.btn_accounts.setEnabled(False)
 
         self.btn_receipt = QPushButton(" Bon d'achat")
         self.btn_receipt.setStyleSheet("background-color: #16a085; color: white; font-weight: bold; padding: 10px; border-radius: 5px;")
         self.btn_receipt.clicked.connect(self.open_structured_receipt_dialog)
+        self.btn_receipt.setProperty("permission_key", "supplier_operation_create")
         self.btn_receipt.setEnabled(False)
 
         self.btn_legacy_import = QPushButton(" Import ancien fichier (revue)")
-        self.btn_legacy_import.setProperty("permission_key", "act_sup_legacy_import")
+        self.btn_legacy_import.setProperty("permission_key", "supplier_import_stage")
         self.btn_legacy_import.setProperty("permission_label", "Importer ancien registre fournisseurs")
         self.btn_legacy_import.clicked.connect(self.open_legacy_import_dialog)
         self.btn_debt_report = QPushButton(" Rapport global dettes / Export")
         self.btn_debt_report.clicked.connect(self.open_debt_report_dialog)
+        self.btn_debt_report.setProperty("permission_key", "supplier_statement_view")
 
         actions_layout.addWidget(self.btn_trans)
         actions_layout.addWidget(self.btn_history)
@@ -528,6 +534,24 @@ class SuppliersView(QWidget):
         metal_id = self.combo_metal.currentData()
 
         if self.current_edit_id:
+            stored = getattr(self, "current_supplier", None)
+            requested_opening = (
+                float(self.spin_init_gold.value()),
+                float(self.spin_init_money.value()),
+                float(self.spin_init_silver.value()),
+            )
+            stored_opening = (
+                float(stored.get("initial_balance_gold") or 0),
+                float(stored.get("initial_balance_money") or 0),
+                float(stored.get("initial_balance_silver") or 0),
+            ) if stored else requested_opening
+            if stored and requested_opening != stored_opening:
+                QMessageBox.warning(
+                    self,
+                    "Soldes historiques proteges",
+                    "Les soldes initiaux existants ne sont pas modifies depuis la fiche. "
+                    "Utilisez un document fournisseur audite pour toute correction.",
+                )
             success = self.manager.suppliers.update_supplier(
                 sid=self.current_edit_id,
                 name=name,

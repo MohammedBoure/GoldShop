@@ -1,5 +1,6 @@
 import unittest
 from decimal import Decimal
+from unittest.mock import patch
 
 from database import LabDataManager
 from database.supplier_operation_manager import SupplierOperationManager
@@ -16,6 +17,23 @@ ACCOUNT_LOCAL = {
     "reference_purity": Decimal("750"),
     "is_active": True,
 }
+
+ADMIN = {"id": 9, "role": "Admin", "is_active": True, "permissions": "[]"}
+
+
+class AuthorizedWritesMixin:
+    def setUp(self):
+        self.permission_patch = patch(
+            "database.supplier_operation_manager.require_supplier_permission",
+            return_value=ADMIN,
+        )
+        self.audit_patch = patch(
+            "database.supplier_operation_manager.insert_supplier_audit"
+        )
+        self.permission_patch.start()
+        self.audit_patch.start()
+        self.addCleanup(self.permission_patch.stop)
+        self.addCleanup(self.audit_patch.stop)
 
 
 class SupplierOperationCalculationTests(unittest.TestCase):
@@ -71,7 +89,7 @@ class SupplierOperationCalculationTests(unittest.TestCase):
             )
 
 
-class SupplierOperationPostingTests(unittest.TestCase):
+class SupplierOperationPostingTests(AuthorizedWritesMixin, unittest.TestCase):
     def test_central_manager_access_exposes_structured_supplier_service(self):
         managers = LabDataManager(FakeDB())
 
@@ -255,7 +273,7 @@ class SupplierOperationPostingTests(unittest.TestCase):
         self.assertIn("PURCHASE_OPENING_BALANCE_MONEY", cursor.executed[3][1])
 
 
-class SupplierAccountAndStructuredReceiptTests(unittest.TestCase):
+class SupplierAccountAndStructuredReceiptTests(AuthorizedWritesMixin, unittest.TestCase):
     def test_two_subaccounts_can_be_created_and_disabled_without_delete(self):
         local_conn = FakeConnection(ScriptedCursor(lastrowid=10))
         import_conn = FakeConnection(ScriptedCursor(lastrowid=11))
@@ -476,7 +494,7 @@ class SupplierAccountAndStructuredReceiptTests(unittest.TestCase):
         self.assertEqual(manager.db.connection_calls, 0)
 
 
-class SupplierAtomicSettlementTests(unittest.TestCase):
+class SupplierAtomicSettlementTests(AuthorizedWritesMixin, unittest.TestCase):
     def test_cash_payment_writes_supplier_debit_and_linked_cash_movement_in_one_transaction(self):
         cursor = ScriptedCursor(responses=[ACCOUNT_LOCAL, [], [], [], []], lastrowid=201)
         conn = FakeConnection(cursor)

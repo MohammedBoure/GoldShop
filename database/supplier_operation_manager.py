@@ -8,6 +8,13 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from .inventory_manager import InventoryManager
+from .supplier_security import (
+    SUPPLIER_OPERATION_CREATE,
+    SUPPLIER_OPERATION_REVERSE,
+    SUPPLIER_PAYMENT_POST,
+    insert_supplier_audit,
+    require_supplier_permission,
+)
 from .system_logger import log_methods
 
 
@@ -892,6 +899,7 @@ class SupplierOperationManager:
                 raise ValueError("Reference purity must be positive.")
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
+                require_supplier_permission(cursor, user_id, SUPPLIER_OPERATION_CREATE)
                 if account_id:
                     cursor.execute(
                         """
@@ -933,6 +941,12 @@ class SupplierOperationManager:
                         ),
                     )
                     saved_id = int(cursor.lastrowid)
+                insert_supplier_audit(
+                    cursor,
+                    user_id,
+                    "[UPDATE] SUPPLIER_ACCOUNT" if account_id else "[CREATE] SUPPLIER_ACCOUNT",
+                    {"supplier_id": supplier_id, "supplier_account_id": saved_id, "code": code},
+                )
                 conn.commit()
                 return True, "Supplier account saved.", saved_id
         except Exception as exc:
@@ -949,6 +963,7 @@ class SupplierOperationManager:
             self._require_financial_user(user_id)
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
+                require_supplier_permission(cursor, user_id, SUPPLIER_OPERATION_CREATE)
                 cursor.execute(
                     """
                     UPDATE SupplierAccounts
@@ -959,6 +974,16 @@ class SupplierOperationManager:
                 )
                 if cursor.rowcount != 1:
                     raise ValueError("Supplier account was not found.")
+                insert_supplier_audit(
+                    cursor,
+                    user_id,
+                    "[UPDATE] SUPPLIER_ACCOUNT_STATUS",
+                    {
+                        "supplier_id": supplier_id,
+                        "supplier_account_id": account_id,
+                        "is_active": bool(is_active),
+                    },
+                )
                 conn.commit()
                 return True, "Supplier account status updated."
         except Exception as exc:
@@ -984,6 +1009,7 @@ class SupplierOperationManager:
             source_lines = self._validate_request(operation_type, user_id, lines)
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
+                require_supplier_permission(cursor, user_id, SUPPLIER_OPERATION_CREATE)
                 account = self._load_account(cursor, supplier_id, supplier_account_id)
                 prepared = [self._prepare_line(line, account, operation_type) for line in source_lines]
                 operation_id = self._insert_operation(
@@ -992,6 +1018,17 @@ class SupplierOperationManager:
                 )
                 for line in prepared:
                     self._insert_line(cursor, operation_id, line)
+                insert_supplier_audit(
+                    cursor,
+                    user_id,
+                    "[CREATE] SUPPLIER_OPERATION_DRAFT",
+                    {
+                        "supplier_id": supplier_id,
+                        "supplier_account_id": supplier_account_id,
+                        "operation_id": operation_id,
+                        "operation_type": operation_type,
+                    },
+                )
                 conn.commit()
                 return True, "Supplier draft created.", operation_id
         except Exception as exc:
@@ -1019,6 +1056,7 @@ class SupplierOperationManager:
                 raise ValueError("A real creating user is required.")
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
+                require_supplier_permission(cursor, user_id, SUPPLIER_OPERATION_CREATE)
                 if operation_id:
                     cursor.execute(
                         """
@@ -1079,6 +1117,18 @@ class SupplierOperationManager:
                     for line in prepared:
                         self._insert_line(cursor, operation_id, line)
                 self._post_lines(cursor, operation, account, prepared)
+                insert_supplier_audit(
+                    cursor,
+                    user_id,
+                    "[POST] SUPPLIER_OPERATION",
+                    {
+                        "supplier_id": supplier_id,
+                        "supplier_account_id": operation["supplier_account_id"],
+                        "operation_id": operation_id,
+                        "operation_type": operation_type,
+                        "source_kind": source_kind,
+                    },
+                )
                 conn.commit()
                 return True, "Supplier operation posted.", operation_id
         except Exception as exc:
@@ -1121,8 +1171,9 @@ class SupplierOperationManager:
             return False, str(exc), None
 
         def action(cursor):
+            require_supplier_permission(cursor, user_id, SUPPLIER_OPERATION_CREATE)
             account = self._load_account(cursor, supplier_id, supplier_account_id)
-            return self._post_received_metals_in_transaction(
+            operation_id = self._post_received_metals_in_transaction(
                 cursor,
                 supplier_id,
                 account,
@@ -1134,6 +1185,13 @@ class SupplierOperationManager:
                 operation_date,
                 "UI_STRUCTURED",
             )
+            insert_supplier_audit(
+                cursor,
+                user_id,
+                "[POST] SUPPLIER_GOODS_RECEIPT",
+                {"supplier_id": supplier_id, "supplier_account_id": supplier_account_id, "operation_id": operation_id},
+            )
+            return operation_id
 
         return self._run_atomic_settlement(action)
 
@@ -1162,6 +1220,7 @@ class SupplierOperationManager:
             conn = self.db.get_raw_connection()
             conn.start_transaction()
             cursor = conn.cursor(dictionary=True)
+            require_supplier_permission(cursor, user_id, SUPPLIER_OPERATION_CREATE)
             account = self._load_account(cursor, supplier_id, supplier_account_id)
             cursor.execute(
                 "SELECT purity_value FROM MetalTypes WHERE id = %s LIMIT 1",
@@ -1207,6 +1266,17 @@ class SupplierOperationManager:
                 self._insert_money_credit(
                     cursor, operation, line, "PURCHASE_GOODS_RECEIPT_MONEY"
                 )
+            insert_supplier_audit(
+                cursor,
+                user_id,
+                "[POST] SUPPLIER_INVENTORY_RECEIPT",
+                {
+                    "supplier_id": supplier_id,
+                    "supplier_account_id": supplier_account_id,
+                    "operation_id": operation["id"],
+                    "inventory_id": inventory_id,
+                },
+            )
             conn.commit()
             return True, "Stocked supplier receipt posted.", operation["id"], inventory_id
         except Exception as exc:
@@ -1267,10 +1337,18 @@ class SupplierOperationManager:
             return False, str(exc), None
 
         def action(cursor):
+            require_supplier_permission(cursor, user_id, SUPPLIER_PAYMENT_POST)
             account = self._load_account(cursor, supplier_id, supplier_account_id)
-            return self._post_cash_payment_in_transaction(
+            operation_id = self._post_cash_payment_in_transaction(
                 cursor, supplier_id, account, amount, treasury_location_id, user_id, description
             )
+            insert_supplier_audit(
+                cursor,
+                user_id,
+                "[POST] SUPPLIER_CASH_PAYMENT",
+                {"supplier_id": supplier_id, "supplier_account_id": supplier_account_id, "operation_id": operation_id},
+            )
+            return operation_id
 
         return self._run_atomic_settlement(action)
 
@@ -1290,8 +1368,9 @@ class SupplierOperationManager:
             return False, str(exc), None
 
         def action(cursor):
+            require_supplier_permission(cursor, user_id, SUPPLIER_PAYMENT_POST)
             account = self._load_account(cursor, supplier_id, supplier_account_id)
-            return self._post_fixing_payment_in_transaction(
+            operation_id = self._post_fixing_payment_in_transaction(
                 cursor,
                 supplier_id,
                 account,
@@ -1301,6 +1380,13 @@ class SupplierOperationManager:
                 user_id,
                 description,
             )
+            insert_supplier_audit(
+                cursor,
+                user_id,
+                "[POST] SUPPLIER_FIXING_PAYMENT",
+                {"supplier_id": supplier_id, "supplier_account_id": supplier_account_id, "operation_id": operation_id},
+            )
+            return operation_id
 
         return self._run_atomic_settlement(action)
 
@@ -1320,8 +1406,9 @@ class SupplierOperationManager:
             return False, str(exc), None
 
         def action(cursor):
+            require_supplier_permission(cursor, user_id, SUPPLIER_PAYMENT_POST)
             account = self._load_account(cursor, supplier_id, supplier_account_id)
-            return self._post_metal_payment_in_transaction(
+            operation_id = self._post_metal_payment_in_transaction(
                 cursor,
                 supplier_id,
                 account,
@@ -1331,6 +1418,13 @@ class SupplierOperationManager:
                 user_id,
                 description,
             )
+            insert_supplier_audit(
+                cursor,
+                user_id,
+                "[POST] SUPPLIER_METAL_PAYMENT",
+                {"supplier_id": supplier_id, "supplier_account_id": supplier_account_id, "operation_id": operation_id},
+            )
+            return operation_id
 
         return self._run_atomic_settlement(action)
 
@@ -1350,8 +1444,9 @@ class SupplierOperationManager:
             return False, str(exc), None
 
         def action(cursor):
+            require_supplier_permission(cursor, user_id, SUPPLIER_PAYMENT_POST)
             account = self._load_account(cursor, supplier_id, supplier_account_id)
-            return self._post_metal_payment_in_transaction(
+            operation_id = self._post_metal_payment_in_transaction(
                 cursor,
                 supplier_id,
                 account,
@@ -1362,6 +1457,13 @@ class SupplierOperationManager:
                 description,
                 operation_type="RETURN_TO_SUPPLIER",
             )
+            insert_supplier_audit(
+                cursor,
+                user_id,
+                "[POST] SUPPLIER_RETURN",
+                {"supplier_id": supplier_id, "supplier_account_id": supplier_account_id, "operation_id": operation_id},
+            )
+            return operation_id
 
         return self._run_atomic_settlement(action)
 
@@ -1379,6 +1481,7 @@ class SupplierOperationManager:
             return False, str(exc), None
 
         def action(cursor):
+            require_supplier_permission(cursor, user_id, SUPPLIER_OPERATION_REVERSE)
             self._load_account(cursor, supplier_id, supplier_account_id)
             cursor.execute(
                 """
@@ -1408,11 +1511,209 @@ class SupplierOperationManager:
                 "UPDATE SupplierOperations SET reversed_operation_id = %s WHERE id = %s",
                 (reversed_operation_id, operation_id),
             )
+            insert_supplier_audit(
+                cursor,
+                user_id,
+                "[CREATE] SUPPLIER_REVERSAL_DRAFT",
+                {
+                    "supplier_id": supplier_id,
+                    "supplier_account_id": supplier_account_id,
+                    "operation_id": operation_id,
+                    "reversed_operation_id": reversed_operation_id,
+                    "reason": description,
+                },
+            )
             return operation_id
 
         return self._run_atomic_settlement(action)
 
-    def process_atomic_settlement(self, supplier_id: int, data: Dict, user_id: int) -> Tuple[bool, str]:
+    def post_reversal(
+        self,
+        reversed_operation_id: int,
+        user_id: int,
+        reason: str,
+    ) -> OperationResult:
+        """Post a ledger reversal when no external treasury/inventory effect exists."""
+        try:
+            self._require_financial_user(user_id)
+            reason = str(reason or "").strip()
+            if not reason:
+                raise ValueError("A reversal reason is required.")
+        except ValueError as exc:
+            return False, str(exc), None
+
+        def action(cursor):
+            require_supplier_permission(cursor, user_id, SUPPLIER_OPERATION_REVERSE)
+            cursor.execute(
+                """
+                SELECT o.*, sa.reference_metal_type_id, sa.reference_purity,
+                       sa.is_active, sa.code, sa.name, sa.account_type
+                FROM SupplierOperations o
+                JOIN SupplierAccounts sa ON sa.id = o.supplier_account_id
+                WHERE o.id = %s
+                FOR UPDATE
+                """,
+                (reversed_operation_id,),
+            )
+            original = cursor.fetchone()
+            if not original or self._row_value(original, "status", 5) != "POSTED":
+                raise ValueError("Only a posted supplier operation can be reversed.")
+            if self._row_value(original, "operation_type", 3) == "REVERSAL":
+                raise ValueError("A reversal operation cannot itself be reversed here.")
+            cursor.execute(
+                """
+                SELECT
+                    (SELECT COUNT(*) FROM MoneyTransactions
+                     WHERE supplier_operation_id = %s) AS money_count,
+                    (SELECT COUNT(*) FROM TreasuryMetals
+                     WHERE received_supplier_operation_id = %s
+                        OR consumed_by_supplier_operation_id = %s) AS metal_count,
+                    (SELECT COUNT(*) FROM SupplierOperationLines
+                     WHERE operation_id = %s AND inventory_id IS NOT NULL) AS inventory_count
+                """,
+                (
+                    reversed_operation_id,
+                    reversed_operation_id,
+                    reversed_operation_id,
+                    reversed_operation_id,
+                ),
+            )
+            linkage = cursor.fetchone() or {}
+            if any(
+                int(self._row_value(linkage, field, position) or 0) > 0
+                for position, field in enumerate(("money_count", "metal_count", "inventory_count"))
+            ):
+                raise ValueError(
+                    "This operation has treasury or inventory effects and requires an atomic physical correction."
+                )
+            cursor.execute(
+                """
+                SELECT id
+                FROM SupplierOperations
+                WHERE reversed_operation_id = %s
+                  AND operation_type = 'REVERSAL' AND status = 'POSTED'
+                LIMIT 1
+                FOR UPDATE
+                """,
+                (reversed_operation_id,),
+            )
+            if cursor.fetchone():
+                raise ValueError("This supplier operation already has a posted reversal.")
+            cursor.execute(
+                """
+                SELECT *
+                FROM SupplierTransactions
+                WHERE operation_id = %s
+                ORDER BY id
+                FOR UPDATE
+                """,
+                (reversed_operation_id,),
+            )
+            transactions = list(cursor.fetchall() or [])
+            if not transactions:
+                raise ValueError("The posted supplier operation has no reversible ledger entries.")
+
+            supplier_id = int(self._row_value(original, "supplier_id", 1))
+            supplier_account_id = int(self._row_value(original, "supplier_account_id", 2))
+            reversal_id = self._insert_operation(
+                cursor,
+                supplier_id,
+                supplier_account_id,
+                "REVERSAL",
+                "POSTED",
+                user_id,
+                None,
+                reason,
+                "CORRECTION",
+                None,
+            )
+            cursor.execute(
+                "UPDATE SupplierOperations SET reversed_operation_id = %s WHERE id = %s",
+                (reversed_operation_id, reversal_id),
+            )
+            for transaction in transactions:
+                amount_debit = self._money(
+                    self._row_value(transaction, "amount_credit") or 0, "amount_debit"
+                )
+                amount_credit = self._money(
+                    self._row_value(transaction, "amount_debit") or 0, "amount_credit"
+                )
+                weight_debit = self._weight(
+                    self._row_value(transaction, "accounted_weight_credit") or 0,
+                    "accounted_weight_debit",
+                )
+                weight_credit = self._weight(
+                    self._row_value(transaction, "accounted_weight_debit") or 0,
+                    "accounted_weight_credit",
+                )
+                line = self._payment_line(
+                    "REVERSAL",
+                    item_description=f"Reversal of supplier operation {reversed_operation_id}",
+                    raw_weight=self._row_value(transaction, "raw_weight") or 0,
+                    accounted_weight=weight_debit or weight_credit,
+                    fixing_price=self._row_value(transaction, "fixing_price_per_gram") or 0,
+                    money_amount=amount_debit or amount_credit,
+                    currency_id=self._row_value(transaction, "currency_id"),
+                    notes=reason,
+                    source_reference=f"SupplierOperations:{reversed_operation_id}",
+                )
+                self._insert_line(cursor, reversal_id, line)
+                cursor.execute(
+                    """
+                    INSERT INTO SupplierTransactions
+                    (
+                        supplier_id, supplier_account_id, operation_id, transaction_date,
+                        type, currency_id, metal_type_id, amount, amount_debit, amount_credit,
+                        accounted_weight_debit, accounted_weight_credit,
+                        labor_price_per_gram, fixing_price_per_gram, input_metal_type_id,
+                        raw_weight, description
+                    )
+                    VALUES (%s, %s, %s, NOW(), %s, %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s, %s, %s)
+                    """,
+                    (
+                        supplier_id,
+                        supplier_account_id,
+                        reversal_id,
+                        f"REVERSAL_{self._row_value(transaction, 'type') or 'ENTRY'}",
+                        self._row_value(transaction, "currency_id"),
+                        self._row_value(transaction, "metal_type_id"),
+                        self._row_value(transaction, "amount") or 0,
+                        amount_debit,
+                        amount_credit,
+                        weight_debit,
+                        weight_credit,
+                        self._row_value(transaction, "labor_price_per_gram") or 0,
+                        self._row_value(transaction, "fixing_price_per_gram") or 0,
+                        self._row_value(transaction, "input_metal_type_id"),
+                        self._row_value(transaction, "raw_weight") or 0,
+                        reason,
+                    ),
+                )
+            insert_supplier_audit(
+                cursor,
+                user_id,
+                "[REVERSE] SUPPLIER_OPERATION",
+                {
+                    "supplier_id": supplier_id,
+                    "supplier_account_id": supplier_account_id,
+                    "operation_id": reversal_id,
+                    "reversed_operation_id": reversed_operation_id,
+                    "reason": reason,
+                },
+            )
+            return reversal_id
+
+        return self._run_atomic_settlement(action)
+
+    def process_atomic_settlement(
+        self,
+        supplier_id: int,
+        data: Dict,
+        user_id: int,
+        *,
+        artisan_compatibility: bool = False,
+    ) -> Tuple[bool, str]:
         try:
             self._require_financial_user(user_id)
             items = list(data.get("items") or [])
@@ -1424,6 +1725,10 @@ class SupplierOperationManager:
             return False, str(exc)
 
         def action(cursor):
+            permission = "act_artisan_pay" if artisan_compatibility else (
+                SUPPLIER_OPERATION_CREATE if data.get("is_purchase") else SUPPLIER_PAYMENT_POST
+            )
+            require_supplier_permission(cursor, user_id, permission)
             account = self._resolve_settlement_account(cursor, supplier_id, data)
             description = str(data.get("description") or "Supplier settlement")
             if data.get("is_purchase"):
@@ -1443,7 +1748,7 @@ class SupplierOperationManager:
                             "is_assayed": item.get("is_assayed", False),
                         }
                     )
-                return self._post_received_metals_in_transaction(
+                operation_id = self._post_received_metals_in_transaction(
                     cursor,
                     supplier_id,
                     account,
@@ -1453,8 +1758,16 @@ class SupplierOperationManager:
                     user_id,
                     description,
                 )
+                insert_supplier_audit(
+                    cursor,
+                    user_id,
+                    "[POST] SUPPLIER_RECEIPT_SETTLEMENT",
+                    {"supplier_id": supplier_id, "supplier_account_id": account["id"], "operation_id": operation_id},
+                )
+                return operation_id
 
             first_operation_id = None
+            operation_ids = []
             for item in items:
                 mode = str(item.get("mode") or "").upper()
                 item_description = str(item.get("note") or description)
@@ -1494,7 +1807,20 @@ class SupplierOperationManager:
                     )
                 else:
                     raise ValueError("Unsupported supplier settlement item.")
+                operation_ids.append(operation_id)
                 first_operation_id = first_operation_id or operation_id
+            insert_supplier_audit(
+                cursor,
+                user_id,
+                "[POST] ARTISAN_PAYMENT_SETTLEMENT"
+                if artisan_compatibility
+                else "[POST] SUPPLIER_PAYMENT_SETTLEMENT",
+                {
+                    "supplier_id": supplier_id,
+                    "supplier_account_id": account["id"],
+                    "operation_ids": operation_ids,
+                },
+            )
             return first_operation_id
 
         success, message, _operation_id = self._run_atomic_settlement(action)

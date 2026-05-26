@@ -9,6 +9,12 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Dict, Iterable, Optional, Tuple
 
 from .supplier_operation_manager import SupplierOperationManager
+from .supplier_security import (
+    SUPPLIER_IMPORT_PUBLISH,
+    SUPPLIER_RECONCILIATION_OVERRIDE,
+    insert_supplier_audit,
+    require_supplier_permission,
+)
 
 
 PublishResult = Tuple[bool, str, Optional[Dict[str, Any]]]
@@ -17,8 +23,8 @@ PublishResult = Tuple[bool, str, Optional[Dict[str, Any]]]
 class LegacySupplierPublishManager:
     """Publishes one reviewed import batch to supplier operations atomically."""
 
-    PUBLISH_PERMISSION = "act_sup_legacy_publish"
-    OVERRIDE_PERMISSION = "act_sup_legacy_override"
+    PUBLISH_PERMISSION = SUPPLIER_IMPORT_PUBLISH
+    OVERRIDE_PERMISSION = SUPPLIER_RECONCILIATION_OVERRIDE
     HISTORICAL_ROWS = "HISTORICAL_ROWS"
     OPENING_BALANCE = "OPENING_BALANCE"
     PUBLICATION_MODES = {HISTORICAL_ROWS, OPENING_BALANCE}
@@ -64,25 +70,7 @@ class LegacySupplierPublishManager:
 
     @classmethod
     def _authorize(cls, cursor, user_id: int, permission_key: str) -> None:
-        if not user_id:
-            raise PermissionError("An authenticated user is required for legacy publication.")
-        cursor.execute(
-            "SELECT id, role, is_active, permissions FROM Users WHERE id = %s LIMIT 1",
-            (user_id,),
-        )
-        user = cursor.fetchone()
-        if not user or not bool(cls._row_value(user, "is_active", 2)):
-            raise PermissionError("The publishing user is not active.")
-        if str(cls._row_value(user, "role", 1) or "").upper() == "ADMIN":
-            return
-        permissions = cls._row_value(user, "permissions", 3) or "[]"
-        if isinstance(permissions, str):
-            try:
-                permissions = json.loads(permissions)
-            except (TypeError, ValueError):
-                permissions = []
-        if permission_key not in set(permissions or []):
-            raise PermissionError(f"User lacks required permission: {permission_key}.")
+        require_supplier_permission(cursor, user_id, permission_key)
 
     @staticmethod
     def _load_batch_and_rows(cursor, batch_id: int, for_update: bool = False):
@@ -627,6 +615,28 @@ class LegacySupplierPublishManager:
             )
             if cursor.rowcount != 1:
                 raise ValueError("This legacy batch is already published.")
+            insert_supplier_audit(
+                cursor,
+                user_id,
+                "[PUBLISH] SUPPLIER_IMPORT",
+                {
+                    "batch_id": batch_id,
+                    "publication_mode": publication_mode,
+                    "published_operation_ids": sorted(set(row_operations.values())),
+                    "accepted_row_count": report["accepted_row_count"],
+                },
+            )
+            if override_by_user_id:
+                insert_supplier_audit(
+                    cursor,
+                    user_id,
+                    "[OVERRIDE] SUPPLIER_RECONCILIATION",
+                    {
+                        "batch_id": batch_id,
+                        "reason": str(override_reason).strip(),
+                        "tolerance_violations": report["tolerance_violations"],
+                    },
+                )
             conn.commit()
             return True, "Legacy supplier batch published after reconciliation.", report
         except (PermissionError, ValueError) as exc:

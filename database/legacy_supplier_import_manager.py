@@ -14,6 +14,11 @@ from scripts.maintenance.analyze_supplier_workbook import (
     analyze_workbook,
     extract_staging_rows,
 )
+from .supplier_security import (
+    SUPPLIER_IMPORT_STAGE,
+    insert_supplier_audit,
+    require_supplier_permission,
+)
 
 
 StageResult = Tuple[bool, str, Optional[int]]
@@ -22,7 +27,7 @@ StageResult = Tuple[bool, str, Optional[int]]
 class LegacySupplierImportManager:
     """Stages legacy workbook rows for review without publishing any ledger entry."""
 
-    REQUIRED_PERMISSION = "act_sup_legacy_import"
+    REQUIRED_PERMISSION = SUPPLIER_IMPORT_STAGE
     REVIEWABLE_OPERATION_TYPES = {"GOODS_RECEIPT", "OPENING_BALANCE", "LABOR_CHARGE"}
 
     def __init__(self, db_instance):
@@ -36,29 +41,7 @@ class LegacySupplierImportManager:
 
     @classmethod
     def _authorize(cls, cursor, user_id: int) -> None:
-        if not user_id:
-            raise PermissionError("An authenticated user is required for legacy import staging.")
-        cursor.execute(
-            """
-            SELECT id, role, is_active, permissions
-            FROM Users
-            WHERE id = %s
-            LIMIT 1
-            """,
-            (user_id,),
-        )
-        user = cursor.fetchone()
-        if not user or not bool(cls._row_value(user, "is_active", 2)):
-            raise PermissionError("The importing user is not active.")
-        role = str(cls._row_value(user, "role", 1) or "").upper()
-        stored_permissions = cls._row_value(user, "permissions", 3) or "[]"
-        if isinstance(stored_permissions, str):
-            try:
-                stored_permissions = json.loads(stored_permissions)
-            except (TypeError, ValueError):
-                stored_permissions = []
-        if role != "ADMIN" and cls.REQUIRED_PERMISSION not in set(stored_permissions or []):
-            raise PermissionError("User is not permitted to stage legacy supplier workbooks.")
+        require_supplier_permission(cursor, user_id, cls.REQUIRED_PERMISSION)
 
     @staticmethod
     def _checksum(path: Path) -> str:
@@ -237,6 +220,18 @@ class LegacySupplierImportManager:
 
             for row in rows:
                 self._insert_row(cursor, batch_id, row)
+            insert_supplier_audit(
+                cursor,
+                user_id,
+                "[STAGE] SUPPLIER_IMPORT",
+                {
+                    "batch_id": batch_id,
+                    "status": status,
+                    "total_rows": total_rows,
+                    "error_rows": error_rows,
+                    "source_checksum": checksum,
+                },
+            )
             conn.commit()
             return True, "Workbook staged for supplier review only.", batch_id
         except (PermissionError, ValueError, OSError) as exc:
@@ -425,6 +420,18 @@ class LegacySupplierImportManager:
                     """,
                     mapping_values + (validation_status, validation_message.strip() or default_message, row_id),
                 )
+            insert_supplier_audit(
+                cursor,
+                user_id,
+                "[UPDATE] SUPPLIER_IMPORT_MAPPING",
+                {
+                    "batch_id": self._row_value(row, "batch_id", 1),
+                    "row_id": row_id,
+                    "apply_to_section": bool(apply_to_section),
+                    "validation_status": validation_status,
+                    "review_message": validation_message.strip() or default_message,
+                },
+            )
             conn.commit()
             if validation_status == "NEEDS_REVIEW":
                 return True, "Mapping saved; calculation difference still needs review."

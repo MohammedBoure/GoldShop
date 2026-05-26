@@ -205,6 +205,7 @@ class SupplierSettlementTests(unittest.TestCase):
                 "is_purchase": True,
             },
             3,
+            artisan_compatibility=True,
         )
         self.assertTrue(result)
         supplier_params = cursor.executed[1][1]
@@ -227,6 +228,7 @@ class SupplierSettlementTests(unittest.TestCase):
                 "is_purchase": False,
             },
             3,
+            artisan_compatibility=True,
         )
         self.assertTrue(result)
         supplier_params = cursor.executed[2][1]

@@ -533,7 +533,8 @@ class RepairsView(QWidget):
                             'apply_to_coffre': False,
                             'is_purchase': True
                         }, 
-                        user_id=operator_id
+                        user_id=operator_id,
+                        artisan_compatibility=True,
                     )
             
             if res['pay_now'] and res['total_money_due'] != 0 and artisan_id:
@@ -552,7 +553,8 @@ class RepairsView(QWidget):
                         'apply_to_coffre': True,
                         'is_purchase': False
                     }, 
-                    user_id=operator_id
+                    user_id=operator_id,
+                    artisan_compatibility=True,
                 )
             
             if self.manager.repairs.receive_from_artisan(repair_id, res['weight_out'], res['labor_cost']):

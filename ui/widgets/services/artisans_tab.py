@@ -479,7 +479,10 @@ class ArtisansTab(QWidget):
                     )
                     return
                 success, msg = self.manager.supplier_operations.process_atomic_settlement(
-                    self.selected_artisan_id, settlement_data, operator_id
+                    self.selected_artisan_id,
+                    settlement_data,
+                    operator_id,
+                    artisan_compatibility=True,
                 )
 
                 if success:

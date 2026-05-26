@@ -67,6 +67,10 @@ class LegacySupplierImportManagerTests(unittest.TestCase):
         self.assertIn("INSERT INTO LegacyImportRows", statements)
         self.assertNotIn("SupplierOperations", statements)
         self.assertNotIn("SupplierTransactions", statements)
+        audit = next(
+            params for sql, params in cursor.executed if "INSERT INTO SystemLogs" in sql
+        )
+        self.assertEqual(audit[0:3], (9, "SupplierLedger", "[STAGE] SUPPLIER_IMPORT"))
         inserted_rows = [
             params for sql, params in cursor.executed if "INSERT INTO LegacyImportRows" in sql
         ]
@@ -132,7 +136,7 @@ class LegacySupplierImportManagerTests(unittest.TestCase):
         success, message, batch_id = manager.stage_workbook_path(path, 4, opener=opener)
 
         self.assertFalse(success)
-        self.assertIn("not permitted", message)
+        self.assertIn("supplier_import_stage", message)
         self.assertIsNone(batch_id)
         opener.assert_not_called()
         self.assertEqual(connection.rollbacks, 1)
@@ -190,6 +194,7 @@ class LegacySupplierImportManagerTests(unittest.TestCase):
         self.assertIn("section_hint", statements)
         self.assertIn("JSON_EXTRACT", statements)
         self.assertNotIn("SupplierOperations", statements)
+        self.assertIn("INSERT INTO SystemLogs", statements)
         self.assertEqual(connection.commits, 1)
 
     def test_needs_mapping_marker_must_be_explicitly_included_before_mapping(self):
@@ -250,7 +255,9 @@ class LegacySupplierImportManagerTests(unittest.TestCase):
 
         self.assertTrue(success)
         self.assertIn("still needs review", message)
-        update_params = cursor.executed[-1][1]
+        update_params = next(
+            params for sql, params in cursor.executed if "UPDATE LegacyImportRows" in sql
+        )
         self.assertEqual(update_params[7], "NEEDS_REVIEW")
 
 

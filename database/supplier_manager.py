@@ -193,11 +193,8 @@ class SupplierManager:
                     """,
                     (name, phone, address, base_metal_id, sid),
                 )
-                cursor.execute(
-                    "DELETE FROM PartnerInitialBalances WHERE partner_id=%s AND partner_type='SUPPLIER'",
-                    (sid,),
-                )
-                self._save_initial_balances(cursor, sid, base_metal_id, bal_gold, bal_money, bal_silver)
+                # Historical opening balances are immutable here. Financial
+                # corrections must be represented by audited ledger documents.
                 conn.commit()
                 return True
         except Exception as exc:
@@ -243,6 +240,17 @@ class SupplierManager:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
                 cursor.execute("SELECT COUNT(*) FROM SupplierTransactions WHERE supplier_id=%s", (sid,))
+                if cursor.fetchone()[0] > 0:
+                    return False
+                cursor.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM PartnerInitialBalances
+                    WHERE partner_id=%s AND partner_type='SUPPLIER'
+                      AND ABS(initial_amount) > 0
+                    """,
+                    (sid,),
+                )
                 if cursor.fetchone()[0] > 0:
                     return False
                 cursor.execute(
@@ -450,16 +458,11 @@ class SupplierManager:
         return gold, money
 
     def delete_transaction(self, trans_id: int) -> bool:
-        try:
-            with self.db.get_db_connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute("DELETE FROM MoneyTransactions WHERE related_supplier_transaction_id = %s", (trans_id,))
-                cursor.execute("DELETE FROM SupplierTransactions WHERE id = %s", (trans_id,))
-                conn.commit()
-                return True
-        except Exception as exc:
-            logging.error(f"Error deleting transaction: {exc}")
-            return False
+        logging.warning(
+            "Direct deletion of supplier transaction %s was refused; use an audited reversal.",
+            trans_id,
+        )
+        return False
 
     def update_transaction(
         self,
@@ -469,104 +472,24 @@ class SupplierManager:
         new_weight: float = None,
         new_money: float = None,
     ) -> bool:
+        logging.warning(
+            "Direct update of supplier transaction %s was refused; use an audited reversal/correction.",
+            trans_id,
+        )
+        return False
+
+    def process_multi_mode_settlement(
+        self, supplier_id: int, data: Dict, user_id: int, *, artisan_compatibility: bool = False
+    ) -> tuple:
+        """Compatibility settlement path retained only for artisan workflows."""
         try:
-            with self.db.get_db_connection() as conn:
-                cursor = conn.cursor(dictionary=True)
-                cursor.execute(
-                    """
-                    SELECT
-                        t.*,
-                        c.code AS currency_code,
-                        mt.id AS resolved_metal_type_id,
-                        mt.name AS metal_name,
-                        mt.metal_category
-                    FROM SupplierTransactions t
-                    LEFT JOIN Currencies c ON t.currency_id = c.id
-                    LEFT JOIN MetalTypes mt ON mt.id = COALESCE(t.input_metal_type_id, t.metal_type_id)
-                    WHERE t.id = %s
-                    """,
-                    (trans_id,),
+            if not user_id:
+                return False, "Une session utilisateur authentifiee est requise."
+            if not artisan_compatibility:
+                return (
+                    False,
+                    "Direct supplier ledger posting is disabled; use the audited supplier operation service.",
                 )
-                current = cursor.fetchone()
-                if not current:
-                    return False
-
-                normalized = self._normalize_transaction_row(current)
-                if new_weight is None and new_money is None and new_amount is not None:
-                    if normalized.get("asset_type") == "METAL":
-                        new_weight = new_amount
-                    else:
-                        new_money = new_amount
-
-                money_abs = self._to_float(normalized.get("money_amount") if new_money is None else new_money)
-                weight_abs = self._to_float(normalized.get("weight_amount") if new_weight is None else new_weight)
-                notes = new_notes if new_notes is not None else current.get("description")
-
-                is_credit = normalized.get("money_delta", 0) > 0 or normalized.get("weight_delta", 0) > 0
-                if not is_credit and not self._is_debit_type(current.get("type")):
-                    is_credit = self._is_purchase_type(current.get("type"))
-
-                amount_debit = 0.0 if is_credit else money_abs
-                amount_credit = money_abs if is_credit else 0.0
-                weight_debit = 0.0 if is_credit else weight_abs
-                weight_credit = weight_abs if is_credit else 0.0
-
-                legacy_amount = money_abs if current.get("currency_id") is not None else weight_abs
-                if current.get("currency_id") is not None and weight_abs > 0 and money_abs <= self.MONEY_EPSILON:
-                    legacy_amount = weight_abs
-
-                cursor.execute(
-                    """
-                    UPDATE SupplierTransactions
-                    SET amount=%s,
-                        amount_debit=%s,
-                        amount_credit=%s,
-                        accounted_weight_debit=%s,
-                        accounted_weight_credit=%s,
-                        raw_weight=%s,
-                        description=%s
-                    WHERE id=%s
-                    """,
-                    (
-                        legacy_amount,
-                        amount_debit,
-                        amount_credit,
-                        weight_debit,
-                        weight_credit,
-                        weight_abs,
-                        notes,
-                        trans_id,
-                    ),
-                )
-
-                cash_flow_amount = money_abs
-                if "FIXING" in str(current.get("type") or "").upper():
-                    price = self._to_float(current.get("fixing_price_per_gram"))
-                    if price <= 0:
-                        # Compatibility for fixing rows written before the dedicated field existed.
-                        price = self._to_float(current.get("labor_price_per_gram"))
-                    cash_flow_amount = weight_abs * price if price > 0 else money_abs
-                elif current.get("currency_id") is None and weight_abs > self.WEIGHT_EPSILON:
-                    cash_flow_amount = self._to_float(current.get("raw_weight")) or weight_abs
-
-                signed_cash_flow = cash_flow_amount if is_credit else -cash_flow_amount
-                cursor.execute(
-                    """
-                    UPDATE MoneyTransactions
-                    SET amount=%s, description=%s
-                    WHERE related_supplier_transaction_id=%s
-                    """,
-                    (signed_cash_flow, notes, trans_id),
-                )
-                conn.commit()
-                return True
-        except Exception as exc:
-            logging.error(f"Error updating transaction: {exc}")
-            return False
-
-    def process_multi_mode_settlement(self, supplier_id: int, data: Dict, user_id: int) -> tuple:
-        """Record supplier/artisan account movements and optional treasury movements."""
-        try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
 

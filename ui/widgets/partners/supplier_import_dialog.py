@@ -53,6 +53,7 @@ class SupplierLegacyImportDialog(QDialog):
         self.btn_choose = QPushButton("Choisir fichier .xls")
         self.btn_choose.clicked.connect(self.choose_file)
         self.btn_stage = QPushButton("Analyser et mettre en attente")
+        self.btn_stage.setProperty("permission_key", "supplier_import_stage")
         self.btn_stage.clicked.connect(self.stage_selected_file)
         self.lbl_batch = QLabel("Aucun batch")
         source.addWidget(self.inp_path, stretch=1)
@@ -106,8 +107,10 @@ class SupplierLegacyImportDialog(QDialog):
         self.chk_section = QCheckBox("Appliquer a toute la section de cette feuille")
         self.chk_accept_difference = QCheckBox("Ecart Montant verifie et accepte")
         self.btn_include_sheet = QPushButton("Inclure cette feuille NEEDS_MAPPING")
+        self.btn_include_sheet.setProperty("permission_key", "supplier_import_stage")
         self.btn_include_sheet.clicked.connect(self.include_selected_sheet)
         self.btn_map = QPushButton("Enregistrer l'affectation de revue")
+        self.btn_map.setProperty("permission_key", "supplier_import_stage")
         self.btn_map.clicked.connect(self.save_mapping)
         mapping_form.addRow("Fournisseur existant :", self.combo_supplier)
         mapping_form.addRow("Ou nouveau fournisseur :", self.inp_new_supplier)
@@ -132,6 +135,7 @@ class SupplierLegacyImportDialog(QDialog):
         self.date_cutoff = QDateEdit(QDate.currentDate())
         self.date_cutoff.setCalendarPopup(True)
         self.chk_override = QCheckBox("Autoriser ecart hors tolerance (permission speciale)")
+        self.chk_override.setProperty("permission_key", "supplier_reconciliation_override")
         self.inp_override_reason = QLineEdit()
         self.inp_override_reason.setPlaceholderText("Motif obligatoire en cas d'override")
         self.txt_reconciliation = QPlainTextEdit()
@@ -139,11 +143,13 @@ class SupplierLegacyImportDialog(QDialog):
         self.txt_reconciliation.setMaximumHeight(135)
         publish_actions = QHBoxLayout()
         self.btn_reconcile = QPushButton("Calculer la reconciliation")
+        self.btn_reconcile.setProperty("permission_key", "supplier_import_publish")
         self.btn_reconcile.clicked.connect(self.preview_reconciliation)
         self.btn_publish = QPushButton("Publier le batch rapproche")
-        self.btn_publish.setProperty("permission_key", "act_sup_legacy_publish")
+        self.btn_publish.setProperty("permission_key", "supplier_import_publish")
         self.btn_publish.clicked.connect(self.publish_batch)
         self.btn_export_report = QPushButton("Exporter rapport XLSX")
+        self.btn_export_report.setProperty("permission_key", "supplier_statement_export")
         self.btn_export_report.setEnabled(False)
         self.btn_export_report.clicked.connect(self.export_reconciliation_report)
         publish_actions.addWidget(self.btn_reconcile)
@@ -442,7 +448,7 @@ class SupplierLegacyImportDialog(QDialog):
             return
         try:
             self.manager.supplier_statements.export_reconciliation_xlsx(
-                self.reconciliation_report, path
+                self.reconciliation_report, path, user_id=self._operator_id()
             )
         except Exception as exc:
             QMessageBox.critical(self, "Export", f"Echec export XLSX: {exc}")

@@ -350,6 +350,8 @@ class RepairsViewLogicTests(unittest.TestCase):
         self.assertTrue(calls[1].args[1]["apply_to_coffre"])
         self.assertEqual(calls[0].kwargs["user_id"], 12)
         self.assertEqual(calls[1].kwargs["user_id"], 12)
+        self.assertTrue(calls[0].kwargs["artisan_compatibility"])
+        self.assertTrue(calls[1].kwargs["artisan_compatibility"])
         manager.repairs.receive_from_artisan.assert_called_once_with(9, 10.5, 100)
 
 

@@ -38,7 +38,7 @@ def ready_row(row_id, section, account_code, raw_weight=10, labor=8, money=80):
 class PublishCursor:
     def __init__(
         self, rows, batch=None, fail_fragment=None, fail_occurrence=1,
-        existing_supplier=None, existing_account=None
+        existing_supplier=None, existing_account=None, user=None
     ):
         self.rows = list(rows)
         self.batch = dict(batch or BATCH)
@@ -46,6 +46,7 @@ class PublishCursor:
         self.fail_occurrence = fail_occurrence
         self.existing_supplier = existing_supplier
         self.existing_account = existing_account
+        self.user = user or ADMIN
         self.failure_seen = 0
         self.executed = []
         self._active = []
@@ -65,7 +66,7 @@ class PublishCursor:
         self._active = []
         self.rowcount = 1
         if "FROM Users" in normalized:
-            self._active = ADMIN
+            self._active = self.user
         elif "FROM LegacyImportBatches" in normalized:
             self._active = self.batch
         elif "FROM LegacyImportRows" in normalized:
@@ -98,10 +99,10 @@ class PublishCursor:
 class LegacySupplierPublishManagerTests(unittest.TestCase):
     def make_manager(
         self, rows, batch=None, fail_fragment=None, fail_occurrence=1,
-        existing_supplier=None, existing_account=None
+        existing_supplier=None, existing_account=None, user=None
     ):
         cursor = PublishCursor(
-            rows, batch, fail_fragment, fail_occurrence, existing_supplier, existing_account
+            rows, batch, fail_fragment, fail_occurrence, existing_supplier, existing_account, user
         )
         connection = FakeConnection(cursor)
         return LegacySupplierPublishManager(FakeDB(connection)), cursor, connection
@@ -150,6 +151,7 @@ class LegacySupplierPublishManagerTests(unittest.TestCase):
         self.assertEqual(sql.count("INSERT INTO SupplierAccounts"), 2)
         self.assertEqual(sql.count("INSERT INTO SupplierOperations"), 3)
         self.assertEqual(sql.count("INSERT INTO SupplierTransactions"), 6)
+        self.assertIn("INSERT INTO SystemLogs", sql)
         self.assertNotIn("TPE", sql)
         self.assertEqual(connection.commits, 1)
 
@@ -307,7 +309,34 @@ class LegacySupplierPublishManagerTests(unittest.TestCase):
         )
         self.assertEqual(update_params[4], "Montant confirme sur piece source")
         self.assertEqual(update_params[5], 9)
+        audit_actions = [
+            params[2] for query, params in cursor.executed if "INSERT INTO SystemLogs" in query
+        ]
+        self.assertIn("[PUBLISH] SUPPLIER_IMPORT", audit_actions)
+        self.assertIn("[OVERRIDE] SUPPLIER_RECONCILIATION", audit_actions)
         self.assertEqual(connection.commits, 1)
+
+    def test_publish_and_override_require_separate_permissions_for_non_admin(self):
+        publisher = {
+            "id": 12,
+            "role": "Sales",
+            "is_active": True,
+            "permissions": '["supplier_import_publish"]',
+        }
+        manager, cursor, connection = self.make_manager(
+            [ready_row(1, "LOCAL", "LOCAL", money=90)], user=publisher
+        )
+
+        success, message, _report = manager.publish_batch(
+            31, 12, "HISTORICAL_ROWS", override_reason="checked"
+        )
+
+        self.assertFalse(success)
+        self.assertIn("supplier_reconciliation_override", message)
+        self.assertNotIn(
+            "INSERT INTO SupplierOperations", "\n".join(query for query, _params in cursor.executed)
+        )
+        self.assertEqual(connection.rollbacks, 1)
 
     def test_conflicting_purity_in_one_account_is_rejected_by_reconciliation(self):
         first = ready_row(1, "LOCAL", "LOCAL")
