@@ -107,6 +107,8 @@ class SuppliersView(QWidget):
         self.lbl_bal_silver = QLabel("0.000 g")
         self.lbl_bal_money  = QLabel("0.00 DA")
         self.lbl_purity     = QLabel("—")
+        self.lbl_account_summary = QLabel("Aucun compte structure selectionne.")
+        self.lbl_account_summary.setWordWrap(True)
 
         for lbl, col in (
             (self.lbl_bal_gold,   "#d35400"),
@@ -129,6 +131,7 @@ class SuppliersView(QWidget):
         form.addRow("Solde Or actuel :", self.lbl_bal_gold)
         form.addRow("Solde Arg. actuel:", self.lbl_bal_silver)
         form.addRow("Solde DA actuel :", self.lbl_bal_money)
+        form.addRow("Comptes :",         self.lbl_account_summary)
         form.addRow(QLabel("<hr>"))
         form.addRow("Dette init. Or :",  self.spin_init_gold)
         form.addRow("Dette init. Arg.:", self.spin_init_silver)
@@ -149,9 +152,20 @@ class SuppliersView(QWidget):
         self.btn_history.clicked.connect(self.open_history_dialog)
         self.btn_history.setEnabled(False)
 
+        self.btn_accounts = QPushButton(" Comptes LOCAL / IMPORT")
+        self.btn_accounts.clicked.connect(self.open_accounts_dialog)
+        self.btn_accounts.setEnabled(False)
+
+        self.btn_receipt = QPushButton(" Bon d'achat")
+        self.btn_receipt.setStyleSheet("background-color: #16a085; color: white; font-weight: bold; padding: 10px; border-radius: 5px;")
+        self.btn_receipt.clicked.connect(self.open_structured_receipt_dialog)
+        self.btn_receipt.setEnabled(False)
+
         actions_layout.addWidget(self.btn_trans)
         actions_layout.addWidget(self.btn_history)
         form_layout.addLayout(actions_layout)
+        form_layout.addWidget(self.btn_accounts)
+        form_layout.addWidget(self.btn_receipt)
         form_layout.addSpacing(10)
 
         self.btn_save   = QPushButton("Enregistrer"); self.btn_save.clicked.connect(self.save_supplier)
@@ -273,6 +287,7 @@ class SuppliersView(QWidget):
         self.lbl_bal_gold.setText(f"{data.get('live_gold', 0):.3f} g")
         self.lbl_bal_silver.setText(f"{data.get('live_silver', 0):.3f} g")
         self.lbl_bal_money.setText(f"{data.get('live_money', 0):,.2f} DA")
+        self.refresh_account_summary()
 
         self.spin_init_gold.setValue(float(data.get('initial_balance_gold', 0)))
         self.spin_init_silver.setValue(float(data.get('initial_balance_silver', 0)))
@@ -280,6 +295,8 @@ class SuppliersView(QWidget):
 
         self.btn_trans.setEnabled(True)
         self.btn_history.setEnabled(True)
+        self.btn_accounts.setEnabled(True)
+        self.btn_receipt.setEnabled(True)
         self.btn_save.setText("Modifier")
 
     def select_supplier_for_edit(self, row: int):
@@ -297,12 +314,102 @@ class SuppliersView(QWidget):
         self.lbl_bal_gold.setText("0.000 g")
         self.lbl_bal_silver.setText("0.000 g")
         self.lbl_bal_money.setText("0.00 DA")
+        self.lbl_account_summary.setText("Aucun compte structure selectionne.")
         self.spin_init_gold.setValue(0)
         self.spin_init_silver.setValue(0)
         self.spin_init_money.setValue(0)
         self.btn_trans.setEnabled(False)
         self.btn_history.setEnabled(False)
+        self.btn_accounts.setEnabled(False)
+        self.btn_receipt.setEnabled(False)
         self.btn_save.setText("Enregistrer")
+
+    def refresh_account_summary(self):
+        if not self.current_edit_id:
+            return
+        summary = self.manager.supplier_operations.get_supplier_account_summary(self.current_edit_id)
+        accounts = list(summary.get("accounts") or [])
+        account_parts = []
+        for account in accounts:
+            if not account.get("supplier_account_id"):
+                continue
+            state = "" if account.get("is_active", True) else " [inactif]"
+            account_parts.append(
+                f"{account.get('account_code')}: "
+                f"{float(account.get('gold_balance_grams') or 0):.3f}g / "
+                f"{float(account.get('money_balance_dzd') or 0):,.2f} DA{state}"
+            )
+        totals = summary.get("totals") or {}
+        total_text = (
+            f"TOTAL: {float(totals.get('gold_balance_grams') or 0):.3f}g / "
+            f"{float(totals.get('money_balance_dzd') or 0):,.2f} DA"
+        )
+        self.lbl_account_summary.setText("\n".join(account_parts + [total_text]))
+
+    def open_accounts_dialog(self):
+        if not self.current_edit_id:
+            return
+        from .supplier_ledger_dialogs import SupplierAccountsDialog
+
+        dlg = SupplierAccountsDialog(
+            self.manager,
+            self.current_edit_id,
+            self.inp_name.text(),
+            self.manager.metal_types.get_all_metal_types(),
+            self,
+        )
+        dlg.exec()
+        self.refresh_account_summary()
+
+    def open_structured_receipt_dialog(self):
+        if not self.current_edit_id:
+            return
+        summary = self.manager.supplier_operations.get_supplier_account_summary(self.current_edit_id)
+        accounts = [
+            account for account in summary.get("accounts") or []
+            if account.get("supplier_account_id") and account.get("is_active", True)
+        ]
+        if not accounts:
+            QMessageBox.warning(
+                self,
+                "Compte requis",
+                "Creez un compte LOCAL ou IMPORT actif avant de saisir un bon d'achat.",
+            )
+            return
+        currencies = [
+            currency for currency in self.manager.currencies.get_all_currencies()
+            if str(currency.get("code") or "").upper() in {"OR", "ARG", "OC"}
+        ]
+        locations = self.manager.treasury.get_all_locations(only_active=True)
+        from .supplier_ledger_dialogs import SupplierReceiptDialog
+
+        dlg = SupplierReceiptDialog(self.inp_name.text(), accounts, locations, currencies, self)
+        if not dlg.exec():
+            return
+        user_id = active_user_id.get()
+        if not user_id:
+            QMessageBox.critical(
+                self, "Erreur", "Une session utilisateur authentifiee est requise pour cette operation."
+            )
+            return
+        data = dlg.get_data()
+        success, message, _operation_id = self.manager.supplier_operations.post_structured_receipt(
+            self.current_edit_id,
+            data["supplier_account_id"],
+            data["lines"],
+            data["location_id"],
+            data["currency_id"],
+            user_id,
+            data["description"],
+            data["operation_date"],
+        )
+        if not success:
+            QMessageBox.critical(self, "Erreur", f"Echec du bon d'achat : {message}")
+            return
+        self.load_data()
+        self.refresh_account_summary()
+        review_text = " Une revue est signalee." if data.get("requires_review") else ""
+        QMessageBox.information(self, "Succes", f"Bon d'achat enregistre.{review_text}")
 
     def open_transaction_dialog(self):
         if not self.current_edit_id: return
@@ -362,7 +469,10 @@ class SuppliersView(QWidget):
             data_item = self.table.item(row, 1)
             if not data_item: continue
             data = data_item.data(Qt.UserRole) or {}
-            match_text = text in data.get('name', '').lower()
+            match_text = (
+                text in data.get('name', '').lower()
+                or text in str(data.get('phone', '')).lower()
+            )
             match_mode = True
 
             if mode == "money" and data.get('live_money', 0) <= 0: match_mode = False

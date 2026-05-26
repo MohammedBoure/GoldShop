@@ -255,6 +255,82 @@ class SupplierOperationPostingTests(unittest.TestCase):
         self.assertIn("PURCHASE_OPENING_BALANCE_MONEY", cursor.executed[3][1])
 
 
+class SupplierAccountAndStructuredReceiptTests(unittest.TestCase):
+    def test_two_subaccounts_can_be_created_and_disabled_without_delete(self):
+        local_conn = FakeConnection(ScriptedCursor(lastrowid=10))
+        import_conn = FakeConnection(ScriptedCursor(lastrowid=11))
+        disable_conn = FakeConnection(ScriptedCursor())
+        manager = SupplierOperationManager(FakeDB(local_conn, import_conn, disable_conn))
+
+        local = manager.save_supplier_account(2, "LOCAL", "Locale", "LOCAL", 1, 750, 9)
+        imported = manager.save_supplier_account(2, "IMPORT", "Importation", "IMPORT", 1, 750, 9)
+        disabled = manager.set_supplier_account_active(2, 11, False, 9)
+
+        self.assertEqual(local, (True, "Supplier account saved.", 10))
+        self.assertEqual(imported, (True, "Supplier account saved.", 11))
+        self.assertTrue(disabled[0])
+        self.assertIn("INSERT INTO SupplierAccounts", local_conn.cursor_instance.executed[0][0])
+        self.assertIn("INSERT INTO SupplierAccounts", import_conn.cursor_instance.executed[0][0])
+        self.assertIn("UPDATE SupplierAccounts", disable_conn.cursor_instance.executed[0][0])
+        self.assertNotIn("DELETE", disable_conn.cursor_instance.executed[0][0])
+
+    def test_structured_receipt_posts_review_line_and_physical_receipt_together(self):
+        cursor = ScriptedCursor(responses=[ACCOUNT_LOCAL, [], [], [], [], []], lastrowid=121)
+        conn = FakeConnection(cursor)
+        manager = SupplierOperationManager(FakeDB(conn))
+
+        success, _message, operation_id = manager.post_structured_receipt(
+            supplier_id=2,
+            supplier_account_id=10,
+            lines=[{
+                "item_description": "Chaine",
+                "raw_weight": 10,
+                "input_purity": 710,
+                "input_metal_type_id": 3,
+                "labor_price_per_gram": 8,
+                "money_amount": 90,
+            }],
+            treasury_location_id=6,
+            currency_id=4,
+            user_id=9,
+            description="Rachid Batna",
+        )
+
+        self.assertTrue(success)
+        self.assertEqual(operation_id, 121)
+        line_params = cursor.executed[2][1]
+        self.assertEqual(line_params[7], Decimal("9.467"))
+        self.assertEqual(line_params[10:13], (Decimal("80.00"), Decimal("90.00"), Decimal("10.00")))
+        self.assertTrue(line_params[13])
+        self.assertIn("INSERT INTO TreasuryMetals", cursor.executed[5][0])
+        self.assertEqual(cursor.executed[5][1][-1], 121)
+        self.assertEqual(conn.transactions, 1)
+        self.assertEqual(conn.commits, 1)
+
+    def test_structured_receipt_rolls_back_if_physical_receipt_write_fails(self):
+        cursor = ScriptedCursor(
+            responses=[ACCOUNT_LOCAL, [], [], [], RuntimeError("physical insert failed")],
+            lastrowid=122,
+        )
+        conn = FakeConnection(cursor)
+        manager = SupplierOperationManager(FakeDB(conn))
+
+        success, message, operation_id = manager.post_structured_receipt(
+            2,
+            10,
+            [{"raw_weight": 2, "input_purity": 750}],
+            treasury_location_id=6,
+            currency_id=4,
+            user_id=9,
+        )
+
+        self.assertFalse(success)
+        self.assertIsNone(operation_id)
+        self.assertIn("physical insert failed", message)
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertEqual(conn.commits, 0)
+
+
 class SupplierAtomicSettlementTests(unittest.TestCase):
     def test_cash_payment_writes_supplier_debit_and_linked_cash_movement_in_one_transaction(self):
         cursor = ScriptedCursor(responses=[ACCOUNT_LOCAL, [], [], [], []], lastrowid=201)

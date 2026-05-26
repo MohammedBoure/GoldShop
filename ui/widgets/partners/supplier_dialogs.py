@@ -232,7 +232,7 @@ class SupplierHistoryDialog(QDialog):
         layout.addWidget(filter_group)
 
         self.table = QTableWidget()
-        columns = ["ID", "Date", "Type", "Poids / Equiv. (g)", "Montant (DA)", "Notes", "Actions"]
+        columns = ["ID", "Date", "Bon", "Compte", "Type", "Poids / Equiv. (g)", "Montant (DA)", "Solde compte", "Notes", "Actions"]
         self.table.setColumnCount(len(columns))
         self.table.setHorizontalHeaderLabels(columns)
 
@@ -240,7 +240,7 @@ class SupplierHistoryDialog(QDialog):
         header.setSectionResizeMode(QHeaderView.Stretch)
         header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(6, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(9, QHeaderView.ResizeToContents)
         self.table.setAlternatingRowColors(True)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.verticalHeader().setDefaultSectionSize(65)
@@ -261,14 +261,26 @@ class SupplierHistoryDialog(QDialog):
 
         self.load_history()
 
+    @staticmethod
+    def _with_running_account_balances(history):
+        running = {}
+        for item in reversed(history):
+            code = item.get("supplier_account_code") or "DEFAULT"
+            balance = running.setdefault(code, {"weight": 0.0, "money": 0.0})
+            balance["weight"] += float(item.get("weight_delta") or 0)
+            balance["money"] += float(item.get("money_delta") or 0)
+            item["_running_weight"] = balance["weight"]
+            item["_running_money"] = balance["money"]
+        return history
+
     def load_history(self):
         self.table.setRowCount(0)
         d_start = self.date_from.date().toPython()
         d_end   = self.date_to.date().toPython()
 
-        history = self.manager.suppliers.get_supplier_history(
+        history = self._with_running_account_balances(self.manager.suppliers.get_supplier_history(
             self.supplier_id, d_start, d_end
-        )
+        ))
 
         bold_font   = QFont("Segoe UI", 12, QFont.Bold)
         normal_font = QFont("Segoe UI", 12)
@@ -286,6 +298,14 @@ class SupplierHistoryDialog(QDialog):
             date_item.setFont(normal_font)
             date_item.setTextAlignment(Qt.AlignCenter)
             self.table.setItem(row_idx, 1, date_item)
+
+            operation_id = item.get("operation_id")
+            operation_type = item.get("supplier_operation_type") or ""
+            document_text = f"#{operation_id} {operation_type}" if operation_id else "LEGACY"
+            self.table.setItem(row_idx, 2, QTableWidgetItem(document_text))
+            self.table.setItem(
+                row_idx, 3, QTableWidgetItem(item.get("supplier_account_code") or "DEFAULT")
+            )
 
             t_type       = str(item.get('type', ''))
             display_type = t_type
@@ -305,7 +325,7 @@ class SupplierHistoryDialog(QDialog):
             type_item.setForeground(color)
             type_item.setFont(bold_font)
             type_item.setTextAlignment(Qt.AlignCenter)
-            self.table.setItem(row_idx, 2, type_item)
+            self.table.setItem(row_idx, 4, type_item)
 
             weight_delta = float(item.get('weight_delta') or 0)
             money_delta = float(item.get('money_delta') or 0)
@@ -324,12 +344,18 @@ class SupplierHistoryDialog(QDialog):
                 m_item.setText(f"{money_delta:+,.2f} DA".replace(",", " "))
                 m_item.setForeground(QColor("#d35400") if money_delta > 0 else QColor("#27ae60"))
 
-            self.table.setItem(row_idx, 3, w_item)
-            self.table.setItem(row_idx, 4, m_item)
+            self.table.setItem(row_idx, 5, w_item)
+            self.table.setItem(row_idx, 6, m_item)
+
+            running_text = (
+                f"{float(item.get('_running_weight') or 0):+.3f} g / "
+                f"{float(item.get('_running_money') or 0):+,.2f} DA"
+            )
+            self.table.setItem(row_idx, 7, QTableWidgetItem(running_text))
 
             note_item = QTableWidgetItem(str(item.get('description', "")))
             note_item.setFont(normal_font)
-            self.table.setItem(row_idx, 5, note_item)
+            self.table.setItem(row_idx, 8, note_item)
 
             cell_widget  = QWidget()
             layout_btns  = QHBoxLayout(cell_widget)
@@ -349,9 +375,15 @@ class SupplierHistoryDialog(QDialog):
             btn_del.setStyleSheet("QPushButton { background-color: #c0392b; border-radius: 6px; } QPushButton:hover { background-color: #e74c3c; }")
             btn_del.clicked.connect(lambda _, rid=item['id']: self.delete_record(rid))
 
+            if operation_id:
+                btn_edit.setEnabled(False)
+                btn_del.setEnabled(False)
+                btn_edit.setToolTip("Modifier le document structure depuis son workflow.")
+                btn_del.setToolTip("Un document structure ne se supprime pas comme une ligne legacy.")
+
             layout_btns.addWidget(btn_edit)
             layout_btns.addWidget(btn_del)
-            self.table.setCellWidget(row_idx, 6, cell_widget)
+            self.table.setCellWidget(row_idx, 9, cell_widget)
 
     def open_edit_dialog(self, item_data):
         dlg = SupplierEditTransactionDialog(item_data, self)

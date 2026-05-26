@@ -244,6 +244,20 @@ class SupplierDialogCalculationTests(unittest.TestCase):
 
 
 class SupplierHistoryActionTests(unittest.TestCase):
+    def test_history_running_balance_is_kept_separately_by_account(self):
+        rows = [
+            {"supplier_account_code": "LOCAL", "weight_delta": -1, "money_delta": 0},
+            {"supplier_account_code": "IMPORT", "weight_delta": 2, "money_delta": 30},
+            {"supplier_account_code": "LOCAL", "weight_delta": 4, "money_delta": 80},
+        ]
+
+        result = SupplierHistoryDialog._with_running_account_balances(rows)
+
+        self.assertEqual(result[0]["_running_weight"], 3.0)
+        self.assertEqual(result[0]["_running_money"], 80.0)
+        self.assertEqual(result[1]["_running_weight"], 2.0)
+        self.assertEqual(result[1]["_running_money"], 30.0)
+
     def test_history_edit_updates_transaction_and_reloads(self):
         history = SimpleNamespace(manager=SimpleNamespace(suppliers=MagicMock()), load_history=MagicMock())
         history.manager.suppliers.update_transaction.return_value = True

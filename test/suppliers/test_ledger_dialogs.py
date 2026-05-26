@@ -1,0 +1,176 @@
+import os
+import unittest
+from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from database.system_logger import active_user_id
+from ui.widgets.partners.supplier_ledger_dialogs import (
+    SupplierAccountsDialog,
+    SupplierReceiptDialog,
+)
+
+
+ACCOUNTS = [
+    {
+        "supplier_account_id": 10,
+        "account_code": "LOCAL",
+        "account_name": "Locale",
+        "account_type": "LOCAL",
+        "reference_metal_type_id": 1,
+        "reference_purity": 750,
+        "is_active": True,
+        "gold_balance_grams": 2,
+        "silver_balance_grams": 0,
+        "money_balance_dzd": 40,
+    },
+    {
+        "supplier_account_id": 11,
+        "account_code": "IMPORT",
+        "account_name": "Importation",
+        "account_type": "IMPORT",
+        "reference_metal_type_id": 1,
+        "reference_purity": 750,
+        "is_active": True,
+        "gold_balance_grams": 3,
+        "silver_balance_grams": 0,
+        "money_balance_dzd": 60,
+    },
+]
+
+
+class SupplierLedgerDialogTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def make_receipt(self):
+        dialog = SupplierReceiptDialog(
+            "Rachid Batna",
+            ACCOUNTS,
+            [{"id": 6, "name": "Coffre"}],
+            [{"id": 4, "code": "OR"}],
+        )
+        self.addCleanup(dialog.close)
+        return dialog
+
+    def test_receipt_account_selector_supports_local_and_import(self):
+        dialog = self.make_receipt()
+
+        self.assertEqual(dialog.combo_account.count(), 2)
+        self.assertEqual(dialog.combo_account.currentData()["account_code"], "LOCAL")
+        dialog.combo_account.setCurrentIndex(1)
+        self.assertEqual(dialog.combo_account.currentData()["account_code"], "IMPORT")
+
+    def test_weight_and_labor_preview_uses_account_purity(self):
+        values = SupplierReceiptDialog.calculate_values(10, 710, 750, 8)
+
+        self.assertEqual(values["accounted_weight"], Decimal("9.467"))
+        self.assertEqual(values["calculated_labor_amount"], Decimal("80.00"))
+        self.assertFalse(values["requires_review"])
+
+    def test_entered_montant_difference_warns_and_is_kept_in_payload(self):
+        dialog = self.make_receipt()
+        dialog.spin_weight.setValue(10)
+        dialog.spin_purity.setValue(710)
+        dialog.spin_labor.setValue(8)
+        dialog.chk_entered_amount.setChecked(True)
+        dialog.spin_amount.setValue(90)
+
+        with patch.object(QMessageBox, "warning") as warning:
+            dialog.add_line()
+
+        warning.assert_called_once()
+        data = dialog.get_data()
+        self.assertTrue(data["requires_review"])
+        self.assertEqual(data["lines"][0]["money_amount"], Decimal("90.00"))
+        self.assertIn("revue requise", dialog.lbl_review.text())
+
+    def test_account_dialog_saves_local_and_import_via_service(self):
+        service = MagicMock()
+        service.get_supplier_account_summary.return_value = {
+            "accounts": ACCOUNTS,
+            "totals": {"gold_balance_grams": 5, "silver_balance_grams": 0, "money_balance_dzd": 100},
+        }
+        service.save_supplier_account.side_effect = [
+            (True, "ok", 10),
+            (True, "ok", 11),
+        ]
+        manager = SimpleNamespace(supplier_operations=service)
+        dialog = SupplierAccountsDialog(
+            manager,
+            2,
+            "Rachid",
+            [{"id": 1, "name": "Or", "purity_value": 750}],
+        )
+        self.addCleanup(dialog.close)
+
+        token = active_user_id.set(9)
+        try:
+            dialog.inp_code.setText("LOCAL")
+            dialog.inp_name.setText("Locale")
+            dialog.spin_purity.setValue(750)
+            dialog.save_account()
+            dialog.clear_editor()
+            dialog.inp_code.setText("IMPORT")
+            dialog.inp_name.setText("Importation")
+            dialog.combo_type.setCurrentIndex(dialog.combo_type.findData("IMPORT"))
+            dialog.spin_purity.setValue(750)
+            dialog.save_account()
+        finally:
+            active_user_id.reset(token)
+
+        self.assertEqual(service.save_supplier_account.call_count, 2)
+        self.assertEqual(service.save_supplier_account.call_args_list[0].args[1], "LOCAL")
+        self.assertEqual(service.save_supplier_account.call_args_list[1].args[1], "IMPORT")
+
+    def test_accounts_table_displays_subtotals_and_supplier_total(self):
+        service = MagicMock()
+        service.get_supplier_account_summary.return_value = {
+            "accounts": ACCOUNTS,
+            "totals": {"gold_balance_grams": 5, "silver_balance_grams": 0, "money_balance_dzd": 100},
+        }
+        dialog = SupplierAccountsDialog(
+            SimpleNamespace(supplier_operations=service),
+            2,
+            "Zelbah Rachid",
+            [{"id": 1, "name": "Or", "purity_value": 750}],
+        )
+        self.addCleanup(dialog.close)
+
+        self.assertEqual(dialog.table.item(0, 0).text(), "LOCAL")
+        self.assertEqual(dialog.table.item(1, 0).text(), "IMPORT")
+        self.assertEqual(dialog.table.item(2, 0).text(), "TOTAL")
+        self.assertEqual(dialog.table.item(2, 6).text(), "5.000")
+
+    def test_disabling_selected_import_account_calls_status_service_without_delete(self):
+        service = MagicMock()
+        service.get_supplier_account_summary.return_value = {
+            "accounts": ACCOUNTS,
+            "totals": {"gold_balance_grams": 5, "silver_balance_grams": 0, "money_balance_dzd": 100},
+        }
+        service.set_supplier_account_active.return_value = (True, "ok")
+        dialog = SupplierAccountsDialog(
+            SimpleNamespace(supplier_operations=service),
+            2,
+            "Rachid",
+            [{"id": 1, "name": "Or", "purity_value": 750}],
+        )
+        self.addCleanup(dialog.close)
+        dialog.select_account(1, 0)
+
+        token = active_user_id.set(9)
+        try:
+            dialog.toggle_account()
+        finally:
+            active_user_id.reset(token)
+
+        service.set_supplier_account_active.assert_called_once_with(2, 11, False, 9)
+
+
+if __name__ == "__main__":
+    unittest.main()

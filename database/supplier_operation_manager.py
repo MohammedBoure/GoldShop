@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Dict, Iterable, List, Optional, Tuple
 
@@ -33,6 +34,7 @@ class SupplierOperationManager:
     PURITY_QUANTUM = Decimal("0.01")
     ZERO = Decimal("0")
     BASE_CURRENCY_ID = 1
+    ACCOUNT_TYPES = {"DEFAULT", "LOCAL", "IMPORT", "LABOR", "OTHER"}
 
     def __init__(self, db_instance):
         self.db = db_instance
@@ -786,6 +788,8 @@ class SupplierOperationManager:
         currency_id: int,
         user_id: int,
         description: str = "",
+        operation_date=None,
+        source_kind: str = "MANUAL",
     ) -> int:
         if not location_id or not currency_id:
             raise ValueError("Received supplier metal requires a treasury location and currency.")
@@ -793,7 +797,14 @@ class SupplierOperationManager:
         if not source_lines:
             raise ValueError("At least one received metal line is required.")
         operation = self._new_posted_operation(
-            cursor, supplier_id, account, "GOODS_RECEIPT", user_id, description
+            cursor,
+            supplier_id,
+            account,
+            "GOODS_RECEIPT",
+            user_id,
+            description,
+            operation_date,
+            source_kind,
         )
         for source_line in source_lines:
             prepared = self._prepare_line(source_line, account, "GOODS_RECEIPT")
@@ -827,6 +838,131 @@ class SupplierOperationManager:
                 ),
             )
         return operation["id"]
+
+    def get_supplier_accounts(self, supplier_id: int, include_inactive: bool = True) -> List[Dict]:
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                query = """
+                    SELECT sa.*, mt.name AS reference_metal_name
+                    FROM SupplierAccounts sa
+                    LEFT JOIN MetalTypes mt ON mt.id = sa.reference_metal_type_id
+                    WHERE sa.supplier_id = %s
+                """
+                params = [supplier_id]
+                if not include_inactive:
+                    query += " AND sa.is_active = TRUE"
+                query += " ORDER BY sa.is_active DESC, sa.code, sa.id"
+                cursor.execute(query, tuple(params))
+                return list(cursor.fetchall() or [])
+        except Exception as exc:
+            logging.error("Unable to get supplier accounts: %s", exc)
+            return []
+
+    def save_supplier_account(
+        self,
+        supplier_id: int,
+        code: str,
+        name: str,
+        account_type: str,
+        reference_metal_type_id: int,
+        reference_purity,
+        user_id: int,
+        account_id: Optional[int] = None,
+    ) -> OperationResult:
+        conn = None
+        try:
+            self._require_financial_user(user_id)
+            code = str(code or "").strip().upper()
+            name = str(name or "").strip()
+            account_type = str(account_type or "").strip().upper()
+            if not re.fullmatch(r"[A-Z0-9_-]{1,30}", code):
+                raise ValueError("Account code must contain letters, numbers, '-' or '_'.")
+            if not name:
+                raise ValueError("Account name is required.")
+            if account_type not in self.ACCOUNT_TYPES:
+                raise ValueError("Unsupported supplier account type.")
+            if not reference_metal_type_id:
+                raise ValueError("A reference metal is required.")
+            purity = self._decimal(reference_purity, "reference_purity")
+            if purity <= self.ZERO:
+                raise ValueError("Reference purity must be positive.")
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                if account_id:
+                    cursor.execute(
+                        """
+                        UPDATE SupplierAccounts
+                        SET code = %s, name = %s, account_type = %s,
+                            reference_metal_type_id = %s, reference_purity = %s
+                        WHERE id = %s AND supplier_id = %s
+                        """,
+                        (
+                            code,
+                            name,
+                            account_type,
+                            reference_metal_type_id,
+                            purity.quantize(self.PURITY_QUANTUM, rounding=ROUND_HALF_UP),
+                            account_id,
+                            supplier_id,
+                        ),
+                    )
+                    if cursor.rowcount != 1:
+                        raise ValueError("Supplier account was not found.")
+                    saved_id = int(account_id)
+                else:
+                    cursor.execute(
+                        """
+                        INSERT INTO SupplierAccounts
+                        (
+                            supplier_id, code, name, account_type,
+                            reference_metal_type_id, reference_purity, is_active
+                        )
+                        VALUES (%s, %s, %s, %s, %s, %s, TRUE)
+                        """,
+                        (
+                            supplier_id,
+                            code,
+                            name,
+                            account_type,
+                            reference_metal_type_id,
+                            purity.quantize(self.PURITY_QUANTUM, rounding=ROUND_HALF_UP),
+                        ),
+                    )
+                    saved_id = int(cursor.lastrowid)
+                conn.commit()
+                return True, "Supplier account saved.", saved_id
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            logging.error("Unable to save supplier account: %s", exc)
+            return False, str(exc), None
+
+    def set_supplier_account_active(
+        self, supplier_id: int, account_id: int, is_active: bool, user_id: int
+    ) -> Tuple[bool, str]:
+        conn = None
+        try:
+            self._require_financial_user(user_id)
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    """
+                    UPDATE SupplierAccounts
+                    SET is_active = %s
+                    WHERE id = %s AND supplier_id = %s
+                    """,
+                    (bool(is_active), account_id, supplier_id),
+                )
+                if cursor.rowcount != 1:
+                    raise ValueError("Supplier account was not found.")
+                conn.commit()
+                return True, "Supplier account status updated."
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            logging.error("Unable to update supplier account status: %s", exc)
+            return False, str(exc)
 
     def create_draft_operation(
         self,
@@ -964,6 +1100,39 @@ class SupplierOperationManager:
             "GOODS_RECEIPT", supplier_id, supplier_account_id, lines, user_id,
             description, operation_date, source_kind, legacy_batch_id, operation_id,
         )
+
+    def post_structured_receipt(
+        self,
+        supplier_id: int,
+        supplier_account_id: int,
+        lines: Iterable[Dict],
+        treasury_location_id: int,
+        currency_id: int,
+        user_id: int,
+        description: str = "",
+        operation_date=None,
+    ) -> OperationResult:
+        try:
+            self._require_financial_user(user_id)
+        except ValueError as exc:
+            return False, str(exc), None
+
+        def action(cursor):
+            account = self._load_account(cursor, supplier_id, supplier_account_id)
+            return self._post_received_metals_in_transaction(
+                cursor,
+                supplier_id,
+                account,
+                lines,
+                treasury_location_id,
+                currency_id,
+                user_id,
+                description,
+                operation_date,
+                "UI_STRUCTURED",
+            )
+
+        return self._run_atomic_settlement(action)
 
     def post_labor_charge(
         self,
@@ -1291,6 +1460,7 @@ class SupplierOperationManager:
             "account_code": account.get("code") or "DEFAULT",
             "account_name": account.get("name") or "Default",
             "account_type": account.get("account_type") or "DEFAULT",
+            "is_active": account.get("is_active", True),
             "reference_metal_type_id": account.get("reference_metal_type_id"),
             "reference_purity": account.get("reference_purity"),
             "money_balance_dzd": 0.0,
@@ -1305,7 +1475,7 @@ class SupplierOperationManager:
                 cursor.execute(
                     """
                     SELECT id, code, name, account_type,
-                           reference_metal_type_id, reference_purity
+                           reference_metal_type_id, reference_purity, is_active
                     FROM SupplierAccounts
                     WHERE supplier_id = %s
                     ORDER BY code, id

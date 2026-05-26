@@ -422,7 +422,8 @@ class SupplierManager:
                         sa.code AS supplier_account_code,
                         sa.name AS supplier_account_name,
                         sa.account_type AS supplier_account_type,
-                        so.status AS supplier_operation_status
+                        so.status AS supplier_operation_status,
+                        so.operation_type AS supplier_operation_type
                     FROM SupplierTransactions t
                     LEFT JOIN Currencies c ON t.currency_id = c.id
                     LEFT JOIN MetalTypes mt ON mt.id = COALESCE(t.input_metal_type_id, t.metal_type_id)

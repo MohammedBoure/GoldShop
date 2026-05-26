@@ -168,6 +168,27 @@ class SupplierEditingLogicTests(unittest.TestCase):
         table.setRowHidden.assert_any_call(0, False)
         table.setRowHidden.assert_any_call(1, True)
 
+    def test_filter_table_matches_declared_phone_search(self):
+        item = MagicMock()
+        item.data.return_value = {"name": "Atelier", "phone": "0550 12 34", "live_gold": 0}
+        table = MagicMock()
+        table.rowCount.return_value = 1
+        table.item.return_value = item
+        view = SimpleNamespace(
+            search_input=self._field("0550"),
+            radio_debt_money=MagicMock(),
+            radio_debt_gold=MagicMock(),
+            radio_debt_silver=MagicMock(),
+            table=table,
+        )
+        view.radio_debt_money.isChecked.return_value = False
+        view.radio_debt_gold.isChecked.return_value = False
+        view.radio_debt_silver.isChecked.return_value = False
+
+        SuppliersView.filter_table(view)
+
+        table.setRowHidden.assert_called_once_with(0, False)
+
     def test_delete_supplier_refreshes_form_after_confirmed_delete(self):
         view = self._view()
         view.current_edit_id = 12
@@ -274,6 +295,92 @@ class SupplierEditingLogicTests(unittest.TestCase):
 
         critical.assert_called_once()
         view.manager.supplier_operations.process_atomic_settlement.assert_not_called()
+
+    def test_structured_receipt_service_failure_does_not_refresh_or_show_success(self):
+        view = self._settlement_view()
+        view.manager.currencies = MagicMock()
+        view.manager.treasury = MagicMock()
+        view.manager.supplier_operations.get_supplier_account_summary.return_value = {
+            "accounts": [{
+                "supplier_account_id": 10, "account_code": "LOCAL", "account_name": "Locale",
+                "reference_purity": 750, "is_active": True,
+            }]
+        }
+        view.manager.currencies.get_all_currencies.return_value = [{"id": 4, "code": "OR"}]
+        view.manager.treasury.get_all_locations.return_value = [{"id": 6, "name": "Coffre"}]
+        view.manager.supplier_operations.post_structured_receipt.return_value = (False, "insert failed", None)
+        view.refresh_account_summary = MagicMock()
+        dialog = MagicMock()
+        dialog.exec.return_value = True
+        dialog.get_data.return_value = {
+            "supplier_account_id": 10,
+            "lines": [{"raw_weight": 2}],
+            "location_id": 6,
+            "currency_id": 4,
+            "description": "receipt",
+            "operation_date": None,
+            "requires_review": False,
+        }
+
+        token = active_user_id.set(17)
+        try:
+            with (
+                patch("ui.widgets.partners.supplier_ledger_dialogs.SupplierReceiptDialog", return_value=dialog),
+                patch("ui.widgets.partners.suppliers_view.QMessageBox.critical") as critical,
+                patch("ui.widgets.partners.suppliers_view.QMessageBox.information") as information,
+            ):
+                SuppliersView.open_structured_receipt_dialog(view)
+        finally:
+            active_user_id.reset(token)
+
+        critical.assert_called_once()
+        information.assert_not_called()
+        view.load_data.assert_not_called()
+        view.refresh_account_summary.assert_not_called()
+
+    def test_structured_receipt_success_calls_service_and_refreshes_account_summary(self):
+        view = self._settlement_view()
+        view.manager.currencies = MagicMock()
+        view.manager.treasury = MagicMock()
+        view.manager.supplier_operations.get_supplier_account_summary.return_value = {
+            "accounts": [{
+                "supplier_account_id": 11, "account_code": "IMPORT", "account_name": "Importation",
+                "reference_purity": 750, "is_active": True,
+            }]
+        }
+        view.manager.currencies.get_all_currencies.return_value = [{"id": 4, "code": "OR"}]
+        view.manager.treasury.get_all_locations.return_value = [{"id": 6, "name": "Coffre"}]
+        view.manager.supplier_operations.post_structured_receipt.return_value = (True, "ok", 201)
+        view.refresh_account_summary = MagicMock()
+        data = {
+            "supplier_account_id": 11,
+            "lines": [{"raw_weight": 10, "input_purity": 710, "labor_price_per_gram": 8}],
+            "location_id": 6,
+            "currency_id": 4,
+            "description": "Zelbah Rachid",
+            "operation_date": "2026-05-26",
+            "requires_review": True,
+        }
+        dialog = MagicMock()
+        dialog.exec.return_value = True
+        dialog.get_data.return_value = data
+
+        token = active_user_id.set(17)
+        try:
+            with (
+                patch("ui.widgets.partners.supplier_ledger_dialogs.SupplierReceiptDialog", return_value=dialog),
+                patch("ui.widgets.partners.suppliers_view.QMessageBox.information") as information,
+            ):
+                SuppliersView.open_structured_receipt_dialog(view)
+        finally:
+            active_user_id.reset(token)
+
+        view.manager.supplier_operations.post_structured_receipt.assert_called_once_with(
+            12, 11, data["lines"], 6, 4, 17, "Zelbah Rachid", "2026-05-26"
+        )
+        view.load_data.assert_called_once_with()
+        view.refresh_account_summary.assert_called_once_with()
+        self.assertIn("revue", information.call_args.args[2])
 
 
 if __name__ == "__main__":
