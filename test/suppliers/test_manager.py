@@ -91,6 +91,24 @@ class SupplierTransactionNormalizationTests(unittest.TestCase):
         )
         self.assertEqual(purchase["money_delta"], 90.0)
         self.assertEqual(payment["weight_delta"], -2.0)
+        self.assertEqual(purchase["supplier_account_code"], "DEFAULT")
+        self.assertEqual(purchase["supplier_account_name"], "Default")
+
+    def test_account_metadata_is_preserved_when_transaction_has_an_account(self):
+        normalized = self.manager._normalize_transaction_row(
+            {
+                "type": "PURCHASE",
+                "currency_id": 1,
+                "amount": 50,
+                "supplier_account_code": "IMPORT",
+                "supplier_account_name": "Importation",
+                "supplier_account_type": "IMPORT",
+            }
+        )
+
+        self.assertEqual(normalized["supplier_account_code"], "IMPORT")
+        self.assertEqual(normalized["supplier_account_name"], "Importation")
+        self.assertEqual(normalized["supplier_account_type"], "IMPORT")
 
 
 class SupplierBalanceTests(unittest.TestCase):

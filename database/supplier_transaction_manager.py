@@ -28,8 +28,11 @@ class SupplierTransactionManager:
             ("accounted_weight_debit", "DECIMAL(15, 3) DEFAULT 0"),
             ("accounted_weight_credit", "DECIMAL(15, 3) DEFAULT 0"),
             ("labor_price_per_gram", "DECIMAL(10, 2) DEFAULT 0"),
+            ("fixing_price_per_gram", "DECIMAL(15, 2) DEFAULT 0"),
             ("input_metal_type_id", "INT NULL"),
             ("raw_weight", "DECIMAL(15, 3) DEFAULT 0"),
+            ("supplier_account_id", "INT NULL"),
+            ("operation_id", "INT NULL"),
         ]
         try:
             with self.db.get_db_connection() as conn:

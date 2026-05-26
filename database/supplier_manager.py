@@ -23,6 +23,8 @@ class SupplierManager:
 
     MONEY_EPSILON = 0.000001
     WEIGHT_EPSILON = 0.000001
+    DEFAULT_ACCOUNT_CODE = "DEFAULT"
+    DEFAULT_ACCOUNT_NAME = "Default"
 
     def __init__(self, db_instance):
         self.db = db_instance
@@ -110,6 +112,9 @@ class SupplierManager:
                 "asset_name": asset_name,
                 "asset_code": asset_name,
                 "is_silver": is_silver,
+                "supplier_account_code": row.get("supplier_account_code") or self.DEFAULT_ACCOUNT_CODE,
+                "supplier_account_name": row.get("supplier_account_name") or self.DEFAULT_ACCOUNT_NAME,
+                "supplier_account_type": row.get("supplier_account_type") or self.DEFAULT_ACCOUNT_CODE,
                 # Compatibility: old dialogs expect a positive amount field.
                 "amount": abs(weight_delta) if asset_type == "METAL" else abs(money_delta),
             }
@@ -413,10 +418,14 @@ class SupplierManager:
                         mt.id AS resolved_metal_type_id,
                         mt.name AS metal_name,
                         mt.metal_category,
-                        mt.purity_value
+                        mt.purity_value,
+                        sa.code AS supplier_account_code,
+                        sa.name AS supplier_account_name,
+                        sa.account_type AS supplier_account_type
                     FROM SupplierTransactions t
                     LEFT JOIN Currencies c ON t.currency_id = c.id
                     LEFT JOIN MetalTypes mt ON mt.id = COALESCE(t.input_metal_type_id, t.metal_type_id)
+                    LEFT JOIN SupplierAccounts sa ON sa.id = t.supplier_account_id
                     WHERE t.supplier_id = %s
                 """
                 params = [supplier_id]
@@ -528,7 +537,10 @@ class SupplierManager:
 
                 cash_flow_amount = money_abs
                 if "FIXING" in str(current.get("type") or "").upper():
-                    price = self._to_float(current.get("labor_price_per_gram"))
+                    price = self._to_float(current.get("fixing_price_per_gram"))
+                    if price <= 0:
+                        # Compatibility for fixing rows written before the dedicated field existed.
+                        price = self._to_float(current.get("labor_price_per_gram"))
                     cash_flow_amount = weight_abs * price if price > 0 else money_abs
                 elif current.get("currency_id") is None and weight_abs > self.WEIGHT_EPSILON:
                     cash_flow_amount = self._to_float(current.get("raw_weight")) or weight_abs
@@ -632,10 +644,11 @@ class SupplierManager:
                             supplier_id, type, amount, currency_id, metal_type_id, description,
                             amount_debit, amount_credit,
                             accounted_weight_debit, accounted_weight_credit,
-                            labor_price_per_gram, input_metal_type_id, raw_weight,
+                            labor_price_per_gram, fixing_price_per_gram,
+                            input_metal_type_id, raw_weight,
                             transaction_date
                         )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
                         """,
                         (
                             supplier_id,
@@ -648,6 +661,7 @@ class SupplierManager:
                             amount_credit,
                             weight_debit,
                             weight_credit,
+                            0.0,
                             fixing_price,
                             metal_type_id,
                             raw_weight,

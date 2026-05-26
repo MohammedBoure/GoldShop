@@ -154,12 +154,71 @@ PARTNER_TABLE_QUERIES = [
         id INT PRIMARY KEY AUTO_INCREMENT,
         partner_type ENUM('SUPPLIER', 'CLIENT') NOT NULL,
         partner_id INT NOT NULL,
+        supplier_account_id INT NULL,
         currency_id INT NULL,
         metal_type_id INT NULL,
         initial_amount DECIMAL(15, 3) DEFAULT 0,
         FOREIGN KEY (currency_id) REFERENCES Currencies(id),
         FOREIGN KEY (metal_type_id) REFERENCES MetalTypes(id)
     );""",
+    """CREATE TABLE IF NOT EXISTS SupplierAccounts (
+        id INT PRIMARY KEY AUTO_INCREMENT,
+        supplier_id INT NOT NULL,
+        code VARCHAR(30) NOT NULL DEFAULT 'DEFAULT',
+        name VARCHAR(100) NOT NULL DEFAULT 'Default',
+        account_type ENUM('DEFAULT', 'LOCAL', 'IMPORT', 'LABOR', 'OTHER') NOT NULL DEFAULT 'DEFAULT',
+        reference_metal_type_id INT NULL,
+        reference_purity DECIMAL(7, 2) NULL,
+        is_active BOOLEAN DEFAULT TRUE,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_supplier_accounts_supplier_code (supplier_id, code),
+        FOREIGN KEY (supplier_id) REFERENCES Suppliers(id) ON DELETE CASCADE,
+        FOREIGN KEY (reference_metal_type_id) REFERENCES MetalTypes(id)
+    );""",
+    """CREATE TABLE IF NOT EXISTS SupplierOperations (
+        id INT PRIMARY KEY AUTO_INCREMENT,
+        supplier_id INT NOT NULL,
+        supplier_account_id INT NOT NULL,
+        operation_type VARCHAR(40) NOT NULL,
+        operation_date DATETIME DEFAULT CURRENT_TIMESTAMP,
+        description TEXT,
+        status ENUM('DRAFT', 'POSTED', 'REVERSED') NOT NULL DEFAULT 'DRAFT',
+        source_kind VARCHAR(30) NOT NULL DEFAULT 'MANUAL',
+        legacy_batch_id BIGINT NULL,
+        created_by_user_id INT NULL,
+        reversed_operation_id INT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        FOREIGN KEY (supplier_id) REFERENCES Suppliers(id) ON DELETE CASCADE,
+        FOREIGN KEY (supplier_account_id) REFERENCES SupplierAccounts(id),
+        FOREIGN KEY (created_by_user_id) REFERENCES Users(id) ON DELETE SET NULL,
+        FOREIGN KEY (reversed_operation_id) REFERENCES SupplierOperations(id) ON DELETE SET NULL
+    );""",
+    """CREATE TABLE IF NOT EXISTS SupplierOperationLines (
+        id INT PRIMARY KEY AUTO_INCREMENT,
+        operation_id INT NOT NULL,
+        line_type VARCHAR(40) NOT NULL,
+        asset_code VARCHAR(20) NULL,
+        item_description VARCHAR(255) NULL,
+        input_metal_type_id INT NULL,
+        input_purity DECIMAL(7, 2) NULL,
+        raw_weight DECIMAL(15, 3) DEFAULT 0,
+        accounted_weight DECIMAL(15, 3) DEFAULT 0,
+        labor_price_per_gram DECIMAL(15, 2) DEFAULT 0,
+        fixing_price_per_gram DECIMAL(15, 2) DEFAULT 0,
+        labor_amount DECIMAL(15, 2) DEFAULT 0,
+        money_amount DECIMAL(15, 2) DEFAULT 0,
+        currency_id INT NULL,
+        notes TEXT,
+        source_row_reference VARCHAR(100) NULL,
+        FOREIGN KEY (operation_id) REFERENCES SupplierOperations(id) ON DELETE CASCADE,
+        FOREIGN KEY (input_metal_type_id) REFERENCES MetalTypes(id),
+        FOREIGN KEY (currency_id) REFERENCES Currencies(id)
+    );""",
+    """ALTER TABLE PartnerInitialBalances ADD COLUMN supplier_account_id INT NULL;""",
+    """ALTER TABLE PartnerInitialBalances
+       ADD CONSTRAINT fk_partner_initial_supplier_account
+       FOREIGN KEY (supplier_account_id) REFERENCES SupplierAccounts(id) ON DELETE SET NULL;""",
     """UPDATE Suppliers s
        SET base_metal_type_id = (
            SELECT pib.metal_type_id
@@ -468,6 +527,8 @@ FINANCIAL_TABLE_QUERIES = [
     """CREATE TABLE IF NOT EXISTS SupplierTransactions (
         id INT PRIMARY KEY AUTO_INCREMENT,
         supplier_id INT NOT NULL,
+        supplier_account_id INT NULL,
+        operation_id INT NULL,
         transaction_date DATETIME DEFAULT CURRENT_TIMESTAMP,
         type VARCHAR(50) DEFAULT 'PAYMENT',
         currency_id INT NULL,
@@ -478,6 +539,7 @@ FINANCIAL_TABLE_QUERIES = [
         accounted_weight_debit DECIMAL(15, 3) DEFAULT 0,
         accounted_weight_credit DECIMAL(15, 3) DEFAULT 0,
         labor_price_per_gram DECIMAL(10, 2) DEFAULT 0,
+        fixing_price_per_gram DECIMAL(15, 2) DEFAULT 0,
         input_metal_type_id INT NULL,
         raw_weight DECIMAL(15, 3) DEFAULT 0,
         description TEXT,
@@ -492,8 +554,17 @@ FINANCIAL_TABLE_QUERIES = [
     """ALTER TABLE SupplierTransactions ADD COLUMN accounted_weight_debit DECIMAL(15, 3) DEFAULT 0;""",
     """ALTER TABLE SupplierTransactions ADD COLUMN accounted_weight_credit DECIMAL(15, 3) DEFAULT 0;""",
     """ALTER TABLE SupplierTransactions ADD COLUMN labor_price_per_gram DECIMAL(10, 2) DEFAULT 0;""",
+    """ALTER TABLE SupplierTransactions ADD COLUMN fixing_price_per_gram DECIMAL(15, 2) DEFAULT 0;""",
     """ALTER TABLE SupplierTransactions ADD COLUMN input_metal_type_id INT NULL;""",
     """ALTER TABLE SupplierTransactions ADD COLUMN raw_weight DECIMAL(15, 3) DEFAULT 0;""",
+    """ALTER TABLE SupplierTransactions ADD COLUMN supplier_account_id INT NULL;""",
+    """ALTER TABLE SupplierTransactions ADD COLUMN operation_id INT NULL;""",
+    """ALTER TABLE SupplierTransactions
+       ADD CONSTRAINT fk_supplier_transactions_account
+       FOREIGN KEY (supplier_account_id) REFERENCES SupplierAccounts(id) ON DELETE SET NULL;""",
+    """ALTER TABLE SupplierTransactions
+       ADD CONSTRAINT fk_supplier_transactions_operation
+       FOREIGN KEY (operation_id) REFERENCES SupplierOperations(id) ON DELETE SET NULL;""",
 
     """CREATE TABLE IF NOT EXISTS Expenses (
         id INT PRIMARY KEY AUTO_INCREMENT,

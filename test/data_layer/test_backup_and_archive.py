@@ -17,8 +17,9 @@ from database.base import connection as connection_module
 from database.base.archive_view_manager import ArchiveViewManager
 from database.base.backup_manager import BackupManager
 from database.base.connection import ConnectionManager, ensure_database_exists, load_db_config
+from database.base.config import TABLE_IMPORT_ORDER
 from database.base.schema_initializer import SchemaInitializer
-from database.base.tables import FINANCIAL_TABLE_QUERIES, PAYMENT_TABLE_QUERIES
+from database.base.tables import FINANCIAL_TABLE_QUERIES, PARTNER_TABLE_QUERIES, PAYMENT_TABLE_QUERIES
 from database.base.views_indexes import INDEX_QUERIES, VIEW_QUERIES
 from test.support import FakeConnection, FakeDB, ScriptedCursor
 
@@ -340,6 +341,51 @@ class LegacySchemaUpgradeTests(unittest.TestCase):
         self.assertNotIn("DELETE FROM ClientPayments", payment_sql)
         self.assertIn("related_payment_id", financial_sql)
         self.assertIn("REFERENCES ClientPayments", financial_sql)
+
+
+class SupplierOperationLedgerSchemaTests(unittest.TestCase):
+    def test_schema_defines_account_operation_lines_and_non_destructive_transaction_links(self):
+        partner_sql = "\n".join(PARTNER_TABLE_QUERIES)
+        financial_sql = "\n".join(FINANCIAL_TABLE_QUERIES)
+
+        self.assertIn("CREATE TABLE IF NOT EXISTS SupplierAccounts", partner_sql)
+        self.assertIn("uq_supplier_accounts_supplier_code", partner_sql)
+        self.assertIn("CREATE TABLE IF NOT EXISTS SupplierOperations", partner_sql)
+        self.assertIn("CREATE TABLE IF NOT EXISTS SupplierOperationLines", partner_sql)
+        self.assertIn("supplier_account_id INT NULL", financial_sql)
+        self.assertIn("operation_id INT NULL", financial_sql)
+        self.assertIn("fixing_price_per_gram", financial_sql)
+        self.assertNotIn("DELETE FROM SupplierTransactions", financial_sql)
+
+    def test_backup_restore_order_respects_supplier_ledger_dependencies(self):
+        self.assertLess(TABLE_IMPORT_ORDER.index("Suppliers"), TABLE_IMPORT_ORDER.index("SupplierAccounts"))
+        self.assertLess(TABLE_IMPORT_ORDER.index("SupplierAccounts"), TABLE_IMPORT_ORDER.index("SupplierOperations"))
+        self.assertLess(TABLE_IMPORT_ORDER.index("SupplierOperations"), TABLE_IMPORT_ORDER.index("SupplierOperationLines"))
+        self.assertLess(TABLE_IMPORT_ORDER.index("SupplierOperations"), TABLE_IMPORT_ORDER.index("SupplierTransactions"))
+
+    def test_indexes_cover_account_operation_and_legacy_opening_balance_links(self):
+        index_sql = "\n".join(INDEX_QUERIES)
+
+        self.assertIn("idx_supplier_accounts_supplier_type", index_sql)
+        self.assertIn("idx_supplier_operations_account_date", index_sql)
+        self.assertIn("idx_supplier_operation_lines_operation", index_sql)
+        self.assertIn("idx_supplier_trans_account_date", index_sql)
+        self.assertIn("idx_partner_initial_supplier_account", index_sql)
+
+    def test_forced_reinitialization_does_not_backfill_or_duplicate_default_accounts(self):
+        first_cursor = SchemaCursor()
+        second_cursor = SchemaCursor()
+        initializer = SchemaInitializer(
+            FakeDB(FakeConnection(first_cursor), FakeConnection(second_cursor))
+        )
+
+        initializer.initialize(force=True)
+        initializer.initialize(force=True)
+
+        for cursor in (first_cursor, second_cursor):
+            statements = "\n".join(query for query, _params in cursor.executed)
+            self.assertIn("CREATE TABLE IF NOT EXISTS SupplierAccounts", statements)
+            self.assertNotIn("INSERT INTO SupplierAccounts", statements)
 
 
 class ArchiveViewWorkflowTests(TemporaryWorkingDirectoryTestCase):

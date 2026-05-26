@@ -88,7 +88,9 @@ class SupplierCrudExtendedTests(unittest.TestCase):
 
         self.assertEqual(history[0]["money_delta"], -30.0)
         self.assertEqual(history[0]["asset_name"], "DZD")
+        self.assertEqual(history[0]["supplier_account_code"], "DEFAULT")
         self.assertEqual(cursor.executed[0][1], (7, "2026-01-01", "2026-01-31"))
+        self.assertIn("LEFT JOIN SupplierAccounts", cursor.executed[0][0])
 
     def test_delete_transaction_removes_treasury_link_first(self):
         cursor = ScriptedCursor()
@@ -144,6 +146,24 @@ class SupplierTransactionUpdateExtendedTests(unittest.TestCase):
 
         self.assertEqual(cursor.executed[1][1][3:6], (3.0, 0.0, 3.0))
         self.assertEqual(cursor.executed[2][1][0], -375.0)
+
+    def test_fixing_update_uses_dedicated_price_before_legacy_fallback(self):
+        current = {
+            "type": "PAYMENT_FIXING",
+            "metal_type_id": 1,
+            "amount_debit": 0,
+            "amount_credit": 0,
+            "accounted_weight_debit": 2,
+            "accounted_weight_credit": 0,
+            "fixing_price_per_gram": 200,
+            "labor_price_per_gram": 125,
+        }
+        cursor = ScriptedCursor(responses=[current, [], []])
+        manager = SupplierManager(FakeDB(FakeConnection(cursor)))
+
+        self.assertTrue(manager.update_transaction(10, new_weight=3))
+
+        self.assertEqual(cursor.executed[2][1][0], -600.0)
 
     def test_update_missing_transaction_returns_false_without_write(self):
         cursor = ScriptedCursor(responses=[None])
@@ -203,7 +223,7 @@ class SupplierSettlementExtendedTests(unittest.TestCase):
         ledger_params = cursor.executed[2][1]
         vault_params = cursor.executed[3][1]
         self.assertEqual(ledger_params[1], "PAYMENT_FIXING")
-        self.assertEqual(ledger_params[10:13], (150.0, 2, 3.0))
+        self.assertEqual(ledger_params[10:14], (0.0, 150.0, 2, 3.0))
         self.assertEqual(vault_params[1:4], (1, -450.0, "SUPPLIER_FIXING"))
 
     def test_settlement_rolls_back_when_ledger_insert_fails(self):
@@ -229,9 +249,10 @@ class SupplierTransactionFacadeExtendedTests(unittest.TestCase):
 
         SupplierTransactionManager(FakeDB(conn))
 
-        self.assertEqual(len(cursor.executed), 8)
+        self.assertEqual(len(cursor.executed), 11)
         self.assertIn("MODIFY amount", cursor.executed[0][0])
-        self.assertIn("raw_weight", cursor.executed[-1][0])
+        self.assertIn("operation_id", cursor.executed[-1][0])
+        self.assertTrue(any("fixing_price_per_gram" in query for query, _params in cursor.executed))
         self.assertEqual(conn.commits, 1)
 
     def test_balance_and_legacy_shortcuts_delegate_to_supplier_manager(self):

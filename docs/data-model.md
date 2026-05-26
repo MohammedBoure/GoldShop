@@ -26,6 +26,29 @@
 | `Suppliers` | المورد أو الحرفي ونوعه وعياره الأساس |
 | `PartnerInitialBalances` | الأرصدة الافتتاحية بعملة أو معدن |
 | `SupplierTransactions` | حركات المورد النقدية والمعدنية والتسويات |
+| `SupplierAccounts` | الحساب الفرعي للمورد، مثل `DEFAULT` أو `LOCAL` أو `IMPORT`، وعياره المرجعي |
+| `SupplierOperations` | سند المورد الذي يجمع عملية توريد أو تسوية وحالتها ومصدرها والمستخدم المنشئ |
+| `SupplierOperationLines` | سطور السند: الوزن الخام/المحاسبي، الأجرة، المبلغ، المعدن أو العملة ومصدر السطر |
+
+### دفتر المورد المنظم
+
+أضيف نموذج سندات المورد بصورة متوافقة مع السجل القديم:
+
+- يحمل `SupplierAccounts` قيد uniqueness على `(supplier_id, code)`، وبذلك
+  يمكن للمورد نفسه امتلاك حسابي `LOCAL` و`IMPORT` بعيار مرجعي منفصل.
+- يربط `SupplierOperations` سندا واحدا بحساب واحد، ويمكن ربط عدة سطور
+  في `SupplierOperationLines` بالسند نفسه.
+- يحمل `SupplierTransactions` حقلي `supplier_account_id` و`operation_id`
+  بصورة nullable حتى تبقى الحركات القديمة قابلة للقراءة دون إعادة كتابة.
+- يحمل `PartnerInitialBalances.supplier_account_id` بصورة nullable لإتاحة
+  رصيد افتتاحي لحساب فرعي مستقبلا، بينما تبقى الأرصدة القديمة ضمن
+  الحساب التوافقي `DEFAULT`.
+- يفصل `fixing_price_per_gram` عن `labor_price_per_gram`: الأول سعر
+  تثبيت/تسوية نقدية، والثاني أجرة تصنيع.
+
+في هذه المرحلة لا تنشئ الواجهة سندات أو حسابات فرعية تلقائيا، ولا تستورد
+بيانات Excel. تعرض قراءة الحركة القديمة دون حساب مرتبط باعتبارها ضمن
+`DEFAULT` فقط.
 
 ## المخزون والبيع
 
@@ -139,6 +162,8 @@ Clients      1 --- * ClientPayments * --- 0..1 VersementOperations
 Sales        1 --- * ClientPayments
 Users        1 --- * RegisterSessions --- * MoneyTransactions
 Suppliers    1 --- * SupplierTransactions
+Suppliers    1 --- * SupplierAccounts 1 --- * SupplierOperations 1 --- * SupplierOperationLines
+SupplierOperations 0..1 --- * SupplierTransactions
 TreasuryLocations 1 --- * MoneyTransactions / TreasuryMetals
 ```
 
