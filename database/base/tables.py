@@ -186,6 +186,8 @@ PARTNER_TABLE_QUERIES = [
         source_kind VARCHAR(30) NOT NULL DEFAULT 'MANUAL',
         legacy_batch_id BIGINT NULL,
         created_by_user_id INT NULL,
+        posted_by_user_id INT NULL,
+        posted_at DATETIME NULL,
         reversed_operation_id INT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -208,6 +210,8 @@ PARTNER_TABLE_QUERIES = [
         fixing_price_per_gram DECIMAL(15, 2) DEFAULT 0,
         labor_amount DECIMAL(15, 2) DEFAULT 0,
         money_amount DECIMAL(15, 2) DEFAULT 0,
+        amount_difference DECIMAL(15, 2) DEFAULT 0,
+        requires_review BOOLEAN DEFAULT FALSE,
         currency_id INT NULL,
         notes TEXT,
         source_row_reference VARCHAR(100) NULL,
@@ -215,6 +219,13 @@ PARTNER_TABLE_QUERIES = [
         FOREIGN KEY (input_metal_type_id) REFERENCES MetalTypes(id),
         FOREIGN KEY (currency_id) REFERENCES Currencies(id)
     );""",
+    """ALTER TABLE SupplierOperationLines ADD COLUMN amount_difference DECIMAL(15, 2) DEFAULT 0;""",
+    """ALTER TABLE SupplierOperationLines ADD COLUMN requires_review BOOLEAN DEFAULT FALSE;""",
+    """ALTER TABLE SupplierOperations ADD COLUMN posted_by_user_id INT NULL;""",
+    """ALTER TABLE SupplierOperations ADD COLUMN posted_at DATETIME NULL;""",
+    """ALTER TABLE SupplierOperations
+       ADD CONSTRAINT fk_supplier_operations_posted_by
+       FOREIGN KEY (posted_by_user_id) REFERENCES Users(id) ON DELETE SET NULL;""",
     """ALTER TABLE PartnerInitialBalances ADD COLUMN supplier_account_id INT NULL;""",
     """ALTER TABLE PartnerInitialBalances
        ADD CONSTRAINT fk_partner_initial_supplier_account

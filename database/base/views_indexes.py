@@ -36,6 +36,13 @@ VIEW_QUERIES = [
                 )
                 FROM SupplierTransactions t
                 WHERE t.supplier_id=s.id
+                  AND (
+                      t.operation_id IS NULL
+                      OR EXISTS (
+                          SELECT 1 FROM SupplierOperations so
+                          WHERE so.id = t.operation_id AND so.status = 'POSTED'
+                      )
+                  )
             ), 0)
         ) AS money_balance_dzd,
         (
@@ -74,6 +81,13 @@ VIEW_QUERIES = [
                 FROM SupplierTransactions t
                 LEFT JOIN MetalTypes mt ON mt.id = COALESCE(t.input_metal_type_id, t.metal_type_id)
                 WHERE t.supplier_id=s.id
+                  AND (
+                      t.operation_id IS NULL
+                      OR EXISTS (
+                          SELECT 1 FROM SupplierOperations so
+                          WHERE so.id = t.operation_id AND so.status = 'POSTED'
+                      )
+                  )
                   AND (
                       mt.metal_category = 'GOLD'
                       OR (
@@ -117,6 +131,13 @@ VIEW_QUERIES = [
                 FROM SupplierTransactions t
                 LEFT JOIN MetalTypes mt ON mt.id = COALESCE(t.input_metal_type_id, t.metal_type_id)
                 WHERE t.supplier_id=s.id
+                  AND (
+                      t.operation_id IS NULL
+                      OR EXISTS (
+                          SELECT 1 FROM SupplierOperations so
+                          WHERE so.id = t.operation_id AND so.status = 'POSTED'
+                      )
+                  )
                   AND (
                       mt.metal_category = 'SILVER'
                       OR LOWER(COALESCE(mt.name, '')) LIKE '%argent%'

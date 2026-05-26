@@ -351,7 +351,11 @@ class SupplierOperationLedgerSchemaTests(unittest.TestCase):
         self.assertIn("CREATE TABLE IF NOT EXISTS SupplierAccounts", partner_sql)
         self.assertIn("uq_supplier_accounts_supplier_code", partner_sql)
         self.assertIn("CREATE TABLE IF NOT EXISTS SupplierOperations", partner_sql)
+        self.assertIn("posted_by_user_id", partner_sql)
+        self.assertIn("posted_at", partner_sql)
         self.assertIn("CREATE TABLE IF NOT EXISTS SupplierOperationLines", partner_sql)
+        self.assertIn("amount_difference", partner_sql)
+        self.assertIn("requires_review", partner_sql)
         self.assertIn("supplier_account_id INT NULL", financial_sql)
         self.assertIn("operation_id INT NULL", financial_sql)
         self.assertIn("fixing_price_per_gram", financial_sql)
@@ -371,6 +375,12 @@ class SupplierOperationLedgerSchemaTests(unittest.TestCase):
         self.assertIn("idx_supplier_operation_lines_operation", index_sql)
         self.assertIn("idx_supplier_trans_account_date", index_sql)
         self.assertIn("idx_partner_initial_supplier_account", index_sql)
+
+    def test_supplier_total_view_counts_posted_operations_and_legacy_rows(self):
+        supplier_view_sql = VIEW_QUERIES[0]
+
+        self.assertIn("t.operation_id IS NULL", supplier_view_sql)
+        self.assertIn("so.status = 'POSTED'", supplier_view_sql)
 
     def test_forced_reinitialization_does_not_backfill_or_duplicate_default_accounts(self):
         first_cursor = SchemaCursor()

@@ -91,6 +91,7 @@ class SupplierCrudExtendedTests(unittest.TestCase):
         self.assertEqual(history[0]["supplier_account_code"], "DEFAULT")
         self.assertEqual(cursor.executed[0][1], (7, "2026-01-01", "2026-01-31"))
         self.assertIn("LEFT JOIN SupplierAccounts", cursor.executed[0][0])
+        self.assertIn("so.status = 'POSTED'", cursor.executed[0][0])
 
     def test_delete_transaction_removes_treasury_link_first(self):
         cursor = ScriptedCursor()
