@@ -20,6 +20,7 @@
 | [installation-and-configuration.md](installation-and-configuration.md) | تثبيت البيئة، إعداد MySQL، `config.json`، الطابعات وبناء الإصدار التنفيذي |
 | [user-guide.md](user-guide.md) | شرح أقسام الواجهة وسير العمل اليومي في المحل |
 | [sales-and-versements.md](sales-and-versements.md) | المعنى المحاسبي للمبيعات والدفعات والوثائق والأرقام |
+| [credit-fournisseurs-2026-coverage-plan.md](credit-fournisseurs-2026-coverage-plan.md) | تحليل ملف موردين Excel وخطة تغطيته الكاملة والهجرة والمطابقة |
 | [architecture.md](architecture.md) | مكونات التطبيق وتدفق التشغيل والملفات الرئيسة |
 | [data-model.md](data-model.md) | الجداول الأساسية والعلاقات والحالات المستخدمة |
 | [web-api-and-security.md](web-api-and-security.md) | واجهة الويب، API، الحماية، اللغات وDuckDNS |
