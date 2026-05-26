@@ -55,7 +55,8 @@ logger = logging.getLogger("JEWELLERY_SYS")
 TABLE_IMPORT_ORDER = [
     'Users', 'MetalTypes', 'Categories', 'ProductNames', 'StorageLocations',
     'Currencies', 'TreasuryLocations', 'ExpenseCategories', 'InvoiceNotes',
-    'Suppliers', 'Clients', 'SupplierAccounts', 'PartnerInitialBalances',
+    'Suppliers', 'Clients', 'SupplierAccounts', 'LegacyImportBatches', 'LegacyImportRows',
+    'PartnerInitialBalances',
     'SupplierOperations', 'SupplierOperationLines', 'TreasuryMetals',
     'RegisterSessions', 'SessionAudits', 'SessionAuditDetails', 'SessionReconciliations',
     'Inventory', 'Sales', 'SaleItems', 'VersementOperations', 'ClientPayments', 'ClientWalletTransactions',

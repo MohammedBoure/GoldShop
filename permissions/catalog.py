@@ -123,6 +123,7 @@ PERMISSION_TREE = [
                     {"key": "act_sup_add", "label": "Ajouter fournisseur", "icon": "fa5s.plus"},
                     {"key": "act_sup_edit", "label": "Modifier fournisseur", "icon": "fa5s.edit"},
                     {"key": "act_sup_delete", "label": "Supprimer fournisseur", "icon": "fa5s.trash"},
+                    {"key": "act_sup_legacy_import", "label": "Importer ancien registre (revue)", "icon": "fa5s.file-import"},
                 ],
             },
         ],

@@ -29,6 +29,8 @@
 | `SupplierAccounts` | الحساب الفرعي للمورد، مثل `DEFAULT` أو `LOCAL` أو `IMPORT`، وعياره المرجعي |
 | `SupplierOperations` | سند المورد الذي يجمع عملية توريد أو تسوية وحالتها ومصدرها والمستخدم المنشئ |
 | `SupplierOperationLines` | سطور السند: الوزن الخام/المحاسبي، الأجرة، المبلغ، فرق المراجعة، المعدن أو العملة ومصدر السطر |
+| `LegacyImportBatches` | تحليل ملف `.xls` قديم: اسم الملف، checksum، المستخدم، حالة المراجعة وعدد الأسطر/الأخطاء |
+| `LegacyImportRows` | أسطر staging الخام والمطبعة وقرار النطاق وmapping المورد/الحساب المقترح |
 
 ### دفتر المورد المنظم
 
@@ -92,8 +94,19 @@
 - كل عملية إضافة منتج من النماذج الحالية تنشئ، عند اختيار الاستلام على الحساب،
   سندا ذا سطر واحد مرتبطا بذلك المنتج. تعديل منتج موجود لا ينشئ سند مورد جديدا،
   ولا يحذف النظام منتجا مرتبطا بسند توريد دون تنفيذ عكس مالي موثق لاحقا.
+- تحفظ خدمة `LegacySupplierImportManager` ملف المورد القديم في staging للمراجعة
+  فقط: يفحص `checksum` لمنع تكرار الرفع، ويحفظ التقرير والأسطر في
+  `LegacyImportBatches` و`LegacyImportRows` تحت صلاحية
+  `act_sup_legacy_import`. إعادة بناء preview لنفس الملف تتطلب تأكيدا صريحا.
+- لا تنشر أسطر staging إلى `SupplierOperations` أو `SupplierTransactions`.
+  تحفظ أوراق `OUT_OF_SCOPE` كقرار نطاق فقط، وتبقى قوالب `Ballo` و`Badi`
+  أو الأقسام الغامضة كعلامة `NEEDS_REVIEW` بلا قيم خام حتى يطلب المستخدم
+  تضمين الورقة صراحة ثم يحدد mapping.
+- تعرض نافذة الاستيراد الإدارية القيم الخام والمطبعة والفروق المحسوبة، وتسمح
+  باقتراح مورد/حساب موجود أو جديد للسطر أو للقسم؛ يبقى فرق `Montant`
+  `NEEDS_REVIEW` حتى يؤكد المستخدم مراجعته، وإنشاء الرصيد مرحلة لاحقة.
 
-لا تستورد هذه المرحلة بيانات Excel. تعرض قراءة الحركة القديمة دون حساب
+لا تنشر هذه المرحلة بيانات Excel إلى أرصدة المورد. تعرض قراءة الحركة القديمة دون حساب
 مرتبط باعتبارها ضمن `DEFAULT` فقط، بينما توفر الخدمة ملخصا منفصلا
 لحسابات `LOCAL` و`IMPORT`. يبقى مسار عمليات الخدمة/الأجرة التاريخي
 للحرفيين متوافقا، أما شاشة المورد فتستعمل خدمة الخزينة الذرية حصرا.
@@ -215,6 +228,8 @@ Suppliers    1 --- * SupplierAccounts 1 --- * SupplierOperations 1 --- * Supplie
 SupplierOperations 0..1 --- * SupplierTransactions
 SupplierOperations 0..1 --- * MoneyTransactions
 SupplierOperationLines 0..1 --- 1 Inventory
+Users        1 --- * LegacyImportBatches 1 --- * LegacyImportRows
+Suppliers / SupplierAccounts 0..1 --- * LegacyImportRows (proposed mapping only)
 TreasuryLocations 1 --- * MoneyTransactions / TreasuryMetals
 ```
 

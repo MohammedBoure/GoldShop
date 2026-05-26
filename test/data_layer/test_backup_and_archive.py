@@ -360,6 +360,11 @@ class SupplierOperationLedgerSchemaTests(unittest.TestCase):
         self.assertIn("posted_by_user_id", partner_sql)
         self.assertIn("posted_at", partner_sql)
         self.assertIn("CREATE TABLE IF NOT EXISTS SupplierOperationLines", partner_sql)
+        self.assertIn("CREATE TABLE IF NOT EXISTS LegacyImportBatches", partner_sql)
+        self.assertIn("uq_legacy_import_batch_checksum", partner_sql)
+        self.assertIn("CREATE TABLE IF NOT EXISTS LegacyImportRows", partner_sql)
+        self.assertIn("uq_legacy_import_row_identity", partner_sql)
+        self.assertIn("segment_start_column", partner_sql)
         self.assertIn("amount_difference", partner_sql)
         self.assertIn("requires_review", partner_sql)
         self.assertIn("inventory_id INT NULL", partner_sql)
@@ -375,6 +380,8 @@ class SupplierOperationLedgerSchemaTests(unittest.TestCase):
 
     def test_backup_restore_order_respects_supplier_ledger_dependencies(self):
         self.assertLess(TABLE_IMPORT_ORDER.index("Suppliers"), TABLE_IMPORT_ORDER.index("SupplierAccounts"))
+        self.assertLess(TABLE_IMPORT_ORDER.index("SupplierAccounts"), TABLE_IMPORT_ORDER.index("LegacyImportBatches"))
+        self.assertLess(TABLE_IMPORT_ORDER.index("LegacyImportBatches"), TABLE_IMPORT_ORDER.index("LegacyImportRows"))
         self.assertLess(TABLE_IMPORT_ORDER.index("SupplierAccounts"), TABLE_IMPORT_ORDER.index("SupplierOperations"))
         self.assertLess(TABLE_IMPORT_ORDER.index("SupplierOperations"), TABLE_IMPORT_ORDER.index("SupplierOperationLines"))
         self.assertLess(TABLE_IMPORT_ORDER.index("SupplierOperations"), TABLE_IMPORT_ORDER.index("TreasuryMetals"))

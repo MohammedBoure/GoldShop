@@ -13,7 +13,8 @@ import json
 import sys
 import unicodedata
 from collections import Counter
-from decimal import Decimal
+from datetime import date, datetime
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, TextIO
 
@@ -25,6 +26,10 @@ NEEDS_MAPPING = "NEEDS_MAPPING"
 REPORT_KIND = "legacy_supplier_workbook_scope"
 REPORT_SCHEMA_VERSION = 1
 HEADER_SCAN_ROWS = 30
+
+STAGE_NEEDS_REVIEW = "NEEDS_REVIEW"
+STAGE_OUT_OF_SCOPE = "OUT_OF_SCOPE"
+STAGE_IGNORED_TOTAL = "IGNORED_TOTAL"
 
 KNOWN_OUT_OF_SCOPE_SHEETS = {
     "tpe": "Electronic collection ledger is not a supplier account.",
@@ -346,6 +351,238 @@ def analyze_workbook(workbook: Any, source_name: str = "<workbook>") -> Dict[str
         },
         "sheets": sheets,
     }
+
+
+def _json_cell_value(value: Any) -> Any:
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        return str(value)
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
+
+
+def _normalized_date_value(workbook: Any, sheet: Any, row_index: int, column_index: int) -> Optional[str]:
+    value = _sheet_value(sheet, row_index, column_index)
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+
+    cell_type = None
+    try:
+        cell_type = sheet.cell_type(row_index, column_index)
+    except AttributeError:
+        pass
+    if cell_type == 3 and isinstance(value, (int, float)):
+        import xlrd
+
+        return xlrd.xldate_as_datetime(value, int(getattr(workbook, "datemode", 0))).date().isoformat()
+
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text[:10]).isoformat()
+    except ValueError:
+        return text
+
+
+def _staging_segment(segment: Dict[str, Any]) -> Dict[str, Any]:
+    result = dict(segment)
+    result["_zero_based_columns"] = {
+        field_name: int(column_index) - 1
+        for field_name, column_index in segment["columns"].items()
+    }
+    return result
+
+
+def _staging_row(
+    *,
+    sheet_name: str,
+    classification: str,
+    section_hint: str,
+    segment_start_column: Optional[int] = None,
+    row_number: int,
+    raw_values: Dict[str, Any],
+    normalized_values: Dict[str, Any],
+    proposed_operation_type: Optional[str],
+    validation_status: str,
+    validation_message: str,
+) -> Dict[str, Any]:
+    return {
+        "sheet_name": sheet_name,
+        "sheet_classification": classification,
+        "section_hint": section_hint,
+        "segment_start_column": segment_start_column,
+        "row_number": row_number,
+        "raw_values": raw_values,
+        "normalized_values": normalized_values,
+        "proposed_operation_type": proposed_operation_type,
+        "validation_status": validation_status,
+        "validation_message": validation_message,
+    }
+
+
+def extract_staging_rows(
+    workbook: Any,
+    report: Optional[Dict[str, Any]] = None,
+    manually_included_sheets: Optional[Iterable[str]] = None,
+) -> List[Dict[str, Any]]:
+    """Extract review rows for database staging without publishing supplier balances.
+
+    Unlike the scope report, these rows can contain original cell values. Callers
+    must keep them in authorized runtime storage and must not write real workbook
+    rows into committed fixtures or generated reports.
+    """
+    report = report or analyze_workbook(workbook)
+    rows: List[Dict[str, Any]] = []
+    manual_sheet_names = set(manually_included_sheets or [])
+
+    for sheet_report in report["sheets"]:
+        sheet_name = sheet_report["sheet_name"]
+        classification = sheet_report["classification"]
+        message = " | ".join(sheet_report["classification_reasons"])
+        if classification == OUT_OF_SCOPE:
+            rows.append(
+                _staging_row(
+                    sheet_name=sheet_name,
+                    classification=classification,
+                    section_hint="",
+                    segment_start_column=None,
+                    row_number=0,
+                    raw_values={},
+                    normalized_values={},
+                    proposed_operation_type=None,
+                    validation_status=STAGE_OUT_OF_SCOPE,
+                    validation_message=message,
+                )
+            )
+            continue
+        if classification == NEEDS_MAPPING and sheet_name not in manual_sheet_names:
+            rows.append(
+                _staging_row(
+                    sheet_name=sheet_name,
+                    classification=classification,
+                    section_hint="UNMAPPED",
+                    segment_start_column=None,
+                    row_number=0,
+                    raw_values={},
+                    normalized_values={},
+                    proposed_operation_type=None,
+                    validation_status=STAGE_NEEDS_REVIEW,
+                    validation_message=message + " Include this sheet explicitly to stage its source rows.",
+                )
+            )
+            continue
+
+        sheet = workbook.sheet_by_name(sheet_name)
+        staged_sheet_rows = 0
+        for visible_segment in sheet_report["segments"]:
+            segment = _staging_segment(visible_segment)
+            columns = segment["_zero_based_columns"]
+            section_hint = visible_segment["account_hint"]
+            for row_index in range(segment["header_row"], int(sheet.nrows)):
+                raw_values = {
+                    field_name: _json_cell_value(_sheet_value(sheet, row_index, column_index))
+                    for field_name, column_index in columns.items()
+                }
+                if not any(str(value or "").strip() for value in raw_values.values()):
+                    continue
+
+                if _is_summary_row(sheet, row_index, segment):
+                    rows.append(
+                        _staging_row(
+                            sheet_name=sheet_name,
+                            classification=classification,
+                            section_hint=section_hint,
+                            segment_start_column=visible_segment["start_column"],
+                            row_number=row_index + 1,
+                            raw_values=raw_values,
+                            normalized_values={},
+                            proposed_operation_type=None,
+                            validation_status=STAGE_IGNORED_TOTAL,
+                            validation_message="Summary/total row retained for review and excluded from transactions.",
+                        )
+                    )
+                    staged_sheet_rows += 1
+                    continue
+
+                normalized_values: Dict[str, Any] = {}
+                if "date" in columns:
+                    normalized_values["operation_date"] = _normalized_date_value(
+                        workbook, sheet, row_index, columns["date"]
+                    )
+                typed_numbers = {
+                    field_name: _decimal_cell(_sheet_value(sheet, row_index, columns[field_name]))
+                    for field_name in ("weight", "labor", "amount")
+                    if field_name in columns
+                }
+                field_names = {
+                    "weight": "raw_weight",
+                    "labor": "labor_price_per_gram",
+                    "amount": "money_amount",
+                }
+                for source_field, target_field in field_names.items():
+                    value = typed_numbers.get(source_field)
+                    if value is not None:
+                        places = 3 if source_field == "weight" else 2
+                        normalized_values[target_field] = _format_decimal(value, places)
+                if "notes" in raw_values:
+                    normalized_values["notes"] = raw_values["notes"]
+
+                numeric_values = [value for value in typed_numbers.values() if value is not None]
+                if not numeric_values:
+                    row_message = "Row contains no typed numeric supplier value and requires manual mapping."
+                    proposed_type = None
+                else:
+                    row_message = "Supplier row requires supplier/account review before any later publication."
+                    proposed_type = "GOODS_RECEIPT" if classification == SUPPLIER_CANDIDATE else None
+                    if typed_numbers.get("weight") is not None and typed_numbers.get("labor") is not None:
+                        calculated = (typed_numbers["weight"] * typed_numbers["labor"]).quantize(
+                            Decimal("0.01"), rounding=ROUND_HALF_UP
+                        )
+                        normalized_values["calculated_labor_amount"] = _format_decimal(calculated, 2)
+                        if typed_numbers.get("amount") is not None:
+                            difference = typed_numbers["amount"] - calculated
+                            normalized_values["amount_difference"] = _format_decimal(difference, 2)
+                            normalized_values["requires_review"] = difference != Decimal("0")
+                            if difference != Decimal("0"):
+                                row_message += " Montant differs from Poids x Afacon."
+
+                rows.append(
+                    _staging_row(
+                        sheet_name=sheet_name,
+                        classification=classification,
+                        section_hint=section_hint,
+                        segment_start_column=visible_segment["start_column"],
+                        row_number=row_index + 1,
+                        raw_values=raw_values,
+                        normalized_values=normalized_values,
+                        proposed_operation_type=proposed_type,
+                        validation_status=STAGE_NEEDS_REVIEW,
+                        validation_message=row_message,
+                    )
+                )
+                staged_sheet_rows += 1
+
+        if staged_sheet_rows == 0:
+            rows.append(
+                _staging_row(
+                    sheet_name=sheet_name,
+                    classification=classification,
+                    section_hint="UNMAPPED",
+                    segment_start_column=None,
+                    row_number=0,
+                    raw_values={},
+                    normalized_values={},
+                    proposed_operation_type=None,
+                    validation_status=STAGE_NEEDS_REVIEW,
+                    validation_message=message,
+                )
+            )
+    return rows
 
 
 def analyze_workbook_path(

@@ -2,14 +2,19 @@ import io
 import json
 import unittest
 from copy import deepcopy
+from datetime import date
 from unittest.mock import Mock
 
 from scripts.maintenance.analyze_supplier_workbook import (
     NEEDS_MAPPING,
     OUT_OF_SCOPE,
+    STAGE_IGNORED_TOTAL,
+    STAGE_NEEDS_REVIEW,
+    STAGE_OUT_OF_SCOPE,
     SUPPLIER_CANDIDATE,
     analyze_workbook,
     analyze_workbook_path,
+    extract_staging_rows,
     write_report,
 )
 
@@ -100,6 +105,9 @@ class LegacySupplierWorkbookScopeTests(unittest.TestCase):
         self.assertEqual(result["candidate_transaction_rows"], 2)
         self.assertEqual(result["visible_weight_total"], "3.000")
         self.assertEqual(result["visible_amount_total"], "50.00")
+        staged = extract_staging_rows(workbook)
+        self.assertEqual([row["section_hint"] for row in staged], ["LOCAL", "IMPORT"])
+        self.assertEqual([row["segment_start_column"] for row in staged], [1, 6])
 
     def test_known_non_supplier_sheets_are_excluded_even_with_supplier_headers(self):
         rows = [
@@ -184,6 +192,8 @@ class LegacySupplierWorkbookScopeTests(unittest.TestCase):
 
         self.assertEqual(result["classification"], NEEDS_MAPPING)
         self.assertIn("LOCAL/IMPORT", result["classification_reasons"][0])
+        staged = extract_staging_rows(workbook, manually_included_sheets={"Supplier To Review"})
+        self.assertEqual([row["segment_start_column"] for row in staged], [1, 6])
 
     def test_report_never_copies_notes_or_contact_cells(self):
         workbook = FakeWorkbook(
@@ -269,6 +279,59 @@ class LegacySupplierWorkbookScopeTests(unittest.TestCase):
         analyze_workbook(FakeWorkbook([sheet]))
 
         self.assertEqual(sheet.rows, before)
+
+    def test_staging_extracts_raw_normalized_values_and_retains_total_as_ignored(self):
+        workbook = FakeWorkbook(
+            [
+                FakeSheet(
+                    "Supplier Anonymous",
+                    [
+                        ["Date", "Poids", "Afacon", "Montant", "Obs"],
+                        [date(2026, 1, 8), 10, 8, 90, "anonymous note"],
+                        ["TOTAL", 10, "", 90, ""],
+                    ],
+                )
+            ]
+        )
+
+        rows = extract_staging_rows(workbook)
+
+        self.assertEqual(rows[0]["validation_status"], STAGE_NEEDS_REVIEW)
+        self.assertEqual(rows[0]["raw_values"]["notes"], "anonymous note")
+        self.assertEqual(rows[0]["normalized_values"]["operation_date"], "2026-01-08")
+        self.assertEqual(rows[0]["normalized_values"]["raw_weight"], "10.000")
+        self.assertEqual(rows[0]["normalized_values"]["calculated_labor_amount"], "80.00")
+        self.assertEqual(rows[0]["normalized_values"]["amount_difference"], "10.00")
+        self.assertTrue(rows[0]["normalized_values"]["requires_review"])
+        self.assertEqual(rows[1]["validation_status"], STAGE_IGNORED_TOTAL)
+
+    def test_staging_keeps_out_of_scope_as_report_only_without_source_cells(self):
+        workbook = FakeWorkbook(
+            [FakeSheet("TPE", [["Date", "Poids", "Montant"], ["2026-01-01", 2, 3]])]
+        )
+
+        rows = extract_staging_rows(workbook)
+
+        self.assertEqual(rows[0]["validation_status"], STAGE_OUT_OF_SCOPE)
+        self.assertEqual(rows[0]["raw_values"], {})
+        self.assertIsNone(rows[0]["proposed_operation_type"])
+
+    def test_special_supplier_template_is_not_given_a_final_operation_guess(self):
+        workbook = FakeWorkbook(
+            [FakeSheet("Ballo", [["Date", "Poids", "Montant"], ["2026-01-01", 2, 3]])]
+        )
+
+        row = extract_staging_rows(workbook)[0]
+
+        self.assertEqual(row["validation_status"], STAGE_NEEDS_REVIEW)
+        self.assertEqual(row["row_number"], 0)
+        self.assertEqual(row["raw_values"], {})
+        self.assertIsNone(row["proposed_operation_type"])
+
+        included = extract_staging_rows(workbook, manually_included_sheets={"Ballo"})[0]
+        self.assertEqual(included["row_number"], 2)
+        self.assertEqual(included["raw_values"]["weight"], 2)
+        self.assertIsNone(included["proposed_operation_type"])
 
 
 if __name__ == "__main__":

@@ -161,11 +161,17 @@ class SuppliersView(QWidget):
         self.btn_receipt.clicked.connect(self.open_structured_receipt_dialog)
         self.btn_receipt.setEnabled(False)
 
+        self.btn_legacy_import = QPushButton(" Import ancien fichier (revue)")
+        self.btn_legacy_import.setProperty("permission_key", "act_sup_legacy_import")
+        self.btn_legacy_import.setProperty("permission_label", "Importer ancien registre fournisseurs")
+        self.btn_legacy_import.clicked.connect(self.open_legacy_import_dialog)
+
         actions_layout.addWidget(self.btn_trans)
         actions_layout.addWidget(self.btn_history)
         form_layout.addLayout(actions_layout)
         form_layout.addWidget(self.btn_accounts)
         form_layout.addWidget(self.btn_receipt)
+        form_layout.addWidget(self.btn_legacy_import)
         form_layout.addSpacing(10)
 
         self.btn_save   = QPushButton("Enregistrer"); self.btn_save.clicked.connect(self.save_supplier)
@@ -410,6 +416,12 @@ class SuppliersView(QWidget):
         self.refresh_account_summary()
         review_text = " Une revue est signalee." if data.get("requires_review") else ""
         QMessageBox.information(self, "Succes", f"Bon d'achat enregistre.{review_text}")
+
+    def open_legacy_import_dialog(self):
+        from .supplier_import_dialog import SupplierLegacyImportDialog
+
+        dialog = SupplierLegacyImportDialog(self.manager, self)
+        dialog.exec()
 
     def open_transaction_dialog(self):
         if not self.current_edit_id: return
