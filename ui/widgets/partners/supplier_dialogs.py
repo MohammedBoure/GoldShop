@@ -764,7 +764,7 @@ class SupplierTransactionDialog(QDialog):
         is_purchase = self.btn_purchase.isChecked()
         is_payment = self.btn_payment.isChecked()
 
-        self.chk_real_move.setChecked(not is_purchase)
+        self.chk_real_move.setChecked(True)
 
         self.selected_metal_ids = []
         self.selected_physical_weight = 0.0
@@ -772,9 +772,9 @@ class SupplierTransactionDialog(QDialog):
         self.btn_select_metals.setText(" Sélect. Pièces (Physique)")
         self.chk_fixing.setChecked(False)
 
-        # إخفاء الخزنة عند شراء الذهب (لأنه قيد محاسبي فقط لزيادة الدين)
+        # A received metal debt is valid only with the matching physical receipt.
         if is_metal and is_purchase:
-            self.coffre_frame.setVisible(False)
+            self.coffre_frame.setVisible(True)
             self.btn_solder.setVisible(False)
             self.fixing_frame.setVisible(False)
         else:

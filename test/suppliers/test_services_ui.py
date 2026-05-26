@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMessageBox
+from database.system_logger import active_user_id
 
 try:
     import qtawesome  # noqa: F401
@@ -332,17 +333,23 @@ class RepairsViewLogicTests(unittest.TestCase):
             "source_id": 2,
             "weight_out": 10.5,
         }
-        with (
-            patch("ui.widgets.services.repairs_view.ReceiveFromArtisanDialog", return_value=dialog),
-            patch("ui.widgets.services.repairs_view.QMessageBox.information"),
-        ):
-            RepairsView.action_receive_from_artisan(view)
+        token = active_user_id.set(12)
+        try:
+            with (
+                patch("ui.widgets.services.repairs_view.ReceiveFromArtisanDialog", return_value=dialog),
+                patch("ui.widgets.services.repairs_view.QMessageBox.information"),
+            ):
+                RepairsView.action_receive_from_artisan(view)
+        finally:
+            active_user_id.reset(token)
 
         calls = manager.suppliers.process_multi_mode_settlement.call_args_list
         self.assertEqual(len(calls), 2)
         self.assertEqual(calls[0].args[1]["items"][1]["mode"], "METAL")
         self.assertTrue(calls[0].args[1]["is_purchase"])
         self.assertTrue(calls[1].args[1]["apply_to_coffre"])
+        self.assertEqual(calls[0].kwargs["user_id"], 12)
+        self.assertEqual(calls[1].kwargs["user_id"], 12)
         manager.repairs.receive_from_artisan.assert_called_once_with(9, 10.5, 100)
 
 

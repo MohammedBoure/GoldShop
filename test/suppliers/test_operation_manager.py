@@ -255,6 +255,199 @@ class SupplierOperationPostingTests(unittest.TestCase):
         self.assertIn("PURCHASE_OPENING_BALANCE_MONEY", cursor.executed[3][1])
 
 
+class SupplierAtomicSettlementTests(unittest.TestCase):
+    def test_cash_payment_writes_supplier_debit_and_linked_cash_movement_in_one_transaction(self):
+        cursor = ScriptedCursor(responses=[ACCOUNT_LOCAL, [], [], [], []], lastrowid=201)
+        conn = FakeConnection(cursor)
+        manager = SupplierOperationManager(FakeDB(conn))
+
+        success, _message, operation_id = manager.post_cash_payment(
+            2, 10, 125, treasury_location_id=6, user_id=9, description="cash"
+        )
+
+        self.assertTrue(success)
+        self.assertEqual(operation_id, 201)
+        self.assertEqual(conn.transactions, 1)
+        self.assertEqual(conn.commits, 1)
+        money_query, money_params = cursor.executed[4]
+        self.assertIn("supplier_operation_id", money_query)
+        self.assertEqual(money_params[0:4], (6, 1, Decimal("-125.00"), "SUPPLIER_PAYMENT"))
+        self.assertEqual(money_params[-2:], (201, 9))
+
+    def test_cash_payment_rolls_back_supplier_debit_when_cash_insert_fails(self):
+        cursor = ScriptedCursor(
+            responses=[ACCOUNT_LOCAL, [], [], [], RuntimeError("cash failed")],
+            lastrowid=202,
+        )
+        conn = FakeConnection(cursor)
+        manager = SupplierOperationManager(FakeDB(conn))
+
+        success, message, operation_id = manager.post_cash_payment(
+            2, 10, 125, treasury_location_id=6, user_id=9
+        )
+
+        self.assertFalse(success)
+        self.assertIsNone(operation_id)
+        self.assertIn("cash failed", message)
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertEqual(conn.commits, 0)
+
+    def test_fixing_records_dedicated_price_and_rolls_back_if_cash_insert_fails(self):
+        cursor = ScriptedCursor(
+            responses=[ACCOUNT_LOCAL, [], [], [], RuntimeError("fixing cash failed")],
+            lastrowid=203,
+        )
+        conn = FakeConnection(cursor)
+        manager = SupplierOperationManager(FakeDB(conn))
+
+        success, message, operation_id = manager.post_metal_fixing_payment(
+            2, 10, 3, 150, treasury_location_id=6, user_id=9
+        )
+
+        self.assertFalse(success)
+        self.assertIsNone(operation_id)
+        self.assertIn("fixing cash failed", message)
+        line_params = cursor.executed[2][1]
+        ledger_params = cursor.executed[3][1]
+        self.assertEqual(line_params[8], Decimal("0.00"))
+        self.assertEqual(line_params[9], Decimal("150.00"))
+        self.assertEqual(ledger_params[8], Decimal("0.00"))
+        self.assertEqual(ledger_params[9], Decimal("150.00"))
+        self.assertEqual(conn.rollbacks, 1)
+
+    def test_metal_payment_locks_consumes_piece_and_records_assay_adjustment(self):
+        piece = {
+            "id": 31,
+            "location_id": 6,
+            "currency_id": 4,
+            "gross_weight": Decimal("10.000"),
+            "loss_weight": Decimal("0.000"),
+            "net_weight": Decimal("10.000"),
+            "purity": Decimal("710"),
+            "status": "AVAILABLE",
+        }
+        cursor = ScriptedCursor(responses=[ACCOUNT_LOCAL, [], [piece], [], [], [], []], lastrowid=204)
+        conn = FakeConnection(cursor)
+        manager = SupplierOperationManager(FakeDB(conn))
+
+        success, _message, operation_id = manager.post_metal_payment(
+            2, 10, [31], treasury_location_id=6, currency_id=4, user_id=9
+        )
+
+        self.assertTrue(success)
+        self.assertEqual(operation_id, 204)
+        statements = "\n".join(query for query, _params in cursor.executed)
+        self.assertIn("FOR UPDATE", cursor.executed[2][0])
+        self.assertIn("UPDATE TreasuryMetals", statements)
+        self.assertEqual(cursor.executed[3][1][7], Decimal("9.467"))
+        self.assertEqual(cursor.executed[5][1][1], "ASSAY_ADJUSTMENT")
+        self.assertEqual(cursor.executed[6][1], (204, 31, 6, 4))
+        self.assertEqual(conn.commits, 1)
+
+    def test_metal_payment_rejects_unavailable_piece_without_supplier_debit(self):
+        piece = {
+            "id": 31, "location_id": 6, "currency_id": 4,
+            "net_weight": Decimal("10"), "purity": Decimal("750"), "status": "CONSUMED",
+        }
+        cursor = ScriptedCursor(responses=[ACCOUNT_LOCAL, [], [piece]], lastrowid=205)
+        conn = FakeConnection(cursor)
+        manager = SupplierOperationManager(FakeDB(conn))
+
+        success, message, _operation_id = manager.post_metal_payment(
+            2, 10, [31], treasury_location_id=6, currency_id=4, user_id=9
+        )
+
+        self.assertFalse(success)
+        self.assertIn("not available", message)
+        self.assertNotIn(
+            "INSERT INTO SupplierTransactions",
+            "\n".join(query for query, _params in cursor.executed),
+        )
+        self.assertEqual(conn.rollbacks, 1)
+
+    def test_metal_payment_rolls_back_before_consumption_when_ledger_insert_fails(self):
+        piece = {
+            "id": 31, "location_id": 6, "currency_id": 4,
+            "net_weight": Decimal("2"), "purity": Decimal("750"), "status": "AVAILABLE",
+        }
+        cursor = ScriptedCursor(
+            responses=[ACCOUNT_LOCAL, [], [piece], [], RuntimeError("ledger failed")],
+            lastrowid=205,
+        )
+        conn = FakeConnection(cursor)
+        manager = SupplierOperationManager(FakeDB(conn))
+
+        success, message, _operation_id = manager.post_metal_payment(
+            2, 10, [31], treasury_location_id=6, currency_id=4, user_id=9
+        )
+
+        self.assertFalse(success)
+        self.assertIn("ledger failed", message)
+        self.assertNotIn(
+            "UPDATE TreasuryMetals",
+            "\n".join(query for query, _params in cursor.executed),
+        )
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertEqual(conn.commits, 0)
+
+    def test_metal_payment_rolls_back_when_piece_consumption_fails(self):
+        piece = {
+            "id": 31, "location_id": 6, "currency_id": 4,
+            "net_weight": Decimal("2"), "purity": Decimal("750"), "status": "AVAILABLE",
+        }
+        cursor = ScriptedCursor(responses=[ACCOUNT_LOCAL, [], [piece], [], [], []], lastrowid=206, rowcount=0)
+        conn = FakeConnection(cursor)
+        manager = SupplierOperationManager(FakeDB(conn))
+
+        success, message, _operation_id = manager.post_metal_payment(
+            2, 10, [31], treasury_location_id=6, currency_id=4, user_id=9
+        )
+
+        self.assertFalse(success)
+        self.assertIn("could not be consumed", message)
+        self.assertIn(
+            "INSERT INTO SupplierTransactions",
+            "\n".join(query for query, _params in cursor.executed),
+        )
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertEqual(conn.commits, 0)
+
+    def test_atomic_receipt_posts_physical_piece_with_supplier_credit(self):
+        cursor = ScriptedCursor(responses=[ACCOUNT_LOCAL, [], [], [], []], lastrowid=207)
+        conn = FakeConnection(cursor)
+        manager = SupplierOperationManager(FakeDB(conn))
+
+        success, _message = manager.process_atomic_settlement(
+            2,
+            {
+                "supplier_account_id": 10,
+                "apply_to_coffre": True,
+                "coffre_id": 6,
+                "is_purchase": True,
+                "items": [{"mode": "METAL", "source_id": 4, "paid_value": 10, "titre_paye": 710}],
+            },
+            user_id=9,
+        )
+
+        self.assertTrue(success)
+        statements = "\n".join(query for query, _params in cursor.executed)
+        self.assertIn("INSERT INTO TreasuryMetals", statements)
+        self.assertIn("INSERT INTO SupplierTransactions", statements)
+        self.assertEqual(cursor.executed[4][1][-1], 207)
+        self.assertEqual(conn.transactions, 1)
+        self.assertEqual(conn.commits, 1)
+
+    def test_atomic_settlement_requires_authenticated_user_before_opening_transaction(self):
+        manager = SupplierOperationManager(FakeDB())
+
+        success, message = manager.process_atomic_settlement(
+            2, {"items": [{"mode": "MONEY", "value": 10}]}, user_id=None
+        )
+
+        self.assertFalse(success)
+        self.assertIn("authenticated user", message)
+
+
 class SupplierOperationBalanceTests(unittest.TestCase):
     def test_local_import_and_legacy_rows_have_separate_and_total_balances(self):
         accounts = [

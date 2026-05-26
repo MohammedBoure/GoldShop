@@ -30,6 +30,7 @@ def manager_fixture(db=None):
     return SimpleNamespace(
         db=db or FakeDB(FakeConnection(ScriptedCursor())),
         suppliers=MagicMock(),
+        supplier_operations=MagicMock(),
         treasury=MagicMock(),
         currencies=MagicMock(),
     )
@@ -295,6 +296,8 @@ class ArtisansTableAndCrudTests(QtArtisanTestCase):
 class ArtisanPaymentActionTests(QtArtisanTestCase):
     def setUp(self):
         super().setUp()
+        token = active_user_id.set(11)
+        self.addCleanup(active_user_id.reset, token)
         self.manager, self.view = self.create_view()
         self.select_artisan(self.view, self.manager)
         self.manager.treasury.get_all_locations.return_value = [{"id": 2, "name": "Caisse", "type": "REGISTER"}]
@@ -309,7 +312,7 @@ class ArtisanPaymentActionTests(QtArtisanTestCase):
         return patch.object(artisans_module, "ArtisanPaymentDialog", return_value=dialog)
 
     def test_cash_payment_sends_negative_treasury_settlement_inputs_and_refreshes(self):
-        self.manager.suppliers.process_multi_mode_settlement.return_value = (True, "ok")
+        self.manager.supplier_operations.process_atomic_settlement.return_value = (True, "ok")
         data = {
             "amount": 125,
             "source_id": 2,
@@ -325,10 +328,10 @@ class ArtisanPaymentActionTests(QtArtisanTestCase):
         finally:
             active_user_id.reset(token)
 
-        call = self.manager.suppliers.process_multi_mode_settlement.call_args
+        call = self.manager.supplier_operations.process_atomic_settlement.call_args
         settlement = call.args[1]
         self.assertEqual(call.args[0], 3)
-        self.assertEqual(call.kwargs["user_id"], 19)
+        self.assertEqual(call.args[2], 19)
         self.assertEqual(settlement["items"][0], {
             "mode": "MONEY",
             "source_id": 1,
@@ -344,10 +347,10 @@ class ArtisanPaymentActionTests(QtArtisanTestCase):
         self.view.load_artisan_history.assert_called_once_with(3)
 
     def test_gold_and_silver_payments_are_sent_as_metal_weights(self):
-        self.manager.suppliers.process_multi_mode_settlement.return_value = (True, "ok")
+        self.manager.supplier_operations.process_atomic_settlement.return_value = (True, "ok")
         for currency_id, code in ((4, "OR"), (5, "ARG")):
             with self.subTest(code=code):
-                self.manager.suppliers.process_multi_mode_settlement.reset_mock()
+                self.manager.supplier_operations.process_atomic_settlement.reset_mock()
                 data = {
                     "amount": 2.75,
                     "source_id": 2,
@@ -357,7 +360,7 @@ class ArtisanPaymentActionTests(QtArtisanTestCase):
                 }
                 with self.run_dialog_payment(data), patch.object(QMessageBox, "information"):
                     self.view.action_pay_artisan()
-                item = self.manager.suppliers.process_multi_mode_settlement.call_args.args[1]["items"][0]
+                item = self.manager.supplier_operations.process_atomic_settlement.call_args.args[1]["items"][0]
                 self.assertEqual(item["mode"], "METAL")
                 self.assertEqual(item["source_name"], code)
                 self.assertEqual(item["value"], 2.75)
@@ -365,7 +368,7 @@ class ArtisanPaymentActionTests(QtArtisanTestCase):
     def test_mocked_invalid_payment_does_not_reach_manager(self):
         for value in (0, -2, math.nan):
             with self.subTest(value=value):
-                self.manager.suppliers.process_multi_mode_settlement.reset_mock()
+                self.manager.supplier_operations.process_atomic_settlement.reset_mock()
                 data = {
                     "amount": value,
                     "source_id": 2,
@@ -375,10 +378,10 @@ class ArtisanPaymentActionTests(QtArtisanTestCase):
                 }
                 with self.run_dialog_payment(data), patch.object(QMessageBox, "warning"):
                     self.view.action_pay_artisan()
-                self.manager.suppliers.process_multi_mode_settlement.assert_not_called()
+                self.manager.supplier_operations.process_atomic_settlement.assert_not_called()
 
     def test_failed_settlement_warns_without_success_or_refresh(self):
-        self.manager.suppliers.process_multi_mode_settlement.return_value = (False, "cash failed")
+        self.manager.supplier_operations.process_atomic_settlement.return_value = (False, "cash failed")
         data = {
             "amount": 50,
             "source_id": 2,

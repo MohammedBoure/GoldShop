@@ -13,6 +13,7 @@ import qtawesome as qta
 import datetime
 import logging
 
+from database.system_logger import active_user_id
 from ui.deferred_loading import defer_initial_load
 
 # =============================================================================
@@ -323,45 +324,19 @@ class SuppliersView(QWidget):
         if not dlg.exec(): return
 
         data = dlg.get_final_data()
-        success, msg = self.manager.suppliers.process_multi_mode_settlement(
-            self.current_edit_id, data, 1
+        operator_id = active_user_id.get()
+        if not operator_id:
+            QMessageBox.critical(
+                self,
+                "Erreur",
+                "Une session utilisateur authentifiee est requise pour cette operation.",
+            )
+            return
+        success, msg = self.manager.supplier_operations.process_atomic_settlement(
+            self.current_edit_id, data, operator_id
         )
 
         if success:
-            if data['apply_to_coffre']:
-                for item in data['items']:
-                    # 🟢 1. التعامل مع القطع الفيزيائية (تحديث المخزون)
-                    if item['mode'] == 'METAL':
-                        if data['is_purchase']:
-                            # شراء (دخول للخزنة): إضافة قطعة جديدة
-                            self.manager.treasury_metals.add_metal(
-                                location_id=data['coffre_id'],
-                                currency_id=item['source_id'],
-                                gross_weight=item['paid_value'],
-                                loss_weight=0.0,
-                                purity=item['titre_paye'],
-                                is_assayed=item.get('is_assayed', False),
-                                description=f"Achat fournisseur: {supplier_name} | {item['note']}",
-                                user_id=1
-                            )
-                        else:
-                            # دفع (خروج من الخزنة): سحب القطع المحددة
-                            for m_id in item.get('metal_ids', []):
-                                self.manager.treasury_metals.consume_metal(m_id)
-
-                    # 🟢 2. المعالجة المحاسبية لفارق العيار (الخسارة/الربح في التحويل)
-                    if item.get('is_casse') and item.get('perte', 0) != 0 and not data['is_purchase']:
-                        self.manager.cash_box.add_transaction(
-                            location_id=data['coffre_id'],
-                            currency_id=item['source_id'],
-                            amount=-item['perte'],
-                            transaction_type='WITHDRAWAL',
-                            description=(
-                                f"Ajustement titre (Fournisseur: {supplier_name}) : "
-                                f"payé {item['paid_value']:.3f}g @{item['titre_paye']:.0f}‰ "
-                                f"→ compte {item['value']:.3f}g @{data['supplier_purity']:.0f}‰"
-                            ),
-                        )
             self.load_data()
             QMessageBox.information(self, "Succès", "✅ Opération enregistrée avec succès.")
         else:

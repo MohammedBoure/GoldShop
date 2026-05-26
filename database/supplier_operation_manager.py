@@ -1,4 +1,4 @@
-"""Structured supplier operation posting without treasury or inventory effects."""
+"""Structured supplier operations and atomic treasury-backed settlements."""
 
 from __future__ import annotations
 
@@ -14,9 +14,20 @@ OperationResult = Tuple[bool, str, Optional[int]]
 
 @log_methods("SupplierOperationManager")
 class SupplierOperationManager:
-    """Creates supplier documents and posts only their supplier-ledger effects."""
+    """Creates supplier documents and posts treasury-backed settlements atomically."""
 
-    VALID_OPERATION_TYPES = {"OPENING_BALANCE", "GOODS_RECEIPT", "LABOR_CHARGE"}
+    VALID_OPERATION_TYPES = {
+        "OPENING_BALANCE",
+        "GOODS_RECEIPT",
+        "LABOR_CHARGE",
+        "CASH_PAYMENT",
+        "METAL_PAYMENT",
+        "METAL_FIXING_PAYMENT",
+        "RETURN_TO_SUPPLIER",
+        "ASSAY_ADJUSTMENT",
+        "REVERSAL",
+        "SETTLEMENT",
+    }
     WEIGHT_QUANTUM = Decimal("0.001")
     MONEY_QUANTUM = Decimal("0.01")
     PURITY_QUANTUM = Decimal("0.01")
@@ -87,18 +98,82 @@ class SupplierOperationManager:
             resolved = account
         else:
             resolved = {
-            "id": account[0],
-            "supplier_id": account[1],
-            "code": account[2],
-            "name": account[3],
-            "account_type": account[4],
-            "reference_metal_type_id": account[5],
-            "reference_purity": account[6],
-            "is_active": account[7],
-        }
+                "id": account[0],
+                "supplier_id": account[1],
+                "code": account[2],
+                "name": account[3],
+                "account_type": account[4],
+                "reference_metal_type_id": account[5],
+                "reference_purity": account[6],
+                "is_active": account[7],
+            }
         if not resolved.get("is_active", True):
             raise ValueError("Supplier account is inactive.")
         return resolved
+
+    def _resolve_settlement_account(self, cursor, supplier_id: int, data: Dict) -> Dict:
+        account_id = data.get("supplier_account_id")
+        if account_id:
+            return self._load_account(cursor, supplier_id, account_id)
+
+        cursor.execute(
+            """
+            SELECT id, supplier_id, code, name, account_type,
+                   reference_metal_type_id, reference_purity, is_active
+            FROM SupplierAccounts
+            WHERE supplier_id = %s AND code = 'DEFAULT'
+            LIMIT 1
+            FOR UPDATE
+            """,
+            (supplier_id,),
+        )
+        account = cursor.fetchone()
+        if account:
+            if isinstance(account, dict):
+                if not account.get("is_active", True):
+                    raise ValueError("Supplier account is inactive.")
+                return account
+            return self._load_account(cursor, supplier_id, account[0])
+
+        cursor.execute(
+            """
+            SELECT s.base_metal_type_id, mt.purity_value
+            FROM Suppliers s
+            LEFT JOIN MetalTypes mt ON mt.id = s.base_metal_type_id
+            WHERE s.id = %s
+            LIMIT 1
+            FOR UPDATE
+            """,
+            (supplier_id,),
+        )
+        supplier = cursor.fetchone()
+        if not supplier:
+            raise ValueError("Supplier was not found.")
+        reference_metal_type_id = self._row_value(supplier, "base_metal_type_id", 0)
+        reference_purity = data.get("supplier_purity") or self._row_value(
+            supplier, "purity_value", 1
+        )
+        cursor.execute(
+            """
+            INSERT INTO SupplierAccounts
+            (
+                supplier_id, code, name, account_type,
+                reference_metal_type_id, reference_purity, is_active
+            )
+            VALUES (%s, 'DEFAULT', 'Default', 'DEFAULT', %s, %s, TRUE)
+            """,
+            (supplier_id, reference_metal_type_id, reference_purity),
+        )
+        return {
+            "id": int(cursor.lastrowid),
+            "supplier_id": supplier_id,
+            "code": "DEFAULT",
+            "name": "Default",
+            "account_type": "DEFAULT",
+            "reference_metal_type_id": reference_metal_type_id,
+            "reference_purity": reference_purity,
+            "is_active": True,
+        }
 
     def _prepare_line(self, line: Dict, account: Dict, line_type: str) -> Dict:
         raw_weight = self._weight(line.get("raw_weight"))
@@ -317,6 +392,167 @@ class SupplierOperationManager:
             ),
         )
 
+    @classmethod
+    def _payment_line(
+        cls,
+        line_type: str,
+        *,
+        item_description: str = "",
+        raw_weight=0,
+        accounted_weight=0,
+        input_purity=0,
+        fixing_price=0,
+        money_amount=0,
+        currency_id=None,
+        notes: str = "",
+        source_reference: str = None,
+    ) -> Dict:
+        return {
+            "line_type": line_type,
+            "asset_code": None,
+            "item_description": item_description,
+            "input_metal_type_id": None,
+            "input_purity": cls._decimal(input_purity, "input_purity", cls.ZERO).quantize(
+                cls.PURITY_QUANTUM, rounding=ROUND_HALF_UP
+            ),
+            "raw_weight": cls._weight(raw_weight),
+            "accounted_weight": cls._weight(accounted_weight, "accounted_weight"),
+            "labor_price_per_gram": cls.ZERO.quantize(cls.MONEY_QUANTUM),
+            "fixing_price_per_gram": cls._money(fixing_price, "fixing_price_per_gram"),
+            "labor_amount": cls.ZERO.quantize(cls.MONEY_QUANTUM),
+            "money_amount": cls._money(money_amount, "money_amount"),
+            "amount_difference": cls.ZERO.quantize(cls.MONEY_QUANTUM),
+            "requires_review": False,
+            "currency_id": currency_id,
+            "notes": notes,
+            "source_row_reference": source_reference,
+        }
+
+    @staticmethod
+    def _insert_metal_debit(
+        cursor, operation: Dict, account: Dict, line: Dict, transaction_type: str
+    ) -> int:
+        cursor.execute(
+            """
+            INSERT INTO SupplierTransactions
+            (
+                supplier_id, supplier_account_id, operation_id, transaction_date,
+                type, metal_type_id, amount, amount_debit, amount_credit,
+                accounted_weight_debit, accounted_weight_credit,
+                labor_price_per_gram, fixing_price_per_gram, input_metal_type_id,
+                raw_weight, description
+            )
+            VALUES (%s, %s, %s, COALESCE(%s, NOW()), %s, %s, %s, 0, 0, %s, 0, %s, %s, %s, %s, %s)
+            """,
+            (
+                operation["supplier_id"],
+                operation["supplier_account_id"],
+                operation["id"],
+                operation.get("operation_date"),
+                transaction_type,
+                account.get("reference_metal_type_id"),
+                line["accounted_weight"],
+                line["accounted_weight"],
+                line["labor_price_per_gram"],
+                line["fixing_price_per_gram"],
+                line["input_metal_type_id"],
+                line["raw_weight"],
+                operation.get("description"),
+            ),
+        )
+        return int(cursor.lastrowid)
+
+    @staticmethod
+    def _insert_money_debit(cursor, operation: Dict, line: Dict, transaction_type: str) -> int:
+        cursor.execute(
+            """
+            INSERT INTO SupplierTransactions
+            (
+                supplier_id, supplier_account_id, operation_id, transaction_date,
+                type, currency_id, amount, amount_debit, amount_credit,
+                accounted_weight_debit, accounted_weight_credit,
+                labor_price_per_gram, fixing_price_per_gram, input_metal_type_id,
+                raw_weight, description
+            )
+            VALUES (%s, %s, %s, COALESCE(%s, NOW()), %s, %s, %s, %s, 0, 0, 0, 0, 0, NULL, 0, %s)
+            """,
+            (
+                operation["supplier_id"],
+                operation["supplier_account_id"],
+                operation["id"],
+                operation.get("operation_date"),
+                transaction_type,
+                line["currency_id"] or SupplierOperationManager.BASE_CURRENCY_ID,
+                line["money_amount"],
+                line["money_amount"],
+                operation.get("description"),
+            ),
+        )
+        return int(cursor.lastrowid)
+
+    @staticmethod
+    def _insert_cash_movement(
+        cursor,
+        operation: Dict,
+        location_id: int,
+        amount: Decimal,
+        transaction_type: str,
+        user_id: int,
+        supplier_transaction_id: int,
+    ) -> None:
+        cursor.execute(
+            """
+            INSERT INTO MoneyTransactions
+            (
+                location_id, currency_id, amount, transaction_type, description,
+                related_supplier_transaction_id, supplier_operation_id, user_id
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                location_id,
+                SupplierOperationManager.BASE_CURRENCY_ID,
+                -amount,
+                transaction_type,
+                operation.get("description"),
+                supplier_transaction_id,
+                operation["id"],
+                user_id,
+            ),
+        )
+
+    def _new_posted_operation(
+        self,
+        cursor,
+        supplier_id: int,
+        account: Dict,
+        operation_type: str,
+        user_id: int,
+        description: str = "",
+        operation_date=None,
+        source_kind: str = "MANUAL",
+    ) -> Dict:
+        operation_id = self._insert_operation(
+            cursor,
+            supplier_id,
+            account["id"],
+            operation_type,
+            "POSTED",
+            user_id,
+            operation_date,
+            description,
+            source_kind,
+            None,
+        )
+        return {
+            "id": operation_id,
+            "supplier_id": supplier_id,
+            "supplier_account_id": account["id"],
+            "operation_type": operation_type,
+            "operation_date": operation_date,
+            "description": description,
+        }
+
     def _post_lines(self, cursor, operation: Dict, account: Dict, lines: List[Dict]) -> None:
         operation_type = operation["operation_type"]
         for line in lines:
@@ -328,6 +564,269 @@ class SupplierOperationManager:
                 self._insert_money_credit(
                     cursor, operation, line, f"PURCHASE_{operation_type}_MONEY"
                 )
+
+    def _run_atomic_settlement(self, action) -> OperationResult:
+        conn = None
+        try:
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+            operation_id = action(cursor)
+            conn.commit()
+            return True, "Supplier settlement posted.", operation_id
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            logging.error("Unable to post atomic supplier settlement: %s", exc)
+            return False, str(exc), None
+        finally:
+            if conn:
+                conn.close()
+
+    @staticmethod
+    def _require_financial_user(user_id: int) -> None:
+        if not user_id:
+            raise ValueError("An authenticated user is required for a financial settlement.")
+
+    def _post_cash_payment_in_transaction(
+        self,
+        cursor,
+        supplier_id: int,
+        account: Dict,
+        amount,
+        location_id: int,
+        user_id: int,
+        description: str = "",
+    ) -> int:
+        if not location_id:
+            raise ValueError("A treasury location is required for a cash payment.")
+        money = self._money(amount, "amount")
+        if money <= self.ZERO:
+            raise ValueError("Cash payment amount must be positive.")
+        operation = self._new_posted_operation(
+            cursor, supplier_id, account, "CASH_PAYMENT", user_id, description
+        )
+        line = self._payment_line(
+            "CASH_PAYMENT",
+            item_description="Cash settlement of supplier DZD debt",
+            money_amount=money,
+            currency_id=self.BASE_CURRENCY_ID,
+            notes=description,
+        )
+        self._insert_line(cursor, operation["id"], line)
+        transaction_id = self._insert_money_debit(
+            cursor, operation, line, "PAYMENT_CASH"
+        )
+        self._insert_cash_movement(
+            cursor, operation, location_id, money, "SUPPLIER_PAYMENT", user_id, transaction_id
+        )
+        return operation["id"]
+
+    def _post_fixing_payment_in_transaction(
+        self,
+        cursor,
+        supplier_id: int,
+        account: Dict,
+        accounted_weight,
+        fixing_price,
+        location_id: int,
+        user_id: int,
+        description: str = "",
+    ) -> int:
+        if not location_id:
+            raise ValueError("A treasury location is required for a fixing payment.")
+        weight = self._weight(accounted_weight, "accounted_weight")
+        price = self._money(fixing_price, "fixing_price_per_gram")
+        if weight <= self.ZERO or price <= self.ZERO:
+            raise ValueError("Fixing weight and fixing price must be positive.")
+        cash_amount = (weight * price).quantize(self.MONEY_QUANTUM, rounding=ROUND_HALF_UP)
+        operation = self._new_posted_operation(
+            cursor, supplier_id, account, "METAL_FIXING_PAYMENT", user_id, description
+        )
+        line = self._payment_line(
+            "METAL_FIXING_PAYMENT",
+            item_description="Cash settlement of metal debt at fixing price",
+            raw_weight=weight,
+            accounted_weight=weight,
+            input_purity=account.get("reference_purity") or 0,
+            fixing_price=price,
+            money_amount=cash_amount,
+            currency_id=self.BASE_CURRENCY_ID,
+            notes=description,
+        )
+        self._insert_line(cursor, operation["id"], line)
+        transaction_id = self._insert_metal_debit(
+            cursor, operation, account, line, "PAYMENT_FIXING"
+        )
+        self._insert_cash_movement(
+            cursor,
+            operation,
+            location_id,
+            cash_amount,
+            "SUPPLIER_FIXING",
+            user_id,
+            transaction_id,
+        )
+        return operation["id"]
+
+    @staticmethod
+    def _piece_value(piece: Dict, key: str):
+        return piece.get(key) if isinstance(piece, dict) else None
+
+    def _lock_metal_pieces(self, cursor, metal_ids: Iterable[int]) -> List[Dict]:
+        ids = [int(metal_id) for metal_id in metal_ids or []]
+        if not ids or len(ids) != len(set(ids)):
+            raise ValueError("At least one unique treasury metal piece is required.")
+        placeholders = ", ".join(["%s"] * len(ids))
+        cursor.execute(
+            f"""
+            SELECT id, location_id, currency_id, gross_weight, loss_weight,
+                   net_weight, purity, status
+            FROM TreasuryMetals
+            WHERE id IN ({placeholders})
+            FOR UPDATE
+            """,
+            tuple(ids),
+        )
+        pieces = list(cursor.fetchall() or [])
+        if len(pieces) != len(ids):
+            raise ValueError("A selected treasury metal piece was not found.")
+        return pieces
+
+    def _post_metal_payment_in_transaction(
+        self,
+        cursor,
+        supplier_id: int,
+        account: Dict,
+        metal_ids: Iterable[int],
+        location_id: int,
+        currency_id: int,
+        user_id: int,
+        description: str = "",
+        operation_type: str = "METAL_PAYMENT",
+    ) -> int:
+        if not location_id or not currency_id:
+            raise ValueError("Treasury location and metal currency are required.")
+        if not account.get("reference_metal_type_id") or not account.get("reference_purity"):
+            raise ValueError("A metal payment requires a metal-referenced supplier account.")
+        operation = self._new_posted_operation(
+            cursor, supplier_id, account, operation_type, user_id, description
+        )
+        pieces = self._lock_metal_pieces(cursor, metal_ids)
+        reference_purity = self._decimal(
+            account.get("reference_purity"), "account_reference_purity"
+        )
+        for piece in pieces:
+            piece_id = int(self._piece_value(piece, "id"))
+            if self._piece_value(piece, "status") != "AVAILABLE":
+                raise ValueError(f"Treasury metal piece {piece_id} is not available.")
+            if int(self._piece_value(piece, "location_id")) != int(location_id):
+                raise ValueError(f"Treasury metal piece {piece_id} is in another location.")
+            if int(self._piece_value(piece, "currency_id")) != int(currency_id):
+                raise ValueError(f"Treasury metal piece {piece_id} has another currency.")
+            raw_weight = self._piece_value(piece, "net_weight")
+            input_purity = self._piece_value(piece, "purity")
+            line = self._prepare_line(
+                {
+                    "line_type": operation_type,
+                    "raw_weight": raw_weight,
+                    "input_purity": input_purity,
+                    "item_description": f"Treasury metal piece {piece_id}",
+                    "notes": description,
+                    "source_row_reference": f"TreasuryMetals:{piece_id}",
+                },
+                account,
+                operation_type,
+            )
+            self._insert_line(cursor, operation["id"], line)
+            ledger_type = (
+                "RETURN_TO_SUPPLIER"
+                if operation_type == "RETURN_TO_SUPPLIER"
+                else "PAYMENT_METAL"
+            )
+            self._insert_metal_debit(cursor, operation, account, line, ledger_type)
+            assay_difference = (line["accounted_weight"] - line["raw_weight"]).quantize(
+                self.WEIGHT_QUANTUM, rounding=ROUND_HALF_UP
+            )
+            if assay_difference != self.ZERO:
+                adjustment = self._payment_line(
+                    "ASSAY_ADJUSTMENT",
+                    item_description="Purity conversion adjustment for physical payment",
+                    raw_weight=line["raw_weight"],
+                    input_purity=input_purity,
+                    notes=(
+                        f"Piece {piece_id}: {line['raw_weight']} g at {input_purity} "
+                        f"converted to {line['accounted_weight']} g at {reference_purity}."
+                    ),
+                    source_reference=f"TreasuryMetals:{piece_id}",
+                )
+                adjustment["accounted_weight"] = assay_difference
+                self._insert_line(cursor, operation["id"], adjustment)
+            cursor.execute(
+                """
+                UPDATE TreasuryMetals
+                SET status = 'CONSUMED', consumed_at = CURRENT_TIMESTAMP,
+                    consumed_by_supplier_operation_id = %s
+                WHERE id = %s AND status = 'AVAILABLE'
+                  AND location_id = %s AND currency_id = %s
+                """,
+                (operation["id"], piece_id, location_id, currency_id),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError(f"Treasury metal piece {piece_id} could not be consumed.")
+        return operation["id"]
+
+    def _post_received_metals_in_transaction(
+        self,
+        cursor,
+        supplier_id: int,
+        account: Dict,
+        lines: Iterable[Dict],
+        location_id: int,
+        currency_id: int,
+        user_id: int,
+        description: str = "",
+    ) -> int:
+        if not location_id or not currency_id:
+            raise ValueError("Received supplier metal requires a treasury location and currency.")
+        source_lines = list(lines or [])
+        if not source_lines:
+            raise ValueError("At least one received metal line is required.")
+        operation = self._new_posted_operation(
+            cursor, supplier_id, account, "GOODS_RECEIPT", user_id, description
+        )
+        for source_line in source_lines:
+            prepared = self._prepare_line(source_line, account, "GOODS_RECEIPT")
+            if prepared["raw_weight"] <= self.ZERO:
+                raise ValueError("Received metal weight must be positive.")
+            self._insert_line(cursor, operation["id"], prepared)
+            self._insert_metal_credit(cursor, operation, account, prepared, "PURCHASE_GOODS_RECEIPT_METAL")
+            if prepared["money_amount"] > self.ZERO:
+                self._insert_money_credit(
+                    cursor, operation, prepared, "PURCHASE_GOODS_RECEIPT_MONEY"
+                )
+            cursor.execute(
+                """
+                INSERT INTO TreasuryMetals
+                (
+                    location_id, currency_id, gross_weight, loss_weight,
+                    purity, is_assayed, description, status, added_by_user_id,
+                    received_supplier_operation_id
+                )
+                VALUES (%s, %s, %s, 0, %s, %s, %s, 'AVAILABLE', %s, %s)
+                """,
+                (
+                    location_id,
+                    currency_id,
+                    prepared["raw_weight"],
+                    prepared["input_purity"],
+                    bool(source_line.get("is_assayed", False)),
+                    description,
+                    user_id,
+                    operation["id"],
+                ),
+            )
+        return operation["id"]
 
     def create_draft_operation(
         self,
@@ -499,6 +998,254 @@ class SupplierOperationManager:
             "OPENING_BALANCE", supplier_id, supplier_account_id, lines, user_id,
             description, operation_date, source_kind, legacy_batch_id, operation_id,
         )
+
+    def post_cash_payment(
+        self,
+        supplier_id: int,
+        supplier_account_id: int,
+        amount,
+        treasury_location_id: int,
+        user_id: int,
+        description: str = "",
+    ) -> OperationResult:
+        try:
+            self._require_financial_user(user_id)
+        except ValueError as exc:
+            return False, str(exc), None
+
+        def action(cursor):
+            account = self._load_account(cursor, supplier_id, supplier_account_id)
+            return self._post_cash_payment_in_transaction(
+                cursor, supplier_id, account, amount, treasury_location_id, user_id, description
+            )
+
+        return self._run_atomic_settlement(action)
+
+    def post_metal_fixing_payment(
+        self,
+        supplier_id: int,
+        supplier_account_id: int,
+        accounted_weight,
+        fixing_price_per_gram,
+        treasury_location_id: int,
+        user_id: int,
+        description: str = "",
+    ) -> OperationResult:
+        try:
+            self._require_financial_user(user_id)
+        except ValueError as exc:
+            return False, str(exc), None
+
+        def action(cursor):
+            account = self._load_account(cursor, supplier_id, supplier_account_id)
+            return self._post_fixing_payment_in_transaction(
+                cursor,
+                supplier_id,
+                account,
+                accounted_weight,
+                fixing_price_per_gram,
+                treasury_location_id,
+                user_id,
+                description,
+            )
+
+        return self._run_atomic_settlement(action)
+
+    def post_metal_payment(
+        self,
+        supplier_id: int,
+        supplier_account_id: int,
+        metal_ids: Iterable[int],
+        treasury_location_id: int,
+        currency_id: int,
+        user_id: int,
+        description: str = "",
+    ) -> OperationResult:
+        try:
+            self._require_financial_user(user_id)
+        except ValueError as exc:
+            return False, str(exc), None
+
+        def action(cursor):
+            account = self._load_account(cursor, supplier_id, supplier_account_id)
+            return self._post_metal_payment_in_transaction(
+                cursor,
+                supplier_id,
+                account,
+                metal_ids,
+                treasury_location_id,
+                currency_id,
+                user_id,
+                description,
+            )
+
+        return self._run_atomic_settlement(action)
+
+    def post_return_to_supplier(
+        self,
+        supplier_id: int,
+        supplier_account_id: int,
+        metal_ids: Iterable[int],
+        treasury_location_id: int,
+        currency_id: int,
+        user_id: int,
+        description: str = "",
+    ) -> OperationResult:
+        try:
+            self._require_financial_user(user_id)
+        except ValueError as exc:
+            return False, str(exc), None
+
+        def action(cursor):
+            account = self._load_account(cursor, supplier_id, supplier_account_id)
+            return self._post_metal_payment_in_transaction(
+                cursor,
+                supplier_id,
+                account,
+                metal_ids,
+                treasury_location_id,
+                currency_id,
+                user_id,
+                description,
+                operation_type="RETURN_TO_SUPPLIER",
+            )
+
+        return self._run_atomic_settlement(action)
+
+    def create_reversal_draft(
+        self,
+        supplier_id: int,
+        supplier_account_id: int,
+        reversed_operation_id: int,
+        user_id: int,
+        description: str = "",
+    ) -> OperationResult:
+        try:
+            self._require_financial_user(user_id)
+        except ValueError as exc:
+            return False, str(exc), None
+
+        def action(cursor):
+            self._load_account(cursor, supplier_id, supplier_account_id)
+            cursor.execute(
+                """
+                SELECT id, status
+                FROM SupplierOperations
+                WHERE id = %s AND supplier_id = %s
+                FOR UPDATE
+                """,
+                (reversed_operation_id, supplier_id),
+            )
+            existing = cursor.fetchone()
+            if not existing or self._row_value(existing, "status", 1) != "POSTED":
+                raise ValueError("Only a posted supplier operation can be reversed.")
+            operation_id = self._insert_operation(
+                cursor,
+                supplier_id,
+                supplier_account_id,
+                "REVERSAL",
+                "DRAFT",
+                user_id,
+                None,
+                description,
+                "MANUAL",
+                None,
+            )
+            cursor.execute(
+                "UPDATE SupplierOperations SET reversed_operation_id = %s WHERE id = %s",
+                (reversed_operation_id, operation_id),
+            )
+            return operation_id
+
+        return self._run_atomic_settlement(action)
+
+    def process_atomic_settlement(self, supplier_id: int, data: Dict, user_id: int) -> Tuple[bool, str]:
+        try:
+            self._require_financial_user(user_id)
+            items = list(data.get("items") or [])
+            if not items:
+                raise ValueError("At least one settlement item is required.")
+            if not data.get("apply_to_coffre") or not data.get("coffre_id"):
+                raise ValueError("A real treasury movement is required for supplier settlement.")
+        except ValueError as exc:
+            return False, str(exc)
+
+        def action(cursor):
+            account = self._resolve_settlement_account(cursor, supplier_id, data)
+            description = str(data.get("description") or "Supplier settlement")
+            if data.get("is_purchase"):
+                receipt_lines = []
+                source_currency = None
+                for item in items:
+                    if str(item.get("mode") or "").upper() != "METAL":
+                        raise ValueError("A supplier receipt must identify received physical metal.")
+                    if source_currency not in (None, item.get("source_id")):
+                        raise ValueError("Received pieces with different currencies require separate receipts.")
+                    source_currency = item.get("source_id")
+                    receipt_lines.append(
+                        {
+                            "raw_weight": item.get("paid_value", item.get("value")),
+                            "input_purity": item.get("titre_paye") or data.get("supplier_purity"),
+                            "notes": item.get("note"),
+                            "is_assayed": item.get("is_assayed", False),
+                        }
+                    )
+                return self._post_received_metals_in_transaction(
+                    cursor,
+                    supplier_id,
+                    account,
+                    receipt_lines,
+                    data["coffre_id"],
+                    source_currency,
+                    user_id,
+                    description,
+                )
+
+            first_operation_id = None
+            for item in items:
+                mode = str(item.get("mode") or "").upper()
+                item_description = str(item.get("note") or description)
+                if mode == "MONEY":
+                    if int(item.get("source_id") or self.BASE_CURRENCY_ID) != self.BASE_CURRENCY_ID:
+                        raise ValueError("Cash supplier settlement must be posted in DZD.")
+                    operation_id = self._post_cash_payment_in_transaction(
+                        cursor,
+                        supplier_id,
+                        account,
+                        item.get("paid_value", item.get("value")),
+                        data["coffre_id"],
+                        user_id,
+                        item_description,
+                    )
+                elif mode == "METAL" and item.get("is_fixing"):
+                    operation_id = self._post_fixing_payment_in_transaction(
+                        cursor,
+                        supplier_id,
+                        account,
+                        item.get("value"),
+                        item.get("fixing_price"),
+                        data["coffre_id"],
+                        user_id,
+                        item_description,
+                    )
+                elif mode == "METAL":
+                    operation_id = self._post_metal_payment_in_transaction(
+                        cursor,
+                        supplier_id,
+                        account,
+                        item.get("metal_ids"),
+                        data["coffre_id"],
+                        item.get("source_id"),
+                        user_id,
+                        item_description,
+                    )
+                else:
+                    raise ValueError("Unsupported supplier settlement item.")
+                first_operation_id = first_operation_id or operation_id
+            return first_operation_id
+
+        success, message, _operation_id = self._run_atomic_settlement(action)
+        return success, message
 
     @staticmethod
     def _add_initial_balance(bucket: Dict, row: Dict) -> None:

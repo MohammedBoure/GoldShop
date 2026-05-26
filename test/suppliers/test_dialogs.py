@@ -138,7 +138,7 @@ class SupplierDialogCalculationTests(unittest.TestCase):
         dialog.spin_val.setSuffix.assert_called_once_with("  DA")
         dialog.lbl_val.setText.assert_called_once_with("Montant :")
 
-    def test_gold_purchase_context_hides_real_move_and_accepts_weight(self):
+    def test_gold_purchase_context_requires_visible_real_treasury_receipt(self):
         dialog = SupplierTransactionHarness()
         dialog.combo_currency.currentData.return_value = dialog.currencies[1]
         dialog.btn_purchase.isChecked.return_value = True
@@ -146,8 +146,8 @@ class SupplierDialogCalculationTests(unittest.TestCase):
 
         dialog._on_currency_changed()
 
-        dialog.chk_real_move.setChecked.assert_called_once_with(False)
-        dialog.coffre_frame.setVisible.assert_called_once_with(False)
+        dialog.chk_real_move.setChecked.assert_called_once_with(True)
+        dialog.coffre_frame.setVisible.assert_called_once_with(True)
         dialog.spin_val.setSuffix.assert_called_once_with(" g")
 
     def test_metal_selection_computes_physical_and_equivalent_weight(self):

@@ -472,9 +472,14 @@ class ArtisansTab(QWidget):
                     'is_purchase': False
                 }
 
-                operator_id = active_user_id.get() or 1
-                success, msg = self.manager.suppliers.process_multi_mode_settlement(
-                    self.selected_artisan_id, settlement_data, user_id=operator_id
+                operator_id = active_user_id.get()
+                if not operator_id:
+                    QMessageBox.warning(
+                        self, "Erreur", "Une session utilisateur authentifiee est requise."
+                    )
+                    return
+                success, msg = self.manager.supplier_operations.process_atomic_settlement(
+                    self.selected_artisan_id, settlement_data, operator_id
                 )
 
                 if success:

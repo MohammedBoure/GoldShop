@@ -57,11 +57,26 @@
   موثق مستقبلا.
 - يسجل السند `created_by_user_id` عند الإنشاء، و`posted_by_user_id` مع
   `posted_at` عند إنشاء أثر الرصيد، ولا تستخدم الخدمة مستخدما افتراضيا.
+- تدعم خدمة التسوية الذرية `CASH_PAYMENT` و`METAL_PAYMENT` و
+  `METAL_FIXING_PAYMENT` و`RETURN_TO_SUPPLIER`، وتضع أساس سند
+  `REVERSAL`. لا تقبل التسوية المالية من الشاشة دون مستخدم مسجل وموقع
+  خزينة فعلي.
+- يربط `MoneyTransactions.supplier_operation_id` السحب النقدي بسند
+  المورد. يسجل fixing في `fixing_price_per_gram`، ولا يعاد استعمال
+  أجرة التصنيع لهذا المعنى.
+- في دفع المعدن تقفل الخدمة قطع `TreasuryMetals` المحددة وتتحقق من
+  حالتها وموقعها وعملتها، ثم تستهلكها مع قيد المورد ضمن transaction
+  واحدة. يحفظ `received_supplier_operation_id` و
+  `consumed_by_supplier_operation_id` رابط الأثر العيني بالسند، واختلاف
+  العيار يحفظ كسطر `ASSAY_ADJUSTMENT` مرتبط به.
+- استلام معدن من المورد عبر شاشة التسوية ينشئ قطعة `TreasuryMetals`
+  وقيد الدين في transaction واحدة؛ لا يسمح بالاستلام المعدني الورقي
+  دون موقع خزينة.
 
-في هذه المرحلة لا تنشئ الواجهة سندات أو حسابات فرعية تلقائيا، ولا تستورد
-بيانات Excel، ولا تنشئ خدمة السندات أثرا في الخزنة أو المخزون. تعرض قراءة
-الحركة القديمة دون حساب مرتبط باعتبارها ضمن `DEFAULT` فقط، بينما توفر
-الخدمة ملخصا منفصلا لحسابات `LOCAL` و`IMPORT`.
+لا تستورد هذه المرحلة بيانات Excel. تعرض قراءة الحركة القديمة دون حساب
+مرتبط باعتبارها ضمن `DEFAULT` فقط، بينما توفر الخدمة ملخصا منفصلا
+لحسابات `LOCAL` و`IMPORT`. يبقى مسار عمليات الخدمة/الأجرة التاريخي
+للحرفيين متوافقا، أما شاشة المورد فتستعمل خدمة الخزينة الذرية حصرا.
 
 ## المخزون والبيع
 
@@ -144,7 +159,7 @@
 | `RegisterSessions` | جلسة صندوق مفتوحة/مغلقة لمستخدم وموقع |
 | `SessionReconciliations` | المتوقع والمعدود والفارق عند الإغلاق |
 | `SessionAudits`, `SessionAuditDetails` | عمليات تدقيق الجلسة والعملات |
-| `MoneyTransactions` | الحركة النقدية العامة والروابط ببيع/مصروف/دفعة/مورد |
+| `MoneyTransactions` | الحركة النقدية العامة والروابط ببيع/مصروف/دفعة/سند مورد |
 | `Expenses` | المصروف وتصنيفه وعملته وموقعه |
 
 ## الخدمات والتتبع
@@ -177,6 +192,7 @@ Users        1 --- * RegisterSessions --- * MoneyTransactions
 Suppliers    1 --- * SupplierTransactions
 Suppliers    1 --- * SupplierAccounts 1 --- * SupplierOperations 1 --- * SupplierOperationLines
 SupplierOperations 0..1 --- * SupplierTransactions
+SupplierOperations 0..1 --- * MoneyTransactions
 TreasuryLocations 1 --- * MoneyTransactions / TreasuryMetals
 ```
 

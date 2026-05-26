@@ -7,6 +7,7 @@ from database.currency_manager import CurrencyManager
 from database.inventory_manager import InventoryManager
 from database.market_rates_manager import MarketRatesManager
 from database.supplier_transaction_manager import SupplierTransactionManager
+from database.system_logger import active_user_id
 from database.versement_operations import (
     attach_source_payment_to_operation,
     ensure_versement_operation,
@@ -211,23 +212,20 @@ class MarketRateParsingTests(unittest.TestCase):
 
 class SupplierTransactionFacadeTests(unittest.TestCase):
     def setUp(self):
+        token = active_user_id.set(9)
+        self.addCleanup(active_user_id.reset, token)
         self.facade = object.__new__(SupplierTransactionManager)
         self.facade.suppliers = Mock()
         self.facade.suppliers.process_multi_mode_settlement.return_value = (True, "ok")
 
-    def test_purchase_maps_money_and_gold_to_debt_increasing_items(self):
+    def test_legacy_purchase_without_treasury_evidence_is_rejected(self):
         result = self.facade.add_transaction(2, "PURCHASE", 100, 3, 1, 5, "purchase")
-        self.assertTrue(result)
-        args = self.facade.suppliers.process_multi_mode_settlement.call_args.args
-        self.assertTrue(args[1]["is_purchase"])
-        self.assertEqual(args[1]["items"][0]["value"], 115.0)
-        self.assertEqual(args[1]["items"][1]["source_name"], "OR")
+        self.assertFalse(result)
+        self.facade.suppliers.process_multi_mode_settlement.assert_not_called()
 
-    def test_silver_payment_maps_legacy_silver_ids_to_arg(self):
-        self.assertTrue(self.facade.add_transaction(2, "PAYMENT", 0, 3, 6, 0, "pay"))
-        payload = self.facade.suppliers.process_multi_mode_settlement.call_args.args[1]
-        self.assertFalse(payload["is_purchase"])
-        self.assertEqual(payload["items"][0]["source_name"], "ARG")
+    def test_legacy_payment_without_treasury_evidence_is_rejected(self):
+        self.assertFalse(self.facade.add_transaction(2, "PAYMENT", 0, 3, 6, 0, "pay"))
+        self.facade.suppliers.process_multi_mode_settlement.assert_not_called()
 
     def test_empty_transaction_is_rejected(self):
         self.assertFalse(self.facade.add_transaction(2, "PAYMENT", 0, 0, None, 0, "none"))

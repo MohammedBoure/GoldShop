@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from PySide6.QtWidgets import QMessageBox
+from database.system_logger import active_user_id
 
 try:
     import qtawesome  # noqa: F401
@@ -188,12 +189,13 @@ class SupplierEditingLogicTests(unittest.TestCase):
         view.current_supplier = {"base_metal_type_id": 4}
         view.manager.treasury_metals = MagicMock()
         view.manager.cash_box = MagicMock()
+        view.manager.supplier_operations = MagicMock()
         view.manager.suppliers.get_supplier_current_balances.return_value = {}
-        view.manager.suppliers.process_multi_mode_settlement.return_value = (True, "ok")
+        view.manager.supplier_operations.process_atomic_settlement.return_value = (True, "ok")
         view._supplier_purity = lambda _supplier: 750.0
         return view
 
-    def test_supplier_purchase_adds_received_physical_metal_to_safe(self):
+    def test_supplier_purchase_is_delegated_to_atomic_service_without_ui_treasury_write(self):
         view = self._settlement_view()
         data = {
             "apply_to_coffre": True,
@@ -209,18 +211,21 @@ class SupplierEditingLogicTests(unittest.TestCase):
         dialog.exec.return_value = True
         dialog.get_final_data.return_value = data
 
-        with (
-            patch("ui.widgets.partners.supplier_dialogs.SupplierTransactionDialog", return_value=dialog),
-            patch("ui.widgets.partners.suppliers_view.QMessageBox.information"),
-        ):
-            SuppliersView.open_transaction_dialog(view)
+        token = active_user_id.set(17)
+        try:
+            with (
+                patch("ui.widgets.partners.supplier_dialogs.SupplierTransactionDialog", return_value=dialog),
+                patch("ui.widgets.partners.suppliers_view.QMessageBox.information"),
+            ):
+                SuppliersView.open_transaction_dialog(view)
+        finally:
+            active_user_id.reset(token)
 
-        kwargs = view.manager.treasury_metals.add_metal.call_args.kwargs
-        self.assertEqual(kwargs["location_id"], 6)
-        self.assertEqual(kwargs["gross_weight"], 5.5)
-        self.assertEqual(kwargs["purity"], 875)
+        view.manager.supplier_operations.process_atomic_settlement.assert_called_once_with(12, data, 17)
+        view.manager.treasury_metals.add_metal.assert_not_called()
+        view.manager.cash_box.add_transaction.assert_not_called()
 
-    def test_supplier_payment_consumes_pieces_and_posts_assay_adjustment(self):
+    def test_supplier_payment_has_no_separate_treasury_or_cash_write_after_service(self):
         view = self._settlement_view()
         data = {
             "apply_to_coffre": True,
@@ -237,15 +242,38 @@ class SupplierEditingLogicTests(unittest.TestCase):
         dialog.exec.return_value = True
         dialog.get_final_data.return_value = data
 
-        with (
-            patch("ui.widgets.partners.supplier_dialogs.SupplierTransactionDialog", return_value=dialog),
-            patch("ui.widgets.partners.suppliers_view.QMessageBox.information"),
-        ):
-            SuppliersView.open_transaction_dialog(view)
+        token = active_user_id.set(17)
+        try:
+            with (
+                patch("ui.widgets.partners.supplier_dialogs.SupplierTransactionDialog", return_value=dialog),
+                patch("ui.widgets.partners.suppliers_view.QMessageBox.information"),
+            ):
+                SuppliersView.open_transaction_dialog(view)
+        finally:
+            active_user_id.reset(token)
 
-        self.assertEqual(view.manager.treasury_metals.consume_metal.call_count, 2)
-        view.manager.cash_box.add_transaction.assert_called_once()
-        self.assertEqual(view.manager.cash_box.add_transaction.call_args.kwargs["amount"], -0.4)
+        view.manager.supplier_operations.process_atomic_settlement.assert_called_once_with(12, data, 17)
+        view.manager.treasury_metals.consume_metal.assert_not_called()
+        view.manager.cash_box.add_transaction.assert_not_called()
+
+    def test_supplier_financial_operation_is_rejected_without_authenticated_user(self):
+        view = self._settlement_view()
+        dialog = MagicMock()
+        dialog.exec.return_value = True
+        dialog.get_final_data.return_value = {"items": []}
+
+        token = active_user_id.set(None)
+        try:
+            with (
+                patch("ui.widgets.partners.supplier_dialogs.SupplierTransactionDialog", return_value=dialog),
+                patch("ui.widgets.partners.suppliers_view.QMessageBox.critical") as critical,
+            ):
+                SuppliersView.open_transaction_dialog(view)
+        finally:
+            active_user_id.reset(token)
+
+        critical.assert_called_once()
+        view.manager.supplier_operations.process_atomic_settlement.assert_not_called()
 
 
 if __name__ == "__main__":

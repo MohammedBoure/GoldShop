@@ -16,6 +16,7 @@ from PySide6.QtCore import Qt, QDate
 from PySide6.QtGui import QColor
 import qtawesome as qta
 
+from database.system_logger import active_user_id
 from ui.deferred_loading import defer_initial_load
 from .repairs_dialog import ReceiveFromArtisanDialog, EditRepairDialog, RepairDetailsDialog, SelectArtisanDialog, DeliverToClientDialog
 
@@ -485,6 +486,12 @@ class RepairsView(QWidget):
         dlg = ReceiveFromArtisanDialog(w_in, locations, currencies, self)
         if dlg.exec():
             res = dlg.get_data()
+            operator_id = active_user_id.get()
+            if artisan_id and not operator_id:
+                QMessageBox.warning(
+                    self, "Erreur", "Une session utilisateur authentifiee est requise."
+                )
+                return
             
             metal_code = res['metal_code']
             metal_curr_id = or_currency_id if metal_code == 'OR' else arg_currency_id
@@ -526,7 +533,7 @@ class RepairsView(QWidget):
                             'apply_to_coffre': False,
                             'is_purchase': True
                         }, 
-                        user_id=1
+                        user_id=operator_id
                     )
             
             if res['pay_now'] and res['total_money_due'] != 0 and artisan_id:
@@ -545,7 +552,7 @@ class RepairsView(QWidget):
                         'apply_to_coffre': True,
                         'is_purchase': False
                     }, 
-                    user_id=1
+                    user_id=operator_id
                 )
             
             if self.manager.repairs.receive_from_artisan(repair_id, res['weight_out'], res['labor_cost']):

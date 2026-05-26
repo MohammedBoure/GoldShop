@@ -4,7 +4,7 @@ import logging
 from typing import Dict, List, Tuple
 
 from .supplier_manager import SupplierManager
-from .system_logger import log_methods
+from .system_logger import active_user_id, log_methods
 
 
 @log_methods("SupplierTransactionManager")
@@ -60,8 +60,12 @@ class SupplierTransactionManager:
         labor_price,
         notes,
     ):
-        """Create a normalized supplier ledger row without forcing a treasury movement."""
+        """Compatibility entry point; refuses unauthenticated financial writes."""
         try:
+            operator_id = active_user_id.get()
+            if not operator_id:
+                logging.error("Supplier transaction rejected without an authenticated user.")
+                return False
             is_purchase = str(trans_type or "").upper().startswith("PURCHASE")
             is_return = str(trans_type or "").upper().startswith("RETURN")
             increases_supplier_debt = is_purchase and not is_return
@@ -99,16 +103,14 @@ class SupplierTransactionManager:
             if not items:
                 return False
 
-            return self.suppliers.process_multi_mode_settlement(
+            logging.error(
+                "Legacy direct supplier ledger write rejected; use supplier_operations "
+                "with matching treasury evidence (supplier=%s purchase=%s user=%s).",
                 supplier_id,
-                {
-                    "items": items,
-                    "coffre_id": None,
-                    "apply_to_coffre": False,
-                    "is_purchase": increases_supplier_debt,
-                },
-                user_id=1,
-            )[0]
+                increases_supplier_debt,
+                operator_id,
+            )
+            return False
         except Exception as exc:
             logging.error(f"Supplier transaction error: {exc}", exc_info=True)
             return False

@@ -19,7 +19,12 @@ from database.base.backup_manager import BackupManager
 from database.base.connection import ConnectionManager, ensure_database_exists, load_db_config
 from database.base.config import TABLE_IMPORT_ORDER
 from database.base.schema_initializer import SchemaInitializer
-from database.base.tables import FINANCIAL_TABLE_QUERIES, PARTNER_TABLE_QUERIES, PAYMENT_TABLE_QUERIES
+from database.base.tables import (
+    FINANCIAL_TABLE_QUERIES,
+    PARTNER_TABLE_QUERIES,
+    PAYMENT_TABLE_QUERIES,
+    TREASURY_SESSION_TABLE_QUERIES,
+)
 from database.base.views_indexes import INDEX_QUERIES, VIEW_QUERIES
 from test.support import FakeConnection, FakeDB, ScriptedCursor
 
@@ -346,6 +351,7 @@ class LegacySchemaUpgradeTests(unittest.TestCase):
 class SupplierOperationLedgerSchemaTests(unittest.TestCase):
     def test_schema_defines_account_operation_lines_and_non_destructive_transaction_links(self):
         partner_sql = "\n".join(PARTNER_TABLE_QUERIES)
+        treasury_sql = "\n".join(TREASURY_SESSION_TABLE_QUERIES)
         financial_sql = "\n".join(FINANCIAL_TABLE_QUERIES)
 
         self.assertIn("CREATE TABLE IF NOT EXISTS SupplierAccounts", partner_sql)
@@ -359,12 +365,17 @@ class SupplierOperationLedgerSchemaTests(unittest.TestCase):
         self.assertIn("supplier_account_id INT NULL", financial_sql)
         self.assertIn("operation_id INT NULL", financial_sql)
         self.assertIn("fixing_price_per_gram", financial_sql)
+        self.assertIn("supplier_operation_id INT NULL", financial_sql)
+        self.assertIn("fk_money_transactions_supplier_operation", financial_sql)
+        self.assertIn("received_supplier_operation_id", treasury_sql)
+        self.assertIn("consumed_by_supplier_operation_id", treasury_sql)
         self.assertNotIn("DELETE FROM SupplierTransactions", financial_sql)
 
     def test_backup_restore_order_respects_supplier_ledger_dependencies(self):
         self.assertLess(TABLE_IMPORT_ORDER.index("Suppliers"), TABLE_IMPORT_ORDER.index("SupplierAccounts"))
         self.assertLess(TABLE_IMPORT_ORDER.index("SupplierAccounts"), TABLE_IMPORT_ORDER.index("SupplierOperations"))
         self.assertLess(TABLE_IMPORT_ORDER.index("SupplierOperations"), TABLE_IMPORT_ORDER.index("SupplierOperationLines"))
+        self.assertLess(TABLE_IMPORT_ORDER.index("SupplierOperations"), TABLE_IMPORT_ORDER.index("TreasuryMetals"))
         self.assertLess(TABLE_IMPORT_ORDER.index("SupplierOperations"), TABLE_IMPORT_ORDER.index("SupplierTransactions"))
 
     def test_indexes_cover_account_operation_and_legacy_opening_balance_links(self):

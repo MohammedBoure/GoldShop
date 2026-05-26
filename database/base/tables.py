@@ -261,10 +261,24 @@ TREASURY_SESSION_TABLE_QUERIES = [
         added_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         consumed_at DATETIME NULL,
         added_by_user_id INT NULL,
+        received_supplier_operation_id INT NULL,
+        consumed_by_supplier_operation_id INT NULL,
         FOREIGN KEY (location_id) REFERENCES TreasuryLocations(id),
         FOREIGN KEY (currency_id) REFERENCES Currencies(id),
-        FOREIGN KEY (added_by_user_id) REFERENCES Users(id) ON DELETE SET NULL
+        FOREIGN KEY (added_by_user_id) REFERENCES Users(id) ON DELETE SET NULL,
+        FOREIGN KEY (received_supplier_operation_id) REFERENCES SupplierOperations(id) ON DELETE SET NULL,
+        FOREIGN KEY (consumed_by_supplier_operation_id) REFERENCES SupplierOperations(id) ON DELETE SET NULL
     );""",
+    """ALTER TABLE TreasuryMetals ADD COLUMN received_supplier_operation_id INT NULL;""",
+    """ALTER TABLE TreasuryMetals ADD COLUMN consumed_by_supplier_operation_id INT NULL;""",
+    """ALTER TABLE TreasuryMetals
+       ADD CONSTRAINT fk_treasury_metals_received_supplier_operation
+       FOREIGN KEY (received_supplier_operation_id) REFERENCES SupplierOperations(id) ON DELETE SET NULL;""",
+    """ALTER TABLE TreasuryMetals
+       ADD CONSTRAINT fk_treasury_metals_consumed_supplier_operation
+       FOREIGN KEY (consumed_by_supplier_operation_id) REFERENCES SupplierOperations(id) ON DELETE SET NULL;""",
+    """ALTER TABLE TreasuryMetals ADD INDEX idx_treasury_metals_received_supplier_operation (received_supplier_operation_id);""",
+    """ALTER TABLE TreasuryMetals ADD INDEX idx_treasury_metals_consumed_supplier_operation (consumed_by_supplier_operation_id);""",
 
     """CREATE TABLE IF NOT EXISTS RegisterSessions (
         id INT PRIMARY KEY AUTO_INCREMENT,
@@ -607,6 +621,7 @@ FINANCIAL_TABLE_QUERIES = [
         related_sale_id INT,
         related_expense_id INT,
         related_supplier_transaction_id INT,
+        supplier_operation_id INT NULL,
         related_payment_id INT,
         transfer_related_id INT,
         user_id INT,
@@ -616,15 +631,21 @@ FINANCIAL_TABLE_QUERIES = [
         FOREIGN KEY (related_sale_id) REFERENCES Sales(id) ON DELETE SET NULL,
         FOREIGN KEY (related_expense_id) REFERENCES Expenses(id) ON DELETE SET NULL,
         FOREIGN KEY (related_supplier_transaction_id) REFERENCES SupplierTransactions(id) ON DELETE SET NULL,
+        FOREIGN KEY (supplier_operation_id) REFERENCES SupplierOperations(id) ON DELETE SET NULL,
         CONSTRAINT fk_money_transactions_payment FOREIGN KEY (related_payment_id) REFERENCES ClientPayments(id) ON DELETE SET NULL,
         FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE SET NULL,
         FOREIGN KEY (client_id) REFERENCES Clients(id) ON DELETE SET NULL
     );""",
     """ALTER TABLE MoneyTransactions ADD COLUMN client_id INT NULL AFTER transaction_date;""",
     """ALTER TABLE MoneyTransactions ADD COLUMN related_payment_id INT NULL AFTER related_supplier_transaction_id;""",
+    """ALTER TABLE MoneyTransactions ADD COLUMN supplier_operation_id INT NULL AFTER related_supplier_transaction_id;""",
     """ALTER TABLE MoneyTransactions ADD CONSTRAINT fk_money_transactions_client FOREIGN KEY (client_id) REFERENCES Clients(id) ON DELETE SET NULL;""",
     """ALTER TABLE MoneyTransactions ADD CONSTRAINT fk_money_transactions_payment FOREIGN KEY (related_payment_id) REFERENCES ClientPayments(id) ON DELETE SET NULL;""",
+    """ALTER TABLE MoneyTransactions
+       ADD CONSTRAINT fk_money_transactions_supplier_operation
+       FOREIGN KEY (supplier_operation_id) REFERENCES SupplierOperations(id) ON DELETE SET NULL;""",
     """ALTER TABLE MoneyTransactions ADD INDEX idx_money_transactions_payment (related_payment_id);""",
+    """ALTER TABLE MoneyTransactions ADD INDEX idx_money_transactions_supplier_operation (supplier_operation_id);""",
 ]
 
 # ============================================================
