@@ -8,8 +8,10 @@ from unittest.mock import MagicMock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton, QWidget
 
+from database import active_user_id
+from ui.main_window import MainWindow
 from ui.widgets.settings.users_view import (
     PermissionProfileDialog,
     PermissionsTreeDialog,
@@ -51,6 +53,33 @@ PROFILES = [
         "permissions": ["nav_settings", "act_users_manage"],
     },
 ]
+
+
+class InMemoryUsers:
+    def __init__(self):
+        self.user = None
+
+    def add_user(self, username, _password, full_name, role, permissions=None):
+        self.user = {
+            "id": 42,
+            "username": username,
+            "full_name": full_name,
+            "role": role,
+            "is_active": True,
+            "permissions": permissions or "[]",
+        }
+        return self.user["id"]
+
+    def get_all_users(self):
+        return [self.user] if self.user else []
+
+    def get_user_permissions(self, user):
+        return json.loads(user.get("permissions", "[]"))
+
+    def update_permissions(self, user_id, permissions):
+        if self.user and self.user["id"] == user_id:
+            self.user["permissions"] = permissions
+        return True
 
 
 class UsersManagementViewUiTests(unittest.TestCase):
@@ -378,6 +407,74 @@ class UsersManagementViewUiTests(unittest.TestCase):
             dialog = PermissionProfileDialog(name=" Auditor ", description=" Review users ")
         self.addCleanup(dialog.deleteLater)
         self.assertEqual(dialog.get_data(), ("Auditor", "Review users"))
+
+
+class UserPermissionEnforcementIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_created_user_permissions_restrict_main_window_and_loaded_controls(self):
+        users = InMemoryUsers()
+        manager = SimpleNamespace(users=users)
+        with (
+            patch("ui.widgets.settings.users_view.defer_initial_load"),
+            patch("ui.widgets.settings.users_view.load_permission_profiles", return_value=[]),
+        ):
+            editor = UsersManagementView(manager)
+        self.addCleanup(editor.deleteLater)
+        editor.inp_username.setText("security-clerk")
+        editor.inp_fullname.setText("Security Clerk")
+        editor.inp_password.setText("secret")
+        editor.combo_role.setCurrentText("Manager")
+        editor.set_permissions_from_json('["act_user_manage"]')
+
+        editor.save_user()
+
+        self.assertEqual(
+            set(json.loads(users.user["permissions"])),
+            {"nav_settings", "tab_users", "act_user_manage"},
+        )
+        user_context_token = active_user_id.set(None)
+        self.addCleanup(active_user_id.reset, user_context_token)
+        with (
+            patch("ui.main_window.QTimer.singleShot"),
+            patch("ui.main_window.AutoPermissionController.install_global"),
+            patch("ui.main_window.appearance.os.path.exists", return_value=False),
+        ):
+            window = MainWindow(manager, users.user)
+        self.addCleanup(window._stop_background_workers)
+        self.addCleanup(window.deleteLater)
+
+        self.assertTrue(window.has_permission("act_user_manage"))
+        self.assertTrue(window.has_permission("tab_users"))
+        self.assertTrue(window.has_permission("nav_settings"))
+        self.assertFalse(window.has_permission("tab_config"))
+        self.assertEqual(
+            {button.property("permission_key") for button in window.nav_group.buttons()},
+            {"nav_settings"},
+        )
+
+        settings_tabs = window._load_page(7)
+        self.assertEqual(settings_tabs.count(), 1)
+        self.assertEqual(settings_tabs.tabText(0), "Utilisateurs")
+
+        root = QWidget()
+        self.addCleanup(root.deleteLater)
+        manage_users = QPushButton("Manage users", root)
+        manage_users.setProperty("permission_key", "act_user_manage")
+        system_settings = QPushButton("System settings", root)
+        system_settings.setProperty("permission_key", "act_sys_settings")
+        window.auto_permissions.bind(root, "nav_settings", "Parametres")
+
+        self.assertFalse(manage_users.isHidden())
+        self.assertTrue(system_settings.isHidden())
+
+        users.update_permissions(users.user["id"], '["act_sys_settings"]')
+        window.auto_permissions._safe_scan(root)
+
+        self.assertTrue(manage_users.isHidden())
+        self.assertFalse(system_settings.isHidden())
 
 
 if __name__ == "__main__":
