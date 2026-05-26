@@ -215,12 +215,14 @@ PARTNER_TABLE_QUERIES = [
         currency_id INT NULL,
         notes TEXT,
         source_row_reference VARCHAR(100) NULL,
+        inventory_id INT NULL,
         FOREIGN KEY (operation_id) REFERENCES SupplierOperations(id) ON DELETE CASCADE,
         FOREIGN KEY (input_metal_type_id) REFERENCES MetalTypes(id),
         FOREIGN KEY (currency_id) REFERENCES Currencies(id)
     );""",
     """ALTER TABLE SupplierOperationLines ADD COLUMN amount_difference DECIMAL(15, 2) DEFAULT 0;""",
     """ALTER TABLE SupplierOperationLines ADD COLUMN requires_review BOOLEAN DEFAULT FALSE;""",
+    """ALTER TABLE SupplierOperationLines ADD COLUMN inventory_id INT NULL;""",
     """ALTER TABLE SupplierOperations ADD COLUMN posted_by_user_id INT NULL;""",
     """ALTER TABLE SupplierOperations ADD COLUMN posted_at DATETIME NULL;""",
     """ALTER TABLE SupplierOperations
@@ -590,6 +592,9 @@ FINANCIAL_TABLE_QUERIES = [
     """ALTER TABLE SupplierTransactions
        ADD CONSTRAINT fk_supplier_transactions_operation
        FOREIGN KEY (operation_id) REFERENCES SupplierOperations(id) ON DELETE SET NULL;""",
+    """ALTER TABLE SupplierOperationLines
+       ADD CONSTRAINT fk_supplier_operation_lines_inventory
+       FOREIGN KEY (inventory_id) REFERENCES Inventory(id) ON DELETE SET NULL;""",
 
     """CREATE TABLE IF NOT EXISTS Expenses (
         id INT PRIMARY KEY AUTO_INCREMENT,

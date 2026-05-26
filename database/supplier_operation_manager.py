@@ -7,10 +7,12 @@ import re
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Dict, Iterable, List, Optional, Tuple
 
+from .inventory_manager import InventoryManager
 from .system_logger import log_methods
 
 
 OperationResult = Tuple[bool, str, Optional[int]]
+StockedReceiptResult = Tuple[bool, str, Optional[int], Optional[int]]
 
 
 @log_methods("SupplierOperationManager")
@@ -303,9 +305,9 @@ class SupplierOperationManager:
                 input_metal_type_id, input_purity, raw_weight, accounted_weight,
                 labor_price_per_gram, fixing_price_per_gram, labor_amount,
                 money_amount, amount_difference, requires_review, currency_id,
-                notes, source_row_reference
+                notes, source_row_reference, inventory_id
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 operation_id,
@@ -325,6 +327,7 @@ class SupplierOperationManager:
                 line["currency_id"],
                 line["notes"],
                 line["source_row_reference"],
+                line.get("inventory_id"),
             ),
         )
 
@@ -1133,6 +1136,87 @@ class SupplierOperationManager:
             )
 
         return self._run_atomic_settlement(action)
+
+    def post_stocked_goods_receipt(
+        self,
+        supplier_id: int,
+        supplier_account_id: int,
+        item_data: Dict,
+        user_id: int,
+        description: str = "",
+        operation_date=None,
+    ) -> StockedReceiptResult:
+        """Post one stocked weighted item and its supplier debt in one transaction."""
+        conn = None
+        try:
+            self._require_financial_user(user_id)
+            if not supplier_id or not supplier_account_id:
+                raise ValueError("A supplier and supplier account are required for receipt posting.")
+            if str(item_data.get("item_type") or "").upper() != "WEIGHT":
+                raise ValueError("Supplier receipt posting currently requires a weighted inventory item.")
+            if not item_data.get("metal_type_id"):
+                raise ValueError("A source metal is required for supplier receipt posting.")
+            if item_data.get("supplier_id") != supplier_id:
+                raise ValueError("Inventory supplier must match the posted supplier receipt.")
+
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+            account = self._load_account(cursor, supplier_id, supplier_account_id)
+            cursor.execute(
+                "SELECT purity_value FROM MetalTypes WHERE id = %s LIMIT 1",
+                (item_data["metal_type_id"],),
+            )
+            metal = cursor.fetchone()
+            input_purity = self._row_value(metal, "purity_value", 0)
+            if input_purity is None:
+                raise ValueError("Inventory metal purity was not found.")
+
+            inventory_id = InventoryManager(self.db)._insert_item_in_transaction(
+                cursor, **item_data
+            )
+            operation = self._new_posted_operation(
+                cursor,
+                supplier_id,
+                account,
+                "GOODS_RECEIPT",
+                user_id,
+                description or item_data.get("name", ""),
+                operation_date,
+                "INVENTORY_RECEIPT",
+            )
+            line = self._prepare_line(
+                {
+                    "item_description": item_data.get("name"),
+                    "input_metal_type_id": item_data.get("metal_type_id"),
+                    "input_purity": input_purity,
+                    "raw_weight": item_data.get("weight"),
+                    "labor_price_per_gram": item_data.get("labor_cost_per_gram", 0),
+                    "notes": description,
+                    "source_row_reference": f"Inventory:{inventory_id}",
+                },
+                account,
+                "GOODS_RECEIPT",
+            )
+            line["inventory_id"] = inventory_id
+            self._insert_line(cursor, operation["id"], line)
+            self._insert_metal_credit(
+                cursor, operation, account, line, "PURCHASE_GOODS_RECEIPT_METAL"
+            )
+            if line["money_amount"] > self.ZERO:
+                self._insert_money_credit(
+                    cursor, operation, line, "PURCHASE_GOODS_RECEIPT_MONEY"
+                )
+            conn.commit()
+            return True, "Stocked supplier receipt posted.", operation["id"], inventory_id
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            logging.error("Unable to post stocked supplier receipt: %s", exc)
+            return False, str(exc), None, None
+        finally:
+            if conn:
+                conn.close()
 
     def post_labor_charge(
         self,

@@ -50,6 +50,7 @@ def make_manager():
         metal_types=MagicMock(),
         storage_locations=MagicMock(),
         suppliers=MagicMock(),
+        supplier_operations=MagicMock(),
         product_names=MagicMock(),
     )
 
@@ -355,6 +356,35 @@ class FormInputSectionTests(QtWidgetTestCase):
         self.assertEqual(form.spin_weight.value(), 0)
         self.assertEqual(form.inp_name.text(), "Bracelet")
         self.assertEqual(form.spin_metal_cost.value(), 100)
+        self.assertEqual(form.combo_receipt_mode.currentData(), "INVENTORY_ONLY")
+
+    def test_receipt_mode_loads_active_supplier_accounts_and_requires_selection(self):
+        form, manager = self.make_form()
+        manager.supplier_operations.get_supplier_accounts.return_value = [
+            {"id": 10, "code": "LOCAL"},
+            {"id": 11, "code": "IMPORT"},
+        ]
+
+        form.combo_receipt_mode.setCurrentIndex(1)
+
+        manager.supplier_operations.get_supplier_accounts.assert_called_with(
+            5, include_inactive=False
+        )
+        self.assertTrue(form.combo_supplier_account.isEnabled())
+        self.assertEqual(form.combo_supplier_account.count(), 2)
+        self.assertEqual(
+            form.get_receipt_posting_data(),
+            {"supplier_id": 5, "supplier_account_id": 10},
+        )
+
+    def test_receipt_mode_rejects_missing_active_supplier_account(self):
+        form, manager = self.make_form()
+        manager.supplier_operations.get_supplier_accounts.return_value = []
+
+        form.combo_receipt_mode.setCurrentIndex(1)
+
+        with self.assertRaises(ValueError):
+            form.get_receipt_posting_data()
 
     def test_weight_toggle_and_margin_change_adjust_editable_controls(self):
         form, _manager = self.make_form()
@@ -552,6 +582,7 @@ class BatchedInventoryFormTabTests(QtWidgetTestCase):
             tab._save_item()
 
         manager.inventory.add_item.assert_called_once()
+        manager.supplier_operations.post_stocked_goods_receipt.assert_not_called()
         self.assertEqual(tab.session_table.table.rowCount(), 1)
         save.assert_called_once()
         notified.assert_called_once_with()
@@ -565,6 +596,45 @@ class BatchedInventoryFormTabTests(QtWidgetTestCase):
 
         warning.assert_called_once()
         manager.inventory.add_item.assert_not_called()
+
+    def test_supplier_receipt_mode_calls_atomic_service_instead_of_regular_add(self):
+        tab, manager = self.make_tab()
+        tab.form.inp_name.setText("Bracelet")
+        tab.form.combo_supplier.addItem("Atelier", 5)
+        manager.supplier_operations.get_supplier_accounts.return_value = [{"id": 10, "code": "LOCAL"}]
+        tab.form.combo_receipt_mode.setCurrentIndex(1)
+        manager.supplier_operations.post_stocked_goods_receipt.return_value = (
+            True, "saved", 91, 12
+        )
+        manager.inventory.get_item_by_id.return_value = inventory_item(12, name="Bracelet")
+        token = batch_module.active_user_id.set(7)
+        self.addCleanup(batch_module.active_user_id.reset, token)
+
+        with patch.object(batch_module.StateManager, "save"):
+            tab._save_item()
+
+        manager.inventory.add_item.assert_not_called()
+        kwargs = manager.supplier_operations.post_stocked_goods_receipt.call_args.kwargs
+        self.assertEqual((kwargs["supplier_id"], kwargs["supplier_account_id"]), (5, 10))
+        self.assertEqual(kwargs["user_id"], 7)
+        self.assertEqual(tab.session_table.table.rowCount(), 1)
+
+    def test_supplier_receipt_service_failure_does_not_show_saved_row(self):
+        tab, manager = self.make_tab()
+        tab.form.inp_name.setText("Bracelet")
+        tab.form.combo_supplier.addItem("Atelier", 5)
+        manager.supplier_operations.get_supplier_accounts.return_value = [{"id": 10, "code": "IMPORT"}]
+        tab.form.combo_receipt_mode.setCurrentIndex(1)
+        manager.supplier_operations.post_stocked_goods_receipt.return_value = (
+            False, "ledger failed", None, None
+        )
+
+        with patch.object(batch_module.QMessageBox, "critical") as critical:
+            tab._save_item()
+
+        critical.assert_called_once()
+        manager.inventory.add_item.assert_not_called()
+        self.assertEqual(tab.session_table.table.rowCount(), 0)
 
     def test_price_dialog_refreshes_form_and_notifies_only_when_accepted(self):
         tab, _manager = self.make_tab()
@@ -584,6 +654,7 @@ class LegacyInventoryFormLogicTests(unittest.TestCase):
     class Harness:
         save_item = LegacyInventoryFormTab.save_item
         _delete_recent_item = LegacyInventoryFormTab._delete_recent_item
+        _receipt_posting_data = LegacyInventoryFormTab._receipt_posting_data
 
         def __init__(self):
             self.manager = make_manager()
@@ -598,6 +669,8 @@ class LegacyInventoryFormLogicTests(unittest.TestCase):
             self.combo_margin_type = MagicMock(currentData=lambda: "FIXED")
             self.combo_location = MagicMock(currentData=lambda: 4)
             self.combo_supplier = MagicMock(currentData=lambda: 5)
+            self.combo_receipt_mode = MagicMock(currentData=lambda: "INVENTORY_ONLY")
+            self.combo_supplier_account = MagicMock(currentData=lambda: 10)
             self.spin_weight = MagicMock(value=lambda: 2.0)
             self.spin_qty = MagicMock(value=lambda: 1)
             self.spin_metal_cost = MagicMock(value=lambda: 100)

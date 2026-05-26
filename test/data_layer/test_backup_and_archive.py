@@ -362,6 +362,8 @@ class SupplierOperationLedgerSchemaTests(unittest.TestCase):
         self.assertIn("CREATE TABLE IF NOT EXISTS SupplierOperationLines", partner_sql)
         self.assertIn("amount_difference", partner_sql)
         self.assertIn("requires_review", partner_sql)
+        self.assertIn("inventory_id INT NULL", partner_sql)
+        self.assertIn("fk_supplier_operation_lines_inventory", financial_sql)
         self.assertIn("supplier_account_id INT NULL", financial_sql)
         self.assertIn("operation_id INT NULL", financial_sql)
         self.assertIn("fixing_price_per_gram", financial_sql)

@@ -48,6 +48,7 @@ class ProductEditHarness:
     def __init__(self):
         self.manager = SimpleNamespace(
             inventory=MagicMock(),
+            supplier_operations=MagicMock(),
             metal_types=MagicMock(),
             storage_locations=MagicMock(),
         )
@@ -176,6 +177,7 @@ class ProductEditLogicTests(unittest.TestCase):
         self.assertEqual(kwargs["name"], "Ring")
         self.assertEqual(kwargs["remaining_weight"], 2.0)
         self.assertEqual(kwargs["reserved_for_client_id"], 5)
+        dialog.manager.supplier_operations.post_stocked_goods_receipt.assert_not_called()
         dialog.accept.assert_called_once_with()
 
     def test_save_changes_rejects_missing_product_name(self):
@@ -210,10 +212,13 @@ class QuickAddHarness:
     toggle_type_fields = QuickAddProductDialog.toggle_type_fields
     calculate_totals = QuickAddProductDialog.calculate_totals
     save_and_sell = QuickAddProductDialog.save_and_sell
+    _receipt_posting_data = QuickAddProductDialog._receipt_posting_data
+    _refresh_supplier_accounts = QuickAddProductDialog._refresh_supplier_accounts
 
     def __init__(self):
         self.manager = SimpleNamespace(
             inventory=MagicMock(),
+            supplier_operations=MagicMock(),
             metal_types=MagicMock(),
             storage_locations=MagicMock(),
             suppliers=MagicMock(),
@@ -230,6 +235,8 @@ class QuickAddHarness:
         self.combo_metal = combo(2)
         self.combo_location = combo(3)
         self.combo_supplier = combo(4)
+        self.combo_receipt_mode = combo("INVENTORY_ONLY")
+        self.combo_supplier_account = combo(None)
         self.combo_margin_type = combo("PERCENTAGE")
         self.spin_weight = spin(3)
         self.spin_qty = spin(1)
@@ -347,6 +354,25 @@ class QuickAddProductTests(unittest.TestCase):
 
         critical.assert_called_once()
         dialog.accept.assert_not_called()
+
+    def test_save_and_sell_receipt_mode_uses_atomic_supplier_service(self):
+        dialog = QuickAddHarness()
+        dialog.combo_receipt_mode.currentData.return_value = "SUPPLIER_RECEIPT"
+        dialog.combo_supplier_account.currentData.return_value = 10
+        dialog.manager.supplier_operations.post_stocked_goods_receipt.return_value = (
+            True, "saved", 50, 71
+        )
+        dialog.save_last_state = MagicMock()
+        token = quick_add_product.active_user_id.set(8)
+        self.addCleanup(quick_add_product.active_user_id.reset, token)
+
+        dialog.save_and_sell()
+
+        dialog.manager.inventory.add_item.assert_not_called()
+        kwargs = dialog.manager.supplier_operations.post_stocked_goods_receipt.call_args.kwargs
+        self.assertEqual((kwargs["supplier_id"], kwargs["supplier_account_id"]), (4, 10))
+        self.assertEqual(kwargs["user_id"], 8)
+        self.assertEqual(dialog.added_item_id, 71)
 
 
 if __name__ == "__main__":

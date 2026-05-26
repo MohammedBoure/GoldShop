@@ -82,6 +82,16 @@
 - يعرض تاريخ المورد مرجع السند والحساب الفرعي ورصيده التراكمي الأولي.
   تبقى صفوف `LEGACY` قابلة للعرض، بينما لا تعدل صفوف السند المنظم من
   أدوات تحرير السطر القديم.
+- تعرض واجهات إدخال المنتج قرارا صريحا للمورد: `Stock uniquement / dette deja enregistree`
+  وهو الخيار الافتراضي، أو `Reception fournisseur a credit / creer un bon` مع اختيار
+  حساب `LOCAL` أو `IMPORT` فعال.
+- ينفذ `post_stocked_goods_receipt` إنشاء منتج `Inventory` وسند `GOODS_RECEIPT`
+  وقيود الوزن والأجرة في transaction واحدة، ويحفظ الرابط في
+  `SupplierOperationLines.inventory_id`. يمثل المنتج الأصل المادي في هذا المسار،
+  لذلك لا تنشأ قطعة `TreasuryMetals` ثانية لنفس البضاعة.
+- كل عملية إضافة منتج من النماذج الحالية تنشئ، عند اختيار الاستلام على الحساب،
+  سندا ذا سطر واحد مرتبطا بذلك المنتج. تعديل منتج موجود لا ينشئ سند مورد جديدا،
+  ولا يحذف النظام منتجا مرتبطا بسند توريد دون تنفيذ عكس مالي موثق لاحقا.
 
 لا تستورد هذه المرحلة بيانات Excel. تعرض قراءة الحركة القديمة دون حساب
 مرتبط باعتبارها ضمن `DEFAULT` فقط، بينما توفر الخدمة ملخصا منفصلا
@@ -103,6 +113,7 @@
 | `selling_price`, `profit_margin`, `margin_type` | التسعير |
 | `status` | `Available`, `Sold`, `Partially_Sold`, `Reserved`, `Scrap`, `Repair`, `Lost` |
 | `reserved_for_client_id` | العميل المرتبط بجزء غير مسلم |
+| `supplier_id` | المورد الموسوم على المنتج؛ لا يعني وجود دين إلا إذا ربط سطر سند به عبر `SupplierOperationLines.inventory_id` |
 
 ### `Sales`
 
@@ -203,6 +214,7 @@ Suppliers    1 --- * SupplierTransactions
 Suppliers    1 --- * SupplierAccounts 1 --- * SupplierOperations 1 --- * SupplierOperationLines
 SupplierOperations 0..1 --- * SupplierTransactions
 SupplierOperations 0..1 --- * MoneyTransactions
+SupplierOperationLines 0..1 --- 1 Inventory
 TreasuryLocations 1 --- * MoneyTransactions / TreasuryMetals
 ```
 

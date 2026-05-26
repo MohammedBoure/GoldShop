@@ -330,6 +330,151 @@ class SupplierAccountAndStructuredReceiptTests(unittest.TestCase):
         self.assertEqual(conn.rollbacks, 1)
         self.assertEqual(conn.commits, 0)
 
+    def test_stocked_receipt_links_inventory_line_and_posts_weight_and_labor_once(self):
+        cursor = ScriptedCursor(lastrowid=1)
+
+        def inventory_insert(_query, _params):
+            cursor.lastrowid = 81
+            return []
+
+        def operation_insert(_query, _params):
+            cursor.lastrowid = 131
+            return []
+
+        cursor.responses = [
+            ACCOUNT_LOCAL,
+            {"purity_value": Decimal("710")},
+            inventory_insert,
+            operation_insert,
+            [],
+            [],
+            [],
+        ]
+        conn = FakeConnection(cursor)
+        manager = SupplierOperationManager(FakeDB(conn))
+
+        success, _message, operation_id, inventory_id = manager.post_stocked_goods_receipt(
+            supplier_id=2,
+            supplier_account_id=10,
+            item_data={
+                "name": "Bracelet",
+                "item_type": "WEIGHT",
+                "metal_type_id": 3,
+                "weight": 10,
+                "labor_cost_per_gram": 8,
+                "supplier_id": 2,
+            },
+            user_id=9,
+        )
+
+        self.assertTrue(success)
+        self.assertEqual((operation_id, inventory_id), (131, 81))
+        statements = "\n".join(query for query, _params in cursor.executed)
+        self.assertIn("INSERT INTO Inventory", statements)
+        self.assertIn("INSERT INTO SupplierOperations", statements)
+        self.assertEqual(statements.count("INSERT INTO SupplierTransactions"), 2)
+        self.assertNotIn("TreasuryMetals", statements)
+        line_params = cursor.executed[4][1]
+        self.assertEqual(line_params[7], Decimal("9.467"))
+        self.assertEqual(line_params[10:12], (Decimal("80.00"), Decimal("80.00")))
+        self.assertEqual(line_params[-1], 81)
+        self.assertEqual(conn.transactions, 1)
+        self.assertEqual(conn.commits, 1)
+
+    def test_stocked_receipt_rolls_back_without_document_when_inventory_insert_fails(self):
+        cursor = ScriptedCursor(
+            responses=[
+                ACCOUNT_LOCAL,
+                {"purity_value": Decimal("750")},
+                RuntimeError("inventory insert failed"),
+            ]
+        )
+        conn = FakeConnection(cursor)
+        manager = SupplierOperationManager(FakeDB(conn))
+
+        result = manager.post_stocked_goods_receipt(
+            2,
+            10,
+            {"name": "Ring", "item_type": "WEIGHT", "metal_type_id": 1, "weight": 2, "supplier_id": 2},
+            user_id=9,
+        )
+
+        self.assertFalse(result[0])
+        self.assertIn("inventory insert failed", result[1])
+        self.assertNotIn("SupplierOperations", "\n".join(sql for sql, _params in cursor.executed))
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertEqual(conn.commits, 0)
+
+    def test_stocked_receipt_rolls_back_inventory_when_document_insert_fails(self):
+        cursor = ScriptedCursor(
+            responses=[
+                ACCOUNT_LOCAL,
+                {"purity_value": Decimal("750")},
+                [],
+                RuntimeError("document insert failed"),
+            ],
+            lastrowid=82,
+        )
+        conn = FakeConnection(cursor)
+        manager = SupplierOperationManager(FakeDB(conn))
+
+        result = manager.post_stocked_goods_receipt(
+            2,
+            10,
+            {"name": "Ring", "item_type": "WEIGHT", "metal_type_id": 1, "weight": 2, "supplier_id": 2},
+            user_id=9,
+        )
+
+        self.assertFalse(result[0])
+        self.assertIn("document insert failed", result[1])
+        self.assertIn("INSERT INTO Inventory", cursor.executed[2][0])
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertEqual(conn.commits, 0)
+
+    def test_stocked_receipt_rolls_back_inventory_when_supplier_ledger_insert_fails(self):
+        cursor = ScriptedCursor(
+            responses=[
+                ACCOUNT_LOCAL,
+                {"purity_value": Decimal("750")},
+                [],
+                [],
+                [],
+                RuntimeError("supplier ledger insert failed"),
+            ],
+            lastrowid=83,
+        )
+        conn = FakeConnection(cursor)
+        manager = SupplierOperationManager(FakeDB(conn))
+
+        result = manager.post_stocked_goods_receipt(
+            2,
+            10,
+            {"name": "Ring", "item_type": "WEIGHT", "metal_type_id": 1, "weight": 2, "supplier_id": 2},
+            user_id=9,
+        )
+
+        self.assertFalse(result[0])
+        self.assertIn("supplier ledger insert failed", result[1])
+        statements = "\n".join(sql for sql, _params in cursor.executed)
+        self.assertIn("INSERT INTO Inventory", statements)
+        self.assertIn("INSERT INTO SupplierOperations", statements)
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertEqual(conn.commits, 0)
+
+    def test_stocked_receipt_rejects_missing_supplier_or_account_before_writing(self):
+        manager = SupplierOperationManager(FakeDB())
+
+        result = manager.post_stocked_goods_receipt(
+            None,
+            None,
+            {"name": "Ring", "item_type": "WEIGHT", "metal_type_id": 1, "weight": 2},
+            user_id=9,
+        )
+
+        self.assertFalse(result[0])
+        self.assertIn("supplier account", result[1])
+        self.assertEqual(manager.db.connection_calls, 0)
+
 
 class SupplierAtomicSettlementTests(unittest.TestCase):
     def test_cash_payment_writes_supplier_debit_and_linked_cash_movement_in_one_transaction(self):

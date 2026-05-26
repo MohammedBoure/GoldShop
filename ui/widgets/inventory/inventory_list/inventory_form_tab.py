@@ -13,6 +13,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 
+from database.system_logger import active_user_id
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 from ui.dialogs.printer_label import LabelPrintPreviewDialog
 from ui.dialogs.Product_edit import ProductEditDialog
@@ -149,6 +150,11 @@ class InventoryFormTab(QWidget):
         self.combo_metal    = QComboBox(); self.combo_metal.setFixedHeight(45);    self.combo_metal.setStyleSheet(S + F)
         self.combo_location = QComboBox(); self.combo_location.setFixedHeight(45); self.combo_location.setStyleSheet(S + F)
         self.combo_supplier = QComboBox(); self.combo_supplier.setFixedHeight(45); self.combo_supplier.setStyleSheet(S + F)
+        self.combo_receipt_mode = QComboBox(); self.combo_receipt_mode.setFixedHeight(45); self.combo_receipt_mode.setStyleSheet(S + F)
+        self.combo_receipt_mode.addItem("Stock uniquement / dette deja enregistree", "INVENTORY_ONLY")
+        self.combo_receipt_mode.addItem("Reception fournisseur a credit / creer un bon", "SUPPLIER_RECEIPT")
+        self.combo_supplier_account = QComboBox(); self.combo_supplier_account.setFixedHeight(45); self.combo_supplier_account.setStyleSheet(S + F)
+        self.combo_supplier_account.setEnabled(False)
 
         # SpinBoxes
         def spin_double(suffix="", max_val=10000, decimals=3):
@@ -181,6 +187,8 @@ class InventoryFormTab(QWidget):
         self.spin_labor_cost.valueChanged.connect(self.calculate_totals)
         self.spin_profit_margin.valueChanged.connect(self.calculate_totals)
         self.combo_margin_type.currentIndexChanged.connect(self._update_margin_suffix)
+        self.combo_supplier.currentIndexChanged.connect(self._refresh_supplier_accounts)
+        self.combo_receipt_mode.currentIndexChanged.connect(self._refresh_supplier_accounts)
 
         margin_lay = QHBoxLayout()
         margin_lay.setSpacing(5); margin_lay.setContentsMargins(0, 0, 0, 0)
@@ -203,6 +211,9 @@ class InventoryFormTab(QWidget):
         grid.addLayout(vbox("Marge Bénéfice:", margin_widget),  3, 2)
         grid.addLayout(vbox("Coût Total / Achat:", self.spin_total_cost), 4, 0)
         grid.addLayout(vbox("Prix Vente Fixe / Auto:", self.spin_selling_price), 4, 1)
+
+        grid.addLayout(vbox("Traitement fournisseur:", self.combo_receipt_mode), 5, 0)
+        grid.addLayout(vbox("Compte LOCAL / IMPORT:", self.combo_supplier_account), 5, 1)
 
         scroll.setWidget(content)
         box_layout.addWidget(scroll)
@@ -297,8 +308,33 @@ class InventoryFormTab(QWidget):
             self.combo_supplier.clear()
             for s in self.manager.suppliers.get_all_suppliers():
                 self.combo_supplier.addItem(s['name'], s['id'])
+            self._refresh_supplier_accounts()
         except Exception:
             pass
+
+    def _refresh_supplier_accounts(self):
+        self.combo_supplier_account.clear()
+        is_receipt = self.combo_receipt_mode.currentData() == "SUPPLIER_RECEIPT"
+        supplier_id = self.combo_supplier.currentData()
+        self.combo_supplier_account.setEnabled(bool(is_receipt and supplier_id))
+        if not is_receipt or not supplier_id:
+            return
+        for account in self.manager.supplier_operations.get_supplier_accounts(
+            supplier_id, include_inactive=False
+        ):
+            code = account.get("code") or account.get("name") or "Compte"
+            self.combo_supplier_account.addItem(str(code), account.get("id"))
+
+    def _receipt_posting_data(self):
+        if self.combo_receipt_mode.currentData() != "SUPPLIER_RECEIPT":
+            return None
+        if self.combo_item_type.currentData() != "WEIGHT":
+            raise ValueError("La reception fournisseur a credit est reservee aux articles au poids.")
+        supplier_id = self.combo_supplier.currentData()
+        account_id = self.combo_supplier_account.currentData()
+        if not supplier_id or not account_id:
+            raise ValueError("Selectionnez un fournisseur et un compte LOCAL/IMPORT actif.")
+        return {"supplier_id": supplier_id, "supplier_account_id": account_id}
 
     def toggle_type_fields(self):
         is_weight = self.combo_item_type.currentData() == "WEIGHT"
@@ -352,6 +388,8 @@ class InventoryFormTab(QWidget):
         self.inp_name.clear()
         self.spin_weight.setValue(0)
         self.spin_qty.setValue(1)
+        self.combo_receipt_mode.setCurrentIndex(0)
+        self._refresh_supplier_accounts()
         self.spin_metal_cost.setValue(0)
         self.spin_labor_cost.setValue(0)
         self.combo_margin_type.setCurrentIndex(0)
@@ -394,7 +432,20 @@ class InventoryFormTab(QWidget):
         }
 
         try:
-            new_id = self.manager.inventory.add_item(**data)
+            receipt = self._receipt_posting_data()
+            if receipt:
+                success, message, _operation_id, new_id = self.manager.supplier_operations.post_stocked_goods_receipt(
+                    supplier_id=receipt["supplier_id"],
+                    supplier_account_id=receipt["supplier_account_id"],
+                    item_data=data,
+                    user_id=active_user_id.get(),
+                    description=data["name"],
+                )
+                if not success:
+                    QMessageBox.critical(self, "Reception fournisseur", message)
+                    return
+            else:
+                new_id = self.manager.inventory.add_item(**data)
             if new_id:
                 self.item_saved.emit()
                 new_item_data = self.manager.inventory.get_item_by_id(new_id) or {

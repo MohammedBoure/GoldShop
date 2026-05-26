@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, Signal
 import qtawesome as qta
 
+from database.system_logger import active_user_id
 from ui.deferred_loading import defer_initial_load
 
 from .state_manager import StateManager
@@ -152,7 +153,25 @@ class InventoryFormTab(QWidget):
             QMessageBox.warning(self, "Erreur", "Le nom est obligatoire.")
             return
 
-        new_id = self.manager.inventory.add_item(**data)
+        try:
+            receipt = self.form.get_receipt_posting_data()
+        except ValueError as exc:
+            QMessageBox.warning(self, "Reception fournisseur", str(exc))
+            return
+
+        if receipt:
+            success, message, _operation_id, new_id = self.manager.supplier_operations.post_stocked_goods_receipt(
+                supplier_id=receipt["supplier_id"],
+                supplier_account_id=receipt["supplier_account_id"],
+                item_data=data,
+                user_id=active_user_id.get(),
+                description=data["name"],
+            )
+            if not success:
+                QMessageBox.critical(self, "Reception fournisseur", message)
+                return
+        else:
+            new_id = self.manager.inventory.add_item(**data)
         if not new_id:
             return
 

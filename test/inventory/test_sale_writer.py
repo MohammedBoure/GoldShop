@@ -179,7 +179,21 @@ class InventoryWorkflowTests(unittest.TestCase):
         manager = InventoryManager(FakeDB(conn))
         self.assertTrue(manager.delete_item(22))
         self.assertEqual(cursor.executed[0][1], (22,))
+        self.assertIn("SupplierOperationLines", cursor.executed[0][0])
+        self.assertEqual(cursor.executed[1][1], (22,))
         self.assertEqual(conn.commits, 1)
+
+    def test_delete_item_rejects_stock_linked_to_supplier_receipt(self):
+        cursor = ScriptedCursor(responses=[[(1,)]])
+        conn = FakeConnection(cursor)
+        manager = InventoryManager(FakeDB(conn))
+
+        self.assertFalse(manager.delete_item(22))
+
+        statements = "\n".join(query for query, _params in cursor.executed)
+        self.assertIn("SupplierOperationLines", statements)
+        self.assertNotIn("DELETE FROM Inventory", statements)
+        self.assertEqual(conn.commits, 0)
 
     def test_legacy_reference_update_rejects_invalid_price_or_empty_selection(self):
         manager = InventoryManager(FakeDB())

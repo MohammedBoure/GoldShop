@@ -25,6 +25,54 @@ class InventoryManager:
             ({alias}.item_type = 'PIECE' AND COALESCE({alias}.remaining_quantity, 0) > 0)
         )"""
 
+    def _insert_item_in_transaction(
+        self,
+        cursor,
+        name: str,
+        metal_type_id: int = None,
+        weight: float = None,
+        quantity: int = 1,
+        category_id: int = None,
+        barcode: str = None,
+        metal_cost_per_gram: float = 0.0,
+        labor_cost_per_gram: float = 0.0,
+        profit_margin: float = 0.0,
+        margin_type: str = 'FIXED',
+        total_cost: float = 0.0,
+        selling_price: float = 0.0,
+        item_type: str = 'WEIGHT',
+        location_id: int = None,
+        supplier_id: int = None,
+        image_url: str = None,
+    ) -> int:
+        if item_type == 'WEIGHT':
+            w = weight if weight else 0.0
+            calculated_total_cost = (metal_cost_per_gram + labor_cost_per_gram) * w
+            if margin_type == 'PERCENTAGE':
+                profit_per_gram = (metal_cost_per_gram + labor_cost_per_gram) * (profit_margin / 100.0)
+            else:
+                profit_per_gram = profit_margin
+            calculated_selling_price = calculated_total_cost + (profit_per_gram * w)
+        else:
+            calculated_total_cost = total_cost
+            calculated_selling_price = selling_price
+
+        cursor.execute(
+            """
+                INSERT INTO Inventory
+                (barcode, name, category_id, metal_type_id, item_type, weight, remaining_weight, quantity, remaining_quantity,
+                 metal_cost_per_gram, labor_cost_per_gram, total_cost, initial_cost, profit_margin, margin_type, selling_price,
+                 location_id, supplier_id, image_url, status)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'Available')
+            """,
+            (
+                barcode, name, category_id, metal_type_id, item_type, weight, weight, quantity, quantity,
+                metal_cost_per_gram, labor_cost_per_gram, calculated_total_cost, calculated_total_cost,
+                profit_margin, margin_type, calculated_selling_price, location_id, supplier_id, image_url,
+            ),
+        )
+        return int(cursor.lastrowid)
+
     def add_item(self, name: str, metal_type_id: int = None, weight: float = None,
                  quantity: int = 1, category_id: int = None, barcode: str = None,
                  metal_cost_per_gram: float = 0.0, labor_cost_per_gram: float = 0.0, 
@@ -175,6 +223,17 @@ class InventoryManager:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
+                cursor.execute(
+                    "SELECT COUNT(*) FROM SupplierOperationLines WHERE inventory_id = %s",
+                    (item_id,),
+                )
+                linked = cursor.fetchone()
+                if linked and int(linked[0] or 0) > 0:
+                    logging.warning(
+                        "Rejected deletion of inventory item %s linked to a supplier receipt.",
+                        item_id,
+                    )
+                    return False
                 cursor.execute("DELETE FROM Inventory WHERE id = %s", (item_id,))
                 conn.commit()
                 logging.info(f"Article {item_id} supprimé.")

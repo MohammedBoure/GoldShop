@@ -111,6 +111,17 @@ class InventoryCalculationTests(unittest.TestCase):
         self.assertEqual(params[11], 240)
         self.assertEqual(params[15], 260)
 
+    def test_regular_inventory_add_with_supplier_tag_does_not_post_supplier_debt(self):
+        cursor = ScriptedCursor(lastrowid=12)
+        manager = InventoryManager(FakeDB(FakeConnection(cursor)))
+
+        self.assertEqual(manager.add_item("Stock only", supplier_id=7, weight=1), 12)
+
+        statements = "\n".join(query for query, _params in cursor.executed)
+        self.assertIn("INSERT INTO Inventory", statements)
+        self.assertNotIn("SupplierOperations", statements)
+        self.assertNotIn("SupplierTransactions", statements)
+
     def test_weight_item_percentage_margin_computes_selling_price(self):
         cursor = ScriptedCursor(lastrowid=10)
         manager = InventoryManager(FakeDB(FakeConnection(cursor)))

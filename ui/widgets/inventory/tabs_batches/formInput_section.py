@@ -119,6 +119,17 @@ class FormInputSection(QWidget):
         self.combo_supplier.setFixedHeight(45)
         self.combo_supplier.setStyleSheet(s)
 
+        self.combo_receipt_mode = QComboBox()
+        self.combo_receipt_mode.setFixedHeight(45)
+        self.combo_receipt_mode.setStyleSheet(s)
+        self.combo_receipt_mode.addItem("Stock uniquement / dette deja enregistree", "INVENTORY_ONLY")
+        self.combo_receipt_mode.addItem("Reception fournisseur a credit / creer un bon", "SUPPLIER_RECEIPT")
+
+        self.combo_supplier_account = QComboBox()
+        self.combo_supplier_account.setFixedHeight(45)
+        self.combo_supplier_account.setStyleSheet(s)
+        self.combo_supplier_account.setEnabled(False)
+
         btn_supp = QPushButton()
         btn_supp.setIcon(qta.icon("fa5s.list-ul", color="#2980b9"))
         btn_supp.setFixedSize(50, 45)
@@ -158,6 +169,8 @@ class FormInputSection(QWidget):
                   self.spin_labor_cost, self.spin_profit_margin):
             w.valueChanged.connect(self.recalculate_requested)
         self.combo_margin_type.currentIndexChanged.connect(self._on_margin_type_changed)
+        self.combo_supplier.currentIndexChanged.connect(self._refresh_supplier_accounts)
+        self.combo_receipt_mode.currentIndexChanged.connect(self._refresh_supplier_accounts)
 
         # --- Layout grid ---
         def vbox(label, widget):
@@ -183,6 +196,9 @@ class FormInputSection(QWidget):
         grid.addLayout(vbox("Marge Bénéfice:",     margin_widget),       3, 2)
         grid.addLayout(vbox("Coût Total / Achat:", self.spin_total_cost),4, 0)
         grid.addLayout(vbox("Prix Vente Fixe / Auto:", self.spin_selling_price), 4, 1)
+
+        grid.addLayout(vbox("Traitement fournisseur:", self.combo_receipt_mode), 5, 0)
+        grid.addLayout(vbox("Compte LOCAL / IMPORT:", self.combo_supplier_account), 5, 1)
 
         scroll.setWidget(content)
         outer.addWidget(scroll)
@@ -298,8 +314,33 @@ class FormInputSection(QWidget):
             self.combo_supplier.clear()
             for s in self.manager.suppliers.get_all_suppliers():
                 self.combo_supplier.addItem(s["name"], s["id"])
+            self._refresh_supplier_accounts()
         except Exception:
             pass
+
+    def _refresh_supplier_accounts(self):
+        self.combo_supplier_account.clear()
+        is_receipt = self.combo_receipt_mode.currentData() == "SUPPLIER_RECEIPT"
+        supplier_id = self.combo_supplier.currentData()
+        self.combo_supplier_account.setEnabled(bool(is_receipt and supplier_id))
+        if not is_receipt or not supplier_id:
+            return
+        for account in self.manager.supplier_operations.get_supplier_accounts(
+            supplier_id, include_inactive=False
+        ):
+            code = account.get("code") or account.get("name") or "Compte"
+            self.combo_supplier_account.addItem(str(code), account.get("id"))
+
+    def get_receipt_posting_data(self):
+        if self.combo_receipt_mode.currentData() != "SUPPLIER_RECEIPT":
+            return None
+        if self.combo_item_type.currentData() != "WEIGHT":
+            raise ValueError("La reception fournisseur a credit est reservee aux articles au poids.")
+        supplier_id = self.combo_supplier.currentData()
+        account_id = self.combo_supplier_account.currentData()
+        if not supplier_id or not account_id:
+            raise ValueError("Selectionnez un fournisseur et un compte LOCAL/IMPORT actif.")
+        return {"supplier_id": supplier_id, "supplier_account_id": account_id}
 
     def toggle_weight_fields(self, is_weight: bool):
         """تفعيل/تعطيل الحقول المرتبطة بالوزن حسب نوع المنتج."""
@@ -343,6 +384,8 @@ class FormInputSection(QWidget):
         self.inp_barcode.clear()
         self.spin_weight.setValue(0)
         self.spin_qty.setValue(1)
+        self.combo_receipt_mode.setCurrentIndex(0)
+        self._refresh_supplier_accounts()
         if full:
             self.inp_name.clear()
             self.spin_metal_cost.setValue(0)
