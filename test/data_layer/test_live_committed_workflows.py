@@ -21,6 +21,7 @@ from database.client_payment_manager import ClientPaymentManager
 from database.expense_category_manager import ExpenseCategoryManager
 from database.expense_manager import ExpenseManager
 from database.inventory_manager import InventoryManager
+from database.legacy_supplier_publish_manager import LegacySupplierPublishManager
 from database.reconciliation_manager import ReconciliationManager
 from database.repair_manager import RepairManager
 from database.session_manager import SessionManager
@@ -105,6 +106,9 @@ class LiveCommittedWorkflowTests(unittest.TestCase):
         self.marker = f"__CODEX_COMMIT_{uuid.uuid4().hex[:10]}"
         self.client_ids = []
         self.supplier_ids = []
+        self.supplier_account_ids = []
+        self.supplier_operation_ids = []
+        self.legacy_batch_ids = []
         self.inventory_ids = []
         self.category_ids = []
         self.storage_ids = []
@@ -120,6 +124,20 @@ class LiveCommittedWorkflowTests(unittest.TestCase):
         try:
             cursor = connection.cursor()
             like_marker = f"%{self.marker}%"
+            cursor.execute("SELECT id FROM Suppliers WHERE name LIKE %s", (like_marker,))
+            for (supplier_id,) in cursor.fetchall():
+                if supplier_id not in self.supplier_ids:
+                    self.supplier_ids.append(supplier_id)
+            for operation_id in self._dependent_ids(
+                cursor, "SupplierOperations", "legacy_batch_id", self.legacy_batch_ids
+            ):
+                if operation_id not in self.supplier_operation_ids:
+                    self.supplier_operation_ids.append(operation_id)
+            for account_id in self._dependent_ids(
+                cursor, "SupplierAccounts", "supplier_id", self.supplier_ids
+            ):
+                if account_id not in self.supplier_account_ids:
+                    self.supplier_account_ids.append(account_id)
             cursor.execute("DELETE FROM SystemLogs WHERE details LIKE %s", (like_marker,))
             cursor.execute("DELETE FROM MoneyTransactions WHERE description LIKE %s", (like_marker,))
             self._delete_ids(cursor, "TreasuryMetals", self.metal_ids)
@@ -136,6 +154,11 @@ class LiveCommittedWorkflowTests(unittest.TestCase):
                     "SupplierTransactions",
                     self._dependent_ids(cursor, "SupplierTransactions", "supplier_id", self.supplier_ids),
                 )
+            self._delete_ids(cursor, "SupplierOperationLines", self._dependent_ids(cursor, "SupplierOperationLines", "operation_id", self.supplier_operation_ids))
+            self._delete_ids(cursor, "SupplierOperations", self.supplier_operation_ids)
+            self._delete_ids(cursor, "LegacyImportRows", self._dependent_ids(cursor, "LegacyImportRows", "batch_id", self.legacy_batch_ids))
+            self._delete_ids(cursor, "LegacyImportBatches", self.legacy_batch_ids)
+            self._delete_ids(cursor, "SupplierAccounts", self.supplier_account_ids)
             if self.client_ids:
                 cursor.execute(
                     "DELETE FROM PartnerInitialBalances WHERE partner_type = 'CLIENT' AND partner_id IN ({})".format(
@@ -239,6 +262,76 @@ class LiveCommittedWorkflowTests(unittest.TestCase):
         self.assertEqual(balances["OR"], 1.5)
         self.assertTrue(inventory.update_remaining_stock(item_id, sold_weight=0.5))
         self.assertEqual(float(inventory.get_item_by_id(item_id)["remaining_weight"]), 1.5)
+
+    def test_reconciled_legacy_supplier_batch_publishes_operational_ledger(self):
+        publisher = LegacySupplierPublishManager(self.db)
+        metal_id = self._reference_id("MetalTypes", "metal_category = 'GOLD'")
+        user_id = self._reference_id("Users", "role = 'Admin' AND is_active = 1")
+        supplier_name = f"{self.marker}_LEGACY_SUPPLIER"
+        checksum = uuid.uuid4().hex + uuid.uuid4().hex
+        normalized = json.dumps({
+            "operation_date": "2026-01-02",
+            "raw_weight": "2.000",
+            "labor_price_per_gram": "8.00",
+            "money_amount": "16.00",
+        })
+        with self.db.get_db_connection() as connection:
+            cursor = connection.cursor()
+            cursor.execute(
+                """
+                INSERT INTO LegacyImportBatches
+                (source_file_name, source_checksum, analyzed_by_user_id, status, total_rows)
+                VALUES (%s, %s, %s, 'STAGED', 1)
+                """,
+                (f"{self.marker}.xls", checksum, user_id),
+            )
+            batch_id = cursor.lastrowid
+            self.legacy_batch_ids.append(batch_id)
+            cursor.execute(
+                """
+                INSERT INTO LegacyImportRows
+                (
+                    batch_id, sheet_name, sheet_classification, section_hint,
+                    row_number, row_identity, normalized_values_json,
+                    proposed_operation_type, proposed_supplier_name,
+                    proposed_account_code, proposed_reference_metal_type_id,
+                    proposed_reference_purity, validation_status
+                )
+                VALUES (%s, %s, 'SUPPLIER_CANDIDATE', 'LOCAL', 2, %s, %s,
+                        'GOODS_RECEIPT', %s, 'LOCAL', %s, 750, 'READY')
+                """,
+                (batch_id, self.marker, uuid.uuid4().hex, normalized, supplier_name, metal_id),
+            )
+            connection.commit()
+
+        success, message, report = publisher.publish_batch(batch_id, user_id, "HISTORICAL_ROWS")
+
+        self.assertTrue(success, message)
+        self.assertEqual(report["accepted_row_count"], 1)
+        supplier = self._read_one("SELECT id FROM Suppliers WHERE name = %s", (supplier_name,))
+        self.assertIsNotNone(supplier)
+        self.supplier_ids.append(supplier["id"])
+        account = self._read_one(
+            "SELECT id FROM SupplierAccounts WHERE supplier_id = %s AND code = 'LOCAL'",
+            (supplier["id"],),
+        )
+        self.supplier_account_ids.append(account["id"])
+        operation = self._read_one(
+            "SELECT id FROM SupplierOperations WHERE legacy_batch_id = %s",
+            (batch_id,),
+        )
+        self.supplier_operation_ids.append(operation["id"])
+        transaction_count = self._read_one(
+            "SELECT COUNT(*) AS count FROM SupplierTransactions WHERE operation_id = %s",
+            (operation["id"],),
+        )
+        stored_batch = self._read_one(
+            "SELECT status, publication_mode FROM LegacyImportBatches WHERE id = %s",
+            (batch_id,),
+        )
+        self.assertEqual(transaction_count["count"], 2)
+        self.assertEqual(stored_batch["status"], "PUBLISHED")
+        self.assertEqual(stored_batch["publication_mode"], "HISTORICAL_ROWS")
 
     def test_artisan_cash_payment_is_committed_as_negative_treasury_movement(self):
         suppliers = SupplierManager(self.db)

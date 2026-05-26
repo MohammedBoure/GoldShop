@@ -98,16 +98,34 @@
   فقط: يفحص `checksum` لمنع تكرار الرفع، ويحفظ التقرير والأسطر في
   `LegacyImportBatches` و`LegacyImportRows` تحت صلاحية
   `act_sup_legacy_import`. إعادة بناء preview لنفس الملف تتطلب تأكيدا صريحا.
-- لا تنشر أسطر staging إلى `SupplierOperations` أو `SupplierTransactions`.
-  تحفظ أوراق `OUT_OF_SCOPE` كقرار نطاق فقط، وتبقى قوالب `Ballo` و`Badi`
+- لا تنشر عملية staging وحدها أسطرها إلى `SupplierOperations` أو
+  `SupplierTransactions`. تحفظ أوراق `OUT_OF_SCOPE` كقرار نطاق فقط، وتبقى قوالب `Ballo` و`Badi`
   أو الأقسام الغامضة كعلامة `NEEDS_REVIEW` بلا قيم خام حتى يطلب المستخدم
   تضمين الورقة صراحة ثم يحدد mapping.
 - تعرض نافذة الاستيراد الإدارية القيم الخام والمطبعة والفروق المحسوبة، وتسمح
   باقتراح مورد/حساب موجود أو جديد للسطر أو للقسم؛ يبقى فرق `Montant`
   `NEEDS_REVIEW` حتى يؤكد المستخدم مراجعته، وإنشاء الرصيد مرحلة لاحقة.
+- بعد اكتمال mapping، تنشر `LegacySupplierPublishManager` batch واحدا ضمن
+  transaction واحدة فقط بعد تقرير مصالحة. يختار المستخدم على مستوى batch
+  كله أحد النمطين: `HISTORICAL_ROWS` لإنشاء سند لكل سطر تاريخي، أو
+  `OPENING_BALANCE` لإنشاء سند افتتاحي مجمع لكل حساب بتاريخ قطع صريح مع
+  إبقاء التفاصيل في staging كأرشيف المصدر.
+- يسجل batch المنشور `publication_mode` و`cutoff_date` وتقرير المصالحة
+  والمستخدم والوقت، وتحمل أسطر staging رابط `published_operation_id`.
+  تحمل سطور السند التشغيلية مرجع `LegacyImportRows:<id>` في النمط
+  التفصيلي أو مرجع batch والحساب في النمط المجمع.
+- يقارن تقرير الاعتماد عدد الأسطر، الوزن الخام والمحاسبي، المبلغ والأجرة
+  والفروق لكل حساب وللإجمالي. حد فرق الوزن `0.001 g` وحد فرق المال
+  `0.01 DA`; تجاوزهما يمنع النشر إلا بصلاحية
+  `act_sup_legacy_override` وسبب محفوظ مع batch.
+- إذا لم يحمل السطر القديم عيار إدخال مستقلا، يعامل النشر وزن `Poids`
+  بوحدة عيار الحساب المراجع، ولا يفترض تحويلا معدنياً غير ظاهر في المصدر.
+- إنشاء مورد أو حساب مقترح يحدث داخل transaction النشر وبعد التحقق من
+  mapping فقط، مع إعادة استعمال المورد/الحساب الموجودين عند تطابقهما.
+  لا تنشر صفوف `OUT_OF_SCOPE`.
 
-لا تنشر هذه المرحلة بيانات Excel إلى أرصدة المورد. تعرض قراءة الحركة القديمة دون حساب
-مرتبط باعتبارها ضمن `DEFAULT` فقط، بينما توفر الخدمة ملخصا منفصلا
+لا تؤثر بيانات Excel في أرصدة المورد إلا بعد اعتماد batch صراحة عبر مسار
+النشر المراجع. تعرض قراءة الحركة القديمة دون حساب مرتبط باعتبارها ضمن `DEFAULT` فقط، بينما توفر الخدمة ملخصا منفصلا
 لحسابات `LOCAL` و`IMPORT`. يبقى مسار عمليات الخدمة/الأجرة التاريخي
 للحرفيين متوافقا، أما شاشة المورد فتستعمل خدمة الخزينة الذرية حصرا.
 
@@ -230,6 +248,7 @@ SupplierOperations 0..1 --- * MoneyTransactions
 SupplierOperationLines 0..1 --- 1 Inventory
 Users        1 --- * LegacyImportBatches 1 --- * LegacyImportRows
 Suppliers / SupplierAccounts 0..1 --- * LegacyImportRows (proposed mapping only)
+LegacyImportRows 0..1 --- 1 SupplierOperations (after reconciled publication)
 TreasuryLocations 1 --- * MoneyTransactions / TreasuryMetals
 ```
 

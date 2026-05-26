@@ -34,14 +34,31 @@ class SupplierLegacyImportDialogTests(unittest.TestCase):
             }],
         )
         service.update_row_mapping.return_value = (True, "mapping saved")
+        publish = MagicMock()
+        publish.get_reconciliation_report.return_value = (
+            True, "report", {"accepted_row_count": 1, "tolerance_violations": []}
+        )
+        publish.publish_batch.return_value = (
+            True, "published", {"accepted_row_count": 1, "tolerance_violations": []}
+        )
         operations = MagicMock()
         operations.get_supplier_account_summary.return_value = {
-            "accounts": [{"supplier_account_id": 18, "account_code": "LOCAL", "is_active": True}]
+            "accounts": [{
+                "supplier_account_id": 18,
+                "account_code": "LOCAL",
+                "reference_metal_type_id": 1,
+                "reference_purity": 750,
+                "is_active": True,
+            }]
         }
         manager = SimpleNamespace(
             legacy_supplier_imports=service,
+            legacy_supplier_publish=publish,
             suppliers=SimpleNamespace(get_all_suppliers=lambda: [{"id": 4, "name": "Supplier"}]),
             supplier_operations=operations,
+            metal_types=SimpleNamespace(
+                get_all_metal_types=lambda: [{"id": 1, "name": "Gold", "purity_value": 750}]
+            ),
         )
         dialog = SupplierLegacyImportDialog(manager)
         self.addCleanup(dialog.close)
@@ -68,7 +85,8 @@ class SupplierLegacyImportDialogTests(unittest.TestCase):
         self.assertEqual(dialog.table.rowCount(), 1)
         self.assertEqual(dialog.table.item(0, 1).text(), "LOCAL")
         self.assertEqual(dialog.table.item(0, 4).text(), "2.000")
-        self.assertFalse(hasattr(dialog, "btn_publish"))
+        self.assertTrue(hasattr(dialog, "btn_publish"))
+        dialog.manager.legacy_supplier_publish.publish_batch.assert_not_called()
 
     def test_mapping_can_be_saved_for_entire_section_via_staging_service(self):
         dialog, service = self.make_dialog()
@@ -95,6 +113,8 @@ class SupplierLegacyImportDialogTests(unittest.TestCase):
         kwargs = service.update_row_mapping.call_args.kwargs
         self.assertEqual(kwargs["supplier_id"], 4)
         self.assertEqual(kwargs["supplier_account_id"], 18)
+        self.assertEqual(kwargs["proposed_reference_metal_type_id"], 1)
+        self.assertEqual(kwargs["proposed_reference_purity"], 750)
         self.assertTrue(kwargs["apply_to_section"])
         self.assertFalse(kwargs["accept_calculation_warning"])
 
@@ -127,6 +147,31 @@ class SupplierLegacyImportDialogTests(unittest.TestCase):
             9,
             confirm_duplicate=True,
             manually_included_sheets=["Ballo"],
+        )
+
+    def test_reconciliation_and_publish_require_explicit_publish_action(self):
+        dialog, _service = self.make_dialog()
+        dialog.batch_id = 31
+
+        token = active_user_id.set(9)
+        try:
+            dialog.preview_reconciliation()
+            with (
+                patch(
+                    "ui.widgets.partners.supplier_import_dialog.QMessageBox.question",
+                    return_value=QMessageBox.Yes,
+                ),
+                patch("ui.widgets.partners.supplier_import_dialog.QMessageBox.information"),
+            ):
+                dialog.publish_batch()
+        finally:
+            active_user_id.reset(token)
+
+        dialog.manager.legacy_supplier_publish.get_reconciliation_report.assert_called_once_with(
+            31, 9, "HISTORICAL_ROWS", None
+        )
+        dialog.manager.legacy_supplier_publish.publish_batch.assert_called_once_with(
+            31, 9, "HISTORICAL_ROWS", cutoff_date=None, override_reason=""
         )
 
 

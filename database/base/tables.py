@@ -181,16 +181,25 @@ PARTNER_TABLE_QUERIES = [
         source_checksum CHAR(64) NOT NULL,
         analyzed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         analyzed_by_user_id INT NOT NULL,
-        status ENUM('STAGED', 'NEEDS_REVIEW', 'OUT_OF_SCOPE', 'REJECTED') NOT NULL
+        status ENUM('STAGED', 'NEEDS_REVIEW', 'OUT_OF_SCOPE', 'REJECTED', 'PUBLISHED') NOT NULL
             DEFAULT 'NEEDS_REVIEW',
         total_rows INT NOT NULL DEFAULT 0,
         error_rows INT NOT NULL DEFAULT 0,
         scope_report_json JSON NULL,
+        publication_mode ENUM('HISTORICAL_ROWS', 'OPENING_BALANCE') NULL,
+        cutoff_date DATE NULL,
+        reconciliation_report_json JSON NULL,
+        published_at DATETIME NULL,
+        published_by_user_id INT NULL,
+        override_reason TEXT NULL,
+        override_by_user_id INT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         UNIQUE KEY uq_legacy_import_batch_checksum (source_checksum),
         KEY idx_legacy_import_batch_status_date (status, analyzed_at),
-        FOREIGN KEY (analyzed_by_user_id) REFERENCES Users(id)
+        FOREIGN KEY (analyzed_by_user_id) REFERENCES Users(id),
+        FOREIGN KEY (published_by_user_id) REFERENCES Users(id) ON DELETE SET NULL,
+        FOREIGN KEY (override_by_user_id) REFERENCES Users(id) ON DELETE SET NULL
     );""",
     """CREATE TABLE IF NOT EXISTS LegacyImportRows (
         id BIGINT PRIMARY KEY AUTO_INCREMENT,
@@ -208,6 +217,9 @@ PARTNER_TABLE_QUERIES = [
         proposed_supplier_name VARCHAR(150) NULL,
         proposed_supplier_account_id INT NULL,
         proposed_account_code VARCHAR(30) NULL,
+        proposed_reference_metal_type_id INT NULL,
+        proposed_reference_purity DECIMAL(7, 2) NULL,
+        published_operation_id INT NULL,
         validation_status ENUM('NEEDS_REVIEW', 'READY', 'OUT_OF_SCOPE', 'IGNORED_TOTAL', 'INVALID')
             NOT NULL DEFAULT 'NEEDS_REVIEW',
         validation_message TEXT NULL,
@@ -218,8 +230,23 @@ PARTNER_TABLE_QUERIES = [
         KEY idx_legacy_import_rows_sheet_section (batch_id, sheet_name, section_hint, segment_start_column),
         FOREIGN KEY (batch_id) REFERENCES LegacyImportBatches(id) ON DELETE CASCADE,
         FOREIGN KEY (proposed_supplier_id) REFERENCES Suppliers(id) ON DELETE SET NULL,
-        FOREIGN KEY (proposed_supplier_account_id) REFERENCES SupplierAccounts(id) ON DELETE SET NULL
+        FOREIGN KEY (proposed_supplier_account_id) REFERENCES SupplierAccounts(id) ON DELETE SET NULL,
+        FOREIGN KEY (proposed_reference_metal_type_id) REFERENCES MetalTypes(id) ON DELETE SET NULL
     );""",
+    """ALTER TABLE LegacyImportBatches MODIFY status
+       ENUM('STAGED', 'NEEDS_REVIEW', 'OUT_OF_SCOPE', 'REJECTED', 'PUBLISHED')
+       NOT NULL DEFAULT 'NEEDS_REVIEW';""",
+    """ALTER TABLE LegacyImportBatches ADD COLUMN publication_mode
+       ENUM('HISTORICAL_ROWS', 'OPENING_BALANCE') NULL;""",
+    """ALTER TABLE LegacyImportBatches ADD COLUMN cutoff_date DATE NULL;""",
+    """ALTER TABLE LegacyImportBatches ADD COLUMN reconciliation_report_json JSON NULL;""",
+    """ALTER TABLE LegacyImportBatches ADD COLUMN published_at DATETIME NULL;""",
+    """ALTER TABLE LegacyImportBatches ADD COLUMN published_by_user_id INT NULL;""",
+    """ALTER TABLE LegacyImportBatches ADD COLUMN override_reason TEXT NULL;""",
+    """ALTER TABLE LegacyImportBatches ADD COLUMN override_by_user_id INT NULL;""",
+    """ALTER TABLE LegacyImportRows ADD COLUMN proposed_reference_metal_type_id INT NULL;""",
+    """ALTER TABLE LegacyImportRows ADD COLUMN proposed_reference_purity DECIMAL(7, 2) NULL;""",
+    """ALTER TABLE LegacyImportRows ADD COLUMN published_operation_id INT NULL;""",
     """CREATE TABLE IF NOT EXISTS SupplierOperations (
         id INT PRIMARY KEY AUTO_INCREMENT,
         supplier_id INT NOT NULL,
@@ -273,6 +300,18 @@ PARTNER_TABLE_QUERIES = [
     """ALTER TABLE SupplierOperations
        ADD CONSTRAINT fk_supplier_operations_posted_by
        FOREIGN KEY (posted_by_user_id) REFERENCES Users(id) ON DELETE SET NULL;""",
+    """ALTER TABLE LegacyImportBatches
+       ADD CONSTRAINT fk_legacy_import_published_by
+       FOREIGN KEY (published_by_user_id) REFERENCES Users(id) ON DELETE SET NULL;""",
+    """ALTER TABLE LegacyImportBatches
+       ADD CONSTRAINT fk_legacy_import_override_by
+       FOREIGN KEY (override_by_user_id) REFERENCES Users(id) ON DELETE SET NULL;""",
+    """ALTER TABLE LegacyImportRows
+       ADD CONSTRAINT fk_legacy_import_reference_metal
+       FOREIGN KEY (proposed_reference_metal_type_id) REFERENCES MetalTypes(id) ON DELETE SET NULL;""",
+    """ALTER TABLE LegacyImportRows
+       ADD CONSTRAINT fk_legacy_import_published_operation
+       FOREIGN KEY (published_operation_id) REFERENCES SupplierOperations(id) ON DELETE SET NULL;""",
     """ALTER TABLE PartnerInitialBalances ADD COLUMN supplier_account_id INT NULL;""",
     """ALTER TABLE PartnerInitialBalances
        ADD CONSTRAINT fk_partner_initial_supplier_account

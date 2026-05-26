@@ -178,6 +178,8 @@ class LegacySupplierImportManagerTests(unittest.TestCase):
             11,
             supplier_id=7,
             supplier_account_id=18,
+            proposed_reference_metal_type_id=1,
+            proposed_reference_purity=750,
             proposed_operation_type="GOODS_RECEIPT",
             apply_to_section=True,
         )
@@ -209,6 +211,8 @@ class LegacySupplierImportManagerTests(unittest.TestCase):
             11,
             proposed_supplier_name="Supplier Review",
             proposed_account_code="LOCAL",
+            proposed_reference_metal_type_id=1,
+            proposed_reference_purity=750,
             proposed_operation_type="GOODS_RECEIPT",
         )
 
@@ -239,13 +243,15 @@ class LegacySupplierImportManagerTests(unittest.TestCase):
             11,
             proposed_supplier_name="Supplier Review",
             proposed_account_code="LOCAL",
+            proposed_reference_metal_type_id=1,
+            proposed_reference_purity=750,
             proposed_operation_type="GOODS_RECEIPT",
         )
 
         self.assertTrue(success)
         self.assertIn("still needs review", message)
         update_params = cursor.executed[-1][1]
-        self.assertEqual(update_params[5], "NEEDS_REVIEW")
+        self.assertEqual(update_params[7], "NEEDS_REVIEW")
 
 
 if __name__ == "__main__":

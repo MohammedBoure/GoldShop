@@ -75,6 +75,8 @@ python -m unittest discover -s test -t .
 - اعرف أن اختبارات committed قد تقدم قيم `AUTO_INCREMENT` حتى بعد تنظيف
   السجلات.
 - لا تشغلها على قاعدة المتجر الفعلية أثناء العمل.
+- يتضمن المسار الاختياري اعتماد batch مورد staging حقيقي والتحقق من
+  `SupplierOperations` و`SupplierTransactions` ثم تنظيف بياناته الموسومة.
 
 ## قياس التغطية
 
@@ -97,7 +99,7 @@ python -m coverage html
 | المبيعات | البيع الكامل والجزئي والخصم والإلغاء وربط الصندوق |
 | `versement` | حر ومنتج، `VRS`، الطباعة، الاستهلاك والإلغاء والفائض |
 | الخزينة | حركة المال أو المعدن والتحويل وحالات الفشل/rollback |
-| استيراد دفتر المورد القديم | fixture مجهول، التصنيف و`LOCAL/IMPORT`، checksum، guard الصلاحية، وإثبات عدم نشر `SupplierOperations` |
+| استيراد دفتر المورد القديم | fixture مجهول، التصنيف و`LOCAL/IMPORT`، checksum، guard الصلاحية، staging دون نشر، ثم publish ذري مع reconciliation/tolerances/rollback وعدم نشر `OUT_OF_SCOPE` |
 | الصلاحيات | admin ومستخدم مقيد وحجب عناصر UI |
 | API | المصادقة، القراءة، الحظر، validation وCORS عند تغييره |
 | النسخ | إنشاء ZIP والاستعادة والتنظيف وفشل المسار |

@@ -90,6 +90,8 @@ class PermissionCatalogTests(unittest.TestCase):
         self.assertIn("tab_suppliers", keys)
         self.assertIn("act_sup_manage", keys)
         self.assertIn("act_sup_legacy_import", keys)
+        self.assertIn("act_sup_legacy_publish", keys)
+        self.assertIn("act_sup_legacy_override", keys)
 
     def test_expand_permission_keys_adds_required_parent_access(self):
         expanded = permissions_catalog.expand_permission_keys(["act_sup_manage"])

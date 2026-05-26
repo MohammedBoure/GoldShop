@@ -124,6 +124,8 @@ PERMISSION_TREE = [
                     {"key": "act_sup_edit", "label": "Modifier fournisseur", "icon": "fa5s.edit"},
                     {"key": "act_sup_delete", "label": "Supprimer fournisseur", "icon": "fa5s.trash"},
                     {"key": "act_sup_legacy_import", "label": "Importer ancien registre (revue)", "icon": "fa5s.file-import"},
+                    {"key": "act_sup_legacy_publish", "label": "Publier import fournisseur rapproche", "icon": "fa5s.check-circle"},
+                    {"key": "act_sup_legacy_override", "label": "Forcer ecart import fournisseur", "icon": "fa5s.exclamation-triangle"},
                 ],
             },
         ],

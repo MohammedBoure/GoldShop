@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDateEdit,
     QDialog,
+    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
     QGroupBox,
@@ -35,7 +37,8 @@ class SupplierLegacyImportDialog(QDialog):
         self.batch_id = None
         self.selected_row = None
         self.manually_included_sheets = set()
-        self.setWindowTitle("Import ancien registre fournisseurs - revue uniquement")
+        self.metals = []
+        self.setWindowTitle("Import ancien registre fournisseurs - revue et publication rapprochee")
         self.resize(1280, 760)
         self._build_ui()
         self._load_suppliers()
@@ -58,7 +61,7 @@ class SupplierLegacyImportDialog(QDialog):
         layout.addLayout(source)
 
         self.lbl_notice = QLabel(
-            "Revue uniquement : cette fenetre ne cree aucune operation ni aucun solde fournisseur."
+            "Aucune operation n'est creee avant l'action Publier, apres reconciliation confirmee."
         )
         self.lbl_notice.setStyleSheet("color: #8e44ad; font-weight: bold;")
         layout.addWidget(self.lbl_notice)
@@ -85,6 +88,11 @@ class SupplierLegacyImportDialog(QDialog):
         self.combo_account = QComboBox()
         self.inp_account_code = QLineEdit()
         self.inp_account_code.setPlaceholderText("LOCAL / IMPORT si nouveau compte")
+        self.combo_reference_metal = QComboBox()
+        self.spin_reference_purity = QDoubleSpinBox()
+        self.spin_reference_purity.setRange(0.01, 999.99)
+        self.spin_reference_purity.setDecimals(2)
+        self.spin_reference_purity.setSuffix(" /1000")
         self.combo_type = QComboBox()
         for label, operation_type in (
             ("Reception / achat", "GOODS_RECEIPT"),
@@ -104,6 +112,8 @@ class SupplierLegacyImportDialog(QDialog):
         mapping_form.addRow("Ou nouveau fournisseur :", self.inp_new_supplier)
         mapping_form.addRow("Compte existant :", self.combo_account)
         mapping_form.addRow("Ou code compte :", self.inp_account_code)
+        mapping_form.addRow("Metal reference :", self.combo_reference_metal)
+        mapping_form.addRow("Titre reference :", self.spin_reference_purity)
         mapping_form.addRow("Type propose :", self.combo_type)
         mapping_form.addRow("Message :", self.inp_review_message)
         mapping_form.addRow("", self.chk_section)
@@ -112,6 +122,35 @@ class SupplierLegacyImportDialog(QDialog):
         mapping_form.addRow("", self.btn_map)
         detail_layout.addWidget(mapping, stretch=1)
         layout.addLayout(detail_layout)
+
+        publication = QGroupBox("Reconciliation et publication")
+        publication_form = QFormLayout(publication)
+        self.combo_publication_mode = QComboBox()
+        self.combo_publication_mode.addItem("Mouvements historiques detailles", "HISTORICAL_ROWS")
+        self.combo_publication_mode.addItem("Solde d'ouverture a date de coupure", "OPENING_BALANCE")
+        self.date_cutoff = QDateEdit(QDate.currentDate())
+        self.date_cutoff.setCalendarPopup(True)
+        self.chk_override = QCheckBox("Autoriser ecart hors tolerance (permission speciale)")
+        self.inp_override_reason = QLineEdit()
+        self.inp_override_reason.setPlaceholderText("Motif obligatoire en cas d'override")
+        self.txt_reconciliation = QPlainTextEdit()
+        self.txt_reconciliation.setReadOnly(True)
+        self.txt_reconciliation.setMaximumHeight(135)
+        publish_actions = QHBoxLayout()
+        self.btn_reconcile = QPushButton("Calculer la reconciliation")
+        self.btn_reconcile.clicked.connect(self.preview_reconciliation)
+        self.btn_publish = QPushButton("Publier le batch rapproche")
+        self.btn_publish.setProperty("permission_key", "act_sup_legacy_publish")
+        self.btn_publish.clicked.connect(self.publish_batch)
+        publish_actions.addWidget(self.btn_reconcile)
+        publish_actions.addWidget(self.btn_publish)
+        publication_form.addRow("Mode :", self.combo_publication_mode)
+        publication_form.addRow("Date de coupure :", self.date_cutoff)
+        publication_form.addRow("", self.chk_override)
+        publication_form.addRow("Motif override :", self.inp_override_reason)
+        publication_form.addRow("Rapport :", self.txt_reconciliation)
+        publication_form.addRow("", publish_actions)
+        layout.addWidget(publication)
 
         close_layout = QHBoxLayout()
         close_layout.addStretch()
@@ -266,6 +305,13 @@ class SupplierLegacyImportDialog(QDialog):
         QMessageBox.information(self, "Inclusion", "Feuille incluse pour revue; aucune operation publiee.")
 
     def _load_suppliers(self):
+        self.metals = list(self.manager.metal_types.get_all_metal_types())
+        self.combo_reference_metal.clear()
+        for metal in self.metals:
+            self.combo_reference_metal.addItem(
+                f"{metal.get('name', '')} ({float(metal.get('purity_value') or 0):.2f})",
+                metal.get("id"),
+            )
         self.combo_supplier.clear()
         self.combo_supplier.addItem("-- nouveau / non affecte --", None)
         for supplier in self.manager.suppliers.get_all_suppliers():
@@ -282,7 +328,13 @@ class SupplierLegacyImportDialog(QDialog):
         for account in summary.get("accounts") or []:
             account_id = account.get("supplier_account_id")
             if account_id and account.get("is_active", True):
-                self.combo_account.addItem(account.get("account_code") or "DEFAULT", account_id)
+                self.combo_account.addItem(account.get("account_code") or "DEFAULT", account)
+
+    def _selected_account_mapping(self):
+        account = self.combo_account.currentData() or {}
+        metal_id = account.get("reference_metal_type_id") or self.combo_reference_metal.currentData()
+        purity = account.get("reference_purity") or self.spin_reference_purity.value()
+        return account.get("supplier_account_id"), metal_id, purity
 
     def save_mapping(self):
         if not self.selected_row:
@@ -292,13 +344,16 @@ class SupplierLegacyImportDialog(QDialog):
         if not user_id:
             QMessageBox.critical(self, "Autorisation", "Une session utilisateur est requise.")
             return
+        account_id, reference_metal_id, reference_purity = self._selected_account_mapping()
         success, message = self.manager.legacy_supplier_imports.update_row_mapping(
             self.selected_row["id"],
             user_id,
             supplier_id=self.combo_supplier.currentData(),
-            supplier_account_id=self.combo_account.currentData(),
+            supplier_account_id=account_id,
             proposed_supplier_name=self.inp_new_supplier.text(),
             proposed_account_code=self.inp_account_code.text(),
+            proposed_reference_metal_type_id=reference_metal_id,
+            proposed_reference_purity=reference_purity,
             proposed_operation_type=self.combo_type.currentData(),
             validation_message=self.inp_review_message.text(),
             apply_to_section=self.chk_section.isChecked(),
@@ -309,3 +364,59 @@ class SupplierLegacyImportDialog(QDialog):
             return
         self.load_preview()
         QMessageBox.information(self, "Affectation", message)
+
+    def _publication_request(self):
+        mode = self.combo_publication_mode.currentData()
+        cutoff_date = self.date_cutoff.date().toPython() if mode == "OPENING_BALANCE" else None
+        return mode, cutoff_date
+
+    def preview_reconciliation(self):
+        if not self.batch_id:
+            QMessageBox.warning(self, "Batch requis", "Analysez ou chargez un batch avant reconciliation.")
+            return
+        user_id = self._operator_id()
+        if not user_id:
+            QMessageBox.critical(self, "Autorisation", "Une session utilisateur est requise.")
+            return
+        mode, cutoff_date = self._publication_request()
+        success, message, report = self.manager.legacy_supplier_publish.get_reconciliation_report(
+            self.batch_id, user_id, mode, cutoff_date
+        )
+        if not success:
+            QMessageBox.critical(self, "Reconciliation impossible", message)
+            return
+        self.txt_reconciliation.setPlainText(json.dumps(report, ensure_ascii=False, default=str, indent=2))
+
+    def publish_batch(self):
+        if not self.batch_id:
+            QMessageBox.warning(self, "Batch requis", "Analysez ou chargez un batch avant publication.")
+            return
+        user_id = self._operator_id()
+        if not user_id:
+            QMessageBox.critical(self, "Autorisation", "Une session utilisateur est requise.")
+            return
+        if (
+            QMessageBox.question(
+                self,
+                "Confirmer publication",
+                "Publier ce batch apres reconciliation ? Cette action cree les soldes fournisseurs.",
+                QMessageBox.Yes | QMessageBox.No,
+            )
+            != QMessageBox.Yes
+        ):
+            return
+        mode, cutoff_date = self._publication_request()
+        override_reason = self.inp_override_reason.text() if self.chk_override.isChecked() else ""
+        success, message, report = self.manager.legacy_supplier_publish.publish_batch(
+            self.batch_id,
+            user_id,
+            mode,
+            cutoff_date=cutoff_date,
+            override_reason=override_reason,
+        )
+        if not success:
+            QMessageBox.critical(self, "Publication impossible", message)
+            return
+        self.txt_reconciliation.setPlainText(json.dumps(report, ensure_ascii=False, default=str, indent=2))
+        self.load_preview()
+        QMessageBox.information(self, "Publication", message)

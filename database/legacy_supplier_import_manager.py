@@ -179,6 +179,10 @@ class LegacySupplierImportManager:
                 (checksum,),
             )
             existing = cursor.fetchone()
+            if existing and self._row_value(existing, "status", 1) == "PUBLISHED":
+                batch_id = int(self._row_value(existing, "id", 0))
+                conn.rollback()
+                return False, "A published legacy batch cannot be rebuilt.", batch_id
             if existing and not confirm_duplicate:
                 batch_id = int(self._row_value(existing, "id", 0))
                 conn.rollback()
@@ -270,6 +274,8 @@ class LegacySupplierImportManager:
                        raw_values_json, normalized_values_json, proposed_operation_type,
                        proposed_supplier_id, proposed_supplier_name,
                        proposed_supplier_account_id, proposed_account_code,
+                       proposed_reference_metal_type_id, proposed_reference_purity,
+                       published_operation_id,
                        validation_status, validation_message
                 FROM LegacyImportRows
                 WHERE batch_id = %s
@@ -288,6 +294,8 @@ class LegacySupplierImportManager:
         supplier_account_id: Optional[int] = None,
         proposed_supplier_name: str = "",
         proposed_account_code: str = "",
+        proposed_reference_metal_type_id: Optional[int] = None,
+        proposed_reference_purity=None,
         proposed_operation_type: Optional[str] = None,
         validation_message: str = "",
         apply_to_section: bool = False,
@@ -345,6 +353,8 @@ class LegacySupplierImportManager:
             new_mapping = bool(proposed_supplier_name.strip() and proposed_account_code.strip())
             if not (existing_mapping or new_mapping):
                 raise ValueError("Select an existing account or propose a supplier and account code.")
+            if not proposed_reference_metal_type_id or not proposed_reference_purity:
+                raise ValueError("A proposed account metal and reference purity are required.")
             normalized_values = self._row_value(row, "normalized_values_json", 7) or {}
             if isinstance(normalized_values, str):
                 try:
@@ -368,6 +378,8 @@ class LegacySupplierImportManager:
                 proposed_supplier_name.strip() or None,
                 supplier_account_id,
                 proposed_account_code.strip() or None,
+                proposed_reference_metal_type_id,
+                proposed_reference_purity,
             )
             if apply_to_section:
                 section_message = (
@@ -379,7 +391,8 @@ class LegacySupplierImportManager:
                     UPDATE LegacyImportRows
                     SET proposed_operation_type = %s, proposed_supplier_id = %s,
                         proposed_supplier_name = %s, proposed_supplier_account_id = %s,
-                        proposed_account_code = %s,
+                        proposed_account_code = %s, proposed_reference_metal_type_id = %s,
+                        proposed_reference_purity = %s,
                         validation_status = CASE
                             WHEN %s = FALSE
                              AND JSON_UNQUOTE(JSON_EXTRACT(normalized_values_json, '$.requires_review')) = 'true'
@@ -405,7 +418,8 @@ class LegacySupplierImportManager:
                     UPDATE LegacyImportRows
                     SET proposed_operation_type = %s, proposed_supplier_id = %s,
                         proposed_supplier_name = %s, proposed_supplier_account_id = %s,
-                        proposed_account_code = %s, validation_status = %s,
+                        proposed_account_code = %s, proposed_reference_metal_type_id = %s,
+                        proposed_reference_purity = %s, validation_status = %s,
                         validation_message = %s
                     WHERE id = %s
                     """,
