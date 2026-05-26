@@ -152,6 +152,11 @@ class SuppliersView(QWidget):
         self.btn_history.clicked.connect(self.open_history_dialog)
         self.btn_history.setEnabled(False)
 
+        self.btn_statement = QPushButton(" Releve / Export")
+        self.btn_statement.setStyleSheet("background-color: #2471a3; color: white; font-weight: bold; padding: 10px; border-radius: 5px;")
+        self.btn_statement.clicked.connect(self.open_statement_dialog)
+        self.btn_statement.setEnabled(False)
+
         self.btn_accounts = QPushButton(" Comptes LOCAL / IMPORT")
         self.btn_accounts.clicked.connect(self.open_accounts_dialog)
         self.btn_accounts.setEnabled(False)
@@ -165,12 +170,16 @@ class SuppliersView(QWidget):
         self.btn_legacy_import.setProperty("permission_key", "act_sup_legacy_import")
         self.btn_legacy_import.setProperty("permission_label", "Importer ancien registre fournisseurs")
         self.btn_legacy_import.clicked.connect(self.open_legacy_import_dialog)
+        self.btn_debt_report = QPushButton(" Rapport global dettes / Export")
+        self.btn_debt_report.clicked.connect(self.open_debt_report_dialog)
 
         actions_layout.addWidget(self.btn_trans)
         actions_layout.addWidget(self.btn_history)
         form_layout.addLayout(actions_layout)
+        form_layout.addWidget(self.btn_statement)
         form_layout.addWidget(self.btn_accounts)
         form_layout.addWidget(self.btn_receipt)
+        form_layout.addWidget(self.btn_debt_report)
         form_layout.addWidget(self.btn_legacy_import)
         form_layout.addSpacing(10)
 
@@ -301,6 +310,7 @@ class SuppliersView(QWidget):
 
         self.btn_trans.setEnabled(True)
         self.btn_history.setEnabled(True)
+        self.btn_statement.setEnabled(True)
         self.btn_accounts.setEnabled(True)
         self.btn_receipt.setEnabled(True)
         self.btn_save.setText("Modifier")
@@ -326,6 +336,7 @@ class SuppliersView(QWidget):
         self.spin_init_money.setValue(0)
         self.btn_trans.setEnabled(False)
         self.btn_history.setEnabled(False)
+        self.btn_statement.setEnabled(False)
         self.btn_accounts.setEnabled(False)
         self.btn_receipt.setEnabled(False)
         self.btn_save.setText("Enregistrer")
@@ -422,6 +433,21 @@ class SuppliersView(QWidget):
 
         dialog = SupplierLegacyImportDialog(self.manager, self)
         dialog.exec()
+
+    def open_statement_dialog(self):
+        if not self.current_edit_id:
+            return
+        from .supplier_statement_dialog import SupplierStatementDialog
+
+        dialog = SupplierStatementDialog(
+            self.manager, self.current_edit_id, self.inp_name.text(), self
+        )
+        dialog.exec()
+
+    def open_debt_report_dialog(self):
+        from .supplier_statement_dialog import SupplierDebtSummaryDialog
+
+        SupplierDebtSummaryDialog(self.manager, self).exec()
 
     def open_transaction_dialog(self):
         if not self.current_edit_id: return

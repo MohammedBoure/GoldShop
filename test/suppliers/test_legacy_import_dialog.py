@@ -54,6 +54,7 @@ class SupplierLegacyImportDialogTests(unittest.TestCase):
         manager = SimpleNamespace(
             legacy_supplier_imports=service,
             legacy_supplier_publish=publish,
+            supplier_statements=MagicMock(),
             suppliers=SimpleNamespace(get_all_suppliers=lambda: [{"id": 4, "name": "Supplier"}]),
             supplier_operations=operations,
             metal_types=SimpleNamespace(
@@ -172,6 +173,28 @@ class SupplierLegacyImportDialogTests(unittest.TestCase):
         )
         dialog.manager.legacy_supplier_publish.publish_batch.assert_called_once_with(
             31, 9, "HISTORICAL_ROWS", cutoff_date=None, override_reason=""
+        )
+
+    def test_reconciliation_report_can_be_exported_after_preview(self):
+        dialog, _service = self.make_dialog()
+        dialog.batch_id = 31
+        token = active_user_id.set(9)
+        try:
+            dialog.preview_reconciliation()
+        finally:
+            active_user_id.reset(token)
+
+        with (
+            patch(
+                "ui.widgets.partners.supplier_import_dialog.QFileDialog.getSaveFileName",
+                return_value=("report.xlsx", "xlsx"),
+            ),
+            patch("ui.widgets.partners.supplier_import_dialog.QMessageBox.information"),
+        ):
+            dialog.export_reconciliation_report()
+
+        dialog.manager.supplier_statements.export_reconciliation_xlsx.assert_called_once_with(
+            dialog.reconciliation_report, "report.xlsx"
         )
 
 

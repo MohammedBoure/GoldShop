@@ -29,7 +29,7 @@ from database.system_logger import active_user_id
 
 
 class SupplierLegacyImportDialog(QDialog):
-    """Stage and review legacy rows; it deliberately exposes no publish action."""
+    """Stage, reconcile, publish, and export legacy supplier review results."""
 
     def __init__(self, manager, parent=None):
         super().__init__(parent)
@@ -38,6 +38,7 @@ class SupplierLegacyImportDialog(QDialog):
         self.selected_row = None
         self.manually_included_sheets = set()
         self.metals = []
+        self.reconciliation_report = None
         self.setWindowTitle("Import ancien registre fournisseurs - revue et publication rapprochee")
         self.resize(1280, 760)
         self._build_ui()
@@ -142,8 +143,12 @@ class SupplierLegacyImportDialog(QDialog):
         self.btn_publish = QPushButton("Publier le batch rapproche")
         self.btn_publish.setProperty("permission_key", "act_sup_legacy_publish")
         self.btn_publish.clicked.connect(self.publish_batch)
+        self.btn_export_report = QPushButton("Exporter rapport XLSX")
+        self.btn_export_report.setEnabled(False)
+        self.btn_export_report.clicked.connect(self.export_reconciliation_report)
         publish_actions.addWidget(self.btn_reconcile)
         publish_actions.addWidget(self.btn_publish)
+        publish_actions.addWidget(self.btn_export_report)
         publication_form.addRow("Mode :", self.combo_publication_mode)
         publication_form.addRow("Date de coupure :", self.date_cutoff)
         publication_form.addRow("", self.chk_override)
@@ -385,6 +390,8 @@ class SupplierLegacyImportDialog(QDialog):
         if not success:
             QMessageBox.critical(self, "Reconciliation impossible", message)
             return
+        self.reconciliation_report = report
+        self.btn_export_report.setEnabled(True)
         self.txt_reconciliation.setPlainText(json.dumps(report, ensure_ascii=False, default=str, indent=2))
 
     def publish_batch(self):
@@ -417,6 +424,27 @@ class SupplierLegacyImportDialog(QDialog):
         if not success:
             QMessageBox.critical(self, "Publication impossible", message)
             return
+        self.reconciliation_report = report
+        self.btn_export_report.setEnabled(True)
         self.txt_reconciliation.setPlainText(json.dumps(report, ensure_ascii=False, default=str, indent=2))
         self.load_preview()
         QMessageBox.information(self, "Publication", message)
+
+    def export_reconciliation_report(self):
+        if not self.reconciliation_report:
+            QMessageBox.warning(self, "Rapport requis", "Calculez la reconciliation avant export.")
+            return
+        default_name = f"Supplier_Reconciliation_Batch_{self.batch_id or 'preview'}.xlsx"
+        path, _selected = QFileDialog.getSaveFileName(
+            self, "Exporter la reconciliation", default_name, "Excel Workbook (*.xlsx)"
+        )
+        if not path:
+            return
+        try:
+            self.manager.supplier_statements.export_reconciliation_xlsx(
+                self.reconciliation_report, path
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Export", f"Echec export XLSX: {exc}")
+            return
+        QMessageBox.information(self, "Export", "Rapport de reconciliation exporte.")

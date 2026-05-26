@@ -382,6 +382,31 @@ class SupplierEditingLogicTests(unittest.TestCase):
         view.refresh_account_summary.assert_called_once_with()
         self.assertIn("revue", information.call_args.args[2])
 
+    def test_supplier_statement_dialog_is_opened_for_selected_supplier(self):
+        view = self._view()
+        view.current_edit_id = 12
+        dialog = MagicMock()
+
+        with patch(
+            "ui.widgets.partners.supplier_statement_dialog.SupplierStatementDialog",
+            return_value=dialog,
+        ):
+            SuppliersView.open_statement_dialog(view)
+
+        dialog.exec.assert_called_once_with()
+
+    def test_supplier_global_debt_report_dialog_is_available_without_selection(self):
+        view = self._view()
+        dialog = MagicMock()
+
+        with patch(
+            "ui.widgets.partners.supplier_statement_dialog.SupplierDebtSummaryDialog",
+            return_value=dialog,
+        ):
+            SuppliersView.open_debt_report_dialog(view)
+
+        dialog.exec.assert_called_once_with()
+
 
 if __name__ == "__main__":
     unittest.main()
