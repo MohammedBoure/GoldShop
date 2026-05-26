@@ -1,0 +1,384 @@
+import json
+import os
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+
+from ui.widgets.settings.users_view import (
+    PermissionProfileDialog,
+    PermissionsTreeDialog,
+    UsersManagementView,
+)
+
+
+PERMISSION_TREE = [
+    {
+        "key": "nav_sales",
+        "label": "Sales",
+        "children": [
+            {"key": "sales_view", "label": "View sales"},
+            {"key": "act_pos_discount", "label": "Discount", "auto": True},
+        ],
+    },
+    {
+        "key": "nav_settings",
+        "label": "Settings",
+        "children": [
+            {"key": "act_users_manage", "label": "Manage users"},
+        ],
+    },
+]
+
+PROFILES = [
+    {
+        "id": "cashier",
+        "name": "Cashier",
+        "description": "Sales access",
+        "system": True,
+        "permissions": ["nav_sales", "sales_view"],
+    },
+    {
+        "id": "security",
+        "name": "Security",
+        "description": "User management",
+        "system": False,
+        "permissions": ["nav_settings", "act_users_manage"],
+    },
+]
+
+
+class UsersManagementViewUiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.users = MagicMock()
+        self.users.get_all_users.return_value = []
+        self.manager = SimpleNamespace(users=self.users)
+        patches = [
+            patch("ui.widgets.settings.users_view.defer_initial_load"),
+            patch("ui.widgets.settings.users_view.get_permission_tree", return_value=PERMISSION_TREE),
+            patch(
+                "ui.widgets.settings.users_view.get_auto_permissions_registry_path",
+                return_value=Path("__missing_permissions_registry__.json"),
+            ),
+            patch(
+                "ui.widgets.settings.users_view.load_permission_profiles",
+                side_effect=lambda: [dict(profile) for profile in PROFILES],
+            ),
+            patch(
+                "ui.widgets.settings.users_view.resolve_profile_permissions",
+                side_effect=lambda profile: list(profile.get("permissions", [])),
+            ),
+        ]
+        for active_patch in patches:
+            active_patch.start()
+            self.addCleanup(active_patch.stop)
+        self.view = UsersManagementView(self.manager)
+        self.addCleanup(self.view.deleteLater)
+
+    def _permission_item(self, key, parent=None):
+        parent = parent or self.view.tree_perms
+        for index in range(parent.childCount() if hasattr(parent, "childCount") else parent.topLevelItemCount()):
+            item = parent.child(index) if hasattr(parent, "child") else parent.topLevelItem(index)
+            if item.data(0, Qt.UserRole) == key:
+                return item
+            found = self._permission_item(key, item)
+            if found:
+                return found
+        return None
+
+    def _select_profile(self, profile_id):
+        index = self.view.cmb_permission_profile.findData(profile_id)
+        self.assertGreaterEqual(index, 0)
+        self.view.cmb_permission_profile.setCurrentIndex(index)
+
+    def test_initial_view_builds_permission_tree_and_profiles(self):
+        self.assertEqual(self.view.tree_perms.topLevelItemCount(), 2)
+        self.assertEqual(self.view.cmb_permission_profile.count(), 2)
+        self.assertEqual(self.view.lbl_perm_count.text(), "0/5 selections")
+        self.assertIn("Profil systeme", self.view.lbl_profile_description.text())
+        self.assertFalse(self.view.btn_delete_profile.isEnabled())
+
+    def test_loading_and_selecting_user_populates_editor_and_permissions(self):
+        self.users.get_all_users.return_value = [
+            {
+                "id": 8,
+                "username": "clerk",
+                "full_name": "Counter Clerk",
+                "role": "Manager",
+                "is_active": False,
+                "permissions": '["nav_sales", "sales_view"]',
+            }
+        ]
+
+        self.view.load_users()
+        self.assertEqual(self.view.table.rowCount(), 1)
+        self.assertEqual(self.view.lbl_user_count.text(), "1 utilisateur")
+        self.assertEqual(self.view.table.item(0, 3).text(), "Inactif")
+
+        self.view.table.setCurrentCell(0, 0)
+        self.view.on_table_click()
+        self.assertEqual(self.view.current_edit_id, 8)
+        self.assertEqual(self.view.inp_username.text(), "clerk")
+        self.assertEqual(self.view.combo_role.currentText(), "Manager")
+        self.assertFalse(self.view.chk_active.isChecked())
+        self.assertEqual(
+            set(json.loads(self.view.get_selected_permissions())),
+            {"nav_sales", "sales_view"},
+        )
+
+    def test_creating_user_sends_form_data_and_selected_permissions(self):
+        self.view.inp_username.setText("  clerk  ")
+        self.view.inp_fullname.setText("Counter Clerk")
+        self.view.inp_password.setText("secret")
+        self.view.combo_role.setCurrentText("Sales")
+        self.view.set_permissions_from_json('["nav_sales", "sales_view"]')
+
+        self.view.save_user()
+
+        self.users.add_user.assert_called_once_with(
+            "clerk",
+            "secret",
+            "Counter Clerk",
+            "Sales",
+            permissions='["nav_sales", "sales_view"]',
+        )
+        self.users.update_user.assert_not_called()
+        self.assertEqual(self.view.inp_username.text(), "")
+        self.assertEqual(self.view.get_selected_permissions(), "[]")
+
+    def test_creation_requires_username_and_password(self):
+        with patch("ui.widgets.settings.users_view.QMessageBox.warning") as warning:
+            self.view.save_user()
+            self.view.inp_username.setText("clerk")
+            self.view.save_user()
+
+        self.assertEqual(warning.call_count, 2)
+        self.users.add_user.assert_not_called()
+
+    def test_editing_user_updates_permissions_and_only_changes_non_empty_password(self):
+        self.view.current_edit_id = 9
+        self.view.inp_username.setText("existing")
+        self.view.inp_fullname.setText("New Name")
+        self.view.combo_role.setCurrentText("Admin")
+        self.view.chk_active.setChecked(False)
+        self.view.set_permissions_from_json('["nav_settings", "act_users_manage"]')
+
+        self.view.save_user()
+
+        self.users.update_user.assert_called_once_with(9, "New Name", "Admin", False)
+        self.users.update_permissions.assert_called_once_with(
+            9, '["nav_settings", "act_users_manage"]'
+        )
+        self.users.change_password.assert_not_called()
+        self.users.add_user.assert_not_called()
+
+        self.view.current_edit_id = 9
+        self.view.inp_username.setText("existing")
+        self.view.inp_password.setText("replacement")
+        self.view.save_user()
+        self.users.change_password.assert_called_once_with(9, "replacement")
+
+    def test_confirmed_deletion_removes_selected_user_and_resets_editor(self):
+        self.view.current_edit_id = 12
+        self.view.inp_username.setText("obsolete")
+        with patch(
+            "ui.widgets.settings.users_view.QMessageBox.question",
+            return_value=QMessageBox.Yes,
+        ):
+            self.view.delete_user()
+
+        self.users.delete_user.assert_called_once_with(12)
+        self.assertIsNone(self.view.current_edit_id)
+        self.assertEqual(self.view.inp_username.text(), "")
+
+    def test_user_search_filters_by_role_and_status(self):
+        self.users.get_all_users.return_value = [
+            {
+                "id": 1,
+                "username": "sale",
+                "full_name": "Sale User",
+                "role": "Sales",
+                "is_active": True,
+                "permissions": "[]",
+            },
+            {
+                "id": 2,
+                "username": "locked",
+                "full_name": "Former Manager",
+                "role": "Manager",
+                "is_active": False,
+                "permissions": "[]",
+            },
+        ]
+        self.view.load_users()
+
+        self.view.inp_user_search.setText("inactif")
+
+        self.assertTrue(self.view.table.isRowHidden(0))
+        self.assertFalse(self.view.table.isRowHidden(1))
+
+    def test_permission_tree_propagates_selection_and_supports_auto_filter(self):
+        sales = self._permission_item("nav_sales")
+        discount = self._permission_item("act_pos_discount")
+        settings = self._permission_item("nav_settings")
+        sales.setCheckState(0, Qt.Checked)
+
+        self.assertEqual(discount.checkState(0), Qt.Checked)
+        self.assertEqual(
+            set(json.loads(self.view.get_selected_permissions())),
+            {"nav_sales", "sales_view", "act_pos_discount"},
+        )
+
+        self.view.chk_auto_only.setChecked(True)
+        self.assertFalse(sales.isHidden())
+        self.assertFalse(discount.isHidden())
+        self.assertTrue(settings.isHidden())
+
+    def test_invalid_stored_permission_data_is_treated_as_no_permissions(self):
+        self.view.set_permissions_from_json('["nav_settings", "act_users_manage"]')
+        self.view.set_permissions_from_json("{invalid json")
+
+        self.assertEqual(self.view.get_selected_permissions(), "[]")
+        self.assertEqual(self.view.lbl_perm_count.text(), "0/5 selections")
+
+    def test_applying_and_granting_profile_updates_existing_user_permissions(self):
+        self._select_profile("security")
+        self.view.apply_selected_profile()
+        self.assertEqual(
+            json.loads(self.view.get_selected_permissions()),
+            ["nav_settings", "act_users_manage"],
+        )
+
+        self.view.current_edit_id = 22
+        with (
+            patch(
+                "ui.widgets.settings.users_view.QMessageBox.question",
+                return_value=QMessageBox.Yes,
+            ),
+            patch("ui.widgets.settings.users_view.QMessageBox.information") as information,
+        ):
+            self.view.grant_selected_profile_to_user()
+
+        self.users.update_permissions.assert_called_once_with(
+            22, '["nav_settings", "act_users_manage"]'
+        )
+        information.assert_called_once()
+
+    def test_granting_profile_to_new_user_applies_form_without_writing_repository(self):
+        self._select_profile("security")
+        with patch("ui.widgets.settings.users_view.QMessageBox.information") as information:
+            self.view.grant_selected_profile_to_user()
+
+        self.users.update_permissions.assert_not_called()
+        self.assertEqual(
+            json.loads(self.view.get_selected_permissions()),
+            ["nav_settings", "act_users_manage"],
+        )
+        information.assert_called_once()
+
+    def test_saving_and_deleting_custom_profile_uses_selected_permissions(self):
+        self.view.set_permissions_from_json('["nav_settings", "act_users_manage"]')
+        dialog = MagicMock()
+        dialog.exec.return_value = QDialog.Accepted
+        dialog.get_data.return_value = ("Auditor", "Can manage users")
+        with (
+            patch("ui.widgets.settings.users_view.PermissionProfileDialog", return_value=dialog),
+            patch(
+                "ui.widgets.settings.users_view.save_permission_profile",
+                return_value={"id": "auditor"},
+            ) as save_profile,
+            patch("ui.widgets.settings.users_view.QMessageBox.information"),
+        ):
+            self.view.save_current_profile()
+
+        save_profile.assert_called_once_with(
+            "Auditor",
+            ["nav_settings", "act_users_manage"],
+            description="Can manage users",
+            profile_id=None,
+        )
+
+        self._select_profile("security")
+        with (
+            patch(
+                "ui.widgets.settings.users_view.QMessageBox.question",
+                return_value=QMessageBox.Yes,
+            ),
+            patch("ui.widgets.settings.users_view.delete_permission_profile") as delete_profile,
+        ):
+            self.view.delete_selected_profile()
+        delete_profile.assert_called_once_with("security")
+
+    def test_system_profile_is_not_deleted_even_when_delete_method_is_invoked(self):
+        self._select_profile("cashier")
+        with (
+            patch("ui.widgets.settings.users_view.QMessageBox.information") as information,
+            patch("ui.widgets.settings.users_view.delete_permission_profile") as delete_profile,
+        ):
+            self.view.delete_selected_profile()
+
+        delete_profile.assert_not_called()
+        information.assert_called_once()
+
+    def test_repository_creation_failure_is_reported_and_form_is_retained(self):
+        self.view.inp_username.setText("clerk")
+        self.view.inp_password.setText("secret")
+        self.users.add_user.side_effect = RuntimeError("duplicate username")
+        with patch("ui.widgets.settings.users_view.QMessageBox.critical") as critical:
+            self.view.save_user()
+
+        critical.assert_called_once()
+        self.assertEqual(self.view.inp_username.text(), "clerk")
+        self.assertEqual(self.view.inp_password.text(), "secret")
+
+    def test_large_view_acceptance_transfers_permissions_and_filter_state(self):
+        dialog = MagicMock()
+        dialog.exec.return_value = QDialog.Accepted
+        dialog.get_selected_permissions.return_value = '["nav_settings", "act_users_manage"]'
+        dialog.inp_perm_search.text.return_value = "act_users_manage"
+        dialog.chk_auto_only.isChecked.return_value = False
+        with patch("ui.widgets.settings.users_view.PermissionsTreeDialog", return_value=dialog):
+            self.view.open_permissions_large_view()
+
+        self.assertEqual(
+            json.loads(self.view.get_selected_permissions()),
+            ["nav_settings", "act_users_manage"],
+        )
+        self.assertEqual(self.view.inp_perm_search.text(), "act_users_manage")
+        self.assertFalse(self.view.chk_auto_only.isChecked())
+
+    def test_large_permissions_dialog_round_trips_checked_values_and_filter(self):
+        with patch("ui.widgets.settings.users_view.apply_dialog_theme"):
+            dialog = PermissionsTreeDialog(permissions_json='["nav_sales", "sales_view"]')
+        self.addCleanup(dialog.deleteLater)
+
+        dialog.inp_perm_search.setText("key: act_pos_discount")
+        sales = dialog.tree_perms.topLevelItem(0)
+        settings = dialog.tree_perms.topLevelItem(1)
+        self.assertFalse(sales.isHidden())
+        self.assertTrue(settings.isHidden())
+
+        dialog.set_all_permissions_state(Qt.Checked)
+        self.assertEqual(
+            set(json.loads(dialog.get_selected_permissions())),
+            {"nav_sales", "sales_view", "act_pos_discount", "nav_settings", "act_users_manage"},
+        )
+
+    def test_profile_dialog_returns_trimmed_form_values(self):
+        with patch("ui.widgets.settings.users_view.apply_dialog_theme"):
+            dialog = PermissionProfileDialog(name=" Auditor ", description=" Review users ")
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(dialog.get_data(), ("Auditor", "Review users"))
+
+
+if __name__ == "__main__":
+    unittest.main()

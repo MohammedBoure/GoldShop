@@ -11,6 +11,27 @@ class UserPersistenceExtendedTests(unittest.TestCase):
         manager = UserManager(FakeDB(FakeConnection(ScriptedCursor(responses=[None]))))
         self.assertIsNone(manager.authenticate("missing", "pw"))
 
+    def test_add_user_persists_selected_permissions_with_hashed_password(self):
+        cursor = ScriptedCursor(lastrowid=14)
+        conn = FakeConnection(cursor)
+        manager = UserManager(FakeDB(conn))
+
+        self.assertEqual(
+            manager.add_user("clerk", "secret", "Counter Clerk", "Sales", '["nav_sales"]'),
+            14,
+        )
+        self.assertEqual(
+            cursor.executed[0][1],
+            (
+                "clerk",
+                hashlib.sha256("secret".encode()).hexdigest(),
+                "Counter Clerk",
+                "Sales",
+                '["nav_sales"]',
+            ),
+        )
+        self.assertEqual(conn.commits, 1)
+
     def test_update_user_persists_active_flag_as_integer(self):
         cursor = ScriptedCursor()
         conn = FakeConnection(cursor)
