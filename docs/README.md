@@ -21,6 +21,7 @@
 | [user-guide.md](user-guide.md) | شرح أقسام الواجهة وسير العمل اليومي في المحل |
 | [sales-and-versements.md](sales-and-versements.md) | المعنى المحاسبي للمبيعات والدفعات والوثائق والأرقام |
 | [credit-fournisseurs-2026-coverage-plan.md](credit-fournisseurs-2026-coverage-plan.md) | تحليل ملف موردين Excel وخطة تغطيته الكاملة والهجرة والمطابقة |
+| [credit-fournisseurs-supplier-implementation-prompts.md](credit-fournisseurs-supplier-implementation-prompts.md) | Prompts متسلسلة لتنفيذ تغطية قسم الموردين من ملف Excel بصورة مدققة |
 | [architecture.md](architecture.md) | مكونات التطبيق وتدفق التشغيل والملفات الرئيسة |
 | [data-model.md](data-model.md) | الجداول الأساسية والعلاقات والحالات المستخدمة |
 | [web-api-and-security.md](web-api-and-security.md) | واجهة الويب، API، الحماية، اللغات وDuckDNS |
