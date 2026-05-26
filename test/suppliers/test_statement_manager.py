@@ -254,7 +254,9 @@ class SupplierStatementExportTests(AuthorizedStatementMixin, unittest.TestCase):
             "tolerance_violations": ["Row 1 money difference exceeds tolerance."],
             "groups": [{"account_code": "LOCAL", "raw_weight": "2", "accounted_weight": "2",
                         "source_accounted_weight": "2", "weight_difference": "0",
-                        "money_amount": "20", "labor_amount": "16", "money_difference": "4"}],
+                        "weight_balance_delta": "-2", "money_amount": "20",
+                        "labor_amount": "16", "fixing_amount": "0",
+                        "money_difference": "4", "money_balance_delta": "0"}],
         }
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "reconciliation.xlsx"
@@ -264,6 +266,7 @@ class SupplierStatementExportTests(AuthorizedStatementMixin, unittest.TestCase):
             sheet = load_workbook(path).active
             self.assertEqual(sheet["B1"].value, "FAIL")
             self.assertEqual(sheet["A11"].value, "LOCAL")
+            self.assertIn("Weight ledger delta", [cell.value for cell in sheet[10]])
 
 
 if __name__ == "__main__":

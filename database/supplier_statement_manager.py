@@ -648,7 +648,8 @@ class SupplierStatementManager:
         sheet.append([])
         sheet.append([
             "Account", "Raw weight", "Accounted weight", "Source accounted weight",
-            "Weight difference", "Money amount", "Labor amount", "Money difference",
+            "Weight difference", "Weight ledger delta", "Money amount", "Labor amount",
+            "Fixing amount", "Money difference", "Money ledger delta",
         ])
         for cell in sheet[sheet.max_row]:
             cell.font = Font(bold=True)
@@ -657,8 +658,10 @@ class SupplierStatementManager:
             sheet.append([
                 group.get("account_code"), group.get("raw_weight"),
                 group.get("accounted_weight"), group.get("source_accounted_weight"),
-                group.get("weight_difference"), group.get("money_amount"),
-                group.get("labor_amount"), group.get("money_difference"),
+                group.get("weight_difference"), group.get("weight_balance_delta"),
+                group.get("money_amount"), group.get("labor_amount"),
+                group.get("fixing_amount"), group.get("money_difference"),
+                group.get("money_balance_delta"),
             ])
         sheet.append([])
         sheet.append(["Violations"])

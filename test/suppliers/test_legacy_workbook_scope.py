@@ -17,6 +17,7 @@ from scripts.maintenance.analyze_supplier_workbook import (
     extract_staging_rows,
     write_report,
 )
+from test.suppliers.anonymous_legacy_fixture import anonymous_cutover_workbook
 
 
 class FakeSheet:
@@ -51,6 +52,33 @@ def sheet_by_name(report, name):
 
 
 class LegacySupplierWorkbookScopeTests(unittest.TestCase):
+    def test_anonymous_cutover_fixture_covers_payments_split_accounts_and_excluded_sheet(self):
+        workbook = anonymous_cutover_workbook()
+
+        report = analyze_workbook(workbook, "anonymous-cutover.xls")
+        standard = sheet_by_name(report, "Supplier Standard")
+        split = sheet_by_name(report, "Supplier Split")
+        excluded = sheet_by_name(report, "TPE")
+        staged = extract_staging_rows(workbook, report)
+        fixing = next(
+            row for row in staged
+            if row["sheet_name"] == "Supplier Standard" and row["row_number"] == 5
+        )
+        metal_payment = next(
+            row for row in staged
+            if row["sheet_name"] == "Supplier Standard" and row["row_number"] == 4
+        )
+
+        self.assertEqual(standard["classification"], SUPPLIER_CANDIDATE)
+        self.assertEqual(standard["candidate_transaction_rows"], 5)
+        self.assertEqual(split["classification"], SUPPLIER_CANDIDATE)
+        self.assertEqual([part["account_hint"] for part in split["segments"]], ["LOCAL", "IMPORT"])
+        self.assertEqual(excluded["classification"], OUT_OF_SCOPE)
+        self.assertEqual(fixing["normalized_values"]["fixing_price_per_gram"], "150.00")
+        self.assertEqual(metal_payment["normalized_values"]["input_purity"], "710.00")
+        self.assertTrue(any(row["validation_status"] == STAGE_IGNORED_TOTAL for row in staged))
+        self.assertTrue(any(row["validation_status"] == STAGE_OUT_OF_SCOPE for row in staged))
+
     def test_regular_supplier_totals_typed_rows_and_skips_total_row(self):
         workbook = FakeWorkbook(
             [

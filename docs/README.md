@@ -1,7 +1,7 @@
 # وثائق GoldShop
 
 هذا المجلد هو المرجع التشغيلي والتقني لتطبيق GoldShop. توثق الملفات
-السلوك الموجود في الكود بتاريخ **2026-05-25**، وتفصل بين الوظائف المنفذة
+السلوك الموجود في الكود بتاريخ **2026-05-26**، وتفصل بين الوظائف المنفذة
 والتوصيات اللازمة قبل التشغيل التجاري.
 
 ## مسار القراءة
@@ -23,6 +23,7 @@
 | [credit-fournisseurs-2026-coverage-plan.md](credit-fournisseurs-2026-coverage-plan.md) | تحليل ملف موردين Excel وخطة تغطيته الكاملة والهجرة والمطابقة |
 | [credit-fournisseurs-supplier-implementation-prompts.md](credit-fournisseurs-supplier-implementation-prompts.md) | Prompts متسلسلة لتنفيذ تغطية قسم الموردين من ملف Excel بصورة مدققة |
 | [credit-fournisseurs-supplier-baseline.md](credit-fournisseurs-supplier-baseline.md) | Baseline القراءة فقط ومحلل نطاق أوراق الموردين في ملف Excel |
+| [supplier-legacy-import-cutover-runbook.md](supplier-legacy-import-cutover-runbook.md) | خطوات backup وmapping والمطابقة والنشر والقطع الآمن عن Excel لدفتر الموردين |
 | [architecture.md](architecture.md) | مكونات التطبيق وتدفق التشغيل والملفات الرئيسة |
 | [data-model.md](data-model.md) | الجداول الأساسية والعلاقات والحالات المستخدمة |
 | [web-api-and-security.md](web-api-and-security.md) | واجهة الويب، API، الحماية، اللغات وDuckDNS |

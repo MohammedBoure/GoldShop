@@ -73,6 +73,13 @@ class SupplierLegacyImportDialogTests(unittest.TestCase):
         self.assertEqual(
             dialog.chk_override.property("permission_key"), "supplier_reconciliation_override"
         )
+        operation_types = {
+            dialog.combo_type.itemData(index) for index in range(dialog.combo_type.count())
+        }
+        self.assertTrue(
+            {"CASH_PAYMENT", "METAL_PAYMENT", "METAL_FIXING_PAYMENT", "RETURN_TO_SUPPLIER"}
+            <= operation_types
+        )
 
         token = active_user_id.set(9)
         try:

@@ -67,6 +67,25 @@ GOLDSHOP_PERMISSION_PROFILES_PATH
 
 القائمة الدقيقة والمتطورة موجودة في `permissions_catalog.py`.
 
+### صلاحيات دفتر المورد
+
+تتحقق خدمات المورد الحساسة من المفاتيح التالية داخل طبقة التنفيذ، إضافة
+إلى ربط أزرار الواجهة بها:
+
+| المفتاح | الإجراء |
+| --- | --- |
+| `supplier_operation_create` | إنشاء حساب فرعي أو سند توريد/أجرة |
+| `supplier_payment_post` | اعتماد دفع أو fixing أو مرتجع مورد |
+| `supplier_statement_view` | قراءة كشف المورد والتقارير |
+| `supplier_statement_export` | تصدير كشف أو تقرير مطابقة |
+| `supplier_import_stage` | تحليل الملف وحفظ staging وmapping |
+| `supplier_import_publish` | المطابقة والنشر التشغيلي للدفعة |
+| `supplier_reconciliation_override` | قبول فرق فوق tolerance بسبب مكتوب |
+| `supplier_operation_reverse` | عكس سند قابل للعكس مع السبب |
+
+تسجل هذه العمليات في `SystemLogs` بهوية المستخدم. لا تمنح صلاحيات
+الاستيراد أو الـ override لمستخدم التشغيل اليومي إلا للحاجة وبمراجعة.
+
 ## الصلاحيات المكتشفة تلقائيا
 
 يمكن للتطبيق اكتشاف عناصر UI إضافية وقت التشغيل وربطها بسجل محلي:

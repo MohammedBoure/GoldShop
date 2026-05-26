@@ -51,13 +51,6 @@ python main.py
 python -m unittest discover -s test -t .
 ```
 
-آخر نتيجة موثقة:
-
-```text
-Ran 806 tests
-OK (skipped=14)
-```
-
 راجع [test/README.md](../test/README.md) للتقسيم التفصيلي.
 
 ## اختبارات MySQL الحقيقية
@@ -77,6 +70,17 @@ python -m unittest discover -s test -t .
 - لا تشغلها على قاعدة المتجر الفعلية أثناء العمل.
 - يتضمن المسار الاختياري اعتماد batch مورد staging حقيقي والتحقق من
   `SupplierOperations` و`SupplierTransactions` ثم تنظيف بياناته الموسومة.
+- لاختبار قطع دفتر المورد end-to-end على قاعدة منفصلة، يجب أن يحتوي اسم
+  القاعدة `test` وأن يفعل المتغيران صراحة:
+
+  ```powershell
+  $env:GOLDSHOP_RUN_LIVE_DB_TESTS = "1"
+  $env:GOLDSHOP_RUN_SUPPLIER_CUTOVER_E2E = "1"
+  python -m unittest test.data_layer.test_live_supplier_replacement_workflow
+  ```
+
+  يمر الاختبار بfixture مجهول عبر التحليل وstaging وmapping والمطابقة
+  والنشر والكشف والتصدير والعكس ثم ينظف السجلات الموسومة.
 
 ## قياس التغطية
 
@@ -99,7 +103,7 @@ python -m coverage html
 | المبيعات | البيع الكامل والجزئي والخصم والإلغاء وربط الصندوق |
 | `versement` | حر ومنتج، `VRS`، الطباعة، الاستهلاك والإلغاء والفائض |
 | الخزينة | حركة المال أو المعدن والتحويل وحالات الفشل/rollback |
-| استيراد دفتر المورد القديم | fixture مجهول، التصنيف و`LOCAL/IMPORT`، checksum، صلاحيات `supplier_import_stage` و`supplier_import_publish` و`override`، staging دون نشر، ثم publish ذري مع reconciliation/tolerances/rollback وعدم نشر `OUT_OF_SCOPE` |
+| استيراد دفتر المورد القديم | fixture مجهول، التصنيف و`LOCAL/IMPORT`، دفع معدن مختلف العيار وfixing ومرتجع، checksum، صلاحيات `supplier_import_stage` و`supplier_import_publish` و`override`، staging دون نشر، ثم publish ذري مع reconciliation/tolerances/rollback وعدم نشر `OUT_OF_SCOPE` |
 | كشف المورد والتقارير | رصيد أول/آخر المدة والرصيد الجاري، حركات legacy، فصل `LOCAL/IMPORT`، مكافئ الذهب `750‰`، وتصدير XLSX بلا بيانات تشغيلية في fixtures |
 | صلاحيات دفتر المورد والتدقيق | مستخدم مخول/مرفوض للإنشاء والدفع والعكس والكشف/التصدير والاستيراد والنشر، إخفاء/تعطيل UI، `SystemLogs` مع المستخدم والسبب والمرجع، رفض التعديل/الحذف المباشر وrollback |
 | API | المصادقة، القراءة، الحظر، validation وCORS عند تغييره |

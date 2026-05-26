@@ -2,7 +2,7 @@
 
 هذا المجلد يحتوي على حزمة اختبارات التطبيق الآلية المبنية على `unittest`.
 تم تنظيم الملفات حسب المجال الوظيفي بدلا من وضعها كلها في الجذر.
-آخر تحديث لهذه الوثيقة: **2026-05-25**.
+آخر تحديث لهذه الوثيقة: **2026-05-26**.
 
 ## التشغيل السريع
 
@@ -17,18 +17,6 @@ python -m unittest discover -s test -t .
 `test.support`.
 
 ## النتيجة الحالية
-
-تم التحقق بالأمر أعلاه بعد إعادة التنظيم:
-
-| المؤشر | القيمة |
-| --- | ---: |
-| ملفات الاختبار `test_*.py` | 51 |
-| حالات الاختبار المكتشفة | 917 |
-| الحالات الناجحة المنفذة | 895 |
-| الحالات المتجاوزة `skipped` | 22 |
-| حالات الفشل | 0 |
-| الأخطاء | 0 |
-| النتيجة | `OK (skipped=22)` |
 
 الاختبارات المتجاوزة افتراضيا هي اختبارات قاعدة البيانات الحقيقية التي تتطلب
 تشغيلا صريحا عبر `GOLDSHOP_RUN_LIVE_DB_TESTS=1`.
@@ -45,7 +33,7 @@ python -m unittest discover -s test -t .
 | `pos/` | نقطة البيع، تحميل المخزون، الدفع والجلسات | `test_inventory_loader.py`, `test_payment_dialogs.py`, `test_payment_logic.py`, `test_views_and_sessions.py` |
 | `reports/` | واجهات التقارير والإحصاءات | `test_history_ui.py`, `test_statistics.py` |
 | `sales/` | البيع، الفاتورة، `versement`، نشاط المبيعات وحواراتها | `test_audit_deposits_and_sale_items.py`, `test_daily_activity.py`, `test_database_workflows.py`, `test_documents.py`, `test_processing.py`, `test_views_and_dialogs.py` |
-| `suppliers/` | الموردون، الشركاء والخدمات | `test_artisans_tab.py`, `test_database_workflows.py`, `test_dialogs.py`, `test_manager.py`, `test_partners_view.py`, `test_services_ui.py` |
+| `suppliers/` | الموردون، الشركاء والخدمات ودفتر Excel القديم | `test_legacy_workbook_scope.py`, `test_legacy_import_manager.py`, `test_legacy_publish_manager.py`, `test_operation_manager.py`, `test_statement_manager.py`, `test_security_enforcement.py` وبقية اختبارات الواجهة |
 | `interface/` | أدوات الواجهة العامة، الإعدادات والطباعة ولوحات الإدخال | `test_auxiliary_dialogs_and_tools.py`, `test_label_printing.py`, `test_managers_and_helpers.py`, `test_master_data.py`, `test_settings.py`, `test_tools_dashboard.py`, `test_virtual_keyboard.py`, `test_virtual_numpad.py` |
 
 بقي الملف `support.py` في جذر `test/` لأنه يوفر doubles ومساعدات مشتركة
@@ -159,6 +147,16 @@ python -m unittest discover -s test -t .
 لا تُحذف في التنظيف إلا السجلات ذات العلامة الخاصة بكل اختبار.
 كما يثبت اختبار rollback الفعلي الجديد أن رقم `VRS` يبقى مستقلا عن رقم
 `facture` وأن حركة الصندوق تقرأ رابط الدفعة الصحيح.
+
+اختبار استبدال دفتر المورد end-to-end أكثر تقييدا: لا يعمل إلا على قاعدة
+اسمها يحتوي `test` وبعد تفعيل متغير إضافي، ويمر بfixture مجهول من التحليل
+إلى النشر والتصدير والعكس:
+
+```powershell
+$env:GOLDSHOP_RUN_LIVE_DB_TESTS = "1"
+$env:GOLDSHOP_RUN_SUPPLIER_CUTOVER_E2E = "1"
+python -m unittest test.data_layer.test_live_supplier_replacement_workflow
+```
 
 آخر تشغيل فعلي مع `GOLDSHOP_RUN_LIVE_DB_TESTS=1` في **2026-05-25**:
 

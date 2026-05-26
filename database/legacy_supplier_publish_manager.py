@@ -28,6 +28,19 @@ class LegacySupplierPublishManager:
     HISTORICAL_ROWS = "HISTORICAL_ROWS"
     OPENING_BALANCE = "OPENING_BALANCE"
     PUBLICATION_MODES = {HISTORICAL_ROWS, OPENING_BALANCE}
+    HISTORICAL_OPERATION_TYPES = {
+        "GOODS_RECEIPT",
+        "LABOR_CHARGE",
+        "CASH_PAYMENT",
+        "METAL_PAYMENT",
+        "METAL_FIXING_PAYMENT",
+        "RETURN_TO_SUPPLIER",
+    }
+    WEIGHT_DEBIT_TYPES = {
+        "METAL_PAYMENT",
+        "METAL_FIXING_PAYMENT",
+        "RETURN_TO_SUPPLIER",
+    }
     WEIGHT_TOLERANCE = Decimal("0.001")
     MONEY_TOLERANCE = Decimal("0.01")
     ZERO = Decimal("0")
@@ -158,8 +171,48 @@ class LegacySupplierPublishManager:
         expected_accounted = cls._weight(
             values.get("reviewed_accounted_weight", accounted_weight)
         )
-        calculated_labor = cls._money(raw_weight * labor_price)
-        money_amount = cls._money(values.get("money_amount", calculated_labor))
+        fixing_price = cls._money(
+            values.get("fixing_price_per_gram", values.get("labor_price_per_gram"))
+            if operation_type == "METAL_FIXING_PAYMENT"
+            else values.get("fixing_price_per_gram")
+        )
+        calculated_labor = (
+            cls.ZERO.quantize(Decimal("0.01"))
+            if operation_type in cls.WEIGHT_DEBIT_TYPES or operation_type == "CASH_PAYMENT"
+            else cls._money(raw_weight * labor_price)
+        )
+        calculated_fixing = (
+            cls._money(accounted_weight * fixing_price)
+            if operation_type == "METAL_FIXING_PAYMENT"
+            else cls.ZERO.quantize(Decimal("0.01"))
+        )
+        if operation_type in {"METAL_PAYMENT", "RETURN_TO_SUPPLIER"}:
+            money_amount = cls.ZERO.quantize(Decimal("0.01"))
+        elif operation_type == "METAL_FIXING_PAYMENT":
+            money_amount = cls._money(values.get("money_amount", calculated_fixing))
+        else:
+            money_amount = cls._money(values.get("money_amount", calculated_labor))
+        comparison_amount = (
+            calculated_fixing
+            if operation_type == "METAL_FIXING_PAYMENT"
+            else calculated_labor
+        )
+        compare_money = operation_type not in {"CASH_PAYMENT", "METAL_PAYMENT", "RETURN_TO_SUPPLIER"}
+        money_difference = (
+            money_amount - comparison_amount
+            if compare_money
+            else cls.ZERO.quantize(Decimal("0.01"))
+        )
+        weight_delta = (
+            -accounted_weight if operation_type in cls.WEIGHT_DEBIT_TYPES else accounted_weight
+        )
+        money_delta = (
+            -money_amount
+            if operation_type == "CASH_PAYMENT"
+            else money_amount
+            if operation_type not in cls.WEIGHT_DEBIT_TYPES
+            else cls.ZERO.quantize(Decimal("0.01"))
+        )
         return {
             "raw_weight": raw_weight,
             "input_purity": input_purity,
@@ -167,8 +220,12 @@ class LegacySupplierPublishManager:
             "expected_accounted_weight": expected_accounted,
             "weight_difference": accounted_weight - expected_accounted,
             "calculated_labor_amount": calculated_labor,
+            "fixing_price_per_gram": fixing_price,
+            "calculated_fixing_amount": calculated_fixing,
             "money_amount": money_amount,
-            "money_difference": money_amount - calculated_labor,
+            "money_difference": money_difference,
+            "weight_balance_delta": weight_delta,
+            "money_balance_delta": money_delta,
         }
 
     @classmethod
@@ -182,12 +239,11 @@ class LegacySupplierPublishManager:
             return "Supplier account mapping is missing."
         if not row.get("proposed_reference_metal_type_id") or not row.get("proposed_reference_purity"):
             return "Supplier account metal/purity mapping is missing."
+        if publication_mode == cls.OPENING_BALANCE and row.get("proposed_operation_type") != "OPENING_BALANCE":
+            return "Opening balance publication accepts only explicitly reviewed OPENING_BALANCE rows."
         if publication_mode == cls.HISTORICAL_ROWS and row.get("proposed_operation_type") == "OPENING_BALANCE":
             return "OPENING_BALANCE row cannot be mixed with HISTORICAL_ROWS publication."
-        if publication_mode == cls.HISTORICAL_ROWS and row.get("proposed_operation_type") not in {
-            "GOODS_RECEIPT",
-            "LABOR_CHARGE",
-        }:
+        if publication_mode == cls.HISTORICAL_ROWS and row.get("proposed_operation_type") not in cls.HISTORICAL_OPERATION_TYPES:
             return "Historical row type is not publishable."
         return None
 
@@ -238,8 +294,11 @@ class LegacySupplierPublishManager:
                     "source_accounted_weight": cls.ZERO,
                     "money_amount": cls.ZERO,
                     "labor_amount": cls.ZERO,
+                    "fixing_amount": cls.ZERO,
                     "money_difference": cls.ZERO,
                     "weight_difference": cls.ZERO,
+                    "weight_balance_delta": cls.ZERO,
+                    "money_balance_delta": cls.ZERO,
                 },
             )
             group["row_ids"].append(row["id"])
@@ -249,12 +308,16 @@ class LegacySupplierPublishManager:
                 "expected_accounted_weight",
                 "money_amount",
                 "calculated_labor_amount",
+                "calculated_fixing_amount",
                 "money_difference",
                 "weight_difference",
+                "weight_balance_delta",
+                "money_balance_delta",
             ):
                 target = {
                     "expected_accounted_weight": "source_accounted_weight",
                     "calculated_labor_amount": "labor_amount",
+                    "calculated_fixing_amount": "fixing_amount",
                 }.get(field, field)
                 group[target] += totals[field]
             if abs(totals["weight_difference"]) > cls.WEIGHT_TOLERANCE:
@@ -274,8 +337,11 @@ class LegacySupplierPublishManager:
             ),
             "money_amount": sum((g["money_amount"] for g in groups.values()), cls.ZERO),
             "labor_amount": sum((g["labor_amount"] for g in groups.values()), cls.ZERO),
+            "fixing_amount": sum((g["fixing_amount"] for g in groups.values()), cls.ZERO),
             "money_difference": sum((g["money_difference"] for g in groups.values()), cls.ZERO),
             "weight_difference": sum((g["weight_difference"] for g in groups.values()), cls.ZERO),
+            "weight_balance_delta": sum((g["weight_balance_delta"] for g in groups.values()), cls.ZERO),
+            "money_balance_delta": sum((g["money_balance_delta"] for g in groups.values()), cls.ZERO),
         }
         return {
             "batch_id": batch["id"],
@@ -474,6 +540,54 @@ class LegacySupplierPublishManager:
             "operation_date": operation_date,
             "description": description,
         }
+        if operation_type in {
+            "CASH_PAYMENT",
+            "METAL_PAYMENT",
+            "METAL_FIXING_PAYMENT",
+            "RETURN_TO_SUPPLIER",
+        }:
+            item = source_rows[0]
+            values = self._json_values(item.get("normalized_values_json"))
+            totals = self._row_totals(item, operation_type)
+            source_reference = f"LegacyImportRows:{item['id']}"
+            line = self.operations._payment_line(
+                operation_type,
+                item_description=item.get("sheet_name"),
+                raw_weight=totals["raw_weight"],
+                accounted_weight=totals["accounted_weight"],
+                input_purity=totals["input_purity"],
+                fixing_price=totals["fixing_price_per_gram"],
+                money_amount=totals["money_amount"],
+                currency_id=self.operations.BASE_CURRENCY_ID if totals["money_amount"] else None,
+                notes=values.get("notes"),
+                source_reference=source_reference,
+            )
+            line["input_metal_type_id"] = item["proposed_reference_metal_type_id"]
+            self.operations._insert_line(cursor, operation_id, line)
+            if operation_type == "CASH_PAYMENT":
+                self.operations._insert_money_debit(
+                    cursor, operation, line, "LEGACY_PAYMENT_CASH"
+                )
+            else:
+                self.operations._insert_metal_debit(
+                    cursor, operation, account, line, f"LEGACY_{operation_type}"
+                )
+                assay_difference = (
+                    totals["accounted_weight"] - totals["raw_weight"]
+                ).quantize(self.WEIGHT_TOLERANCE, rounding=ROUND_HALF_UP)
+                if operation_type in {"METAL_PAYMENT", "RETURN_TO_SUPPLIER"} and assay_difference:
+                    adjustment = self.operations._payment_line(
+                        "ASSAY_ADJUSTMENT",
+                        item_description="Legacy reviewed purity conversion difference",
+                        raw_weight=totals["raw_weight"],
+                        input_purity=totals["input_purity"],
+                        notes=values.get("notes"),
+                        source_reference=source_reference,
+                    )
+                    adjustment["accounted_weight"] = assay_difference
+                    self.operations._insert_line(cursor, operation_id, adjustment)
+            return operation_id
+
         prepared_lines = []
         if operation_type == "OPENING_BALANCE":
             raw_weight = sum(

@@ -49,6 +49,42 @@ class LegacySupplierImportManagerTests(unittest.TestCase):
 
         self.assertIsInstance(managers.legacy_supplier_imports, LegacySupplierImportManager)
 
+    def test_mapping_accepts_reviewed_historical_payment_and_return_types(self):
+        for operation_type in (
+            "CASH_PAYMENT",
+            "METAL_PAYMENT",
+            "METAL_FIXING_PAYMENT",
+            "RETURN_TO_SUPPLIER",
+        ):
+            with self.subTest(operation_type=operation_type):
+                selected_row = {
+                    "id": 7,
+                    "batch_id": 2,
+                    "sheet_name": "Supplier Anonymous",
+                    "section_hint": "LOCAL",
+                    "sheet_classification": "SUPPLIER_CANDIDATE",
+                    "row_number": 4,
+                    "validation_status": "NEEDS_REVIEW",
+                    "normalized_values_json": "{}",
+                }
+                connection = FakeConnection(
+                    ScriptedCursor(responses=[AUTHORIZED, selected_row])
+                )
+                manager = LegacySupplierImportManager(FakeDB(connection))
+
+                success, message = manager.update_row_mapping(
+                    7,
+                    11,
+                    proposed_supplier_name="Supplier Anonymous",
+                    proposed_account_code="LOCAL",
+                    proposed_reference_metal_type_id=1,
+                    proposed_reference_purity=750,
+                    proposed_operation_type=operation_type,
+                )
+
+                self.assertTrue(success, message)
+                self.assertEqual(connection.commits, 1)
+
     def test_staging_writes_raw_and_normalized_review_rows_but_no_supplier_operation(self):
         path = self.make_workbook_path()
         cursor = ScriptedCursor(responses=[ADMIN, []], lastrowid=45)

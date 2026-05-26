@@ -67,6 +67,8 @@ HEADER_ALIASES = {
     "weight": {"poids", "poid", "weight", "gramme", "grammes"},
     "labor": {"afacon", "facon", "labor", "main oeuvre"},
     "amount": {"montant", "amount", "somme"},
+    "purity": {"titre", "titrage", "purity", "purete"},
+    "fixing": {"fixing", "fixage", "cours", "fixing price"},
     "notes": {"obs", "observation", "observations", "note", "notes"},
 }
 
@@ -516,13 +518,15 @@ def extract_staging_rows(
                     )
                 typed_numbers = {
                     field_name: _decimal_cell(_sheet_value(sheet, row_index, columns[field_name]))
-                    for field_name in ("weight", "labor", "amount")
+                    for field_name in ("weight", "labor", "amount", "purity", "fixing")
                     if field_name in columns
                 }
                 field_names = {
                     "weight": "raw_weight",
                     "labor": "labor_price_per_gram",
                     "amount": "money_amount",
+                    "purity": "input_purity",
+                    "fixing": "fixing_price_per_gram",
                 }
                 for source_field, target_field in field_names.items():
                     value = typed_numbers.get(source_field)

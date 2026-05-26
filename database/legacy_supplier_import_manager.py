@@ -28,7 +28,15 @@ class LegacySupplierImportManager:
     """Stages legacy workbook rows for review without publishing any ledger entry."""
 
     REQUIRED_PERMISSION = SUPPLIER_IMPORT_STAGE
-    REVIEWABLE_OPERATION_TYPES = {"GOODS_RECEIPT", "OPENING_BALANCE", "LABOR_CHARGE"}
+    REVIEWABLE_OPERATION_TYPES = {
+        "GOODS_RECEIPT",
+        "OPENING_BALANCE",
+        "LABOR_CHARGE",
+        "CASH_PAYMENT",
+        "METAL_PAYMENT",
+        "METAL_FIXING_PAYMENT",
+        "RETURN_TO_SUPPLIER",
+    }
 
     def __init__(self, db_instance):
         self.db = db_instance

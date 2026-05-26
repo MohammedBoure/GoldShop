@@ -100,6 +100,10 @@ class SupplierLegacyImportDialog(QDialog):
             ("Reception / achat", "GOODS_RECEIPT"),
             ("Solde initial", "OPENING_BALANCE"),
             ("Charge facon", "LABOR_CHARGE"),
+            ("Paiement especes historique", "CASH_PAYMENT"),
+            ("Paiement metal historique", "METAL_PAYMENT"),
+            ("Fixing metal historique", "METAL_FIXING_PAYMENT"),
+            ("Retour fournisseur historique", "RETURN_TO_SUPPLIER"),
         ):
             self.combo_type.addItem(label, operation_type)
         self.inp_review_message = QLineEdit()
