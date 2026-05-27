@@ -1,6 +1,9 @@
 __pycache__/
 ProjectLens/
 project_snapshots/
+build/
+dist/
+*.spec
 data/
 venv/
 app.log*
