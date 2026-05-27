@@ -14,6 +14,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QPixmap
 import qtawesome as qta
 
+from licensing import check_license
+from ui.activation_dialog import ActivationDialog
+
 RUNTIME_DIR = "runtime"
 SESSION_FILE = os.path.join(RUNTIME_DIR, "session.json")
 LEGACY_SESSION_FILE = "session.json"
@@ -34,7 +37,7 @@ class LoginDialog(QDialog):
         self.vkb = None 
 
         self.setWindowTitle("Connexion - GoldShop")
-        self.setFixedSize(450, 520)
+        self.setFixedSize(450, 650)
 
         try:
             icon_path = get_resource_path(os.path.join("ui", "logo.png"))
@@ -50,6 +53,7 @@ class LoginDialog(QDialog):
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
         
         self.init_ui()
+        self.refresh_license_status()
         self.load_session()
 
     def showEvent(self, event):
@@ -106,6 +110,48 @@ class LoginDialog(QDialog):
         lbl_title.setAlignment(Qt.AlignCenter)
         lbl_title.setStyleSheet("font-size: 26px; font-weight: bold; color: #2c3e50; margin-bottom: 10px;")
         layout.addWidget(lbl_title)
+
+
+        license_frame = QFrame()
+        license_frame.setStyleSheet("""
+            QFrame {
+                background-color: #f8fffd;
+                border: 1px solid #b8dfd9;
+                border-radius: 8px;
+            }
+            QLabel {
+                border: none;
+                background: transparent;
+                color: #2c3e50;
+                font-size: 13px;
+            }
+            QPushButton {
+                background-color: #34495e;
+                color: white;
+                border-radius: 6px;
+                padding: 7px 10px;
+                font-weight: bold;
+            }
+            QPushButton:hover { background-color: #2c3e50; }
+        """)
+        license_layout = QVBoxLayout(license_frame)
+        license_layout.setContentsMargins(12, 9, 12, 9)
+        license_layout.setSpacing(7)
+
+        self.lbl_license_status = QLabel()
+        self.lbl_license_status.setWordWrap(True)
+        self.lbl_license_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        license_layout.addWidget(self.lbl_license_status)
+
+        license_actions = QHBoxLayout()
+        self.btn_activate_license = QPushButton("Activation")
+        self.btn_activate_license.setCursor(Qt.PointingHandCursor)
+        self.btn_activate_license.clicked.connect(self.open_activation_dialog)
+        license_actions.addStretch()
+        license_actions.addWidget(self.btn_activate_license)
+        license_layout.addLayout(license_actions)
+
+        layout.addWidget(license_frame)
 
         # --- 3. حقول الإدخال ---
         self.inp_username = QLineEdit()
@@ -164,6 +210,60 @@ class LoginDialog(QDialog):
         
         layout.addStretch()
 
+
+    def refresh_license_status(self):
+        try:
+            status = check_license()
+        except Exception as exc:
+            logging.exception("License status could not be read: %s", exc)
+            self.lbl_license_status.setText(
+                "Licence: erreur de lecture. Activation requise."
+            )
+            self.btn_activate_license.setEnabled(True)
+            return
+
+        if status.activated:
+            text = (
+                "Licence: activee\n"
+                f"Code demande: {status.request_code}"
+            )
+            self.btn_activate_license.setText("Voir activation")
+        elif status.trial_active:
+            text = (
+                f"Licence: essai - {status.days_remaining} jour(s) restant(s)\n"
+                f"Code demande: {status.request_code}"
+            )
+            self.btn_activate_license.setText("Activer maintenant")
+        else:
+            text = (
+                "Licence: essai termine - activation requise\n"
+                f"Code demande: {status.request_code}"
+            )
+            self.btn_activate_license.setText("Activer")
+
+        self.lbl_license_status.setText(text)
+        self.btn_activate_license.setEnabled(not status.activated)
+
+    def open_activation_dialog(self):
+        status = check_license()
+        dialog = ActivationDialog(status, self)
+        if dialog.exec() == QDialog.Accepted:
+            self.refresh_license_status()
+            return True
+        self.refresh_license_status()
+        return False
+
+    def ensure_license_allows_login(self):
+        status = check_license()
+        if status.can_run:
+            return True
+        QMessageBox.warning(
+            self,
+            "Activation requise",
+            "La periode d'essai est terminee. Activez GoldShop pour continuer.",
+        )
+        return self.open_activation_dialog()
+
     # 🟢 دالة إظهار الكيبورد الافتراضي
     def show_virtual_keyboard(self):
         if self.vkb is None:
@@ -178,6 +278,9 @@ class LoginDialog(QDialog):
         self.vkb.raise_() # إجبار الكيبورد على البقاء في المقدمة
 
     def handle_login(self):
+        if not self.ensure_license_allows_login():
+            return
+
         username = self.inp_username.text().strip()
         password = self.inp_password.text().strip()
 

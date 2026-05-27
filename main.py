@@ -11,8 +11,6 @@ from database import LabDataManager
 from ui.login_dialog import LoginDialog 
 from ui.tools.focus_filter import GlobalFocusSelectFilter
 from ui.tools.touch_scroll_filter import GlobalTouchScrollFilter
-from licensing import check_license
-from ui.activation_dialog import ActivationDialog
 
 logging.basicConfig(
     level=logging.INFO,
@@ -36,21 +34,6 @@ def start_flask_server(qt_app):
     flask_thread.start()
     qt_app.flask_thread = flask_thread
 
-def ensure_application_license(parent=None):
-    status = check_license()
-    if status.can_run:
-        if status.trial_active and status.days_remaining <= 2:
-            QMessageBox.information(
-                parent,
-                "GoldShop - Essai",
-                f"Periode d'essai restante: {status.days_remaining} jour(s).",
-            )
-        return True
-
-    dialog = ActivationDialog(status, parent)
-    return dialog.exec() == QDialog.Accepted
-
-
 def main():
     qt_app = QApplication(sys.argv)
 
@@ -63,10 +46,6 @@ def main():
     qt_app.touch_scroll_filter = touch_scroll_filter
 
     qt_app.setStyle("Fusion")
-
-    if not ensure_application_license():
-        logging.info("Application blocked by license state. Exiting.")
-        sys.exit(0)
 
     try:
         db = Database()
