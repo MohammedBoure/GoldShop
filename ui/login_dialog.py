@@ -33,6 +33,7 @@ class LoginDialog(QDialog):
         super().__init__()
         self.data_manager = data_manager
         self.authenticated_user = None 
+        self.current_request_code = ""
         
         self.vkb = None 
 
@@ -112,8 +113,8 @@ class LoginDialog(QDialog):
         layout.addWidget(lbl_title)
 
 
-        license_frame = QFrame()
-        license_frame.setStyleSheet("""
+        self.license_frame = QFrame()
+        self.license_frame.setStyleSheet("""
             QFrame {
                 background-color: #f8fffd;
                 border: 1px solid #b8dfd9;
@@ -134,7 +135,7 @@ class LoginDialog(QDialog):
             }
             QPushButton:hover { background-color: #2c3e50; }
         """)
-        license_layout = QVBoxLayout(license_frame)
+        license_layout = QVBoxLayout(self.license_frame)
         license_layout.setContentsMargins(12, 9, 12, 9)
         license_layout.setSpacing(7)
 
@@ -144,14 +145,19 @@ class LoginDialog(QDialog):
         license_layout.addWidget(self.lbl_license_status)
 
         license_actions = QHBoxLayout()
+        self.btn_copy_request_code = QPushButton("Copier le code")
+        self.btn_copy_request_code.setCursor(Qt.PointingHandCursor)
+        self.btn_copy_request_code.clicked.connect(self.copy_request_code)
+
         self.btn_activate_license = QPushButton("Activation")
         self.btn_activate_license.setCursor(Qt.PointingHandCursor)
         self.btn_activate_license.clicked.connect(self.open_activation_dialog)
         license_actions.addStretch()
+        license_actions.addWidget(self.btn_copy_request_code)
         license_actions.addWidget(self.btn_activate_license)
         license_layout.addLayout(license_actions)
 
-        layout.addWidget(license_frame)
+        layout.addWidget(self.license_frame)
 
         # --- 3. حقول الإدخال ---
         self.inp_username = QLineEdit()
@@ -219,22 +225,29 @@ class LoginDialog(QDialog):
             self.lbl_license_status.setText(
                 "Licence: erreur de lecture. Activation requise."
             )
+            self.license_frame.setVisible(True)
+            self.setFixedSize(450, 650)
+            self.btn_copy_request_code.setEnabled(False)
             self.btn_activate_license.setEnabled(True)
             return
 
+        self.current_request_code = status.request_code
+
         if status.activated:
-            text = (
-                "Licence: activee\n"
-                f"Code demande: {status.request_code}"
-            )
-            self.btn_activate_license.setText("Voir activation")
+            self.license_frame.setVisible(False)
+            self.setFixedSize(450, 520)
+            return
         elif status.trial_active:
+            self.license_frame.setVisible(True)
+            self.setFixedSize(450, 650)
             text = (
                 f"Licence: essai - {status.days_remaining} jour(s) restant(s)\n"
                 f"Code demande: {status.request_code}"
             )
             self.btn_activate_license.setText("Activer maintenant")
         else:
+            self.license_frame.setVisible(True)
+            self.setFixedSize(450, 650)
             text = (
                 "Licence: essai termine - activation requise\n"
                 f"Code demande: {status.request_code}"
@@ -242,7 +255,18 @@ class LoginDialog(QDialog):
             self.btn_activate_license.setText("Activer")
 
         self.lbl_license_status.setText(text)
+        self.btn_copy_request_code.setEnabled(bool(self.current_request_code))
         self.btn_activate_license.setEnabled(not status.activated)
+
+    def copy_request_code(self):
+        if not self.current_request_code:
+            return
+        QApplication.clipboard().setText(self.current_request_code)
+        QMessageBox.information(
+            self,
+            "Code copie",
+            "Le code demande a ete copie.",
+        )
 
     def open_activation_dialog(self):
         status = check_license()
