@@ -55,9 +55,19 @@ DB_USER=goldshop_app
 DB_PASSWORD=change-this-password
 DB_NAME=JewelleryDB
 READ_API_ALLOWED_ORIGINS=http://localhost:8000
+GOLDSHOP_ACTIVATION_SECRET=replace-with-the-same-secret-used-by-Jewelry-in-ActivateurRMS
 ```
 
 يفضل إنشاء مستخدم MySQL محدود مخصص للتطبيق بدلا من تشغيله بحساب `root`.
+
+### تفعيل البرنامج
+
+يدعم GoldShop تجربة محلية لمدة 7 أيام لكل جهاز. بعد انتهاء الفترة التجريبية
+يعرض البرنامج `Code demande` ويجب إدخاله في برنامج `ActivateurRMS` مع اختيار
+`Jewelry`، ثم إدخال مفتاح التفعيل الناتج في GoldShop.
+
+يجب أن تكون قيمة `GOLDSHOP_ACTIVATION_SECRET` في ملف `.env` هي نفس سر
+`KEYGEN_TOKEN_JEWELRY_SECRET` المستخدم في مولد المفاتيح. لا تضع هذا السر في Git.
 
 ### تشغيل سطح المكتب
 

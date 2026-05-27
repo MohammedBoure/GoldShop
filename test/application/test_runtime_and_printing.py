@@ -149,6 +149,7 @@ class MainRuntimeTests(unittest.TestCase):
             patch.object(main, "QApplication", return_value=qt_app),
             patch.object(main, "GlobalFocusSelectFilter", return_value=MagicMock()),
             patch.object(main, "GlobalTouchScrollFilter", return_value=MagicMock()),
+            patch.object(main, "ensure_application_license", return_value=True),
             patch.object(main, "Database", return_value=db),
             patch.object(main, "LabDataManager", return_value=MagicMock()),
             patch.object(main, "LoginDialog", return_value=login),
