@@ -8,7 +8,7 @@ import logging
 
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QLabel, QLineEdit, QPushButton, 
-    QMessageBox, QFrame, QHBoxLayout, QCheckBox, QApplication
+    QMessageBox, QFrame, QHBoxLayout, QCheckBox, QApplication, QComboBox
 )
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QPixmap
@@ -55,6 +55,7 @@ class LoginDialog(QDialog):
         
         self.init_ui()
         self.refresh_license_status()
+        self.load_available_users()
         self.load_session()
 
     def showEvent(self, event):
@@ -160,6 +161,12 @@ class LoginDialog(QDialog):
         layout.addWidget(self.license_frame)
 
         # --- 3. حقول الإدخال ---
+        self.combo_known_users = QComboBox()
+        self.combo_known_users.setFixedHeight(45)
+        self.combo_known_users.addItem("Choisir un compte...", "")
+        self.combo_known_users.currentIndexChanged.connect(self.apply_selected_user)
+        layout.addWidget(self.combo_known_users)
+
         self.inp_username = QLineEdit()
         self.inp_username.setFixedHeight(55)
         self.inp_username.setPlaceholderText("Nom d'utilisateur")
@@ -289,6 +296,40 @@ class LoginDialog(QDialog):
         return self.open_activation_dialog()
 
     # 🟢 دالة إظهار الكيبورد الافتراضي
+    def load_available_users(self):
+        try:
+            users = self.data_manager.users.get_all_users()
+        except Exception as exc:
+            logging.exception("Could not load login users list: %s", exc)
+            return
+
+        self.combo_known_users.blockSignals(True)
+        try:
+            for user in users or []:
+                if not user.get("is_active", True):
+                    continue
+                username = str(user.get("username") or "").strip()
+                if not username:
+                    continue
+                full_name = str(user.get("full_name") or "").strip()
+                role = str(user.get("role") or "").strip()
+                label = username
+                if full_name:
+                    label = f"{full_name} ({username})"
+                if role:
+                    label = f"{label} - {role}"
+                self.combo_known_users.addItem(label, username)
+        finally:
+            self.combo_known_users.blockSignals(False)
+
+    def apply_selected_user(self):
+        username = self.combo_known_users.currentData()
+        if not username:
+            return
+        self.inp_username.setText(username)
+        self.inp_password.clear()
+        self.inp_password.setFocus()
+
     def show_virtual_keyboard(self):
         if self.vkb is None:
             from ui.tools.virtual_keyboard import VirtualKeyboardDialog
@@ -361,5 +402,10 @@ class LoginDialog(QDialog):
                     self.inp_username.setText(username)
                     self.inp_password.setText(password)
                     self.chk_remember.setChecked(True)
+                    idx = self.combo_known_users.findData(username)
+                    if idx >= 0:
+                        self.combo_known_users.blockSignals(True)
+                        self.combo_known_users.setCurrentIndex(idx)
+                        self.combo_known_users.blockSignals(False)
             except Exception as e:
                 print(f"Erreur chargement session: {e}")
