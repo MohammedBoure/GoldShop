@@ -30,7 +30,7 @@ def make_supplier_numpad_button(
 ) -> QPushButton:
     button = QPushButton("123")
     button.setObjectName("btn_supplier_touch_numpad")
-    button.setToolTip("Pave numerique")
+    button.setToolTip("Pavé numérique")
     button.setFixedWidth(58)
     apply_touch_button_defaults(button)
     button.clicked.connect(

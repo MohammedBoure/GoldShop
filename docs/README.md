@@ -32,6 +32,7 @@
 | [touch-supplier-ledger.md](touch-supplier-ledger.md) | Touch-first supplier ledger workflows, receipt and settlement summaries, import mapping messages, and statement controls |
 | [touch-repair-workflow.md](touch-repair-workflow.md) | Touch-first repair and artisan workflow, status confirmations, delivery payment summary, and repair receipt path |
 | [touch-finance-workflows.md](touch-finance-workflows.md) | Touch-first expense, transfer, cashbox movement, and close-session confirmations |
+| [touch-legacy-import-wizard.md](touch-legacy-import-wizard.md) | Touch wizard for legacy Excel staging, mapping, reconciliation, publication guards, and export |
 | [credit-fournisseurs-2026-coverage-plan.md](credit-fournisseurs-2026-coverage-plan.md) | تحليل ملف موردين Excel وخطة تغطيته الكاملة والهجرة والمطابقة |
 | [credit-fournisseurs-supplier-implementation-prompts.md](credit-fournisseurs-supplier-implementation-prompts.md) | Prompts متسلسلة لتنفيذ تغطية قسم الموردين من ملف Excel بصورة مدققة |
 | [credit-fournisseurs-supplier-baseline.md](credit-fournisseurs-supplier-baseline.md) | Baseline القراءة فقط ومحلل نطاق أوراق الموردين في ملف Excel |

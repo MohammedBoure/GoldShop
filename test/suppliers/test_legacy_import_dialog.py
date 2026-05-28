@@ -1,11 +1,21 @@
 import os
+import sys
+import types
 import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
+
+try:
+    import qtawesome  # noqa: F401
+except ModuleNotFoundError:
+    qtawesome = types.ModuleType("qtawesome")
+    qtawesome.icon = lambda *_args, **_kwargs: QIcon()
+    sys.modules["qtawesome"] = qtawesome
 
 from database.system_logger import active_user_id
 from ui.widgets.partners.supplier_import_dialog import SupplierLegacyImportDialog
@@ -107,7 +117,7 @@ class SupplierLegacyImportDialogTests(unittest.TestCase):
 
         numpad_buttons = [
             button for button in dialog.findChildren(QPushButton)
-            if button.toolTip() == "Pave numerique"
+            if button.toolTip() == "Pavé numérique"
         ]
         keyboard_buttons = [
             button for button in dialog.findChildren(QPushButton)
@@ -117,6 +127,31 @@ class SupplierLegacyImportDialogTests(unittest.TestCase):
         self.assertGreaterEqual(len(numpad_buttons), 1)
         self.assertGreaterEqual(len(keyboard_buttons), 1)
         self.assertTrue(all(button.minimumHeight() >= 48 for button in numpad_buttons))
+
+    def test_wizard_stage_guides_file_analysis_and_preview(self):
+        dialog, _service = self.make_dialog()
+        self.assertEqual(dialog.current_stage, 0)
+
+        with patch(
+            "ui.widgets.partners.supplier_import_dialog.QFileDialog.getOpenFileName",
+            return_value=("anonymous.xls", "xls"),
+        ):
+            dialog.choose_file()
+        self.assertEqual(dialog.current_stage, 1)
+        self.assertIn("Analyser", dialog.lbl_step.text())
+
+        token = active_user_id.set(9)
+        try:
+            with patch("ui.widgets.partners.supplier_import_dialog.QMessageBox.information"):
+                dialog.stage_selected_file()
+        finally:
+            active_user_id.reset(token)
+
+        self.assertEqual(dialog.current_stage, 2)
+        self.assertIn("NEEDS_REVIEW=1", dialog.lbl_step_help.text())
+        dialog.next_stage()
+        self.assertEqual(dialog.current_stage, 3)
+        self.assertFalse(dialog.mapping_panel.isHidden())
 
     def test_mapping_can_be_saved_for_entire_section_via_staging_service(self):
         dialog, service = self.make_dialog()
@@ -203,6 +238,42 @@ class SupplierLegacyImportDialogTests(unittest.TestCase):
         dialog.manager.legacy_supplier_publish.publish_batch.assert_called_once_with(
             31, 9, "HISTORICAL_ROWS", cutoff_date=None, override_reason=""
         )
+
+    def test_publish_is_blocked_while_preview_has_unresolved_rows(self):
+        dialog, _service = self.make_dialog()
+        dialog.batch_id = 31
+
+        token = active_user_id.set(9)
+        try:
+            dialog.load_preview()
+            with patch("ui.widgets.partners.supplier_import_dialog.QMessageBox.warning") as warning:
+                dialog.publish_batch()
+        finally:
+            active_user_id.reset(token)
+
+        warning.assert_called_once()
+        self.assertIn("Publication bloquee", warning.call_args.args[1])
+        dialog.manager.legacy_supplier_publish.publish_batch.assert_not_called()
+
+    def test_override_publish_requires_written_reason_before_confirmation(self):
+        dialog, _service = self.make_dialog()
+        dialog.batch_id = 31
+        dialog.chk_override.setChecked(True)
+
+        token = active_user_id.set(9)
+        try:
+            with (
+                patch("ui.widgets.partners.supplier_import_dialog.QMessageBox.warning") as warning,
+                patch("ui.widgets.partners.supplier_import_dialog.QMessageBox.question") as question,
+            ):
+                dialog.publish_batch()
+        finally:
+            active_user_id.reset(token)
+
+        warning.assert_called_once()
+        self.assertIn("Motif override", warning.call_args.args[1])
+        question.assert_not_called()
+        dialog.manager.legacy_supplier_publish.publish_batch.assert_not_called()
 
     def test_reconciliation_report_can_be_exported_after_preview(self):
         dialog, _service = self.make_dialog()
