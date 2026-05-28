@@ -15,6 +15,10 @@ class ClientExcelTab(QWidget):
     ROLE_SALE_ID = Qt.UserRole + 1
     ROLE_PAYMENT_ID = Qt.UserRole + 2
     ROLE_RECORD_TYPE = Qt.UserRole + 3
+    ROLE_IS_LEGACY_CREDIT = Qt.UserRole + 4
+    ROLE_LEGACY_SOURCE_REF = Qt.UserRole + 5
+    ROLE_LEGACY_BATCH_ID = Qt.UserRole + 6
+    ROLE_LEGACY_DESCRIPTION = Qt.UserRole + 7
 
     def __init__(self, manager, current_user=None, can_correct_sales=False):
         super().__init__()
@@ -245,6 +249,7 @@ class ClientExcelTab(QWidget):
         if not no_item:
             return
         sale_id = no_item.data(self.ROLE_SALE_ID)
+        is_legacy_credit = bool(no_item.data(self.ROLE_IS_LEGACY_CREDIT))
         
         menu = QMenu(self)
         menu.setStyleSheet("""
@@ -254,11 +259,14 @@ class ClientExcelTab(QWidget):
         """)
         
         action_details = menu.addAction(qta.icon("fa5s.folder-open", color="#2980b9"), "Ouvrir les Détails Client")
+        action_source_info = None
+        if is_legacy_credit:
+            action_source_info = menu.addAction(qta.icon("fa5s.archive", color="#8e44ad"), "Voir origine crédit")
         action_sale_payments = None
         if sale_id:
             action_sale_payments = menu.addAction(qta.icon("fa5s.list-ul", color="#0f8f83"), "Voir facture et versements")
         action_correct = None
-        if self.can_correct_sales and sale_id:
+        if self.can_correct_sales and sale_id and not is_legacy_credit:
             menu.addSeparator()
             action_correct = menu.addAction(qta.icon("fa5s.wrench", color="#e74c3c"), "Correction Avancée (Admin)")
         
@@ -266,12 +274,21 @@ class ClientExcelTab(QWidget):
         
         if action == action_details:
             self._open_selected_client_details()
+        elif action_source_info and action == action_source_info:
+            self._show_legacy_source_info(no_item)
         elif action_sale_payments and action == action_sale_payments:
             self._open_sale_payments(sale_id)
         elif action_correct and action == action_correct:
             self._open_correction_dialog(sale_id)
 
     def _open_correction_dialog(self, sale_id):
+        if self._selected_is_legacy_credit():
+            QMessageBox.warning(
+                self,
+                "Correction refusée",
+                "Ce crédit ancien doit être corrigé par une contre-écriture ou une correction de migration.",
+            )
+            return
         if not self.can_correct_sales:
             QMessageBox.warning(self, "Accès refusé", "Cette correction est réservée à l'administration.")
             return
@@ -436,6 +453,10 @@ class ClientExcelTab(QWidget):
             it_no.setData(self.ROLE_SALE_ID, sale_id)
             it_no.setData(self.ROLE_PAYMENT_ID, t.get('payment_id'))
             it_no.setData(self.ROLE_RECORD_TYPE, record_type)
+            it_no.setData(self.ROLE_IS_LEGACY_CREDIT, is_legacy_credit)
+            it_no.setData(self.ROLE_LEGACY_SOURCE_REF, t.get('legacy_source_ref'))
+            it_no.setData(self.ROLE_LEGACY_BATCH_ID, t.get('legacy_import_batch_id'))
+            it_no.setData(self.ROLE_LEGACY_DESCRIPTION, t.get('legacy_description'))
             self.tbl.setItem(row, 0, it_no)
 
             versement_type = t.get('versement_type')
@@ -571,16 +592,64 @@ class ClientExcelTab(QWidget):
         self.btn_details.setEnabled(has_selection)
         self.btn_sale_payments.setEnabled(bool(self._selected_sale_id()))
 
-    def _selected_sale_id(self):
+    def _selected_no_item(self):
         current_row = self.tbl.currentRow()
         if current_row < 0:
-            return None
-        no_item = self.tbl.item(current_row, 0)
-        return no_item.data(self.ROLE_SALE_ID) if no_item else None
+            selected_items = self.tbl.selectedItems()
+            if selected_items:
+                current_row = selected_items[0].row()
+            elif self.tbl.rowCount() == 1:
+                current_row = 0
+            else:
+                return None
+        return self.tbl.item(current_row, 0)
+
+    def _selected_sale_id(self):
+        no_item = self._selected_no_item()
+        return no_item.data(self.ROLE_SALE_ID) if no_item is not None else None
+
+    def _selected_is_legacy_credit(self):
+        no_item = self._selected_no_item()
+        if no_item is not None and no_item.data(self.ROLE_IS_LEGACY_CREDIT):
+            return True
+        current_row = self.tbl.currentRow()
+        if current_row < 0 and self.tbl.selectedItems():
+            current_row = self.tbl.selectedItems()[0].row()
+        type_item = self.tbl.item(current_row, 1) if current_row >= 0 else None
+        type_text = type_item.text().lower() if type_item is not None else ""
+        return "cr" in type_text and "ancien" in type_text
+
+    def _show_legacy_source_info(self, no_item=None):
+        no_item = self._selected_no_item() if no_item is None else no_item
+        if no_item is None:
+            return
+
+        source_ref = str(no_item.data(self.ROLE_LEGACY_SOURCE_REF) or "").strip()
+        batch_id = no_item.data(self.ROLE_LEGACY_BATCH_ID)
+        description = str(no_item.data(self.ROLE_LEGACY_DESCRIPTION) or "").strip()
+
+        lines = ["Origine : Ancien Excel"]
+        if source_ref:
+            lines.append(f"Référence : {source_ref}")
+        if batch_id:
+            lines.append(f"Batch : {batch_id}")
+        if description:
+            lines.append(f"Description : {description}")
+        if len(lines) == 1:
+            lines.append("Aucune information de batch ou de référence n'est disponible pour cette ligne.")
+
+        QMessageBox.information(self, "Origine crédit", "\n".join(lines))
 
     def _open_selected_sale_payments(self):
         sale_id = self._selected_sale_id()
         if not sale_id:
+            if self._selected_is_legacy_credit():
+                QMessageBox.information(
+                    self,
+                    "Crédit ancien",
+                    "Ce crédit ancien n'est pas lié à une facture. Ouvrez les détails du client pour le consulter.",
+                )
+                return
             QMessageBox.information(self, "Info", "Cette ligne n'est pas liÃ©e Ã  une facture.")
             return
         self._open_sale_payments(sale_id)

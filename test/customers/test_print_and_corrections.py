@@ -561,6 +561,90 @@ class ClientExcelTabTests(QtWidgetTestCase):
         tab._open_sale_payments.assert_not_called()
         self.assertFalse(tab.btn_sale_payments.isEnabled())
 
+    def test_legacy_credit_without_sale_shows_clear_payment_message(self):
+        tab, _manager = self.make_tab()
+        row = dict(
+            self.rows()[0],
+            NO="LEGACY-001",
+            sale_id=None,
+            source_type="LEGACY_CLIENT_CREDIT",
+            is_legacy_credit=True,
+        )
+        tab._append_data_to_table([row])
+        tab.tbl.setCurrentItem(tab.tbl.item(0, 0))
+        tab.tbl.setCurrentCell(0, 0)
+        tab.tbl.selectRow(0)
+
+        with patch.object(clients_module.QMessageBox, "information") as information:
+            tab._open_selected_sale_payments()
+
+        information.assert_called_once()
+        args = information.call_args.args
+        self.assertIn("Cr", args[1])
+        self.assertIn("facture", args[2].lower())
+
+    def test_context_menu_hides_correction_and_keeps_safe_legacy_actions(self):
+        tab, _manager = self.make_tab(can_correct_sales=True)
+        row = dict(self.rows()[0], source_type="LEGACY_CLIENT_CREDIT", is_legacy_credit=True)
+        tab._append_data_to_table([row])
+
+        class FakeMenu:
+            last = None
+
+            def __init__(self, *_args, **_kwargs):
+                self.labels = []
+                FakeMenu.last = self
+
+            def setStyleSheet(self, *_args):
+                pass
+
+            def addAction(self, *_args):
+                label = _args[-1]
+                self.labels.append(label)
+                return object()
+
+            def addSeparator(self):
+                self.labels.append("---")
+
+            def exec(self, *_args):
+                return None
+
+        menu_pos = tab.tbl.visualItemRect(tab.tbl.item(0, 0)).center()
+        with patch.object(clients_module, "QMenu", FakeMenu):
+            tab._show_context_menu(menu_pos)
+
+        labels = FakeMenu.last.labels
+        self.assertTrue(any("origine" in label.lower() for label in labels))
+        self.assertTrue(any("facture et versements" in label for label in labels))
+        self.assertFalse(any("Correction" in label for label in labels))
+
+    def test_legacy_source_info_handles_missing_batch(self):
+        tab, _manager = self.make_tab()
+        row = dict(self.rows()[0], source_type="LEGACY_CLIENT_CREDIT", is_legacy_credit=True)
+        tab._append_data_to_table([row])
+        tab.tbl.setCurrentCell(0, 0)
+        tab.tbl.selectRow(0)
+
+        with patch.object(clients_module.QMessageBox, "information") as information:
+            tab._show_legacy_source_info()
+
+        information.assert_called_once()
+        self.assertIn("Ancien Excel", information.call_args.args[2])
+
+    def test_legacy_credit_correction_is_blocked_even_for_admin(self):
+        tab, _manager = self.make_tab(can_correct_sales=True)
+        row = dict(self.rows()[0], source_type="LEGACY_CLIENT_CREDIT", is_legacy_credit=True)
+        tab._append_data_to_table([row])
+        tab.tbl.setCurrentCell(0, 0)
+        tab.tbl.selectRow(0)
+
+        with patch.object(clients_module.QMessageBox, "warning") as warning, \
+             patch("ui.widgets.payment.correction_dialog.SaleCorrectionDialog") as dialog:
+            tab._open_correction_dialog(321)
+
+        warning.assert_called_once()
+        dialog.assert_not_called()
+
     def test_summary_includes_legacy_credit_totals_only_for_factures(self):
         tab, _manager = self.make_tab()
         legacy_facture = dict(
