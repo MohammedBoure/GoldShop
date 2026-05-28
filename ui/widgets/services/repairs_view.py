@@ -18,7 +18,22 @@ import qtawesome as qta
 
 from database.system_logger import active_user_id
 from ui.deferred_loading import defer_initial_load
+from ui.touch_design import (
+    apply_touch_button_defaults,
+    apply_touch_input_defaults,
+    apply_touch_table_defaults,
+)
+from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 from .repairs_dialog import ReceiveFromArtisanDialog, EditRepairDialog, RepairDetailsDialog, SelectArtisanDialog, DeliverToClientDialog
+from .repair_touch_helpers import (
+    build_artisan_receipt_summary,
+    build_delivery_summary,
+    build_repair_creation_summary,
+    build_status_transition_summary,
+    confirm_repair_summary,
+    repair_status_label,
+    wrap_repair_numpad,
+)
 
 # ============================================================
 # RepairsView Class
@@ -31,6 +46,7 @@ class RepairsView(QWidget):
         self.current_page = 1
         self.page_size = 50 
         self.total_pages = 1
+        self.vkb = None
         
         self.init_ui()
 
@@ -54,16 +70,18 @@ class RepairsView(QWidget):
         self.date_from.setCalendarPopup(True)
         self.date_from.setDate(QDate.currentDate().addMonths(-3))
         self.date_from.dateChanged.connect(self.refresh_data)
+        apply_touch_input_defaults(self.date_from)
 
         self.date_to = QDateEdit()
         self.date_to.setCalendarPopup(True)
         self.date_to.setDate(QDate.currentDate())
         self.date_to.dateChanged.connect(self.refresh_data)
+        apply_touch_input_defaults(self.date_to)
 
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("🔍 Recherche dans cette page...")
-        self.search_input.setFixedHeight(32)
+        self.search_input.setPlaceholderText("Recherche: client, telephone, numero, artisan...")
         self.search_input.textChanged.connect(self.filter_table)
+        apply_touch_input_defaults(self.search_input)
         
         self.chk_history = QCheckBox("Historique Complet")
         self.chk_history.setToolTip("Cocher pour afficher aussi les réparations livrées et annulées")
@@ -71,8 +89,12 @@ class RepairsView(QWidget):
         
         self.btn_refresh = QPushButton()
         self.btn_refresh.setIcon(qta.icon("fa5s.sync-alt", color="#2c3e50"))
-        self.btn_refresh.setFixedHeight(32)
         self.btn_refresh.clicked.connect(self.refresh_data)
+        apply_touch_button_defaults(self.btn_refresh)
+
+        self.btn_keyboard = QPushButton("Clavier")
+        self.btn_keyboard.clicked.connect(self.show_virtual_keyboard)
+        apply_touch_button_defaults(self.btn_keyboard)
 
         row1.addWidget(QLabel("Du:"))
         row1.addWidget(self.date_from)
@@ -85,6 +107,7 @@ class RepairsView(QWidget):
         row1.addWidget(line)
         
         row1.addWidget(self.search_input)
+        row1.addWidget(self.btn_keyboard)
         row1.addWidget(self.chk_history)
         row1.addStretch() 
         row1.addWidget(self.btn_refresh)
@@ -95,27 +118,33 @@ class RepairsView(QWidget):
         self.btn_send = QPushButton("Envoyer Artisan")
         self.btn_send.setIcon(qta.icon("fa5s.shipping-fast", color="#2980b9"))
         self.btn_send.clicked.connect(self.action_send_to_artisan)
+        apply_touch_button_defaults(self.btn_send)
         
         self.btn_receive = QPushButton("Recevoir Artisan")
         self.btn_receive.setIcon(qta.icon("fa5s.box-open", color="#27ae60"))
         self.btn_receive.clicked.connect(self.action_receive_from_artisan)
+        apply_touch_button_defaults(self.btn_receive)
         
         self.btn_deliver = QPushButton("Livrer Client")
         self.btn_deliver.setIcon(qta.icon("fa5s.check-double", color="#8e44ad"))
         self.btn_deliver.clicked.connect(self.action_deliver_to_client)
+        apply_touch_button_defaults(self.btn_deliver)
 
         self.btn_edit = QPushButton("Modifier")
         self.btn_edit.setIcon(qta.icon("fa5s.edit", color="#f39c12"))
         self.btn_edit.clicked.connect(self.action_edit_repair)
+        apply_touch_button_defaults(self.btn_edit)
 
         self.btn_details = QPushButton("Détails")
         self.btn_details.setIcon(qta.icon("fa5s.info-circle", color="#34495e"))
         self.btn_details.clicked.connect(self.action_show_details)
+        apply_touch_button_defaults(self.btn_details)
 
         # 🟢 إضافة زر الطباعة الجديد
         self.btn_print = QPushButton("Imprimer Ticket")
         self.btn_print.setIcon(qta.icon("fa5s.print", color="#2c3e50"))
         self.btn_print.clicked.connect(self.action_print_ticket)
+        apply_touch_button_defaults(self.btn_print)
 
         row2.addWidget(self.btn_send)
         row2.addWidget(self.btn_receive)
@@ -133,13 +162,14 @@ class RepairsView(QWidget):
         # إعداد الجدول
         # ==========================================
         self.table = QTableWidget()
-        cols = ["ID", "Client", "Article", "Type", "Reçu le", "Poids In", "Statut", "Lieu", "Artisan"]
+        cols = ["ID", "Client", "Telephone", "Article", "Type", "Recu le", "Poids In", "Statut", "Lieu", "Artisan"]
         self.table.setColumnCount(len(cols))
         self.table.setHorizontalHeaderLabels(cols)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.clicked.connect(self.on_table_click)
+        apply_touch_table_defaults(self.table)
         
         table_layout.addWidget(self.table)
         
@@ -148,17 +178,17 @@ class RepairsView(QWidget):
         # ==========================================
         pagination_layout = QHBoxLayout()
         
-        self.btn_prev_page = QPushButton("◀ Précédent")
-        self.btn_prev_page.setCursor(Qt.PointingHandCursor)
+        self.btn_prev_page = QPushButton("Precedent")
         self.btn_prev_page.clicked.connect(self.prev_page)
+        apply_touch_button_defaults(self.btn_prev_page)
         
         self.lbl_page_info = QLabel("Page 1 / 1")
         self.lbl_page_info.setStyleSheet("font-weight: bold; color: #2c3e50;")
         self.lbl_page_info.setAlignment(Qt.AlignCenter)
         
-        self.btn_next_page = QPushButton("Suivant ▶")
-        self.btn_next_page.setCursor(Qt.PointingHandCursor)
+        self.btn_next_page = QPushButton("Suivant")
         self.btn_next_page.clicked.connect(self.next_page)
+        apply_touch_button_defaults(self.btn_next_page)
         
         pagination_layout.addStretch()
         pagination_layout.addWidget(self.btn_prev_page)
@@ -172,13 +202,16 @@ class RepairsView(QWidget):
         # إعداد نموذج الإضافة (الجانب الأيمن)
         # ==========================================
         form_wrapper = QGroupBox("Nouvelle Réparation")
-        form_wrapper.setFixedWidth(360) 
+        form_wrapper.setFixedWidth(420) 
         form_layout = QVBoxLayout(form_wrapper)
         
         form = QFormLayout()
         self.inp_client_name = QLineEdit()
+        self.inp_client_name.setPlaceholderText("Nom du client")
         self.inp_client_phone = QLineEdit()
+        self.inp_client_phone.setPlaceholderText("Telephone")
         self.inp_item_desc = QLineEdit()
+        self.inp_item_desc.setPlaceholderText("Description de l'article")
         
         self.combo_task_type = QComboBox()
         self.combo_task_type.addItems(['Reparation', 'Nettoyage', 'Soudage', 'Other'])
@@ -197,24 +230,53 @@ class RepairsView(QWidget):
         self.date_delivery.setDate(QDate.currentDate().addDays(3))
         self.date_delivery.setCalendarPopup(True)
 
+        self.combo_initial_artisan = QComboBox()
+        self.combo_initial_artisan.addItem("Aucun artisan maintenant", None)
+        self.populate_artisan_combo()
+
+        for widget in (
+            self.inp_client_name,
+            self.inp_client_phone,
+            self.inp_item_desc,
+            self.combo_task_type,
+            self.inp_task_desc,
+            self.spin_weight_in,
+            self.spin_client_price,
+            self.date_delivery,
+            self.combo_initial_artisan,
+        ):
+            apply_touch_input_defaults(widget)
+
         form.addRow("Client:", self.inp_client_name)
         form.addRow("Téléphone:", self.inp_client_phone)
         form.addRow("Article:", self.inp_item_desc)
         form.addRow("Type Tâche:", self.combo_task_type)   
         form.addRow("Détails Tâche:", self.inp_task_desc) 
-        form.addRow("Poids Reçu:", self.spin_weight_in)
-        form.addRow("Prix Client:", self.spin_client_price)
+        form.addRow("Poids Reçu:", wrap_repair_numpad(self, self.spin_weight_in, "Poids recu"))
+        form.addRow("Prix Client:", wrap_repair_numpad(self, self.spin_client_price, "Prix client"))
         form.addRow("Date Prévue:", self.date_delivery)
+        form.addRow("Artisan:", self.combo_initial_artisan)
         
         form_layout.addLayout(form)
+
+        self.lbl_form_error = QLabel("")
+        self.lbl_form_error.setWordWrap(True)
+        self.lbl_form_error.setVisible(False)
+        self.lbl_form_error.setStyleSheet(
+            "color: #c0392b; background: #fdecea; border: 1px solid #f5c6cb; "
+            "border-radius: 6px; padding: 8px; font-weight: bold;"
+        )
+        form_layout.addWidget(self.lbl_form_error)
         
         self.btn_add = QPushButton("Créer Réparation")
         self.btn_add.setIcon(qta.icon("fa5s.plus-circle", color="white"))
         self.btn_add.setProperty("class", "btn_primary")
         self.btn_add.clicked.connect(self.add_repair)
+        apply_touch_button_defaults(self.btn_add, primary=True)
         
         self.btn_clear = QPushButton("Annuler")
         self.btn_clear.clicked.connect(self.clear_form)
+        apply_touch_button_defaults(self.btn_clear)
         
         form_layout.addSpacing(20)
         form_layout.addWidget(self.btn_add)
@@ -224,7 +286,35 @@ class RepairsView(QWidget):
         layout.addLayout(table_layout, stretch=1)
         layout.addWidget(form_wrapper)
 
+        self.inp_client_name.setFocus()
         defer_initial_load(self, self.refresh_data)
+
+    def show_virtual_keyboard(self):
+        if not self.vkb:
+            self.vkb = VirtualKeyboardDialog(self)
+        self.vkb.show()
+        self.vkb.raise_()
+
+    def populate_artisan_combo(self):
+        combo = getattr(self, "combo_initial_artisan", None)
+        suppliers_manager = getattr(self.manager, "suppliers", None)
+        if combo is None or suppliers_manager is None:
+            return
+        try:
+            artisans = [
+                supplier for supplier in suppliers_manager.get_all_suppliers()
+                if supplier.get("supplier_type") in ["ARTISAN", "BOTH"]
+            ]
+        except Exception:
+            artisans = []
+        for artisan in artisans:
+            combo.addItem(artisan.get("name", "Artisan"), artisan.get("id"))
+
+    def show_form_error(self, message):
+        label = getattr(self, "lbl_form_error", None)
+        if label is not None:
+            label.setText(message)
+            label.setVisible(bool(message))
 
     # ==========================================
     # دوال التحكم في الصفحات (Pagination)
@@ -275,28 +365,30 @@ class RepairsView(QWidget):
             self.table.insertRow(row)
             self.table.setItem(row, 0, QTableWidgetItem(str(rep['id'])))
             self.table.setItem(row, 1, QTableWidgetItem(rep['client_name']))
-            self.table.setItem(row, 2, QTableWidgetItem(rep['item_description']))
+            self.table.setItem(row, 2, QTableWidgetItem(rep.get('client_phone') or "-"))
+            self.table.setItem(row, 3, QTableWidgetItem(rep['item_description']))
             
             task_type = rep.get('task_type', 'Reparation')
             type_item = QTableWidgetItem(task_type)
             type_item.setForeground(QColor("#8e44ad") if task_type != 'Reparation' else QColor("#2980b9"))
-            self.table.setItem(row, 3, type_item)
+            self.table.setItem(row, 4, type_item)
             
             date_recv = rep['received_date']
             if isinstance(date_recv, datetime.datetime): date_recv = date_recv.strftime("%Y-%m-%d")
-            self.table.setItem(row, 4, QTableWidgetItem(str(date_recv)))
-            self.table.setItem(row, 5, QTableWidgetItem(f"{rep['weight_in']:.2f}"))
+            self.table.setItem(row, 5, QTableWidgetItem(str(date_recv)))
+            self.table.setItem(row, 6, QTableWidgetItem(f"{rep['weight_in']:.2f}"))
             
             status = rep['status']
-            item_status = QTableWidgetItem(status)
+            item_status = QTableWidgetItem(repair_status_label(status))
+            item_status.setData(Qt.UserRole, status)
             if status == 'Received': item_status.setForeground(QColor("#e67e22"))
             elif status == 'SentToArtisan': item_status.setForeground(QColor("#3498db"))
             elif status == 'Ready': item_status.setForeground(QColor("#27ae60"))
             elif status == 'Delivered': item_status.setForeground(QColor("#7f8c8d"))
             
-            self.table.setItem(row, 6, item_status)
-            self.table.setItem(row, 7, QTableWidgetItem(rep.get('current_location', '')))
-            self.table.setItem(row, 8, QTableWidgetItem(rep.get('artisan_name', '-')))
+            self.table.setItem(row, 7, item_status)
+            self.table.setItem(row, 8, QTableWidgetItem(rep.get('current_location', '')))
+            self.table.setItem(row, 9, QTableWidgetItem(rep.get('artisan_name', '-')))
             
             self.table.item(row, 0).setData(Qt.UserRole, rep)
             
@@ -306,6 +398,16 @@ class RepairsView(QWidget):
 
         self.update_buttons_state()
         self.filter_table() 
+
+    def selected_repair_data(self):
+        row = self.table.currentRow()
+        if row < 0:
+            return None
+        try:
+            item = self.table.item(row, 0)
+            return item.data(Qt.UserRole) if item is not None else None
+        except Exception:
+            return None
 
     # 🟢 دالة طباعة تذكرة 80mm مباشرة عبر win32print (بدون سيرفر)
     def action_print_ticket(self):
@@ -387,6 +489,8 @@ class RepairsView(QWidget):
             QMessageBox.critical(self, "Erreur d'impression", f"Échec de l'impression directe.\n\nDétails: {str(e)}")
 
     def add_repair(self):
+        if hasattr(self, "show_form_error"):
+            self.show_form_error("")
         client = self.inp_client_name.text().strip()
         phone = self.inp_client_phone.text().strip()
         desc = self.inp_item_desc.text().strip()
@@ -397,9 +501,36 @@ class RepairsView(QWidget):
         w_in = self.spin_weight_in.value()
         price = self.spin_client_price.value()
         date_del = self.date_delivery.date().toPython()
+        artisan_id = None
+        artisan_name = ""
+        combo_artisan = getattr(self, "combo_initial_artisan", None)
+        if combo_artisan is not None:
+            artisan_id = combo_artisan.currentData()
+            artisan_name = combo_artisan.currentText() if artisan_id else ""
         
         if not client or not desc:
-            QMessageBox.warning(self, "Attention", "Nom du client et article sont obligatoires.")
+            message = "Nom du client et article sont obligatoires. Completez les champs marques avant de creer la fiche."
+            if hasattr(self, "show_form_error"):
+                self.show_form_error(message)
+            QMessageBox.warning(self, "Attention", message)
+            return
+
+        payload = {
+            "client_name": client,
+            "client_phone": phone,
+            "item_description": desc,
+            "task_type": task_type,
+            "task_description": task_desc,
+            "weight_in": w_in,
+            "client_price": price,
+            "expected_delivery": date_del,
+            "artisan_name": artisan_name,
+        }
+        if isinstance(self, QWidget) and not confirm_repair_summary(
+            self,
+            "Confirmer la fiche reparation",
+            build_repair_creation_summary(payload),
+        ):
             return
 
         new_id = self.manager.repairs.add_repair(
@@ -414,6 +545,13 @@ class RepairsView(QWidget):
         )
         
         if new_id:
+            if artisan_id:
+                if not self.manager.repairs.send_to_artisan(new_id, artisan_id):
+                    QMessageBox.warning(
+                        self,
+                        "Attention",
+                        "La fiche a ete creee, mais l'envoi a l'artisan a echoue. Selectionnez la fiche puis utilisez Envoyer Artisan.",
+                    )
             QMessageBox.information(self, "Succès", "Réparation ajoutée avec succès.")
             self.clear_form()
             self.refresh_data()
@@ -459,6 +597,18 @@ class RepairsView(QWidget):
         if dlg.exec():
             artisan_id = dlg.get_selected_artisan()
             if artisan_id:
+                artisan_name = dlg.get_selected_artisan_name()
+                if isinstance(self, QWidget) and not confirm_repair_summary(
+                    self,
+                    "Confirmer l'envoi artisan",
+                    build_status_transition_summary(
+                        data,
+                        target_status="SentToArtisan",
+                        action_label="Envoyer la piece a l'artisan",
+                        artisan_name=artisan_name,
+                    ),
+                ):
+                    return
                 if self.manager.repairs.send_to_artisan(data['id'], artisan_id):
                     self.load_data()
                     QMessageBox.information(self, "Succès", "Envoyé à l'artisan.")
@@ -486,6 +636,12 @@ class RepairsView(QWidget):
         dlg = ReceiveFromArtisanDialog(w_in, locations, currencies, self)
         if dlg.exec():
             res = dlg.get_data()
+            if isinstance(self, QWidget) and not confirm_repair_summary(
+                self,
+                "Confirmer le retour artisan",
+                build_artisan_receipt_summary(data, res),
+            ):
+                return
             operator_id = active_user_id.get()
             if artisan_id and not operator_id:
                 QMessageBox.warning(
@@ -580,6 +736,17 @@ class RepairsView(QWidget):
         
         if dlg.exec():
             res = dlg.get_data()
+            if isinstance(self, QWidget) and not confirm_repair_summary(
+                self,
+                "Confirmer la livraison client",
+                build_delivery_summary(
+                    data,
+                    res,
+                    currency_code=res.get("currency_code", ""),
+                    location_name=res.get("location_name", ""),
+                ),
+            ):
+                return
             
             if self.manager.repairs.deliver_to_client(repair_id):
                 if res['pay_now'] and res['amount'] > 0:
@@ -595,6 +762,8 @@ class RepairsView(QWidget):
                         QMessageBox.warning(self, "Attention", f"L'enregistrement en caisse a échoué: {str(e)}")
                         
                 self.load_data()
+                if isinstance(self, QWidget):
+                    QMessageBox.information(self, "Succès", "Réparation livrée au client.")
 
     def on_table_click(self):
         self.update_buttons_state()
@@ -613,7 +782,20 @@ class RepairsView(QWidget):
             self.btn_deliver.setEnabled(False)
             return
             
-        status = self.table.item(row, 6).text() 
+        data = self.selected_repair_data() if hasattr(self, "selected_repair_data") else None
+        status = (data or {}).get("status")
+        if not status:
+            status_item = None
+            for column in (7, 6):
+                try:
+                    status_item = self.table.item(row, column) if hasattr(self.table, "item") else None
+                    if status_item is not None:
+                        break
+                except Exception:
+                    status_item = None
+            status = status_item.data(Qt.UserRole) if status_item is not None else None
+            if not status and status_item is not None:
+                status = status_item.text()
         if status == 'Received':
             self.btn_send.setEnabled(True); self.btn_receive.setEnabled(False); self.btn_deliver.setEnabled(False)
         elif status == 'SentToArtisan':
@@ -624,14 +806,36 @@ class RepairsView(QWidget):
             self.btn_send.setEnabled(False); self.btn_receive.setEnabled(False); self.btn_deliver.setEnabled(False)
 
     def filter_table(self):
-        text = self.search_input.text().lower()
+        text = self.search_input.text().strip().lower()
         for row in range(self.table.rowCount()):
-            client = self.table.item(row, 1).text().lower()
-            item_id = self.table.item(row, 0).text().lower()
-            if text in client or text in item_id:
-                self.table.setRowHidden(row, False)
-            else:
-                self.table.setRowHidden(row, True)
+            values = []
+            for column in range(10):
+                try:
+                    item = self.table.item(row, column)
+                    if item is not None:
+                        values.append(item.text())
+                except Exception:
+                    continue
+            try:
+                data = self.table.item(row, 0).data(Qt.UserRole)
+            except Exception:
+                data = None
+            if isinstance(data, dict):
+                values.extend(
+                    str(data.get(key, "") or "")
+                    for key in (
+                        "id",
+                        "client_name",
+                        "client_phone",
+                        "item_description",
+                        "task_type",
+                        "task_description",
+                        "artisan_name",
+                        "status",
+                    )
+                )
+            haystack = " ".join(values).lower()
+            self.table.setRowHidden(row, bool(text and text not in haystack))
 
     def clear_form(self):
         self.inp_client_name.clear()
@@ -641,4 +845,10 @@ class RepairsView(QWidget):
         self.inp_task_desc.clear()              
         self.spin_weight_in.setValue(0)
         self.spin_client_price.setValue(0)
+        combo_artisan = getattr(self, "combo_initial_artisan", None)
+        if combo_artisan is not None:
+            combo_artisan.setCurrentIndex(0)
+        if hasattr(self, "show_form_error"):
+            self.show_form_error("")
+        self.inp_client_name.setFocus()
 

@@ -1,13 +1,17 @@
 import datetime
+import os
 import sys
 import types
 import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton, QWidget
 from database.system_logger import active_user_id
+from ui.touch_design import TOUCH_BUTTON_HEIGHT
 
 try:
     import qtawesome  # noqa: F401
@@ -16,8 +20,17 @@ except ModuleNotFoundError:
     qtawesome.icon = lambda *_args, **_kwargs: None
     sys.modules["qtawesome"] = qtawesome
 
-from ui.widgets.services.repairs_dialog import DeliverToClientDialog, ReceiveFromArtisanDialog
+from ui.widgets.services.repairs_dialog import DeliverToClientDialog, EditRepairDialog, ReceiveFromArtisanDialog
 from ui.widgets.services.repairs_view import RepairsView
+from ui.widgets.services.repair_touch_helpers import (
+    build_delivery_summary,
+    build_status_transition_summary,
+    repair_status_label,
+)
+
+
+def ensure_qapp():
+    return QApplication.instance() or QApplication([])
 
 
 def value_widget(value):
@@ -107,6 +120,54 @@ class RepairDialogCalculationTests(unittest.TestCase):
         dialog.combo_currency.setEnabled.assert_called_once_with(False)
         dialog.combo_source.setEnabled.assert_called_once_with(False)
 
+    def test_repair_helpers_format_touch_status_and_summaries(self):
+        repair = {
+            "id": 17,
+            "client_name": "Aya",
+            "item_description": "Bague",
+            "status": "Received",
+            "artisan_name": "Ali",
+            "client_price": 500,
+        }
+        self.assertEqual(repair_status_label("Ready"), "Prêt")
+        transition = build_status_transition_summary(
+            repair,
+            target_status="SentToArtisan",
+            action_label="Envoyer la piece",
+            artisan_name="Ali",
+        )
+        self.assertIn("Nouveau statut : Envoyé", transition)
+        delivery = build_delivery_summary(
+            repair,
+            {"pay_now": True, "amount": 300},
+            currency_code="DZD",
+            location_name="Caisse",
+        )
+        self.assertIn("Montant attendu : 500.00 DA", delivery)
+        self.assertIn("Reste indicatif : 200.00 DA", delivery)
+
+    def test_edit_repair_dialog_has_keyboard_and_numeric_numpads(self):
+        ensure_qapp()
+        dialog = EditRepairDialog(
+            {
+                "id": 4,
+                "client_name": "Aya",
+                "client_phone": "0550",
+                "item_description": "Bague",
+                "task_type": "Nettoyage",
+                "task_description": "Polir",
+                "weight_in": 2.5,
+                "weight_out": 2.4,
+                "labor_cost": 120,
+                "client_price": 300,
+            }
+        )
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(dialog.btn_kb.text(), "Clavier")
+        numpad_buttons = dialog.findChildren(QPushButton, "btn_repair_touch_numpad")
+        self.assertGreaterEqual(len(numpad_buttons), 4)
+        self.assertTrue(all(button.minimumHeight() >= TOUCH_BUTTON_HEIGHT for button in numpad_buttons))
+
 
 class TableStore:
     def __init__(self, current_row=-1):
@@ -154,6 +215,7 @@ class RepairsViewLogicTests(unittest.TestCase):
         repair = {
             "id": 7,
             "client_name": "Aya",
+            "client_phone": "0550",
             "item_description": "Ring",
             "task_type": "Nettoyage",
             "received_date": datetime.datetime(2026, 5, 25, 10, 0),
@@ -193,7 +255,9 @@ class RepairsViewLogicTests(unittest.TestCase):
             offset=50,
         )
         self.assertEqual(view.table.item(0, 0).data(Qt.UserRole), repair)
-        self.assertEqual(view.table.item(0, 6).text(), "Ready")
+        self.assertEqual(view.table.item(0, 2).text(), "0550")
+        self.assertEqual(view.table.item(0, 7).text(), "Prêt")
+        self.assertEqual(view.table.item(0, 7).data(Qt.UserRole), "Ready")
         view.btn_prev_page.setEnabled.assert_called_once_with(True)
 
     def test_add_repair_validates_required_fields_and_refreshes_after_success(self):
@@ -252,12 +316,18 @@ class RepairsViewLogicTests(unittest.TestCase):
         )
         from PySide6.QtWidgets import QTableWidgetItem
         view.table.rows = 2
-        view.table.setItem(0, 0, QTableWidgetItem("21"))
+        item_id = QTableWidgetItem("21")
+        item_id.setData(Qt.UserRole, {"client_phone": "0550", "artisan_name": "Ali"})
+        view.table.setItem(0, 0, item_id)
         view.table.setItem(0, 1, QTableWidgetItem("Aya"))
-        view.table.setItem(0, 6, QTableWidgetItem("SentToArtisan"))
+        status_sent = QTableWidgetItem("Envoyé")
+        status_sent.setData(Qt.UserRole, "SentToArtisan")
+        view.table.setItem(0, 7, status_sent)
         view.table.setItem(1, 0, QTableWidgetItem("22"))
         view.table.setItem(1, 1, QTableWidgetItem("Lina"))
-        view.table.setItem(1, 6, QTableWidgetItem("Ready"))
+        status_ready = QTableWidgetItem("Prêt")
+        status_ready.setData(Qt.UserRole, "Ready")
+        view.table.setItem(1, 7, status_ready)
 
         RepairsView.update_buttons_state(view)
         view.btn_receive.setEnabled.assert_called_with(True)
@@ -266,6 +336,84 @@ class RepairsViewLogicTests(unittest.TestCase):
         view.search_input.text.return_value = "aya"
         RepairsView.filter_table(view)
         self.assertEqual(view.table.hidden, {0: False, 1: True})
+
+        view.search_input.text.return_value = "0550"
+        RepairsView.filter_table(view)
+        self.assertEqual(view.table.hidden, {0: False, 1: True})
+
+        view.search_input.text.return_value = "ali"
+        RepairsView.filter_table(view)
+        self.assertEqual(view.table.hidden, {0: False, 1: True})
+
+    def test_send_to_artisan_requires_transition_confirmation_on_touch_view(self):
+        ensure_qapp()
+        data = {"id": 8, "client_name": "Aya", "item_description": "Bague", "status": "Received"}
+        cell = MagicMock()
+        cell.data.return_value = data
+        manager = SimpleNamespace(repairs=MagicMock(), suppliers=MagicMock())
+        manager.suppliers.get_all_suppliers.return_value = [
+            {"id": 3, "name": "Ali", "supplier_type": "ARTISAN"}
+        ]
+        view = QWidget()
+        view.manager = manager
+        view.table = MagicMock()
+        view.table.currentRow.return_value = 0
+        view.table.item.return_value = cell
+        view.load_data = MagicMock()
+
+        dialog = MagicMock()
+        dialog.exec.return_value = True
+        dialog.get_selected_artisan.return_value = 3
+        dialog.get_selected_artisan_name.return_value = "Ali"
+        with (
+            patch("ui.widgets.services.repairs_view.SelectArtisanDialog", return_value=dialog),
+            patch("ui.widgets.services.repairs_view.confirm_repair_summary", return_value=False) as confirm,
+        ):
+            RepairsView.action_send_to_artisan(view)
+
+        confirm.assert_called_once()
+        manager.repairs.send_to_artisan.assert_not_called()
+
+    def test_delivery_on_touch_view_confirms_payment_summary(self):
+        ensure_qapp()
+        data = {"id": 8, "client_name": "Aya", "item_description": "Bague", "client_price": 250}
+        cell = MagicMock()
+        cell.data.return_value = data
+        manager = SimpleNamespace(
+            repairs=MagicMock(),
+            treasury=MagicMock(),
+            currencies=MagicMock(),
+            cash_box=MagicMock(),
+        )
+        manager.repairs.deliver_to_client.return_value = True
+        manager.treasury.get_all_locations.return_value = [{"id": 2, "name": "Caisse"}]
+        manager.currencies.get_all_currencies.return_value = [{"id": 1, "code": "DZD"}]
+        view = QWidget()
+        view.manager = manager
+        view.table = MagicMock()
+        view.table.currentRow.return_value = 0
+        view.table.item.return_value = cell
+        view.load_data = MagicMock()
+
+        dialog = MagicMock()
+        dialog.exec.return_value = True
+        dialog.get_data.return_value = {
+            "pay_now": True,
+            "amount": 250,
+            "location_id": 2,
+            "currency_id": 1,
+            "currency_code": "DZD",
+            "location_name": "Caisse",
+        }
+        with (
+            patch("ui.widgets.services.repairs_view.DeliverToClientDialog", return_value=dialog),
+            patch("ui.widgets.services.repairs_view.confirm_repair_summary", return_value=True) as confirm,
+            patch("ui.widgets.services.repairs_view.QMessageBox.information"),
+        ):
+            RepairsView.action_deliver_to_client(view)
+
+        confirm.assert_called_once()
+        manager.repairs.deliver_to_client.assert_called_once_with(8)
 
     def test_delivering_paid_repair_records_service_cash_entry(self):
         data = {"id": 8, "client_name": "Aya", "client_price": 250}
@@ -299,6 +447,22 @@ class RepairsViewLogicTests(unittest.TestCase):
         self.assertTrue(cash_args["description"].startswith("Paiement "))
         self.assertTrue(cash_args["description"].endswith("#8: Aya"))
         view.load_data.assert_called_once_with()
+
+    def test_print_ticket_path_requires_configured_thermal_printer(self):
+        data = {"id": 8, "client_name": "Aya", "item_description": "Bague", "weight_in": 2.5}
+        cell = MagicMock()
+        cell.data.return_value = data
+        view = SimpleNamespace(table=MagicMock())
+        view.table.currentRow.return_value = 0
+        view.table.item.return_value = cell
+
+        with (
+            patch("ui.widgets.services.repairs_view.os.path.exists", return_value=False),
+            patch("ui.widgets.services.repairs_view.QMessageBox.warning") as warning,
+        ):
+            RepairsView.action_print_ticket(view)
+
+        warning.assert_called_once()
 
     def test_receiving_artisan_creates_debt_and_immediate_payment_settlements(self):
         data = {"id": 9, "artisan_id": 3, "artisan_name": "Ali", "weight_in": 10}

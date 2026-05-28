@@ -11,6 +11,12 @@ import qtawesome as qta
 # 🟢 استدعاء لوحة المفاتيح الافتراضية
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 from ui.tools.virtual_numpad import VirtualNumpad
+from ui.touch_design import (
+    TOUCH_BUTTON_HEIGHT,
+    apply_touch_button_defaults,
+    apply_touch_input_defaults,
+)
+from .repair_touch_helpers import repair_status_label, wrap_repair_numpad
 
 # ============================================================
 # 🟢 الكلاس الأساسي الموحد (يتحكم في الحجم، التموضع، والكيبورد)
@@ -68,20 +74,18 @@ class TopTouchDialog(QDialog):
             QScrollArea > QWidget > QWidget { background-color: transparent; }
         """)
 
-        # 🟢 ضبط العرض وتقييد الارتفاع لمنتصف الشاشة كحد أقصى
         screen = QApplication.primaryScreen().availableGeometry()
         w = min(width, int(screen.width() * 0.95))
-        self.setFixedWidth(w)
-
-        max_h = int(screen.height() * 0.50)
+        max_h = int(screen.height() * 0.82)
+        self.setMinimumWidth(min(w, 420))
+        self.resize(w, min(max_h, max(420, int(screen.height() * 0.62))))
         self.setMaximumHeight(max_h)
 
-    # 🟢 إجبار النافذة على الظهور في أعلى الشاشة (y=0)
     def showEvent(self, event):
         super().showEvent(event)
         screen = QApplication.primaryScreen().availableGeometry()
         x = (screen.width() - self.width()) // 2
-        y = 0
+        y = (screen.height() - self.height()) // 2
         self.move(x, y)
 
     def show_virtual_keyboard(self):
@@ -122,6 +126,7 @@ class SelectArtisanDialog(TopTouchDialog):
         self.combo = QComboBox()
         for art in artisans:
             self.combo.addItem(art['name'], art['id'])
+        apply_touch_input_defaults(self.combo)
         layout.addWidget(self.combo)
 
         layout.addStretch()
@@ -131,14 +136,12 @@ class SelectArtisanDialog(TopTouchDialog):
         btn_box.setSpacing(10)
 
         btn_cancel = QPushButton("Annuler")
-        btn_cancel.setCursor(Qt.PointingHandCursor)
-        btn_cancel.setFixedHeight(45)
+        apply_touch_button_defaults(btn_cancel)
         btn_cancel.setStyleSheet("background-color: #95a5a6; color: white; font-weight: bold; padding: 10px; border-radius: 5px; font-size: 14px;")
         btn_cancel.clicked.connect(self.reject)
 
         btn_confirm = QPushButton("Confirmer")
-        btn_confirm.setCursor(Qt.PointingHandCursor)
-        btn_confirm.setFixedHeight(45)
+        apply_touch_button_defaults(btn_confirm, primary=True)
         btn_confirm.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; padding: 10px; border-radius: 5px; font-size: 14px;")
         btn_confirm.clicked.connect(self.accept)
 
@@ -149,12 +152,14 @@ class SelectArtisanDialog(TopTouchDialog):
     def get_selected_artisan(self):
         return self.combo.currentData()
 
+    def get_selected_artisan_name(self):
+        return self.combo.currentText()
 
-class ReceiveFromArtisanDialog(QDialog):
+
+class ReceiveFromArtisanDialog(TopTouchDialog):
     def __init__(self, weight_in, locations, currencies, parent=None):
-        super().__init__(parent)
+        super().__init__(parent, width=720)
         self.setWindowTitle("Retour de l'Artisan")
-        self.setFixedWidth(550) # عرض مناسب
         self.weight_in = weight_in
 
         # ستايل مخصص لدعم اللمس وجعل النافذة أنيقة
@@ -163,7 +168,7 @@ class ReceiveFromArtisanDialog(QDialog):
             QLabel { font-size: 14px; color: #2c3e50; font-weight: bold; }
             QComboBox, QDoubleSpinBox {
                 font-size: 15px; padding: 6px; border: 2px solid #bdc3c7;
-                border-radius: 6px; background-color: white; min-height: 38px; color: #2c3e50;
+                border-radius: 6px; background-color: white; min-height: 46px; color: #2c3e50;
             }
             QComboBox:focus, QDoubleSpinBox:focus { border: 2px solid #3498db; }
             QGroupBox {
@@ -173,11 +178,18 @@ class ReceiveFromArtisanDialog(QDialog):
             }
             QGroupBox::title { subcontrol-origin: margin; left: 15px; padding: 0 5px; }
             QRadioButton, QCheckBox { font-size: 14px; font-weight: bold; color: #2c3e50; }
-            QRadioButton::indicator, QCheckBox::indicator { width: 22px; height: 22px; }
+            QRadioButton::indicator, QCheckBox::indicator { width: 26px; height: 26px; }
         """)
 
-        main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(15, 15, 15, 15)
+        outer_layout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(15, 15, 15, 15)
+        outer_layout.setSpacing(10)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        content_widget = QWidget()
+        main_layout = QVBoxLayout(content_widget)
+        main_layout.setContentsMargins(10, 10, 10, 10)
         main_layout.setSpacing(10)
 
         # --- 1. الأوزان ونوع المعدن ---
@@ -189,6 +201,7 @@ class ReceiveFromArtisanDialog(QDialog):
         self.combo_metal_type.addItem("Or (OR)", "OR")
         self.combo_metal_type.addItem("Argent (ARG)", "ARG")
         self.combo_metal_type.currentIndexChanged.connect(self.recalculate_all)
+        apply_touch_input_defaults(self.combo_metal_type)
 
         self.lbl_weight_in = QLabel(f"{weight_in:.2f} g")
         self.lbl_weight_in.setStyleSheet("color: #7f8c8d; font-size: 16px;")
@@ -197,6 +210,7 @@ class ReceiveFromArtisanDialog(QDialog):
         self.spin_weight_out.setRange(0, 10000); self.spin_weight_out.setDecimals(2); self.spin_weight_out.setSuffix(" g")
         self.spin_weight_out.setValue(weight_in)
         self.spin_weight_out.valueChanged.connect(self.recalculate_all)
+        apply_touch_input_defaults(self.spin_weight_out)
 
         self.lbl_diff = QLabel("0.00 g")
         self.lbl_diff.setStyleSheet("color: #2980b9; font-size: 16px;")
@@ -232,6 +246,7 @@ class ReceiveFromArtisanDialog(QDialog):
         self.spin_metal_price.setRange(0, 1000000); self.spin_metal_price.setSuffix(" DA")
         self.spin_metal_price.setValue(12000)
         self.spin_metal_price.valueChanged.connect(self.recalculate_all)
+        apply_touch_input_defaults(self.spin_metal_price)
 
         form_price.addRow("Prix du Gramme :", self.create_numpad_input(self.spin_metal_price, "Saisir le Prix"))
 
@@ -248,6 +263,7 @@ class ReceiveFromArtisanDialog(QDialog):
         self.spin_labor_cost = QDoubleSpinBox()
         self.spin_labor_cost.setRange(0, 1000000); self.spin_labor_cost.setSuffix(" DA")
         self.spin_labor_cost.valueChanged.connect(self.recalculate_all)
+        apply_touch_input_defaults(self.spin_labor_cost)
 
         self.lbl_metal_value = QLabel("0.00 DA")
         self.lbl_total_due = QLabel("0.00 DA")
@@ -260,10 +276,12 @@ class ReceiveFromArtisanDialog(QDialog):
         for loc in locations:
             icon = "fa5s.cash-register" if loc['type'] == 'REGISTER' else "fa5s.lock"
             self.combo_source.addItem(qta.icon(icon), f"{loc['name']} ({loc['type']})", loc['id'])
+        apply_touch_input_defaults(self.combo_source)
 
         self.combo_currency = QComboBox()
         for curr in currencies:
             self.combo_currency.addItem(curr['code'], curr['id'])
+        apply_touch_input_defaults(self.combo_currency)
 
         form_money.addRow("Coût Main d'œuvre :", self.create_numpad_input(self.spin_labor_cost, "Coût Main d'œuvre"))
         form_money.addRow("Valeur du Métal :", self.lbl_metal_value)
@@ -284,34 +302,26 @@ class ReceiveFromArtisanDialog(QDialog):
         self.recalculate_all()
 
         main_layout.addStretch()
+        scroll.setWidget(content_widget)
+        outer_layout.addWidget(scroll, 1)
 
         # 🟢 الأزرار السفلية (عادية وكبيرة بدون زر الكيبورد النصي)
         btn_box = QHBoxLayout()
         btn_box.setSpacing(10)
 
         self.btn_cancel = QPushButton("Annuler")
-        self.btn_cancel.setCursor(Qt.PointingHandCursor)
-        self.btn_cancel.setFixedHeight(45)
+        apply_touch_button_defaults(self.btn_cancel)
         self.btn_cancel.setStyleSheet("background-color: #95a5a6; color: white; font-weight: bold; border-radius: 6px; font-size: 15px;")
         self.btn_cancel.clicked.connect(self.reject)
 
         self.btn_confirm = QPushButton("Valider Réception")
-        self.btn_confirm.setCursor(Qt.PointingHandCursor)
-        self.btn_confirm.setFixedHeight(45)
+        apply_touch_button_defaults(self.btn_confirm, primary=True)
         self.btn_confirm.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; border-radius: 6px; font-size: 15px;")
         self.btn_confirm.clicked.connect(self.accept)
 
         btn_box.addWidget(self.btn_cancel)
         btn_box.addWidget(self.btn_confirm, stretch=1)
-        main_layout.addLayout(btn_box)
-
-    # 🟢 التموضع في الربع العلوي من الشاشة لترك مساحة للنومباد
-    def showEvent(self, event):
-        super().showEvent(event)
-        screen = QApplication.primaryScreen().availableGeometry()
-        x = (screen.width() - self.width()) // 2
-        y = 30 # إزاحة بسيطة من الأعلى
-        self.move(x, y)
+        outer_layout.addLayout(btn_box)
 
     # 🟢 دالة مساعدة لدمج حقل الإدخال الرقمي مع زر النامباد
     def create_numpad_input(self, spinbox, title):
@@ -323,9 +333,9 @@ class ReceiveFromArtisanDialog(QDialog):
         spinbox.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         lay.addWidget(spinbox)
 
-        btn = QPushButton("🔢")
-        btn.setFixedSize(40, 40)
-        btn.setCursor(Qt.PointingHandCursor)
+        btn = QPushButton("123")
+        btn.setFixedSize(58, TOUCH_BUTTON_HEIGHT)
+        apply_touch_button_defaults(btn)
         btn.setStyleSheet("background-color: #ecf0f1; border: 1px solid #bdc3c7; border-radius: 6px; font-size: 18px;")
         btn.clicked.connect(lambda: self.open_numpad(spinbox, title))
         lay.addWidget(btn)
@@ -459,7 +469,7 @@ class RepairDetailsDialog(TopTouchDialog):
         layout.setContentsMargins(15, 15, 15, 15)
         layout.setSpacing(15)
 
-        header = QLabel(f"Réparation #{data['id']} - Statut: {data.get('status', 'Inconnu')}")
+        header = QLabel(f"Réparation #{data['id']} - Statut: {repair_status_label(data.get('status', 'Inconnu'))}")
         header.setAlignment(Qt.AlignCenter)
         header.setStyleSheet("font-size: 18px; font-weight: bold; color: #2c3e50; padding: 15px; background-color: white; border: 1px solid #dcdde1; border-radius: 8px;")
         layout.addWidget(header)
@@ -513,8 +523,7 @@ class RepairDetailsDialog(TopTouchDialog):
         # أزرار (نافذة قراءة فقط، لذا لا يوجد زر كيبورد)
         btn_box = QHBoxLayout()
         btn_close = QPushButton("Fermer")
-        btn_close.setCursor(Qt.PointingHandCursor)
-        btn_close.setFixedHeight(45)
+        apply_touch_button_defaults(btn_close)
         btn_close.setStyleSheet("background-color: #34495e; color: white; font-weight: bold; padding: 10px; border-radius: 5px; font-size: 14px;")
         btn_close.clicked.connect(self.accept)
         btn_box.addWidget(btn_close)
@@ -545,6 +554,14 @@ class EditRepairDialog(TopTouchDialog):
         self.inp_client = QLineEdit(data.get('client_name', ''))
         self.inp_phone = QLineEdit(data.get('client_phone', ''))
         self.inp_desc = QLineEdit(data.get('item_description', ''))
+        self.combo_task_type = QComboBox()
+        self.combo_task_type.addItems(['Reparation', 'Nettoyage', 'Soudage', 'Other'])
+        current_task_type = data.get('task_type', 'Reparation')
+        index = self.combo_task_type.findText(current_task_type)
+        if index >= 0:
+            self.combo_task_type.setCurrentIndex(index)
+        self.inp_task_desc = QLineEdit(data.get('task_description', ''))
+        self.inp_task_desc.setPlaceholderText("Details de l'intervention")
 
         self.spin_w_in = QDoubleSpinBox()
         self.spin_w_in.setRange(0, 10000); self.spin_w_in.setDecimals(2); self.spin_w_in.setSuffix(" g")
@@ -562,6 +579,19 @@ class EditRepairDialog(TopTouchDialog):
         self.spin_price.setRange(0, 1000000); self.spin_price.setSuffix(" DA")
         self.spin_price.setValue(float(data.get('client_price', 0)))
 
+        for widget in (
+            self.inp_client,
+            self.inp_phone,
+            self.inp_desc,
+            self.combo_task_type,
+            self.inp_task_desc,
+            self.spin_w_in,
+            self.spin_w_out,
+            self.spin_labor,
+            self.spin_price,
+        ):
+            apply_touch_input_defaults(widget)
+
         def add_styled_row(label_text, widget):
             lbl = QLabel(label_text)
             lbl.setStyleSheet("color: #7f8c8d; font-size: 15px;")
@@ -570,10 +600,12 @@ class EditRepairDialog(TopTouchDialog):
         add_styled_row("Client :", self.inp_client)
         add_styled_row("Téléphone :", self.inp_phone)
         add_styled_row("Description :", self.inp_desc)
-        add_styled_row("Poids Entrée :", self.spin_w_in)
-        add_styled_row("Poids Sortie :", self.spin_w_out)
-        add_styled_row("Coût Artisan :", self.spin_labor)
-        add_styled_row("Prix Client :", self.spin_price)
+        add_styled_row("Type Tâche :", self.combo_task_type)
+        add_styled_row("Details Tâche :", self.inp_task_desc)
+        add_styled_row("Poids Entrée :", wrap_repair_numpad(self, self.spin_w_in, "Poids entree"))
+        add_styled_row("Poids Sortie :", wrap_repair_numpad(self, self.spin_w_out, "Poids sortie"))
+        add_styled_row("Coût Artisan :", wrap_repair_numpad(self, self.spin_labor, "Cout artisan"))
+        add_styled_row("Prix Client :", wrap_repair_numpad(self, self.spin_price, "Prix client"))
 
         scroll.setWidget(content_widget)
         main_layout.addWidget(scroll)
@@ -583,20 +615,17 @@ class EditRepairDialog(TopTouchDialog):
         btn_box.setSpacing(10)
 
         self.btn_cancel = QPushButton("Annuler")
-        self.btn_cancel.setCursor(Qt.PointingHandCursor)
-        self.btn_cancel.setFixedHeight(45)
+        apply_touch_button_defaults(self.btn_cancel)
         self.btn_cancel.setStyleSheet("background-color: #95a5a6; color: white; font-weight: bold; padding: 10px; border-radius: 5px; font-size: 14px;")
         self.btn_cancel.clicked.connect(self.reject)
 
-        self.btn_kb = QPushButton("⌨️ Clavier")
-        self.btn_kb.setCursor(Qt.PointingHandCursor)
-        self.btn_kb.setFixedHeight(45)
+        self.btn_kb = QPushButton("Clavier")
+        apply_touch_button_defaults(self.btn_kb)
         self.btn_kb.setStyleSheet("background-color: #34495e; color: white; font-weight: bold; padding: 10px; border-radius: 5px; font-size: 14px;")
         self.btn_kb.clicked.connect(self.show_virtual_keyboard)
 
         self.btn_save = QPushButton("Enregistrer")
-        self.btn_save.setCursor(Qt.PointingHandCursor)
-        self.btn_save.setFixedHeight(45)
+        apply_touch_button_defaults(self.btn_save, primary=True)
         self.btn_save.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; padding: 10px; border-radius: 5px; font-size: 14px;")
         self.btn_save.clicked.connect(self.accept)
 
@@ -608,6 +637,7 @@ class EditRepairDialog(TopTouchDialog):
     def get_data(self):
         return (
             self.inp_client.text(), self.inp_phone.text(), self.inp_desc.text(),
+            self.combo_task_type.currentText(), self.inp_task_desc.text(),
             self.spin_w_in.value(), self.spin_w_out.value(),
             self.spin_labor.value(), self.spin_price.value()
         )
@@ -619,8 +649,9 @@ class EditRepairDialog(TopTouchDialog):
 class DeliverToClientDialog(TopTouchDialog):
     def __init__(self, repair_id, client_name, initial_price, locations, currencies, parent=None):
         # عرض مريح للمس (450)
-        super().__init__(parent, width=450)
+        super().__init__(parent, width=560)
         self.setWindowTitle(f"Livraison Réparation #{repair_id}")
+        self.initial_price = float(initial_price or 0)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(15, 15, 15, 15)
@@ -647,39 +678,54 @@ class DeliverToClientDialog(TopTouchDialog):
         self.spin_amount = QDoubleSpinBox()
         self.spin_amount.setRange(0, 10000000)
         self.spin_amount.setDecimals(2)
-        self.spin_amount.setValue(initial_price)
+        self.spin_amount.setValue(self.initial_price)
         # ستايل مخصص للسعر ليكون مميزاً بخط كبير ولون أخضر
         self.spin_amount.setStyleSheet("font-size: 18px; font-weight: bold; color: #27ae60;")
+        self.spin_amount.valueChanged.connect(self.update_delivery_summary)
+        apply_touch_input_defaults(self.spin_amount)
 
         self.combo_currency = QComboBox()
         for curr in currencies:
             self.combo_currency.addItem(curr['code'], curr['id'])
 
         self.combo_currency.currentIndexChanged.connect(self.update_suffix)
+        self.combo_currency.currentIndexChanged.connect(self.update_delivery_summary)
+        apply_touch_input_defaults(self.combo_currency)
 
         self.combo_source = QComboBox()
         import qtawesome as qta
         for loc in locations:
             icon = "fa5s.cash-register" if loc.get('type') == 'REGISTER' else "fa5s.lock"
             self.combo_source.addItem(qta.icon(icon), f"{loc['name']}", loc['id'])
+        self.combo_source.currentIndexChanged.connect(self.update_delivery_summary)
+        apply_touch_input_defaults(self.combo_source)
 
         # 🟢 تحسين شكل خانة الاختيار (التحصيل الفوري)
         self.chk_pay = QCheckBox("Encaisser le paiement dans la caisse")
         self.chk_pay.setChecked(True)
         self.chk_pay.setStyleSheet("font-weight: bold; color: #2c3e50; font-size: 15px; margin-top: 10px;")
         self.chk_pay.toggled.connect(self.toggle_payment)
+        self.chk_pay.toggled.connect(self.update_delivery_summary)
 
         def add_styled_row(label_text, widget):
             lbl = QLabel(label_text)
             lbl.setStyleSheet("font-weight: bold; color: #7f8c8d; font-size: 15px;")
             form.addRow(lbl, widget)
 
-        add_styled_row("Montant Final :", self.spin_amount)
+        add_styled_row("Montant Final :", wrap_repair_numpad(self, self.spin_amount, "Montant client"))
         add_styled_row("Devise :", self.combo_currency)
         add_styled_row("Caisse :", self.combo_source)
 
         layout.addLayout(form)
         layout.addWidget(self.chk_pay)
+
+        self.lbl_payment_summary = QLabel()
+        self.lbl_payment_summary.setWordWrap(True)
+        self.lbl_payment_summary.setStyleSheet(
+            "font-size: 15px; color: #2c3e50; background-color: white; "
+            "padding: 12px; border: 1px solid #dcdde1; border-radius: 8px;"
+        )
+        layout.addWidget(self.lbl_payment_summary)
         layout.addStretch()
 
         # 🟢 الأزرار السفلية الكبيرة (إلغاء و تأكيد)
@@ -687,14 +733,12 @@ class DeliverToClientDialog(TopTouchDialog):
         btn_box.setSpacing(10)
 
         self.btn_cancel = QPushButton("Annuler")
-        self.btn_cancel.setCursor(Qt.PointingHandCursor)
-        self.btn_cancel.setFixedHeight(45)
+        apply_touch_button_defaults(self.btn_cancel)
         self.btn_cancel.setStyleSheet("background-color: #95a5a6; color: white; font-weight: bold; padding: 10px; border-radius: 5px; font-size: 14px;")
         self.btn_cancel.clicked.connect(self.reject)
 
         self.btn_confirm = QPushButton("Confirmer Livraison")
-        self.btn_confirm.setCursor(Qt.PointingHandCursor)
-        self.btn_confirm.setFixedHeight(45)
+        apply_touch_button_defaults(self.btn_confirm, primary=True)
         self.btn_confirm.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; padding: 10px; border-radius: 5px; font-size: 14px;")
         self.btn_confirm.clicked.connect(self.accept)
 
@@ -703,6 +747,7 @@ class DeliverToClientDialog(TopTouchDialog):
         layout.addLayout(btn_box)
 
         self.update_suffix()
+        self.update_delivery_summary()
 
     def update_suffix(self):
         curr_code = self.combo_currency.currentText()
@@ -718,11 +763,28 @@ class DeliverToClientDialog(TopTouchDialog):
         self.spin_amount.setEnabled(is_checked)
         self.combo_currency.setEnabled(is_checked)
         self.combo_source.setEnabled(is_checked)
+        if hasattr(self, "update_delivery_summary"):
+            self.update_delivery_summary()
+
+    def update_delivery_summary(self):
+        paid = self.spin_amount.value() if self.chk_pay.isChecked() else 0.0
+        remaining = self.initial_price - paid
+        self.lbl_payment_summary.setText(
+            "\n".join(
+                [
+                    f"Montant attendu : {self.initial_price:,.2f} DA",
+                    f"Montant encaisse : {paid:,.2f} {self.spin_amount.suffix().strip() or 'DA'}",
+                    f"Reste indicatif : {remaining:,.2f} DA",
+                ]
+            )
+        )
 
     def get_data(self):
         return {
             'pay_now': self.chk_pay.isChecked(),
             'amount': self.spin_amount.value(),
             'location_id': self.combo_source.currentData(),
-            'currency_id': self.combo_currency.currentData()
+            'currency_id': self.combo_currency.currentData(),
+            'currency_code': self.combo_currency.currentText(),
+            'location_name': self.combo_source.currentText(),
         }
