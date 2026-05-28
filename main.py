@@ -2,11 +2,13 @@
 
 import sys
 import logging
-from PySide6.QtWidgets import QApplication, QMessageBox, QDialog
-from PySide6.QtCore import QThread, QTimer
 
 from database.base import Database
 from database import LabDataManager 
+
+# Load PySide after mysql.connector to avoid Shiboken inspecting mysql's async deps.
+from PySide6.QtWidgets import QApplication, QMessageBox, QDialog
+from PySide6.QtCore import QThread, QTimer
 
 from ui.login_dialog import LoginDialog 
 from ui.tools.focus_filter import GlobalFocusSelectFilter
