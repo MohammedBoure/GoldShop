@@ -20,8 +20,8 @@ from PySide6.QtWidgets import (
 
 from database import active_user_id
 from ui.auto_permissions import AutoPermissionController
+from ui.account_switcher_dialog import AccountSwitcherDialog
 from ui.dialog_theme import apply_dialog_theme
-from ui.login_dialog import LoginDialog
 from ui.main_window.appearance import MainWindowAppearanceMixin, get_resource_path
 from ui.main_window.background import MainWindowBackgroundMixin
 from ui.main_window.pages import MainWindowPagesMixin
@@ -235,14 +235,7 @@ class MainWindow(
             self.nav_group.checkedButton().setChecked(False)
             self.nav_group.setExclusive(True)
 
-    def switch_account(self):
-        dialog = LoginDialog(self.data_manager)
-        dialog.setWindowTitle("Changer de compte - GoldShop")
-
-        if dialog.exec() != QDialog.Accepted:
-            return
-
-        new_user = dialog.authenticated_user
+    def switch_to_user(self, new_user):
         if not new_user:
             return
 
@@ -257,6 +250,17 @@ class MainWindow(
             self.close()
         finally:
             self._skip_exit_confirmation = False
+
+    def open_account_menu(self):
+        dialog = AccountSwitcherDialog(self.data_manager, self.current_user, self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+
+        if dialog.action == "logout":
+            self.logout_app()
+            return
+        if dialog.action == "switch":
+            self.switch_to_user(dialog.selected_user)
 
     def logout_app(self):
         confirm = QMessageBox.question(

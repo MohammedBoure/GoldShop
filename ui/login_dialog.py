@@ -16,6 +16,7 @@ import qtawesome as qta
 
 from licensing import check_license
 from ui.activation_dialog import ActivationDialog
+from ui.saved_accounts import save_saved_account
 
 RUNTIME_DIR = "runtime"
 SESSION_FILE = os.path.join(RUNTIME_DIR, "session.json")
@@ -358,14 +359,14 @@ class LoginDialog(QDialog):
 
         if user:
             self.authenticated_user = user
-            self.save_session(username, password) 
+            self.save_session(username, password, user)
             self.accept() # دالة القبول ستغلق الكيبورد تلقائياً
         else:
             QMessageBox.critical(self, "Erreur", "Nom d'utilisateur ou mot de passe incorrect.")
             self.inp_password.clear()
             self.inp_password.setFocus()
 
-    def save_session(self, username, password):
+    def save_session(self, username, password, user=None):
         if self.chk_remember.isChecked():
             try:
                 os.makedirs(RUNTIME_DIR, exist_ok=True)
@@ -375,6 +376,12 @@ class LoginDialog(QDialog):
                 data = {"username": username, "token": pwd_b64}
                 with open(SESSION_FILE, 'w') as f:
                     json.dump(data, f)
+                save_saved_account(
+                    username,
+                    password,
+                    (user or {}).get("full_name") or "",
+                    (user or {}).get("role") or "",
+                )
             except Exception as e:
                 print(f"Erreur sauvegarde session: {e}")
         else:

@@ -119,8 +119,6 @@ class MainWindowAppearanceMixin:
 
         if hasattr(self, "btn_tools_toggle") and self.btn_tools_toggle:
             self.btn_tools_toggle.setIconSize(QSize(icon_size, icon_size))
-        if hasattr(self, "btn_switch_account"):
-            self.btn_switch_account.setIconSize(QSize(icon_size, icon_size))
         if hasattr(self, "btn_logout"):
             self.btn_logout.setIconSize(QSize(icon_size, icon_size))
 
@@ -320,22 +318,13 @@ class MainWindowAppearanceMixin:
             self.button_texts[self.btn_tools_toggle] = "Outils"
             footer_layout.addWidget(self.btn_tools_toggle)
 
-        self.btn_switch_account = QPushButton("Changer compte")
-        self.btn_switch_account.setIcon(qta.icon("fa5s.user-friends", color="#0f8f83"))
-        self.btn_switch_account.setIconSize(QSize(20, 20))
-        self.btn_switch_account.setProperty("class", "nav_button")
-        self.btn_switch_account.setCursor(Qt.PointingHandCursor)
-        self.btn_switch_account.clicked.connect(self.switch_account)
-        self.button_texts[self.btn_switch_account] = "Changer compte"
-        footer_layout.addWidget(self.btn_switch_account)
-
-        self.btn_logout = QPushButton("Déconnexion")
-        self.btn_logout.setIcon(qta.icon("fa5s.sign-out-alt", color="#c0392b"))
+        self.btn_logout = QPushButton("Compte")
+        self.btn_logout.setIcon(qta.icon("fa5s.user-circle", color="#0f8f83"))
         self.btn_logout.setIconSize(QSize(20, 20))
         self.btn_logout.setProperty("class", "nav_button")
         self.btn_logout.setCursor(Qt.PointingHandCursor)
-        self.btn_logout.clicked.connect(self.logout_app)
-        self.button_texts[self.btn_logout] = "Déconnexion"
+        self.btn_logout.clicked.connect(self.open_account_menu)
+        self.button_texts[self.btn_logout] = "Compte"
         footer_layout.addWidget(self.btn_logout)
 
         line = QFrame()
@@ -366,9 +355,6 @@ class MainWindowAppearanceMixin:
             if hasattr(self, "btn_tools_toggle") and self.btn_tools_toggle:
                 self.btn_tools_toggle.setText("")
                 self.btn_tools_toggle.setToolTip("Outils")
-            self.btn_switch_account.setText("")
-            if self.btn_switch_account in self.button_texts:
-                self.btn_switch_account.setToolTip(self.button_texts[self.btn_switch_account])
             self.btn_logout.setText("")
 
     def toggle_sidebar(self):
@@ -400,9 +386,6 @@ class MainWindowAppearanceMixin:
                 self.btn_tools_toggle.setText("")
                 self.btn_tools_toggle.setToolTip("Outils")
 
-            self.btn_switch_account.setText("")
-            if self.btn_switch_account in self.button_texts:
-                self.btn_switch_account.setToolTip(self.button_texts[self.btn_switch_account])
             self.btn_logout.setText("")
             if self.btn_logout in self.button_texts:
                 self.btn_logout.setToolTip(self.button_texts[self.btn_logout])
@@ -420,10 +403,6 @@ class MainWindowAppearanceMixin:
             if hasattr(self, "btn_tools_toggle") and self.btn_tools_toggle:
                 self.btn_tools_toggle.setText(self.button_texts.get(self.btn_tools_toggle, "Outils & Calculs"))
                 self.btn_tools_toggle.setToolTip("")
-
-            if self.btn_switch_account in self.button_texts:
-                self.btn_switch_account.setText(self.button_texts[self.btn_switch_account])
-            self.btn_switch_account.setToolTip("")
 
             if self.btn_logout in self.button_texts:
                 self.btn_logout.setText(self.button_texts[self.btn_logout])

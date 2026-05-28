@@ -164,33 +164,50 @@ class MainRuntimeTests(unittest.TestCase):
         self.assertEqual(single_shot.call_args.args[0], 1500)
         qt_app.exec.assert_called_once_with()
 
-    def test_switch_account_replaces_main_window_without_restart(self):
+    def test_account_menu_switch_replaces_main_window_without_restart(self):
         ui_main_window = importlib.import_module("ui.main_window")
         window = ui_main_window.MainWindow.__new__(ui_main_window.MainWindow)
         window.data_manager = MagicMock()
+        window.current_user = {"id": 1, "username": "admin", "role": "Admin"}
         window._skip_exit_confirmation = False
         window.close = MagicMock(return_value=True)
 
         dialog = MagicMock()
         dialog.exec.return_value = ui_main_window.QDialog.Accepted
-        dialog.authenticated_user = {"id": 2, "username": "seller", "role": "User"}
+        dialog.action = "switch"
+        dialog.selected_user = {"id": 2, "username": "seller", "role": "User"}
         replacement = MagicMock()
         app = types.SimpleNamespace()
 
         with (
-            patch.object(ui_main_window, "LoginDialog", return_value=dialog) as login_dialog,
+            patch.object(ui_main_window, "AccountSwitcherDialog", return_value=dialog) as account_dialog,
             patch.object(ui_main_window, "MainWindow", return_value=replacement) as main_window,
             patch.object(ui_main_window.QApplication, "instance", return_value=app),
         ):
-            window.switch_account()
+            window.open_account_menu()
 
-        login_dialog.assert_called_once_with(window.data_manager)
-        dialog.setWindowTitle.assert_called_once_with("Changer de compte - GoldShop")
-        main_window.assert_called_once_with(window.data_manager, dialog.authenticated_user)
+        account_dialog.assert_called_once_with(window.data_manager, window.current_user, window)
+        main_window.assert_called_once_with(window.data_manager, dialog.selected_user)
         replacement.show.assert_called_once_with()
         self.assertIs(app.current_main_window, replacement)
         window.close.assert_called_once_with()
         self.assertFalse(window._skip_exit_confirmation)
+
+    def test_account_menu_can_request_real_logout(self):
+        ui_main_window = importlib.import_module("ui.main_window")
+        window = ui_main_window.MainWindow.__new__(ui_main_window.MainWindow)
+        window.data_manager = MagicMock()
+        window.current_user = {"id": 1, "username": "admin", "role": "Admin"}
+        window.logout_app = MagicMock()
+
+        dialog = MagicMock()
+        dialog.exec.return_value = ui_main_window.QDialog.Accepted
+        dialog.action = "logout"
+
+        with patch.object(ui_main_window, "AccountSwitcherDialog", return_value=dialog):
+            window.open_account_menu()
+
+        window.logout_app.assert_called_once_with()
 
 
 if __name__ == "__main__":
