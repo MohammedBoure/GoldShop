@@ -104,6 +104,16 @@ class PermissionCatalogTests(unittest.TestCase):
         ):
             self.assertIn(key, keys)
 
+    def test_static_catalog_contains_account_menu_permissions(self):
+        keys = permissions_catalog.get_static_permission_keys()
+        self.assertIn("footer_account", keys)
+        self.assertIn("act_account_switch", keys)
+        self.assertIn("act_account_logout", keys)
+
+        expanded = permissions_catalog.expand_permission_keys(["act_account_switch"])
+        self.assertIn("footer_account", expanded)
+        self.assertIn("act_account_switch", expanded)
+
     def test_expand_permission_keys_adds_required_parent_access(self):
         expanded = permissions_catalog.expand_permission_keys(["act_sup_manage"])
         self.assertIn("nav_partners", expanded)

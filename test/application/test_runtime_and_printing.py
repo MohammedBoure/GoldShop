@@ -169,6 +169,7 @@ class MainRuntimeTests(unittest.TestCase):
         window = ui_main_window.MainWindow.__new__(ui_main_window.MainWindow)
         window.data_manager = MagicMock()
         window.current_user = {"id": 1, "username": "admin", "role": "Admin"}
+        window.has_permission = MagicMock(return_value=True)
         window._skip_exit_confirmation = False
         window.close = MagicMock(return_value=True)
 
@@ -186,7 +187,13 @@ class MainRuntimeTests(unittest.TestCase):
         ):
             window.open_account_menu()
 
-        account_dialog.assert_called_once_with(window.data_manager, window.current_user, window)
+        account_dialog.assert_called_once_with(
+            window.data_manager,
+            window.current_user,
+            window,
+            can_switch=True,
+            can_logout=True,
+        )
         main_window.assert_called_once_with(window.data_manager, dialog.selected_user)
         replacement.show.assert_called_once_with()
         self.assertIs(app.current_main_window, replacement)
@@ -198,6 +205,7 @@ class MainRuntimeTests(unittest.TestCase):
         window = ui_main_window.MainWindow.__new__(ui_main_window.MainWindow)
         window.data_manager = MagicMock()
         window.current_user = {"id": 1, "username": "admin", "role": "Admin"}
+        window.has_permission = MagicMock(return_value=True)
         window.logout_app = MagicMock()
 
         dialog = MagicMock()

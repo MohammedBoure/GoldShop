@@ -252,7 +252,13 @@ class MainWindow(
             self._skip_exit_confirmation = False
 
     def open_account_menu(self):
-        dialog = AccountSwitcherDialog(self.data_manager, self.current_user, self)
+        dialog = AccountSwitcherDialog(
+            self.data_manager,
+            self.current_user,
+            self,
+            can_switch=self.has_permission("act_account_switch"),
+            can_logout=self.has_permission("act_account_logout"),
+        )
         if dialog.exec() != QDialog.Accepted:
             return
 

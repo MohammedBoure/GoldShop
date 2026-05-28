@@ -24,10 +24,12 @@ from ui.saved_accounts import (
 
 
 class AccountSwitcherDialog(QDialog):
-    def __init__(self, data_manager, current_user, parent=None):
+    def __init__(self, data_manager, current_user, parent=None, can_switch=True, can_logout=True):
         super().__init__(parent)
         self.data_manager = data_manager
         self.current_user = current_user or {}
+        self.can_switch = bool(can_switch)
+        self.can_logout = bool(can_logout)
         self.selected_user = None
         self.action = None
 
@@ -127,8 +129,11 @@ class AccountSwitcherDialog(QDialog):
             self.accounts_list.addItem(item)
 
         has_accounts = self.accounts_list.count() > 0
-        self.btn_login.setEnabled(has_accounts)
-        self.btn_remove.setEnabled(has_accounts)
+        self.btn_login.setEnabled(has_accounts and self.can_switch)
+        self.btn_remove.setEnabled(has_accounts and self.can_switch)
+        self.btn_add.setEnabled(self.can_switch)
+        self.accounts_list.setEnabled(self.can_switch)
+        self.btn_logout.setEnabled(self.can_logout)
         if has_accounts:
             self.accounts_list.setCurrentRow(0)
 

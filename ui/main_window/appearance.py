@@ -318,14 +318,18 @@ class MainWindowAppearanceMixin:
             self.button_texts[self.btn_tools_toggle] = "Outils"
             footer_layout.addWidget(self.btn_tools_toggle)
 
-        self.btn_logout = QPushButton("Compte")
-        self.btn_logout.setIcon(qta.icon("fa5s.user-circle", color="#0f8f83"))
-        self.btn_logout.setIconSize(QSize(20, 20))
-        self.btn_logout.setProperty("class", "nav_button")
-        self.btn_logout.setCursor(Qt.PointingHandCursor)
-        self.btn_logout.clicked.connect(self.open_account_menu)
-        self.button_texts[self.btn_logout] = "Compte"
-        footer_layout.addWidget(self.btn_logout)
+        if self.has_permission("footer_account"):
+            self.btn_logout = QPushButton("Compte")
+            self.btn_logout.setIcon(qta.icon("fa5s.user-circle", color="#0f8f83"))
+            self.btn_logout.setIconSize(QSize(20, 20))
+            self.btn_logout.setProperty("class", "nav_button")
+            self.btn_logout.setProperty("permission_key", "footer_account")
+            self.btn_logout.setProperty("permission_label", "Compte")
+            self.btn_logout.setProperty("ui_element_type", "navigation")
+            self.btn_logout.setCursor(Qt.PointingHandCursor)
+            self.btn_logout.clicked.connect(self.open_account_menu)
+            self.button_texts[self.btn_logout] = "Compte"
+            footer_layout.addWidget(self.btn_logout)
 
         line = QFrame()
         line.setFrameShape(QFrame.HLine)
@@ -355,7 +359,8 @@ class MainWindowAppearanceMixin:
             if hasattr(self, "btn_tools_toggle") and self.btn_tools_toggle:
                 self.btn_tools_toggle.setText("")
                 self.btn_tools_toggle.setToolTip("Outils")
-            self.btn_logout.setText("")
+            if hasattr(self, "btn_logout"):
+                self.btn_logout.setText("")
 
     def toggle_sidebar(self):
         target_width = self.sidebar_compact_width if self.is_sidebar_expanded else self.sidebar_full_width
@@ -386,9 +391,10 @@ class MainWindowAppearanceMixin:
                 self.btn_tools_toggle.setText("")
                 self.btn_tools_toggle.setToolTip("Outils")
 
-            self.btn_logout.setText("")
-            if self.btn_logout in self.button_texts:
-                self.btn_logout.setToolTip(self.button_texts[self.btn_logout])
+            if hasattr(self, "btn_logout"):
+                self.btn_logout.setText("")
+                if self.btn_logout in self.button_texts:
+                    self.btn_logout.setToolTip(self.button_texts[self.btn_logout])
         else:
             self.lbl_title.show()
             for label in getattr(self, "sidebar_group_labels", []):
@@ -404,8 +410,8 @@ class MainWindowAppearanceMixin:
                 self.btn_tools_toggle.setText(self.button_texts.get(self.btn_tools_toggle, "Outils & Calculs"))
                 self.btn_tools_toggle.setToolTip("")
 
-            if self.btn_logout in self.button_texts:
+            if hasattr(self, "btn_logout") and self.btn_logout in self.button_texts:
                 self.btn_logout.setText(self.button_texts[self.btn_logout])
-            self.btn_logout.setToolTip("")
+                self.btn_logout.setToolTip("")
 
         self.is_sidebar_expanded = not self.is_sidebar_expanded

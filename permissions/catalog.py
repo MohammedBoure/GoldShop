@@ -271,6 +271,15 @@ PERMISSION_TREE = [
         ],
     },
     {
+        "key": "footer_account",
+        "label": "Bouton Compte",
+        "icon": "fa5s.user-circle",
+        "children": [
+            {"key": "act_account_switch", "label": "Changer de compte", "icon": "fa5s.user-friends"},
+            {"key": "act_account_logout", "label": "Deconnexion reelle", "icon": "fa5s.sign-out-alt"},
+        ],
+    },
+    {
         "key": "nav_settings",
         "label": "Parametres",
         "icon": "fa5s.cog",
