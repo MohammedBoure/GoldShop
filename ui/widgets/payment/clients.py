@@ -77,6 +77,17 @@ class ClientExcelTab(QWidget):
         self.combo_type.currentIndexChanged.connect(lambda: self.load_excel_data(reset=True))
         top_bar.addWidget(self.combo_type)
 
+        self.combo_source = QComboBox()
+        self.combo_source.setFixedHeight(45)
+        self.combo_source.addItems([
+            "Tous les crédits",
+            "Ventes normales",
+            "Crédit client ancien",
+        ])
+        self.combo_source.setStyleSheet("font-size: 14px; font-weight: bold; border: 1px solid #bdc3c7; border-radius: 6px; padding: 5px;")
+        self.combo_source.currentIndexChanged.connect(lambda: self.load_excel_data(reset=True))
+        top_bar.addWidget(self.combo_source)
+
         self.btn_details = QPushButton(" 👤 Ouvrir les Détails")
         self.btn_details.setFixedHeight(45)
         self.btn_details.setStyleSheet("""
@@ -309,9 +320,15 @@ class ClientExcelTab(QWidget):
             3: "PRODUCT",
             4: "FREE",
         }
+        source_map = {
+            0: "ALL",
+            1: "NORMAL",
+            2: "LEGACY_CLIENT_CREDIT",
+        }
         
         d_status = debt_status_map.get(self.combo_debt.currentIndex(), "ALL")
         p_type = type_map.get(self.combo_type.currentIndex(), "ALL")
+        source_filter = source_map.get(self.combo_source.currentIndex(), "ALL")
         
         # Date Filter Logic (Always Active)
         s_date = self.date_start.date().toString("yyyy-MM-dd")
@@ -325,7 +342,8 @@ class ClientExcelTab(QWidget):
                 start_date=s_date,
                 end_date=e_date,
                 limit=self.page_limit,
-                offset=self.current_offset
+                offset=self.current_offset,
+                source_filter=source_filter,
             )
             
             if not transactions:

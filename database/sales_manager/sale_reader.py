@@ -168,18 +168,78 @@ class SaleReader:
             logger.error(f"Erreur get_excel_style_transactions: {e}")
             return []
 
-    def get_excel_style_transactions_paginated(self, search_text="", debt_status="ALL", payment_type="ALL", start_date=None, end_date=None, limit: int = 50, offset: int = 0) -> list:
+    @staticmethod
+    def _sales_has_legacy_source_fields(cursor) -> bool:
+        required_fields = {
+            "source_type",
+            "legacy_source_ref",
+            "legacy_import_batch_id",
+            "legacy_description",
+        }
+        try:
+            cursor.execute("""
+                SHOW COLUMNS FROM Sales
+                WHERE Field IN (
+                    'source_type',
+                    'legacy_source_ref',
+                    'legacy_import_batch_id',
+                    'legacy_description'
+                )
+            """)
+            rows = cursor.fetchall() or []
+            fields = {
+                row.get("Field") if isinstance(row, dict) else row[0]
+                for row in rows
+                if row
+            }
+            return required_fields.issubset(fields)
+        except Exception:
+            return False
+
+    def get_excel_style_transactions_paginated(self, search_text="", debt_status="ALL", payment_type="ALL", start_date=None, end_date=None, limit: int = 50, offset: int = 0, source_filter="ALL") -> list:
         """Return facture and versement documents for the client debt register."""
         try:
             limit = max(1, min(int(limit), 500))
             offset = max(0, int(offset))
+            source_filter = str(source_filter or "ALL").upper()
+            if source_filter not in {"ALL", "NORMAL", "LEGACY_CLIENT_CREDIT"}:
+                source_filter = "ALL"
 
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
+                has_sale_source_fields = self._sales_has_legacy_source_fields(cursor)
                 sale_filters = []
                 payment_filters = []
                 sale_params = []
                 payment_params = []
+                sale_source_select = (
+                    "COALESCE(s.source_type, 'NORMAL') AS source_type,\n"
+                    "                            CASE WHEN s.source_type = 'LEGACY_CLIENT_CREDIT' THEN 1 ELSE 0 END AS is_legacy_credit,\n"
+                    "                            s.legacy_source_ref AS legacy_source_ref,\n"
+                    "                            s.legacy_import_batch_id AS legacy_import_batch_id,\n"
+                    "                            s.legacy_description AS legacy_description,"
+                    if has_sale_source_fields
+                    else
+                    "'NORMAL' AS source_type,\n"
+                    "                            0 AS is_legacy_credit,\n"
+                    "                            NULL AS legacy_source_ref,\n"
+                    "                            NULL AS legacy_import_batch_id,\n"
+                    "                            NULL AS legacy_description,"
+                )
+                payment_source_select = (
+                    "COALESCE(MAX(s.source_type), 'NORMAL') AS source_type,\n"
+                    "                            CASE WHEN MAX(s.source_type) = 'LEGACY_CLIENT_CREDIT' THEN 1 ELSE 0 END AS is_legacy_credit,\n"
+                    "                            MAX(s.legacy_source_ref) AS legacy_source_ref,\n"
+                    "                            MAX(s.legacy_import_batch_id) AS legacy_import_batch_id,\n"
+                    "                            MAX(s.legacy_description) AS legacy_description,"
+                    if has_sale_source_fields
+                    else
+                    "'NORMAL' AS source_type,\n"
+                    "                            0 AS is_legacy_credit,\n"
+                    "                            NULL AS legacy_source_ref,\n"
+                    "                            NULL AS legacy_import_batch_id,\n"
+                    "                            NULL AS legacy_description,"
+                )
 
                 if search_text:
                     search_value = f"%{search_text}%"
@@ -198,7 +258,13 @@ class SaleReader:
                                 WHERE vo_search.sale_id = s.id
                                   AND vo_search.operation_number LIKE %s
                             )
-                        )"""
+                            {legacy_sale_search}
+                        )""".format(
+                            legacy_sale_search=(
+                                "OR s.legacy_source_ref LIKE %s OR s.legacy_description LIKE %s"
+                                if has_sale_source_fields else ""
+                            )
+                        )
                     )
                     payment_filters.append(
                         """(
@@ -210,10 +276,16 @@ class SaleReader:
                                 JOIN Inventory inv_search ON si_search.inventory_id = inv_search.id
                                 WHERE si_search.sale_id = cp.sale_id AND inv_search.name LIKE %s
                             )
-                        )"""
+                            {legacy_payment_search}
+                        )""".format(
+                            legacy_payment_search=(
+                                "OR s.legacy_source_ref LIKE %s OR s.legacy_description LIKE %s"
+                                if has_sale_source_fields else ""
+                            )
+                        )
                     )
-                    sale_params.extend([search_value] * 4)
-                    payment_params.extend([search_value] * 4)
+                    sale_params.extend([search_value] * (6 if has_sale_source_fields else 4))
+                    payment_params.extend([search_value] * (6 if has_sale_source_fields else 4))
 
                 if start_date and end_date:
                     sale_filters.append(
@@ -254,6 +326,7 @@ class SaleReader:
                                 s.total_weight,
                                 0.0
                             ) AS Poids,
+                            {sale_source_select}
                             s.final_amount AS Prix,
                             s.paid_amount AS Vers,
                             0.0 AS Disponible,
@@ -319,8 +392,9 @@ class SaleReader:
                                     THEN SUM(cp.purchased_weight)
                                 WHEN SUM(COALESCE(cp.metal_rate_at_payment, 0.0)) > 0
                                     THEN SUM(ROUND(cp.amount / NULLIF(cp.metal_rate_at_payment, 0), 3))
-                                ELSE 0.0
+                            ELSE 0.0
                             END AS Poids,
+                            {payment_source_select}
                             0.0 AS Prix,
                             SUM(cp.amount) AS Vers,
                             CASE
@@ -375,6 +449,15 @@ class SaleReader:
                     query += " AND document_type = 'VERSEMENT' AND versement_type = 'FACTURE'"
                 elif payment_type == "FREE":
                     query += " AND document_type = 'VERSEMENT' AND versement_type = 'LIBRE'"
+
+                if source_filter == "LEGACY_CLIENT_CREDIT":
+                    if not has_sale_source_fields:
+                        return []
+                    query += " AND source_type = %s"
+                    params.append("LEGACY_CLIENT_CREDIT")
+                elif source_filter == "NORMAL":
+                    query += " AND COALESCE(source_type, 'NORMAL') = %s"
+                    params.append("NORMAL")
 
                 query += f" ORDER BY Dates DESC LIMIT {limit} OFFSET {offset}"
                 cursor.execute(query, tuple(params))

@@ -456,6 +456,7 @@ class ClientExcelTabTests(QtWidgetTestCase):
         self.assertEqual(kwargs["search_text"], "Aya")
         self.assertEqual(kwargs["debt_status"], "WITH_DEBT")
         self.assertEqual(kwargs["payment_type"], "VERSEMENT")
+        self.assertEqual(kwargs["source_filter"], "ALL")
         self.assertEqual((kwargs["start_date"], kwargs["end_date"]), ("2026-05-01", "2026-05-24"))
         self.assertEqual(tab.tbl.item(1, 0).text(), "VRS-000004")
         self.assertEqual(tab.tbl.item(1, 2).text(), "00321")
@@ -463,6 +464,18 @@ class ClientExcelTabTests(QtWidgetTestCase):
         self.assertIn("Factures : 1", tab.lbl_summary.text())
         self.assertIn("Versements : 2", tab.lbl_summary.text())
         self.assertIn("60.00 DA", tab.lbl_summary.text())
+
+    def test_source_filter_forwards_legacy_credit_choice(self):
+        tab, manager = self.make_tab()
+        manager.sales.get_excel_style_transactions_paginated.return_value = []
+        tab.combo_source.blockSignals(True)
+        tab.combo_source.setCurrentIndex(2)
+        tab.combo_source.blockSignals(False)
+
+        tab.load_excel_data(reset=True)
+
+        kwargs = manager.sales.get_excel_style_transactions_paginated.call_args.kwargs
+        self.assertEqual(kwargs["source_filter"], "LEGACY_CLIENT_CREDIT")
 
     def test_selection_opens_sale_payments_for_linked_vrs_and_details_for_free_vrs(self):
         tab, _manager = self.make_tab()
@@ -507,6 +520,47 @@ class ClientExcelTabTests(QtWidgetTestCase):
         self.assertEqual(
             manager.sales.get_excel_style_transactions_paginated.call_args_list[1].kwargs["offset"],
             2,
+        )
+
+    def test_reset_clears_loaded_rows_and_document_keys(self):
+        tab, manager = self.make_tab()
+        manager.sales.get_excel_style_transactions_paginated.return_value = self.rows()[:1]
+
+        tab.load_excel_data(reset=True)
+        self.assertEqual(tab.tbl.rowCount(), 1)
+        self.assertTrue(tab.loaded_documents)
+        self.assertTrue(tab.loaded_document_keys)
+
+        manager.sales.get_excel_style_transactions_paginated.reset_mock()
+        manager.sales.get_excel_style_transactions_paginated.return_value = []
+        tab.load_excel_data(reset=True)
+
+        self.assertEqual(tab.tbl.rowCount(), 0)
+        self.assertEqual(tab.loaded_documents, [])
+        self.assertEqual(tab.loaded_document_keys, set())
+        self.assertEqual(tab.current_offset, 0)
+
+    def test_lazy_loading_keeps_source_filter_on_next_page(self):
+        tab, manager = self.make_tab()
+        tab.page_limit = 1
+        tab.combo_source.blockSignals(True)
+        tab.combo_source.setCurrentIndex(2)
+        tab.combo_source.blockSignals(False)
+        manager.sales.get_excel_style_transactions_paginated.side_effect = [
+            self.rows()[:1],
+            self.rows()[1:2],
+        ]
+
+        tab.load_excel_data(reset=True)
+        tab.load_excel_data(reset=False)
+
+        self.assertEqual(
+            manager.sales.get_excel_style_transactions_paginated.call_args_list[0].kwargs["source_filter"],
+            "LEGACY_CLIENT_CREDIT",
+        )
+        self.assertEqual(
+            manager.sales.get_excel_style_transactions_paginated.call_args_list[1].kwargs["source_filter"],
+            "LEGACY_CLIENT_CREDIT",
         )
 
     def test_overlapping_lazy_pages_do_not_duplicate_numbered_documents(self):
