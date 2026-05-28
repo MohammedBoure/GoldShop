@@ -5,6 +5,7 @@ import json
 import os
 import base64
 import logging
+from typing import Any
 
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QLabel, QLineEdit, QPushButton, 
@@ -14,13 +15,15 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QPixmap
 import qtawesome as qta
 
+from database.base import get_external_path
 from licensing import check_license
 from ui.activation_dialog import ActivationDialog
 from ui.saved_accounts import save_saved_account
+from ui.touch_design import apply_touch_button_defaults, apply_touch_input_defaults
 
-RUNTIME_DIR = "runtime"
+RUNTIME_DIR = get_external_path("runtime")
 SESSION_FILE = os.path.join(RUNTIME_DIR, "session.json")
-LEGACY_SESSION_FILE = "session.json"
+LEGACY_SESSION_FILE = get_external_path("session.json")
 
 def get_resource_path(relative_path):
     try:
@@ -39,7 +42,14 @@ class LoginDialog(QDialog):
         self.vkb = None 
 
         self.setWindowTitle("Connexion - GoldShop")
-        self.setFixedSize(450, 650)
+        self.setMinimumSize(520, 600)
+        self.resize(520, 700)
+        logging.info(
+            "Login dialog initialized. cwd=%s session_file=%s legacy_session_file=%s",
+            os.getcwd(),
+            SESSION_FILE,
+            LEGACY_SESSION_FILE,
+        )
 
         try:
             icon_path = get_resource_path(os.path.join("ui", "logo.png"))
@@ -96,6 +106,12 @@ class LoginDialog(QDialog):
             QPushButton#btn_cancel:hover { background-color: #e74c3c; color: white; }
             QCheckBox { font-size: 15px; font-weight: bold; color: #34495e; padding: 5px; }
             QCheckBox::indicator { width: 24px; height: 24px; }
+            QLabel#login_message {
+                border-radius: 8px;
+                padding: 10px 12px;
+                font-size: 14px;
+                font-weight: bold;
+            }
         """)
 
         layout = QVBoxLayout(self)
@@ -113,7 +129,6 @@ class LoginDialog(QDialog):
         lbl_title.setAlignment(Qt.AlignCenter)
         lbl_title.setStyleSheet("font-size: 26px; font-weight: bold; color: #2c3e50; margin-bottom: 10px;")
         layout.addWidget(lbl_title)
-
 
         self.license_frame = QFrame()
         self.license_frame.setStyleSheet("""
@@ -149,10 +164,12 @@ class LoginDialog(QDialog):
         license_actions = QHBoxLayout()
         self.btn_copy_request_code = QPushButton("Copier le code")
         self.btn_copy_request_code.setCursor(Qt.PointingHandCursor)
+        apply_touch_button_defaults(self.btn_copy_request_code)
         self.btn_copy_request_code.clicked.connect(self.copy_request_code)
 
         self.btn_activate_license = QPushButton("Activation")
         self.btn_activate_license.setCursor(Qt.PointingHandCursor)
+        apply_touch_button_defaults(self.btn_activate_license)
         self.btn_activate_license.clicked.connect(self.open_activation_dialog)
         license_actions.addStretch()
         license_actions.addWidget(self.btn_copy_request_code)
@@ -161,27 +178,44 @@ class LoginDialog(QDialog):
 
         layout.addWidget(self.license_frame)
 
+        self.lbl_login_message = QLabel()
+        self.lbl_login_message.setObjectName("login_message")
+        self.lbl_login_message.setWordWrap(True)
+        self.lbl_login_message.setVisible(False)
+        layout.addWidget(self.lbl_login_message)
+
         # --- 3. حقول الإدخال ---
         self.combo_known_users = QComboBox()
-        self.combo_known_users.setFixedHeight(45)
+        apply_touch_input_defaults(self.combo_known_users)
         self.combo_known_users.addItem("Choisir un compte...", "")
         self.combo_known_users.currentIndexChanged.connect(self.apply_selected_user)
         layout.addWidget(self.combo_known_users)
 
         self.inp_username = QLineEdit()
-        self.inp_username.setFixedHeight(55)
+        apply_touch_input_defaults(self.inp_username)
         self.inp_username.setPlaceholderText("Nom d'utilisateur")
         self.inp_username.setClearButtonEnabled(True)
         
         self.inp_password = QLineEdit()
-        self.inp_password.setFixedHeight(55)
+        apply_touch_input_defaults(self.inp_password)
         self.inp_password.setPlaceholderText("Mot de passe")
         self.inp_password.setEchoMode(QLineEdit.Password)
         self.inp_password.setClearButtonEnabled(True)
         self.inp_password.returnPressed.connect(self.handle_login)
 
         layout.addWidget(self.inp_username)
-        layout.addWidget(self.inp_password)
+
+        password_layout = QHBoxLayout()
+        password_layout.setSpacing(8)
+        password_layout.addWidget(self.inp_password, 1)
+        self.btn_toggle_password = QPushButton("Afficher")
+        self.btn_toggle_password.setToolTip("Afficher ou masquer le mot de passe")
+        apply_touch_button_defaults(self.btn_toggle_password)
+        self.btn_toggle_password.setAutoDefault(False)
+        self.btn_toggle_password.setDefault(False)
+        self.btn_toggle_password.clicked.connect(self.toggle_password_visibility)
+        password_layout.addWidget(self.btn_toggle_password)
+        layout.addLayout(password_layout)
 
         # --- 4. خيارات إضافية (تذكرني + زر الكيبورد) ---
         options_layout = QHBoxLayout()
@@ -195,7 +229,7 @@ class LoginDialog(QDialog):
         # 🟢 زر تشغيل الكيبورد الافتراضي
         self.btn_vkb = QPushButton(" ⌨️ Clavier")
         self.btn_vkb.setCursor(Qt.PointingHandCursor)
-        self.btn_vkb.setFixedHeight(45)
+        apply_touch_button_defaults(self.btn_vkb)
         self.btn_vkb.setStyleSheet("""
             QPushButton {
                 background-color: #34495e; color: white; font-weight: bold; 
@@ -212,11 +246,13 @@ class LoginDialog(QDialog):
         self.btn_login = QPushButton("Se connecter")
         self.btn_login.setObjectName("btn_login")
         self.btn_login.setCursor(Qt.PointingHandCursor)
+        apply_touch_button_defaults(self.btn_login, primary=True)
         self.btn_login.clicked.connect(self.handle_login)
         
         self.btn_cancel = QPushButton("Fermer l'application")
         self.btn_cancel.setObjectName("btn_cancel")
         self.btn_cancel.setCursor(Qt.PointingHandCursor)
+        apply_touch_button_defaults(self.btn_cancel)
         self.btn_cancel.clicked.connect(self.reject)
 
         layout.addWidget(self.btn_login)
@@ -224,6 +260,88 @@ class LoginDialog(QDialog):
         
         layout.addStretch()
 
+    def set_login_message(self, message: str, *, level: str = "info"):
+        colors = {
+            "info": ("#e8f4fd", "#2471a3"),
+            "success": ("#eafaf1", "#1e8449"),
+            "warning": ("#fff4df", "#b9770e"),
+            "error": ("#fdecea", "#c0392b"),
+        }
+        background, color = colors.get(level, colors["info"])
+        self.lbl_login_message.setStyleSheet(
+            f"background-color: {background}; color: {color}; border: 1px solid {color};"
+        )
+        self.lbl_login_message.setText(message)
+        self.lbl_login_message.setVisible(bool(message))
+
+    def clear_login_message(self):
+        self.lbl_login_message.clear()
+        self.lbl_login_message.setVisible(False)
+
+    def toggle_password_visibility(self):
+        if self.inp_password.echoMode() == QLineEdit.Password:
+            self.inp_password.setEchoMode(QLineEdit.Normal)
+            self.btn_toggle_password.setText("Masquer")
+        else:
+            self.inp_password.setEchoMode(QLineEdit.Password)
+            self.btn_toggle_password.setText("Afficher")
+        self.inp_password.setFocus()
+
+    def _parse_permissions(self, user: dict[str, Any] | None) -> list[str]:
+        if not user:
+            return []
+        permissions = user.get("permissions") or []
+        if isinstance(permissions, str):
+            try:
+                permissions = json.loads(permissions)
+            except Exception:
+                return []
+        return [str(item) for item in permissions] if isinstance(permissions, list) else []
+
+    def _has_application_access(self, user: dict[str, Any] | None) -> bool:
+        if not user:
+            return False
+        if str(user.get("role") or "").casefold() == "admin":
+            return True
+        return bool(self._parse_permissions(user))
+
+    def _known_user_record(self, username: str) -> dict[str, Any] | None:
+        try:
+            users = self.data_manager.users.get_all_users()
+        except Exception as exc:
+            logging.exception("Could not verify user status for %s: %s", username, exc)
+            return None
+        for user in users or []:
+            if str(user.get("username") or "").strip().casefold() == username.casefold():
+                return user
+        return None
+
+    def _reject_inactive_or_missing_access(self, username: str, user: dict[str, Any] | None = None) -> bool:
+        record = self._known_user_record(username)
+        candidate = user or record
+        if record is not None and not bool(record.get("is_active", True)):
+            self.set_login_message(
+                "Ce compte est desactive. Demandez a un administrateur de le reactiver.",
+                level="warning",
+            )
+            QMessageBox.warning(
+                self,
+                "Compte desactive",
+                "Ce compte est desactive. Utilisez un autre compte ou contactez l'administrateur.",
+            )
+            return True
+        if candidate is not None and not self._has_application_access(candidate):
+            self.set_login_message(
+                "Ce compte n'a aucune autorisation. Un administrateur doit lui attribuer un profil.",
+                level="warning",
+            )
+            QMessageBox.warning(
+                self,
+                "Aucune autorisation",
+                "Connexion refusee: ce compte n'a aucune autorisation utilisable.",
+            )
+            return True
+        return False
 
     def refresh_license_status(self):
         try:
@@ -234,7 +352,7 @@ class LoginDialog(QDialog):
                 "Licence: erreur de lecture. Activation requise."
             )
             self.license_frame.setVisible(True)
-            self.setFixedSize(450, 650)
+            self.resize(520, 700)
             self.btn_copy_request_code.setEnabled(False)
             self.btn_activate_license.setEnabled(True)
             return
@@ -243,11 +361,11 @@ class LoginDialog(QDialog):
 
         if status.activated:
             self.license_frame.setVisible(False)
-            self.setFixedSize(450, 520)
+            self.resize(520, 600)
             return
         elif status.trial_active:
             self.license_frame.setVisible(True)
-            self.setFixedSize(450, 650)
+            self.resize(520, 700)
             text = (
                 f"Licence: essai - {status.days_remaining} jour(s) restant(s)\n"
                 f"Code demande: {status.request_code}"
@@ -255,7 +373,7 @@ class LoginDialog(QDialog):
             self.btn_activate_license.setText("Activer maintenant")
         else:
             self.license_frame.setVisible(True)
-            self.setFixedSize(450, 650)
+            self.resize(520, 700)
             text = (
                 "Licence: essai termine - activation requise\n"
                 f"Code demande: {status.request_code}"
@@ -347,22 +465,55 @@ class LoginDialog(QDialog):
         if not self.ensure_license_allows_login():
             return
 
+        self.clear_login_message()
         username = self.inp_username.text().strip()
         password = self.inp_password.text().strip()
+        logging.info(
+            "Login button pressed. username=%r password_length=%d",
+            username,
+            len(password),
+        )
 
         if not username or not password:
+            logging.warning("Login rejected before authentication: missing username or password.")
+            self.set_login_message(
+                "Saisissez le nom d'utilisateur et le mot de passe avant de continuer.",
+                level="warning",
+            )
             QMessageBox.warning(self, "Attention", "Veuillez entrer le nom d'utilisateur et le mot de passe.")
             return
 
+        if self._reject_inactive_or_missing_access(username):
+            return
+
         # محاولة تسجيل الدخول
-        user = self.data_manager.users.authenticate(username, password)
+        try:
+            users_manager = self.data_manager.users
+            logging.info("User manager resolved: %s", type(users_manager).__name__)
+            user = users_manager.authenticate(username, password)
+        except Exception as e:
+            logging.exception("Unexpected error during login authentication: %s", e)
+            QMessageBox.critical(self, "Erreur", f"Erreur technique pendant la connexion:\n{e}")
+            return
 
         if user:
+            if self._reject_inactive_or_missing_access(username, user):
+                return
+            logging.info("Login accepted by authentication for username=%r", username)
             self.authenticated_user = user
             self.save_session(username, password, user)
             self.accept() # دالة القبول ستغلق الكيبورد تلقائياً
         else:
-            QMessageBox.critical(self, "Erreur", "Nom d'utilisateur ou mot de passe incorrect.")
+            logging.warning("Login rejected by authentication for username=%r", username)
+            self.set_login_message(
+                "Nom d'utilisateur ou mot de passe incorrect. Verifiez la saisie ou choisissez un compte enregistre.",
+                level="error",
+            )
+            QMessageBox.critical(
+                self,
+                "Connexion refusee",
+                "Nom d'utilisateur ou mot de passe incorrect. Vous pouvez reessayer ou choisir un autre compte.",
+            )
             self.inp_password.clear()
             self.inp_password.setFocus()
 
@@ -374,8 +525,9 @@ class LoginDialog(QDialog):
                 pwd_b64 = base64.b64encode(pwd_bytes).decode('utf-8')
                 
                 data = {"username": username, "token": pwd_b64}
-                with open(SESSION_FILE, 'w') as f:
+                with open(SESSION_FILE, 'w', encoding='utf-8') as f:
                     json.dump(data, f)
+                logging.info("Login session saved to %s for username=%r", SESSION_FILE, username)
                 save_saved_account(
                     username,
                     password,
@@ -383,7 +535,7 @@ class LoginDialog(QDialog):
                     (user or {}).get("role") or "",
                 )
             except Exception as e:
-                print(f"Erreur sauvegarde session: {e}")
+                logging.exception("Erreur sauvegarde session: %s", e)
         else:
             if os.path.exists(SESSION_FILE):
                 os.remove(SESSION_FILE)
@@ -392,9 +544,10 @@ class LoginDialog(QDialog):
 
     def load_session(self):
         session_file = SESSION_FILE if os.path.exists(SESSION_FILE) else LEGACY_SESSION_FILE
+        logging.info("Loading login session from %s exists=%s", session_file, os.path.exists(session_file))
         if os.path.exists(session_file):
             try:
-                with open(session_file, 'r') as f:
+                with open(session_file, 'r', encoding='utf-8') as f:
                     data = json.load(f)
                     
                 username = data.get("username", "")
@@ -414,5 +567,6 @@ class LoginDialog(QDialog):
                         self.combo_known_users.blockSignals(True)
                         self.combo_known_users.setCurrentIndex(idx)
                         self.combo_known_users.blockSignals(False)
+                    logging.info("Login session loaded for username=%r", username)
             except Exception as e:
-                print(f"Erreur chargement session: {e}")
+                logging.exception("Erreur chargement session: %s", e)

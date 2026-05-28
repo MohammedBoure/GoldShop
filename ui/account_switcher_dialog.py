@@ -1,4 +1,5 @@
 import logging
+import json
 
 import qtawesome as qta
 from PySide6.QtCore import QSize, Qt
@@ -21,6 +22,7 @@ from ui.saved_accounts import (
     remove_saved_account,
     save_saved_account,
 )
+from ui.touch_design import apply_touch_button_defaults, apply_touch_table_defaults
 
 
 class AccountSwitcherDialog(QDialog):
@@ -34,7 +36,8 @@ class AccountSwitcherDialog(QDialog):
         self.action = None
 
         self.setWindowTitle("Comptes")
-        self.setFixedSize(520, 520)
+        self.setMinimumSize(680, 620)
+        self.resize(680, 620)
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
         self._init_ui()
         self.refresh_accounts()
@@ -45,7 +48,10 @@ class AccountSwitcherDialog(QDialog):
             QDialog { background-color: #ffffff; }
             QLabel#title { font-size: 22px; font-weight: 800; color: #2c3e50; }
             QLabel#subtitle { color: #607d8b; font-size: 13px; }
+            QLabel#message { border-radius: 8px; padding: 10px 12px; font-weight: bold; }
             QListWidget { border: 1px solid #d5dde2; border-radius: 8px; padding: 6px; }
+            QListWidget::item { padding: 12px; border-bottom: 1px solid #edf2f5; }
+            QListWidget::item:selected { background: #dff5f1; color: #143b36; }
             QPushButton { border-radius: 8px; padding: 10px 12px; font-weight: bold; }
             QPushButton#primary { background-color: #0f8f83; color: white; }
             QPushButton#secondary { background-color: #34495e; color: white; }
@@ -81,25 +87,36 @@ class AccountSwitcherDialog(QDialog):
         separator.setFrameShape(QFrame.HLine)
         layout.addWidget(separator)
 
+        self.message_label = QLabel()
+        self.message_label.setObjectName("message")
+        self.message_label.setWordWrap(True)
+        self.message_label.setVisible(False)
+        layout.addWidget(self.message_label)
+
         layout.addWidget(QLabel("Comptes enregistres pour connexion directe:"))
 
         self.accounts_list = QListWidget()
+        apply_touch_table_defaults(self.accounts_list)
+        self.accounts_list.setSpacing(6)
         self.accounts_list.itemDoubleClicked.connect(self.login_selected_account)
         layout.addWidget(self.accounts_list, 1)
 
         row = QHBoxLayout()
         self.btn_login = QPushButton("Entrer")
         self.btn_login.setObjectName("primary")
+        apply_touch_button_defaults(self.btn_login, primary=True)
         self.btn_login.clicked.connect(self.login_selected_account)
         row.addWidget(self.btn_login)
 
         self.btn_add = QPushButton("Ajouter compte")
         self.btn_add.setObjectName("secondary")
+        apply_touch_button_defaults(self.btn_add)
         self.btn_add.clicked.connect(self.add_account)
         row.addWidget(self.btn_add)
 
         self.btn_remove = QPushButton("Retirer")
         self.btn_remove.setObjectName("light")
+        apply_touch_button_defaults(self.btn_remove)
         self.btn_remove.clicked.connect(self.remove_selected_account)
         row.addWidget(self.btn_remove)
         layout.addLayout(row)
@@ -107,15 +124,58 @@ class AccountSwitcherDialog(QDialog):
         bottom = QHBoxLayout()
         self.btn_logout = QPushButton("Deconnexion reelle")
         self.btn_logout.setObjectName("danger")
+        apply_touch_button_defaults(self.btn_logout, danger=True)
         self.btn_logout.clicked.connect(self.logout_requested)
         bottom.addWidget(self.btn_logout)
         bottom.addStretch()
 
         self.btn_cancel = QPushButton("Annuler")
         self.btn_cancel.setObjectName("light")
+        apply_touch_button_defaults(self.btn_cancel)
         self.btn_cancel.clicked.connect(self.reject)
         bottom.addWidget(self.btn_cancel)
         layout.addLayout(bottom)
+
+    def set_message(self, message, *, level="info"):
+        colors = {
+            "info": ("#e8f4fd", "#2471a3"),
+            "success": ("#eafaf1", "#1e8449"),
+            "warning": ("#fff4df", "#b9770e"),
+            "error": ("#fdecea", "#c0392b"),
+        }
+        background, color = colors.get(level, colors["info"])
+        self.message_label.setStyleSheet(
+            f"background-color: {background}; color: {color}; border: 1px solid {color};"
+        )
+        self.message_label.setText(message)
+        self.message_label.setVisible(bool(message))
+
+    def _parse_permissions(self, user):
+        permissions = (user or {}).get("permissions") or []
+        if isinstance(permissions, str):
+            try:
+                permissions = json.loads(permissions)
+            except Exception:
+                return []
+        return permissions if isinstance(permissions, list) else []
+
+    def _has_application_access(self, user):
+        if not user:
+            return False
+        if str(user.get("role") or "").casefold() == "admin":
+            return True
+        return bool(self._parse_permissions(user))
+
+    def _known_user_record(self, username):
+        try:
+            users = self.data_manager.users.get_all_users()
+        except Exception as exc:
+            logging.exception("Could not verify saved account %s: %s", username, exc)
+            return None
+        for user in users or []:
+            if str(user.get("username") or "").strip().casefold() == username.casefold():
+                return user
+        return None
 
     def refresh_accounts(self):
         self.accounts_list.clear()
@@ -125,6 +185,7 @@ class AccountSwitcherDialog(QDialog):
             full_name = account.get("full_name") or username
             role = account.get("role") or "User"
             item = QListWidgetItem(f"{full_name} ({username}) - {role}")
+            item.setSizeHint(QSize(0, 64))
             item.setData(Qt.UserRole, username)
             self.accounts_list.addItem(item)
 
@@ -148,15 +209,52 @@ class AccountSwitcherDialog(QDialog):
 
         password = get_saved_account_password(username)
         if not password:
+            self.set_message(
+                "Impossible de lire le mot de passe sauvegarde. Ajoutez ce compte de nouveau.",
+                level="error",
+            )
             QMessageBox.warning(self, "Compte", "Impossible de lire le mot de passe sauvegarde.")
             return
 
-        user = self.data_manager.users.authenticate(username, password)
+        known_user = self._known_user_record(username)
+        if known_user is not None and not bool(known_user.get("is_active", True)):
+            self.set_message(
+                "Ce compte est desactive. Utilisez un autre compte ou contactez l'administrateur.",
+                level="warning",
+            )
+            QMessageBox.warning(self, "Compte desactive", "Ce compte est desactive.")
+            return
+
+        try:
+            user = self.data_manager.users.authenticate(username, password)
+        except Exception as exc:
+            logging.exception("Saved account switch failed for %s: %s", username, exc)
+            self.set_message(
+                "Connexion impossible pour le moment. Reessayez ou ajoutez le compte manuellement.",
+                level="error",
+            )
+            QMessageBox.critical(self, "Connexion", "Connexion impossible. Verifiez la base de donnees puis reessayez.")
+            return
         if not user:
+            self.set_message(
+                "Ce compte sauvegarde n'est plus valide. Ajoutez-le de nouveau.",
+                level="warning",
+            )
             QMessageBox.warning(
                 self,
                 "Connexion refusee",
                 "Ce compte sauvegarde n'est plus valide. Ajoutez-le de nouveau.",
+            )
+            return
+        if not self._has_application_access(user):
+            self.set_message(
+                "Ce compte n'a aucune autorisation. Un administrateur doit lui attribuer un profil.",
+                level="warning",
+            )
+            QMessageBox.warning(
+                self,
+                "Aucune autorisation",
+                "Connexion refusee: ce compte n'a aucune autorisation utilisable.",
             )
             return
 
@@ -189,6 +287,7 @@ class AccountSwitcherDialog(QDialog):
             return
 
         self.refresh_accounts()
+        self.set_message("Compte ajoute. Vous pouvez maintenant l'utiliser en connexion directe.", level="success")
 
     def remove_selected_account(self):
         username = self._selected_username()
