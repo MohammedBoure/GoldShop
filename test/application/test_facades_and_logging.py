@@ -104,6 +104,7 @@ class SalesManagerFacadeTests(unittest.TestCase):
 
         result = self.manager.get_excel_style_transactions_paginated(
             "Aya", "AVAILABLE", "FREE", "2026-01-01", "2026-01-31", 25, 50,
+            source_filter="LEGACY_CLIENT_CREDIT",
         )
 
         self.assertEqual(result, [{"NO": "VRS-1"}])
@@ -115,6 +116,7 @@ class SalesManagerFacadeTests(unittest.TestCase):
             end_date="2026-01-31",
             limit=25,
             offset=50,
+            source_filter="LEGACY_CLIENT_CREDIT",
         )
 
 

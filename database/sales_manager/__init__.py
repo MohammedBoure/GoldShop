@@ -85,7 +85,7 @@ class SalesManager:
     def get_excel_style_transactions(self, search_text="") -> list:
         return self._reader.get_excel_style_transactions(search_text)
 
-    def get_excel_style_transactions_paginated(self, search_text="", debt_status="ALL", payment_type="ALL", start_date=None, end_date=None, limit: int = 50, offset: int = 0) -> list:
+    def get_excel_style_transactions_paginated(self, search_text="", debt_status="ALL", payment_type="ALL", start_date=None, end_date=None, limit: int = 50, offset: int = 0, source_filter="ALL") -> list:
         """تمرير البيانات والفلاتر إلى SaleReader"""
         return self._reader.get_excel_style_transactions_paginated(
             search_text=search_text,
@@ -94,5 +94,6 @@ class SalesManager:
             start_date=start_date,
             end_date=end_date,
             limit=limit,
-            offset=offset
+            offset=offset,
+            source_filter=source_filter,
         )
