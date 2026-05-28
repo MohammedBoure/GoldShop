@@ -8,19 +8,38 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, 
     QGroupBox, QFormLayout, QLineEdit, QTextEdit, QMessageBox, 
     QFileDialog, QTabWidget, QSpinBox, QDoubleSpinBox, QSlider, QComboBox,
-    QInputDialog, QCheckBox, QListWidget, QListWidgetItem,
+    QInputDialog, QCheckBox, QListWidget, QListWidgetItem, QApplication,
     QScrollArea
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtPrintSupport import QPrinterInfo 
 import qtawesome as qta
 import sys 
 
 from config import get_config_path
+from duckdns_updater import (
+    default_duckdns_config,
+    normalize_duckdns_config,
+    update_duckdns_record,
+)
 from ui.deferred_loading import defer_initial_load
+from ui.touch_design import apply_touch_button_defaults, apply_touch_input_defaults
 from ui.ui_customization import DEFAULT_UI_CUSTOMIZATION, ensure_ui_customization
 
 CONFIG_FILE = str(get_config_path())
+
+
+class DuckDnsUpdateThread(QThread):
+    result_ready = Signal(dict)
+
+    def __init__(self, duckdns_config, force=False, parent=None):
+        super().__init__(parent)
+        self.duckdns_config = copy.deepcopy(duckdns_config or {})
+        self.force = force
+
+    def run(self):
+        self.result_ready.emit(update_duckdns_record(self.duckdns_config, force=self.force))
+
 
 class SettingsTab(QWidget):
     def __init__(self, manager):
@@ -47,6 +66,7 @@ class SettingsTab(QWidget):
             "auto_backup_enabled": False,
             "auto_backup_interval": 60.0,
             "auto_backup_password": "",
+            "duckdns": default_duckdns_config(),
             
             "print_settings": {
                 "default": {
@@ -279,11 +299,75 @@ class SettingsTab(QWidget):
         h_invoice_lay.addWidget(btn_browse_invoice)
         form_export.addRow("Chemin de sauvegarde:", h_invoice_lay)
         layout.addWidget(grp_export)
+
         from .web_access_settings import WebAccessSettingsGroup
 
         self.web_access_settings = WebAccessSettingsGroup(self.config)
         layout.addWidget(self.web_access_settings)
 
+        grp_duckdns = QGroupBox("DuckDNS (Acces distant au serveur web)")
+        form_duckdns = QFormLayout(grp_duckdns)
+
+        duckdns_config = normalize_duckdns_config(self.config.get("duckdns"))
+        self.chk_duckdns_enabled = QCheckBox("Activer la correction automatique DuckDNS")
+        self.chk_duckdns_enabled.setChecked(duckdns_config.get("enabled", False))
+
+        self.inp_duckdns_domain = QLineEdit(duckdns_config.get("domain", ""))
+        self.inp_duckdns_domain.setPlaceholderText("ex: rtxa ou rtxa.duckdns.org")
+        apply_touch_input_defaults(self.inp_duckdns_domain)
+
+        self.inp_duckdns_token = QLineEdit(duckdns_config.get("token", ""))
+        self.inp_duckdns_token.setEchoMode(QLineEdit.Password)
+        self.inp_duckdns_token.setPlaceholderText("Token DuckDNS")
+        apply_touch_input_defaults(self.inp_duckdns_token)
+
+        self.btn_duckdns_toggle_token = QPushButton("Afficher")
+        self.btn_duckdns_toggle_token.setCheckable(True)
+        self.btn_duckdns_toggle_token.clicked.connect(
+            lambda checked: self._toggle_secret_field_visibility(
+                self.inp_duckdns_token,
+                self.btn_duckdns_toggle_token,
+                checked,
+            )
+        )
+        apply_touch_button_defaults(self.btn_duckdns_toggle_token)
+
+        self.btn_duckdns_token_keyboard = QPushButton("Clavier")
+        self.btn_duckdns_token_keyboard.clicked.connect(
+            lambda: self._show_virtual_keyboard(self.inp_duckdns_token)
+        )
+        apply_touch_button_defaults(self.btn_duckdns_token_keyboard)
+
+        self.spin_duckdns_interval = QDoubleSpinBox()
+        self.spin_duckdns_interval.setDecimals(1)
+        self.spin_duckdns_interval.setRange(5.0, 1440.0)
+        self.spin_duckdns_interval.setSuffix(" minutes")
+        self.spin_duckdns_interval.setValue(float(duckdns_config.get("interval_minutes", 30.0)))
+        apply_touch_input_defaults(self.spin_duckdns_interval)
+
+        self.lbl_duckdns_status = QLabel()
+        self.lbl_duckdns_status.setWordWrap(True)
+        self.lbl_duckdns_status.setStyleSheet("color: #7f8c8d; font-size: 11px;")
+        self.update_duckdns_status_label()
+
+        self.btn_duckdns_update = QPushButton("Tester / Mettre a jour maintenant")
+        self.btn_duckdns_update.setIcon(qta.icon("fa5s.sync-alt", color="#2980b9"))
+        self.btn_duckdns_update.clicked.connect(self.action_update_duckdns_now)
+
+        self.chk_duckdns_enabled.toggled.connect(self._set_duckdns_inputs_enabled)
+        self._set_duckdns_inputs_enabled(self.chk_duckdns_enabled.isChecked())
+
+        form_duckdns.addRow(self.chk_duckdns_enabled)
+        form_duckdns.addRow("Domaine:", self.inp_duckdns_domain)
+        duckdns_token_row = QHBoxLayout()
+        duckdns_token_row.addWidget(self.inp_duckdns_token, 1)
+        duckdns_token_row.addWidget(self.btn_duckdns_toggle_token)
+        duckdns_token_row.addWidget(self.btn_duckdns_token_keyboard)
+        form_duckdns.addRow("Token:", duckdns_token_row)
+        form_duckdns.addRow("Intervalle de verification:", self.spin_duckdns_interval)
+        form_duckdns.addRow("Dernier etat:", self.lbl_duckdns_status)
+        form_duckdns.addRow(self.btn_duckdns_update)
+        layout.addWidget(grp_duckdns)
 
         grp_metals = QGroupBox("Métaux par Défaut (Fonte / Coffre)")
         form_metals = QFormLayout(grp_metals)
@@ -307,6 +391,98 @@ class SettingsTab(QWidget):
         
         layout.addStretch()
         return widget
+
+    def _set_duckdns_inputs_enabled(self, enabled):
+        for widget in (
+            getattr(self, "inp_duckdns_domain", None),
+            getattr(self, "inp_duckdns_token", None),
+            getattr(self, "btn_duckdns_toggle_token", None),
+            getattr(self, "btn_duckdns_token_keyboard", None),
+            getattr(self, "spin_duckdns_interval", None),
+            getattr(self, "btn_duckdns_update", None),
+        ):
+            if widget is not None:
+                widget.setEnabled(bool(enabled))
+
+    def _toggle_secret_field_visibility(self, field, button, checked):
+        field.setEchoMode(QLineEdit.Normal if checked else QLineEdit.Password)
+        button.setText("Masquer" if checked else "Afficher")
+
+    def _show_virtual_keyboard(self, target=None):
+        if target is not None:
+            target.setFocus(Qt.OtherFocusReason)
+        from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+
+        keyboard = getattr(self, "_touch_keyboard", None)
+        if keyboard is None:
+            keyboard = VirtualKeyboardDialog(self)
+            self._touch_keyboard = keyboard
+        keyboard.show()
+        keyboard.raise_()
+
+    def _duckdns_config_from_controls(self):
+        current = normalize_duckdns_config(self.config.get("duckdns"))
+        if hasattr(self, "chk_duckdns_enabled"):
+            current.update({
+                "enabled": self.chk_duckdns_enabled.isChecked(),
+                "domain": self.inp_duckdns_domain.text(),
+                "token": self.inp_duckdns_token.text(),
+                "interval_minutes": float(self.spin_duckdns_interval.value()),
+            })
+        return normalize_duckdns_config(current)
+
+    def update_duckdns_status_label(self):
+        if not hasattr(self, "lbl_duckdns_status"):
+            return
+
+        cfg = normalize_duckdns_config(self.config.get("duckdns"))
+        status = cfg.get("last_status") or "never"
+        message = cfg.get("last_message") or ""
+        last_ip = cfg.get("last_ip") or "-"
+        updated_at = cfg.get("last_update_at") or "-"
+        if status == "never":
+            text = "Aucune mise a jour effectuee."
+        else:
+            text = f"{status.upper()} | IP: {last_ip} | {updated_at}"
+            if message:
+                text += f"\n{message}"
+        self.lbl_duckdns_status.setText(text)
+
+    def action_update_duckdns_now(self):
+        duckdns_config = self._duckdns_config_from_controls()
+        self.config["duckdns"] = duckdns_config
+
+        if not duckdns_config.get("domain"):
+            QMessageBox.warning(self, "DuckDNS", "Veuillez saisir le domaine DuckDNS.")
+            return
+        if not duckdns_config.get("token"):
+            QMessageBox.warning(self, "DuckDNS", "Veuillez saisir le token DuckDNS.")
+            return
+
+        self.btn_duckdns_update.setEnabled(False)
+        self.lbl_duckdns_status.setText("Detection de l'IP publique et mise a jour DuckDNS...")
+
+        self.duckdns_update_thread = DuckDnsUpdateThread(duckdns_config, force=True, parent=self)
+        self.duckdns_update_thread.result_ready.connect(self._on_duckdns_update_finished)
+        self.duckdns_update_thread.finished.connect(self.duckdns_update_thread.deleteLater)
+        self.duckdns_update_thread.start()
+
+    def _on_duckdns_update_finished(self, result):
+        cfg = self._duckdns_config_from_controls()
+        cfg["last_status"] = result.get("status", "error")
+        cfg["last_message"] = result.get("message", "")
+        cfg["last_ip"] = result.get("ip") or cfg.get("last_ip", "")
+        cfg["last_update_at"] = result.get("updated_at", datetime.datetime.now().isoformat(timespec="seconds"))
+        self.config["duckdns"] = cfg
+
+        self.update_duckdns_status_label()
+        self.btn_duckdns_update.setEnabled(self.chk_duckdns_enabled.isChecked())
+        self._write_config(show_success=False)
+
+        if result.get("success"):
+            QMessageBox.information(self, "DuckDNS", f"Mise a jour reussie.\nIP: {cfg.get('last_ip', '-')}")
+        else:
+            QMessageBox.warning(self, "DuckDNS", f"Mise a jour echouee.\n{result.get('message', '')}")
 
     def refresh_data(self):
         self.load_default_metal_options(include_database=True)
@@ -374,12 +550,68 @@ class SettingsTab(QWidget):
         h.addWidget(self.spin_zoom)
         h.addWidget(btn_test)
         layout.addWidget(grp)
+
+        grp_permissions = QGroupBox("Permissions automatiques")
+        permissions_layout = QVBoxLayout(grp_permissions)
+        self.btn_refresh_auto_permissions = QPushButton("Actualiser les permissions des tableaux")
+        self.btn_refresh_auto_permissions.setIcon(qta.icon("fa5s.columns", color="#2980b9"))
+        self.btn_refresh_auto_permissions.clicked.connect(self.refresh_auto_permissions_catalog)
+        permissions_layout.addWidget(self.btn_refresh_auto_permissions)
+        layout.addWidget(grp_permissions)
         
         btn = QPushButton("Enregistrer Affichage")
         btn.clicked.connect(self.save_config)
         layout.addWidget(btn)
         layout.addStretch()
         return widget
+
+    def refresh_auto_permissions_catalog(self):
+        main_window = self.window()
+        current_user = getattr(main_window, "current_user", {}) or {}
+        if current_user.get("role") != "Admin":
+            QMessageBox.warning(self, "Permissions", "Cette operation est reservee a l'administrateur.")
+            return
+
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            discover_now = getattr(main_window, "refresh_auto_permission_discovery_now", None)
+            if callable(discover_now):
+                counts = discover_now()
+            else:
+                controller = getattr(main_window, "auto_permissions", None)
+                if controller is not None:
+                    controller.scan(main_window)
+                    controller.registry.flush()
+                counts = {"tables": 0, "columns": 0, "items": 0}
+        finally:
+            QApplication.restoreOverrideCursor()
+
+        tables = int((counts or {}).get("tables") or 0)
+        columns = int((counts or {}).get("columns") or 0)
+        items = int((counts or {}).get("items") or 0)
+        self._refresh_open_permissions_views(main_window)
+
+        if columns:
+            QMessageBox.information(
+                self,
+                "Permissions",
+                f"Actualisation terminee.\nTables detectees: {tables}\nColonnes detectees: {columns}\nElements auto: {items}",
+            )
+            return
+
+        QMessageBox.warning(
+            self,
+            "Permissions",
+            "Aucune colonne de tableau n'a ete detectee. Ouvrez les pages contenant des tableaux puis relancez l'actualisation.",
+        )
+
+    def _refresh_open_permissions_views(self, main_window):
+        for widget in main_window.findChildren(QWidget):
+            if type(widget).__name__ != "UsersManagementView":
+                continue
+            refresh_view = getattr(widget, "refresh_view_data", None)
+            if callable(refresh_view):
+                refresh_view()
 
     def create_db_tab(self):
         widget, layout = self._create_scroll_page()
@@ -438,16 +670,42 @@ class SettingsTab(QWidget):
 
         self.inp_backup_password = QLineEdit(self.config.get("auto_backup_password", ""))
         self.inp_backup_password.setEchoMode(QLineEdit.Password) 
+        apply_touch_input_defaults(self.inp_backup_password)
+
+        self.btn_backup_toggle_password = QPushButton("Afficher")
+        self.btn_backup_toggle_password.setCheckable(True)
+        self.btn_backup_toggle_password.clicked.connect(
+            lambda checked: self._toggle_secret_field_visibility(
+                self.inp_backup_password,
+                self.btn_backup_toggle_password,
+                checked,
+            )
+        )
+        apply_touch_button_defaults(self.btn_backup_toggle_password)
+
+        self.btn_backup_password_keyboard = QPushButton("Clavier")
+        self.btn_backup_password_keyboard.clicked.connect(
+            lambda: self._show_virtual_keyboard(self.inp_backup_password)
+        )
+        apply_touch_button_defaults(self.btn_backup_password_keyboard)
         self.inp_backup_password.setPlaceholderText("Optionnel: Mot de passe pour protéger le fichier ZIP")
 
         self.spin_interval.setEnabled(self.chk_auto_backup.isChecked())
         self.inp_backup_password.setEnabled(self.chk_auto_backup.isChecked())
+        self.btn_backup_toggle_password.setEnabled(self.chk_auto_backup.isChecked())
+        self.btn_backup_password_keyboard.setEnabled(self.chk_auto_backup.isChecked())
         self.chk_auto_backup.toggled.connect(self.spin_interval.setEnabled)
         self.chk_auto_backup.toggled.connect(self.inp_backup_password.setEnabled)
+        self.chk_auto_backup.toggled.connect(self.btn_backup_toggle_password.setEnabled)
+        self.chk_auto_backup.toggled.connect(self.btn_backup_password_keyboard.setEnabled)
 
         form_auto_backup.addRow(self.chk_auto_backup)
         form_auto_backup.addRow("Intervalle d'exécution:", self.spin_interval)
-        form_auto_backup.addRow("Mot de passe ZIP:", self.inp_backup_password)
+        backup_password_row = QHBoxLayout()
+        backup_password_row.addWidget(self.inp_backup_password, 1)
+        backup_password_row.addWidget(self.btn_backup_toggle_password)
+        backup_password_row.addWidget(self.btn_backup_password_keyboard)
+        form_auto_backup.addRow("Mot de passe ZIP:", backup_password_row)
         
         lbl_info = QLabel("<i>* Le système conservera uniquement la dernière sauvegarde automatique pour économiser l'espace.</i>")
         lbl_info.setStyleSheet("color: #7f8c8d; font-size: 11px;")
@@ -486,6 +744,7 @@ class SettingsTab(QWidget):
                     data = json.load(f)
                     self._update_dict_recursive(self.config, data)
             except: pass
+        self.config["duckdns"] = normalize_duckdns_config(self.config.get("duckdns"))
         ensure_ui_customization(self.config)
 
     def _update_dict_recursive(self, d, u):
@@ -496,32 +755,37 @@ class SettingsTab(QWidget):
                 d[k] = v
         return d
 
-    def save_config(self):
+    def _sync_config_from_controls(self):
         # General Settings
-        self.config["shop_name"] = self.inp_shop_name.text()
-        self.config["shop_address"] = self.inp_shop_address.text()
-        self.config["shop_phone"] = self.inp_shop_phone.text()
-        self.config["shop_rc"] = self.inp_shop_rc.text()
-        self.config["shop_nif"] = self.inp_shop_nif.text()
-        self.config["currency"] = self.inp_currency.text()
-        self.config["invoice_path"] = self.inp_invoice_path.text()
-        self.config["zoom_level"] = self.spin_zoom.value()
-        self.config["default_gold_purity"] = self.combo_default_gold.currentData()
-        self.config["default_silver_purity"] = self.combo_default_silver.currentData()
-        if not self.web_access_settings.update_config(self.config):
-            return
+        if hasattr(self, "inp_shop_name"):
+            self.config["shop_name"] = self.inp_shop_name.text()
+            self.config["shop_address"] = self.inp_shop_address.text()
+            self.config["shop_phone"] = self.inp_shop_phone.text()
+            self.config["shop_rc"] = self.inp_shop_rc.text()
+            self.config["shop_nif"] = self.inp_shop_nif.text()
+            self.config["currency"] = self.inp_currency.text()
+            self.config["invoice_path"] = self.inp_invoice_path.text()
+            self.config["default_gold_purity"] = self.combo_default_gold.currentData()
+            self.config["default_silver_purity"] = self.combo_default_silver.currentData()
+            self.config["duckdns"] = self._duckdns_config_from_controls()
+            if not self.web_access_settings.update_config(self.config):
+                return False
 
+        if hasattr(self, "spin_zoom"):
+            self.config["zoom_level"] = self.spin_zoom.value()
 
         # حفظ قائمة المسارات الجديدة
-        paths = []
-        for i in range(self.list_backup_paths.count()):
-            paths.append(self.list_backup_paths.item(i).text())
-        self.config["backup_paths"] = paths
+        if hasattr(self, "list_backup_paths"):
+            paths = []
+            for i in range(self.list_backup_paths.count()):
+                paths.append(self.list_backup_paths.item(i).text())
+            self.config["backup_paths"] = paths
 
         # حفظ إعدادات النسخ التلقائي
-        self.config["auto_backup_enabled"] = self.chk_auto_backup.isChecked()
-        self.config["auto_backup_interval"] = float(self.spin_interval.value()) # 🟢 تحويل لـ Float
-        self.config["auto_backup_password"] = self.inp_backup_password.text()
+        if hasattr(self, "chk_auto_backup"):
+            self.config["auto_backup_enabled"] = self.chk_auto_backup.isChecked()
+            self.config["auto_backup_interval"] = float(self.spin_interval.value()) # 🟢 تحويل لـ Float
+            self.config["auto_backup_password"] = self.inp_backup_password.text()
 
         # تحديث بيانات الطابعات من الكلاسات المستقلة
         if hasattr(self, "tab_thermal_printer"):
@@ -532,14 +796,14 @@ class SettingsTab(QWidget):
             self.tab_pdf_printer.update_config_dict()
         if hasattr(self, "tab_interface_customization"):
             self.tab_interface_customization.update_config_dict()
+        return True
 
+    def _write_config(self, show_success=True):
         try:
-            from web_security import preserve_web_session_secret
-
-            preserve_web_session_secret(self.config)
             with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
                 json.dump(self.config, f, indent=4, ensure_ascii=False)
-            self.apply_graphics_live()
+            if hasattr(self, "spin_zoom"):
+                self.apply_graphics_live()
 
             # إرسال إشارة للنافذة الرئيسية لتحديث المؤقت فوراً دون الحاجة لإعادة التشغيل
             main_window = self.window()
@@ -547,11 +811,19 @@ class SettingsTab(QWidget):
                 main_window.apply_ui_customization_config(self.config.get("ui_customization"))
             if hasattr(main_window, 'setup_auto_backup_timer'):
                 main_window.setup_auto_backup_timer()
+            if hasattr(main_window, 'setup_duckdns_timer'):
+                main_window.setup_duckdns_timer()
 
-            QMessageBox.information(self, "Succès", "Les paramètres ont été enregistrés avec succès.")
+            if show_success:
+                QMessageBox.information(self, "Succès", "Les paramètres ont été enregistrés avec succès.")
                 
         except Exception as e:
             QMessageBox.critical(self, "Erreur", f"Erreur lors de la sauvegarde : {str(e)}")
+
+    def save_config(self):
+        if self._sync_config_from_controls() is False:
+            return
+        self._write_config(show_success=True)
 
     def add_backup_path(self):
         d = QFileDialog.getExistingDirectory(self, "Sélectionner un dossier de sauvegarde")

@@ -8,6 +8,7 @@ import qtawesome as qta
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -40,6 +41,15 @@ from permission_profiles import (
     save_permission_profile,
 )
 from ui.dialog_theme import apply_dialog_theme
+from ui.dialogs.touch_dialog import TouchDialogMixin
+from ui.touch_design import (
+    apply_touch_button_defaults,
+    apply_touch_input_defaults,
+    apply_touch_table_defaults,
+    touch_button_stylesheet,
+    touch_input_stylesheet,
+    touch_table_stylesheet,
+)
 
 
 def _fold_search_text(value):
@@ -51,7 +61,7 @@ def _fold_search_text(value):
     )
 
 
-class PermissionProfileDialog(QDialog):
+class PermissionProfileDialog(TouchDialogMixin, QDialog):
     def __init__(self, parent=None, name="", description=""):
         super().__init__(parent)
         apply_dialog_theme(self, parent, "permissionProfileDialog")
@@ -62,17 +72,27 @@ class PermissionProfileDialog(QDialog):
         form = QFormLayout()
         self.inp_name = QLineEdit(name)
         self.inp_name.setPlaceholderText("Ex: Responsable caisse")
+        self.inp_name.textEdited.connect(self.mark_dirty)
+        apply_touch_input_defaults(self.inp_name)
         self.inp_description = QTextEdit(description)
         self.inp_description.setPlaceholderText("Role du profil, limites et contexte d'utilisation")
         self.inp_description.setFixedHeight(90)
+        self.inp_description.textChanged.connect(self.mark_dirty)
+        apply_touch_input_defaults(self.inp_description)
         form.addRow("Nom", self.inp_name)
         form.addRow("Description", self.inp_description)
         layout.addLayout(form)
 
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        keyboard_button = self.add_keyboard_button(text="Clavier", target=self.inp_name)
+        footer, _buttons = self.create_touch_footer(
+            primary_text="Enregistrer",
+            cancel_text="Annuler",
+            primary_slot=self.accept,
+            extra_buttons=(keyboard_button,),
+        )
+        layout.addLayout(footer)
+        self.setup_touch_dialog(size="compact", dirty_tracking=True)
+        self.inp_name.setFocus(Qt.OtherFocusReason)
 
     def get_data(self):
         return (
@@ -81,7 +101,7 @@ class PermissionProfileDialog(QDialog):
         )
 
 
-class PermissionsTreeDialog(QDialog):
+class PermissionsTreeDialog(TouchDialogMixin, QDialog):
     def __init__(self, parent=None, permissions_json="[]", search_text="", auto_only=False):
         super().__init__(parent)
         apply_dialog_theme(self, parent, "permissionsTreeDialog")
@@ -102,11 +122,15 @@ class PermissionsTreeDialog(QDialog):
         self.inp_perm_search.setPlaceholderText("Rechercher permission ou Cle technique...")
         self.inp_perm_search.setClearButtonEnabled(True)
         self.inp_perm_search.textChanged.connect(self.filter_permissions_tree)
+        apply_touch_input_defaults(self.inp_perm_search)
         self.chk_auto_only = QCheckBox("Auto seulement")
         self.chk_auto_only.stateChanged.connect(self.filter_permissions_tree)
         self.lbl_perm_count = QLabel("0 selection")
         self.lbl_perm_count.setObjectName("countPill")
+        self.btn_search_keyboard = self._make_button("Clavier", "fa5s.keyboard")
+        self.btn_search_keyboard.clicked.connect(lambda: self.show_virtual_keyboard(self.inp_perm_search))
         toolbar.addWidget(self.inp_perm_search, 1)
+        toolbar.addWidget(self.btn_search_keyboard)
         toolbar.addWidget(self.chk_auto_only)
         toolbar.addWidget(self.lbl_perm_count)
         layout.addLayout(toolbar)
@@ -136,11 +160,14 @@ class PermissionsTreeDialog(QDialog):
         self.tree_perms.header().setSectionResizeMode(1, QHeaderView.Interactive)
         self.tree_perms.setColumnWidth(1, 420)
         self.tree_perms.itemChanged.connect(self.handle_item_changed)
+        apply_touch_table_defaults(self.tree_perms)
         layout.addWidget(self.tree_perms, 1)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Ok).setText("Appliquer")
         buttons.button(QDialogButtonBox.Cancel).setText("Annuler")
+        apply_touch_button_defaults(buttons.button(QDialogButtonBox.Ok), primary=True)
+        apply_touch_button_defaults(buttons.button(QDialogButtonBox.Cancel))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -150,11 +177,16 @@ class PermissionsTreeDialog(QDialog):
         self.inp_perm_search.setText(search_text)
         self.chk_auto_only.setChecked(auto_only)
         self.filter_permissions_tree()
+        self.setup_touch_dialog(size="fullscreen")
+        self.inp_perm_search.setFocus(Qt.OtherFocusReason)
 
     def _make_button(self, text, icon_name=None):
         button = QPushButton(text)
         if icon_name:
-            button.setIcon(qta.icon(icon_name, color="#34495e"))
+            icon = qta.icon(icon_name, color="#34495e")
+            if icon is not None:
+                button.setIcon(icon)
+        apply_touch_button_defaults(button)
         return button
 
     def build_permissions_tree(self):
@@ -185,7 +217,9 @@ class PermissionsTreeDialog(QDialog):
         icon_name = node.get("icon") or UsersManagementView._fallback_permission_icon(key)
         icon_color = "#007572" if depth == 0 else "#6b7280"
         if icon_name:
-            item.setIcon(0, qta.icon(icon_name, color=icon_color))
+            icon = qta.icon(icon_name, color=icon_color)
+            if icon is not None:
+                item.setIcon(0, icon)
 
         if depth == 0:
             item.setFont(0, header_font)
@@ -350,9 +384,12 @@ class UsersManagementView(QWidget):
         super().__init__()
         self.manager = manager
         self.current_edit_id = None
+        self._current_permissions_json = "[]"
+        self._touch_keyboard = None
         self._users_cache = []
         self._permission_profiles = []
         self._permission_registry_token = None
+        self._runtime_permission_refreshing = False
         self.init_ui()
 
     def init_ui(self):
@@ -409,7 +446,13 @@ class UsersManagementView(QWidget):
         self.inp_user_search.setPlaceholderText("Rechercher utilisateur, role, etat...")
         self.inp_user_search.setClearButtonEnabled(True)
         self.inp_user_search.textChanged.connect(self.filter_users_table)
-        layout.addWidget(self.inp_user_search)
+        apply_touch_input_defaults(self.inp_user_search)
+        search_row = QHBoxLayout()
+        search_row.addWidget(self.inp_user_search, 1)
+        self.btn_user_search_keyboard = self._make_button("Clavier", "fa5s.keyboard")
+        self.btn_user_search_keyboard.clicked.connect(lambda: self.open_virtual_keyboard(self.inp_user_search))
+        search_row.addWidget(self.btn_user_search_keyboard)
+        layout.addLayout(search_row)
 
         self.table = QTableWidget()
         self.table.setColumnCount(4)
@@ -424,6 +467,7 @@ class UsersManagementView(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
         self.table.clicked.connect(self.on_table_click)
+        apply_touch_table_defaults(self.table)
         layout.addWidget(self.table, 1)
 
         footer = QHBoxLayout()
@@ -465,18 +509,29 @@ class UsersManagementView(QWidget):
         self.inp_password.setPlaceholderText("Vide = garder le mot de passe actuel")
         self.combo_role = QComboBox()
         self.combo_role.addItems(["Sales", "Manager", "Admin", "Artisan"])
+        for widget in (self.inp_username, self.inp_fullname, self.inp_password, self.combo_role):
+            apply_touch_input_defaults(widget)
+        self.btn_toggle_user_password = self._make_button("Afficher", "fa5s.eye")
+        self.btn_toggle_user_password.setCheckable(True)
+        self.btn_toggle_user_password.clicked.connect(self.toggle_user_password_visibility)
 
         form.addRow("Nom d'utilisateur", self.inp_username)
         form.addRow("Nom complet", self.inp_fullname)
-        form.addRow("Mot de passe", self.inp_password)
+        password_row = QHBoxLayout()
+        password_row.addWidget(self.inp_password, 1)
+        password_row.addWidget(self.btn_toggle_user_password)
+        form.addRow("Mot de passe", password_row)
         form.addRow("Role", self.combo_role)
         form_layout.addLayout(form)
 
         actions = QHBoxLayout()
+        self.btn_form_keyboard = self._make_button("Clavier", "fa5s.keyboard")
+        self.btn_form_keyboard.clicked.connect(lambda: self.open_virtual_keyboard(self.inp_username))
         self.btn_cancel = self._make_button("Nouveau", "fa5s.plus")
         self.btn_cancel.clicked.connect(self.clear_form)
         self.btn_save = self._make_button("Creer utilisateur", "fa5s.save", primary=True)
         self.btn_save.clicked.connect(self.save_user)
+        actions.addWidget(self.btn_form_keyboard)
         actions.addStretch()
         actions.addWidget(self.btn_cancel)
         actions.addWidget(self.btn_save)
@@ -517,17 +572,25 @@ class UsersManagementView(QWidget):
         self.inp_perm_search.setPlaceholderText("Rechercher permission ou Cle technique...")
         self.inp_perm_search.setClearButtonEnabled(True)
         self.inp_perm_search.textChanged.connect(self.filter_permissions_tree)
+        apply_touch_input_defaults(self.inp_perm_search)
         self.chk_auto_only = QCheckBox("Auto seulement")
         self.chk_auto_only.stateChanged.connect(self.filter_permissions_tree)
         self.lbl_perm_count = QLabel("0 selection")
         self.lbl_perm_count.setObjectName("countPill")
+        self.btn_perm_search_keyboard = self._make_button("Clavier", "fa5s.keyboard")
+        self.btn_perm_search_keyboard.clicked.connect(lambda: self.open_virtual_keyboard(self.inp_perm_search))
 
         permission_toolbar.addWidget(self.inp_perm_search, 1)
+        permission_toolbar.addWidget(self.btn_perm_search_keyboard)
         permission_toolbar.addWidget(self.chk_auto_only)
         permission_toolbar.addWidget(self.lbl_perm_count)
         permissions_layout.addLayout(permission_toolbar)
 
         tree_actions = QHBoxLayout()
+        self.btn_refresh_runtime_perms = self._make_button("Actualiser UI", "fa5s.sync-alt")
+        self.btn_refresh_runtime_perms.clicked.connect(
+            lambda: self.refresh_runtime_permissions(force=True, show_message=True)
+        )
         self.btn_large_perms = self._make_button("Vue large", "fa5s.external-link-alt")
         self.btn_large_perms.clicked.connect(self.open_permissions_large_view)
         self.btn_expand_perms = self._make_button("Ouvrir", "fa5s.expand-alt")
@@ -538,6 +601,7 @@ class UsersManagementView(QWidget):
         self.btn_check_all.clicked.connect(lambda: self.set_all_permissions_state(Qt.Checked))
         self.btn_uncheck_all = self._make_button("Tout retirer", "fa5s.times")
         self.btn_uncheck_all.clicked.connect(lambda: self.set_all_permissions_state(Qt.Unchecked))
+        tree_actions.addWidget(self.btn_refresh_runtime_perms)
         tree_actions.addWidget(self.btn_large_perms)
         tree_actions.addWidget(self.btn_expand_perms)
         tree_actions.addWidget(self.btn_collapse_perms)
@@ -554,6 +618,7 @@ class UsersManagementView(QWidget):
         self.tree_perms.header().setSectionResizeMode(0, QHeaderView.Stretch)
         self.tree_perms.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.tree_perms.itemChanged.connect(self.handle_item_changed)
+        apply_touch_table_defaults(self.tree_perms)
         self.build_permissions_tree()
         self.load_permission_profiles()
         permissions_layout.addWidget(self.tree_perms, 1)
@@ -662,18 +727,45 @@ class UsersManagementView(QWidget):
                 font-weight: 700;
             }
             """
+            + touch_button_stylesheet()
+            + touch_input_stylesheet()
+            + touch_table_stylesheet()
         )
 
     def _make_button(self, text, icon_name=None, primary=False, danger=False):
         button = QPushButton(text)
         if icon_name:
             color = "#ffffff" if primary else "#b42318" if danger else "#34495e"
-            button.setIcon(qta.icon(icon_name, color=color))
-        if primary:
-            button.setProperty("primary", True)
-        if danger:
-            button.setProperty("danger", True)
+            icon = qta.icon(icon_name, color=color)
+            if icon is not None:
+                button.setIcon(icon)
+        apply_touch_button_defaults(button, primary=primary, danger=danger)
         return button
+
+    def open_virtual_keyboard(self, target=None):
+        if target is not None:
+            target.setFocus(Qt.OtherFocusReason)
+        if self._touch_keyboard is None:
+            from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+
+            self._touch_keyboard = VirtualKeyboardDialog(self)
+        self._touch_keyboard.show()
+        self._touch_keyboard.raise_()
+
+    def close_virtual_keyboard(self):
+        keyboard = self._touch_keyboard
+        if keyboard is None:
+            return
+        try:
+            if keyboard.isVisible():
+                keyboard.close()
+        except RuntimeError:
+            pass
+        self._touch_keyboard = None
+
+    def toggle_user_password_visibility(self, checked):
+        self.inp_password.setEchoMode(QLineEdit.Normal if checked else QLineEdit.Password)
+        self.btn_toggle_user_password.setText("Masquer" if checked else "Afficher")
 
     def build_permissions_tree(self):
         """Build the recursive tree from the central permission catalog."""
@@ -881,7 +973,9 @@ class UsersManagementView(QWidget):
         icon_name = node.get("icon") or self._fallback_permission_icon(key)
         icon_color = "#007572" if depth == 0 else "#6b7280"
         if icon_name:
-            item.setIcon(0, qta.icon(icon_name, color=icon_color))
+            icon = qta.icon(icon_name, color=icon_color)
+            if icon is not None:
+                item.setIcon(0, icon)
 
         if depth == 0:
             item.setFont(0, header_font)
@@ -1130,13 +1224,14 @@ class UsersManagementView(QWidget):
             return
         data = self.table.item(row, 0).data(Qt.UserRole)
         self.current_edit_id = data["id"]
+        self._current_permissions_json = data.get("permissions", "[]")
         self.lbl_form_mode.setText(f"Modification: {data.get('username', '')}")
         self.inp_username.setText(data.get("username", ""))
         self.inp_fullname.setText(data.get("full_name", ""))
         self.inp_password.clear()
         self.combo_role.setCurrentText(data.get("role", "Sales"))
         self.chk_active.setChecked(bool(data.get("is_active")))
-        self.set_permissions_from_json(data.get("permissions", "[]"))
+        self.set_permissions_from_json(self._current_permissions_json)
         self.btn_save.setText("Enregistrer")
 
     def refresh_view_data(self):
@@ -1148,11 +1243,188 @@ class UsersManagementView(QWidget):
             self.set_permissions_from_json(current_permissions)
         self.load_users()
 
+    def _refresh_runtime_permissions_if_missing(self):
+        if not self._runtime_permissions_ready():
+            self.refresh_runtime_permissions(force=False, show_message=False)
+
+    def refresh_runtime_permissions(self, force=False, show_message=False):
+        if self._runtime_permission_refreshing:
+            return
+
+        current_permissions = self.get_selected_permissions() if hasattr(self, "tree_perms") else "[]"
+        search_text = self.inp_perm_search.text() if hasattr(self, "inp_perm_search") else ""
+        auto_only = self.chk_auto_only.isChecked() if hasattr(self, "chk_auto_only") else False
+        counts = self._runtime_permission_counts()
+
+        self._runtime_permission_refreshing = True
+        button = getattr(self, "btn_refresh_runtime_perms", None)
+        if button is not None:
+            button.setEnabled(False)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            if force or not self._runtime_permissions_ready(counts):
+                counts = self._discover_runtime_permissions()
+            else:
+                self._scan_loaded_permission_surfaces()
+                counts = self._runtime_permission_counts()
+
+            self.build_permissions_tree()
+            self.load_permission_profiles()
+            self.set_permissions_from_json(current_permissions)
+            self.inp_perm_search.setText(search_text)
+            self.chk_auto_only.setChecked(auto_only)
+            self.filter_permissions_tree()
+        finally:
+            QApplication.restoreOverrideCursor()
+            if button is not None:
+                button.setEnabled(True)
+            self._runtime_permission_refreshing = False
+
+        if show_message:
+            QMessageBox.information(
+                self,
+                "Permissions",
+                "Actualisation terminee.\n"
+                f"Tables detectees: {int((counts or {}).get('tables') or 0)}\n"
+                f"Colonnes detectees: {int((counts or {}).get('columns') or 0)}\n"
+                f"Elements auto: {int((counts or {}).get('items') or 0)}",
+            )
+
+    def _discover_runtime_permissions(self):
+        window = self.window()
+        discover_now = getattr(window, "refresh_auto_permission_discovery_now", None)
+        if callable(discover_now):
+            return discover_now()
+
+        self._scan_loaded_permission_surfaces()
+        return self._runtime_permission_counts()
+
+    def _runtime_permission_counts(self):
+        window = self.window()
+        counts = getattr(window, "_auto_permission_registry_counts", None)
+        if callable(counts):
+            return counts()
+        return {"tables": 0, "columns": 0, "items": 0}
+
+    def _runtime_permissions_ready(self, counts=None):
+        counts = counts or self._runtime_permission_counts()
+        tables = int((counts or {}).get("tables") or 0)
+        columns = int((counts or {}).get("columns") or 0)
+        return bool(tables and columns >= tables * 2)
+
     def _scan_loaded_permission_surfaces(self):
         window = self.window()
         controller = getattr(window, "auto_permissions", None)
         if controller is not None:
             controller.scan(window)
+
+    @staticmethod
+    def _permissions_from_json(json_str):
+        try:
+            permissions = json.loads(json_str) if json_str else []
+            if isinstance(permissions, str):
+                permissions = json.loads(permissions)
+        except Exception:
+            permissions = []
+        if not isinstance(permissions, list):
+            return []
+        return [str(permission) for permission in permissions if permission]
+
+    @staticmethod
+    def _is_sensitive_permission_key(key):
+        folded = str(key or "").casefold()
+        markers = (
+            "admin",
+            "user_manage",
+            "users_manage",
+            "permission",
+            "import",
+            "publish",
+            "override",
+        )
+        return any(marker in folded for marker in markers)
+
+    def _permission_label_map(self):
+        if not hasattr(self, "tree_perms"):
+            return {}
+        labels = {}
+
+        def collect(item):
+            key = item.data(0, Qt.UserRole)
+            if key:
+                labels[str(key)] = item.text(0)
+            for index in range(item.childCount()):
+                collect(item.child(index))
+
+        for index in range(self.tree_perms.topLevelItemCount()):
+            collect(self.tree_perms.topLevelItem(index))
+        return labels
+
+    def _stored_permissions_for_current_user(self):
+        current_edit_id = getattr(self, "current_edit_id", None)
+        if current_edit_id is None:
+            return "[]"
+        if getattr(self, "_current_permissions_json", None):
+            return self._current_permissions_json
+        for user in getattr(self, "_users_cache", []):
+            if user.get("id") == current_edit_id:
+                return user.get("permissions", "[]")
+        return "[]"
+
+    def _format_permission_list(self, keys):
+        labels = UsersManagementView._permission_label_map(self)
+        visible = list(keys[:10])
+        lines = [f"- {labels.get(key, key)} ({key})" for key in visible]
+        if len(keys) > len(visible):
+            lines.append(f"- ... +{len(keys) - len(visible)} autre(s)")
+        return "\n".join(lines) if lines else "- Aucun changement"
+
+    def build_permission_change_summary(self, before_json, after_json):
+        before = set(UsersManagementView._permissions_from_json(before_json))
+        after = set(UsersManagementView._permissions_from_json(after_json))
+        added = sorted(after - before)
+        removed = sorted(before - after)
+        sensitive = sorted(
+            key for key in set(added + removed) if UsersManagementView._is_sensitive_permission_key(key)
+        )
+        summary = (
+            "Permissions ajoutees:\n"
+            f"{UsersManagementView._format_permission_list(self, added)}\n\n"
+            "Permissions retirees:\n"
+            f"{UsersManagementView._format_permission_list(self, removed)}"
+        )
+        if sensitive:
+            summary += (
+                "\n\nAttention: cette modification touche une permission sensible "
+                "(administration, import, publication ou remplacement)."
+            )
+        return {
+            "added": added,
+            "removed": removed,
+            "sensitive": sensitive,
+            "text": summary,
+        }
+
+    def confirm_permission_changes(self, before_json, after_json):
+        if not hasattr(self, "tree_perms"):
+            return True
+        change = UsersManagementView.build_permission_change_summary(self, before_json, after_json)
+        if not change["added"] and not change["removed"]:
+            return True
+        title = "Confirmer permissions sensibles" if change["sensitive"] else "Confirmer les permissions"
+        message = (
+            "Verifiez les droits qui seront enregistres pour ce compte.\n\n"
+            f"{change['text']}\n\n"
+            "Confirmer l'enregistrement ?"
+        )
+        reply = QMessageBox.question(
+            self,
+            title,
+            message,
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        return reply == QMessageBox.Yes
 
     def save_user(self):
         username = self.inp_username.text().strip()
@@ -1161,6 +1433,12 @@ class UsersManagementView(QWidget):
             return
 
         permissions = self.get_selected_permissions()
+        if not self.current_edit_id and not self.inp_password.text():
+            QMessageBox.warning(self, "Erreur", "Le mot de passe est obligatoire pour un nouveau compte.")
+            return
+        before_permissions = UsersManagementView._stored_permissions_for_current_user(self)
+        if not UsersManagementView.confirm_permission_changes(self, before_permissions, permissions):
+            return
 
         try:
             if self.current_edit_id:
@@ -1174,9 +1452,6 @@ class UsersManagementView(QWidget):
                 if self.inp_password.text():
                     self.manager.users.change_password(self.current_edit_id, self.inp_password.text())
             else:
-                if not self.inp_password.text():
-                    QMessageBox.warning(self, "Erreur", "Le mot de passe est obligatoire pour un nouveau compte.")
-                    return
                 self.manager.users.add_user(
                     username,
                     self.inp_password.text(),
@@ -1201,6 +1476,7 @@ class UsersManagementView(QWidget):
 
     def clear_form(self):
         self.current_edit_id = None
+        self._current_permissions_json = "[]"
         self.lbl_form_mode.setText("Nouveau compte")
         self.inp_username.clear()
         self.inp_fullname.clear()
@@ -1210,3 +1486,7 @@ class UsersManagementView(QWidget):
         self.set_permissions_from_json("[]")
         self.btn_save.setText("Creer utilisateur")
         self.table.clearSelection()
+
+    def closeEvent(self, event):
+        self.close_virtual_keyboard()
+        super().closeEvent(event)

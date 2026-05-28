@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QMessageBox, QPushButton, QWidget
 
 from database import active_user_id
 from ui.main_window import MainWindow
@@ -135,6 +135,11 @@ class UsersManagementViewUiTests(unittest.TestCase):
         self.assertEqual(self.view.lbl_perm_count.text(), "0/5 selections")
         self.assertIn("Profil systeme", self.view.lbl_profile_description.text())
         self.assertFalse(self.view.btn_delete_profile.isEnabled())
+        self.assertGreaterEqual(self.view.btn_form_keyboard.minimumHeight(), 48)
+        self.assertGreaterEqual(self.view.btn_perm_search_keyboard.minimumHeight(), 48)
+        self.assertEqual(self.view.inp_password.echoMode(), QLineEdit.Password)
+        self.view.btn_toggle_user_password.click()
+        self.assertEqual(self.view.inp_password.echoMode(), QLineEdit.Normal)
 
     def test_loading_and_selecting_user_populates_editor_and_permissions(self):
         self.users.get_all_users.return_value = [
@@ -171,7 +176,11 @@ class UsersManagementViewUiTests(unittest.TestCase):
         self.view.combo_role.setCurrentText("Sales")
         self.view.set_permissions_from_json('["nav_sales", "sales_view"]')
 
-        self.view.save_user()
+        with patch(
+            "ui.widgets.settings.users_view.QMessageBox.question",
+            return_value=QMessageBox.Yes,
+        ) as question:
+            self.view.save_user()
 
         self.users.add_user.assert_called_once_with(
             "clerk",
@@ -180,6 +189,7 @@ class UsersManagementViewUiTests(unittest.TestCase):
             "Sales",
             permissions='["nav_sales", "sales_view"]',
         )
+        question.assert_called_once()
         self.users.update_user.assert_not_called()
         self.assertEqual(self.view.inp_username.text(), "")
         self.assertEqual(self.view.get_selected_permissions(), "[]")
@@ -201,12 +211,17 @@ class UsersManagementViewUiTests(unittest.TestCase):
         self.view.chk_active.setChecked(False)
         self.view.set_permissions_from_json('["nav_settings", "act_users_manage"]')
 
-        self.view.save_user()
+        with patch(
+            "ui.widgets.settings.users_view.QMessageBox.question",
+            return_value=QMessageBox.Yes,
+        ) as question:
+            self.view.save_user()
 
         self.users.update_user.assert_called_once_with(9, "New Name", "Admin", False)
         self.users.update_permissions.assert_called_once_with(
             9, '["nav_settings", "act_users_manage"]'
         )
+        question.assert_called_once()
         self.users.change_password.assert_not_called()
         self.users.add_user.assert_not_called()
 
@@ -215,6 +230,26 @@ class UsersManagementViewUiTests(unittest.TestCase):
         self.view.inp_password.setText("replacement")
         self.view.save_user()
         self.users.change_password.assert_called_once_with(9, "replacement")
+
+    def test_sensitive_permission_changes_require_confirmation_before_save(self):
+        self.view.current_edit_id = 9
+        self.view._current_permissions_json = "[]"
+        self.view.inp_username.setText("existing")
+        self.view.inp_fullname.setText("Security Admin")
+        self.view.combo_role.setCurrentText("Admin")
+        self.view.chk_active.setChecked(True)
+        self.view.set_permissions_from_json('["nav_settings", "act_users_manage"]')
+
+        with patch(
+            "ui.widgets.settings.users_view.QMessageBox.question",
+            return_value=QMessageBox.No,
+        ) as question:
+            self.view.save_user()
+
+        question.assert_called_once()
+        self.assertIn("sensibles", question.call_args.args[1])
+        self.users.update_user.assert_not_called()
+        self.users.update_permissions.assert_not_called()
 
     def test_confirmed_deletion_removes_selected_user_and_resets_editor(self):
         self.view.current_edit_id = 12
@@ -390,6 +425,7 @@ class UsersManagementViewUiTests(unittest.TestCase):
             dialog = PermissionsTreeDialog(permissions_json='["nav_sales", "sales_view"]')
         self.addCleanup(dialog.deleteLater)
 
+        self.assertGreaterEqual(dialog.btn_search_keyboard.minimumHeight(), 48)
         dialog.inp_perm_search.setText("key: act_pos_discount")
         sales = dialog.tree_perms.topLevelItem(0)
         settings = dialog.tree_perms.topLevelItem(1)
@@ -406,6 +442,9 @@ class UsersManagementViewUiTests(unittest.TestCase):
         with patch("ui.widgets.settings.users_view.apply_dialog_theme"):
             dialog = PermissionProfileDialog(name=" Auditor ", description=" Review users ")
         self.addCleanup(dialog.deleteLater)
+        keyboard_buttons = [button for button in dialog.findChildren(QPushButton) if button.text() == "Clavier"]
+        self.assertEqual(len(keyboard_buttons), 1)
+        self.assertGreaterEqual(keyboard_buttons[0].minimumHeight(), 48)
         self.assertEqual(dialog.get_data(), ("Auditor", "Review users"))
 
 
@@ -429,7 +468,11 @@ class UserPermissionEnforcementIntegrationTests(unittest.TestCase):
         editor.combo_role.setCurrentText("Manager")
         editor.set_permissions_from_json('["act_user_manage"]')
 
-        editor.save_user()
+        with patch(
+            "ui.widgets.settings.users_view.QMessageBox.question",
+            return_value=QMessageBox.Yes,
+        ):
+            editor.save_user()
 
         self.assertEqual(
             set(json.loads(users.user["permissions"])),

@@ -1,14 +1,19 @@
 import sys
 import types
 import unittest
+import os
 from types import MethodType, SimpleNamespace
 from unittest.mock import MagicMock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtGui import QIcon
 
 try:
     import qtawesome  # noqa: F401
 except ModuleNotFoundError:
     qtawesome = types.ModuleType("qtawesome")
-    qtawesome.icon = lambda *_args, **_kwargs: None
+    qtawesome.icon = lambda *_args, **_kwargs: QIcon()
     sys.modules["qtawesome"] = qtawesome
 
 try:
@@ -35,6 +40,7 @@ from ui.widgets.settings.system_logs_tab import SystemLogsTab
 from ui.widgets.settings.thermal_printer_tab import ThermalPrinterTab
 from ui.widgets.settings.users_view import UsersManagementView
 from ui.widgets.settings.web_access_settings import WebAccessSettingsGroup
+from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton
 
 
 def text_widget(value=""):
@@ -120,6 +126,10 @@ class TableStore:
 
 
 class SettingsTabLogicTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
     def _controls_view(self):
         return SimpleNamespace(
             config={},
@@ -219,8 +229,25 @@ class SettingsTabLogicTests(unittest.TestCase):
         )
         information.assert_called_once()
 
+    def test_secret_field_toggle_masks_and_reveals_temporarily(self):
+        field = QLineEdit()
+        field.setEchoMode(QLineEdit.Password)
+        button = QPushButton("Afficher")
+
+        SettingsTab._toggle_secret_field_visibility(SimpleNamespace(), field, button, True)
+        self.assertEqual(field.echoMode(), QLineEdit.Normal)
+        self.assertEqual(button.text(), "Masquer")
+
+        SettingsTab._toggle_secret_field_visibility(SimpleNamespace(), field, button, False)
+        self.assertEqual(field.echoMode(), QLineEdit.Password)
+        self.assertEqual(button.text(), "Afficher")
+
 
 class WebAccessSettingsLogicTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
     def _view(self, password="", confirmation="", clear=False):
         return SimpleNamespace(
             clear_password=checked_widget(clear),
@@ -257,6 +284,24 @@ class WebAccessSettingsLogicTests(unittest.TestCase):
             self.assertTrue(WebAccessSettingsGroup.update_config(view, config))
         clearer.assert_called_once_with(config)
         self.assertFalse(view._configured)
+
+    def test_web_password_fields_are_masked_with_temporary_reveal_button(self):
+        group = WebAccessSettingsGroup({})
+        self.addCleanup(group.deleteLater)
+
+        self.assertEqual(group.password.echoMode(), QLineEdit.Password)
+        self.assertEqual(group.confirm_password.echoMode(), QLineEdit.Password)
+        self.assertGreaterEqual(group.btn_toggle_password.minimumHeight(), 48)
+        self.assertGreaterEqual(group.btn_keyboard.minimumHeight(), 48)
+
+        group.btn_toggle_password.click()
+        self.assertEqual(group.password.echoMode(), QLineEdit.Normal)
+        self.assertEqual(group.confirm_password.echoMode(), QLineEdit.Normal)
+        self.assertEqual(group.btn_toggle_password.text(), "Masquer")
+
+        group.btn_toggle_password.click()
+        self.assertEqual(group.password.echoMode(), QLineEdit.Password)
+        self.assertEqual(group.confirm_password.echoMode(), QLineEdit.Password)
 
 
 class UsersManagementLogicTests(unittest.TestCase):

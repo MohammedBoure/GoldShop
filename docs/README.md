@@ -35,6 +35,7 @@
 | [touch-finance-workflows.md](touch-finance-workflows.md) | Touch-first expense, transfer, cashbox movement, and close-session confirmations |
 | [touch-legacy-import-wizard.md](touch-legacy-import-wizard.md) | Touch wizard for legacy Excel staging, mapping, reconciliation, publication guards, and export |
 | [touch-report-export-workflows.md](touch-report-export-workflows.md) | Touch report catalog, financial filters, XLSX/PDF export, print retry messages, and empty report states |
+| [touch-settings-permissions.md](touch-settings-permissions.md) | Touch settings and permissions management, sensitive permission confirmations, and masked secret fields |
 | [credit-fournisseurs-2026-coverage-plan.md](credit-fournisseurs-2026-coverage-plan.md) | تحليل ملف موردين Excel وخطة تغطيته الكاملة والهجرة والمطابقة |
 | [credit-fournisseurs-supplier-implementation-prompts.md](credit-fournisseurs-supplier-implementation-prompts.md) | Prompts متسلسلة لتنفيذ تغطية قسم الموردين من ملف Excel بصورة مدققة |
 | [credit-fournisseurs-supplier-baseline.md](credit-fournisseurs-supplier-baseline.md) | Baseline القراءة فقط ومحلل نطاق أوراق الموردين في ملف Excel |
