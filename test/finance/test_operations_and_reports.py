@@ -109,6 +109,7 @@ class ReportsManagerTests(unittest.TestCase):
             "expenses_total": 200.0,
             "payments_received": 900.0,
         })
+        self.assertIn("COALESCE(source_type, 'NORMAL') = 'NORMAL'", cursor.executed[0][0])
 
     def test_custom_range_recognizes_income_and_cost_in_payment_ratio(self):
         breakdown = [{"category": "Rent", "amount_dzd": 40}]
@@ -130,6 +131,7 @@ class ReportsManagerTests(unittest.TestCase):
         self.assertEqual(summary["cogs_total"], 50.0)
         self.assertEqual(summary["expenses_total"], 40.0)
         self.assertEqual(summary["expenses_breakdown"], breakdown)
+        self.assertIn("COALESCE(source_type, 'NORMAL') = 'NORMAL'", cursor.executed[0][0])
 
     def test_monthly_summary_does_not_recognize_negative_paid_sales(self):
         cursor = ScriptedCursor(
@@ -145,6 +147,15 @@ class ReportsManagerTests(unittest.TestCase):
         self.assertEqual(summary["sales_total"], 0.0)
         self.assertEqual(summary["cogs_total"], 0.0)
         self.assertEqual(cursor.executed[0][1], (5, 2026))
+        self.assertIn("COALESCE(source_type, 'NORMAL') = 'NORMAL'", cursor.executed[0][0])
+
+    def test_sales_trend_excludes_legacy_credit_sales(self):
+        cursor = ScriptedCursor(responses=[[{"day": "2026-05-24", "total": 90}]])
+        manager = ReportsManager(FakeDB(FakeConnection(cursor)))
+
+        self.assertEqual(manager.get_sales_trend(7), [{"day": "2026-05-24", "total": 90}])
+
+        self.assertIn("COALESCE(source_type, 'NORMAL') = 'NORMAL'", cursor.executed[0][0])
 
     def test_top_selling_items_passes_limit_to_query(self):
         cursor = ScriptedCursor(responses=[[{"category_name": "Rings"}]])

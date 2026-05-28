@@ -16,7 +16,12 @@ class ReportsManager:
                 cursor = conn.cursor(dictionary=True)
                 
                 # المبيعات بناءً على الدفعات وليس إجمالي الفاتورة
-                cursor.execute("SELECT COUNT(*) as count, COALESCE(SUM(paid_amount), 0) as total FROM Sales WHERE DATE(sale_date) = %s", (day_date,))
+                cursor.execute("""
+                    SELECT COUNT(*) as count, COALESCE(SUM(paid_amount), 0) as total
+                    FROM Sales
+                    WHERE DATE(sale_date) = %s
+                      AND COALESCE(source_type, 'NORMAL') = 'NORMAL'
+                """, (day_date,))
                 sales = cursor.fetchone()
 
                 # المصاريف بالدينار
@@ -53,7 +58,9 @@ class ReportsManager:
                 cursor.execute("""
                     SELECT final_amount, paid_amount, total_cost
                     FROM Sales 
-                    WHERE DATE(sale_date) BETWEEN %s AND %s AND payment_status != 'Cancelled'
+                    WHERE DATE(sale_date) BETWEEN %s AND %s
+                      AND payment_status != 'Cancelled'
+                      AND COALESCE(source_type, 'NORMAL') = 'NORMAL'
                 """, (start_date, end_date))
                 
                 sales_list = cursor.fetchall()
@@ -126,7 +133,10 @@ class ReportsManager:
                 cursor.execute("""
                     SELECT final_amount, paid_amount, total_cost
                     FROM Sales 
-                    WHERE MONTH(sale_date) = %s AND YEAR(sale_date) = %s AND payment_status != 'Cancelled'
+                    WHERE MONTH(sale_date) = %s
+                      AND YEAR(sale_date) = %s
+                      AND payment_status != 'Cancelled'
+                      AND COALESCE(source_type, 'NORMAL') = 'NORMAL'
                 """, (month, year))
                 
                 sales_list = cursor.fetchall()
@@ -208,7 +218,11 @@ class ReportsManager:
                 start_date = end_date - timedelta(days=days)
                 query = """
                     SELECT DATE(sale_date) as day, SUM(paid_amount) as total
-                    FROM Sales WHERE DATE(sale_date) BETWEEN %s AND %s GROUP BY DATE(sale_date) ORDER BY day ASC
+                    FROM Sales
+                    WHERE DATE(sale_date) BETWEEN %s AND %s
+                      AND COALESCE(source_type, 'NORMAL') = 'NORMAL'
+                    GROUP BY DATE(sale_date)
+                    ORDER BY day ASC
                 """
                 cursor.execute(query, (start_date, end_date))
                 return cursor.fetchall()

@@ -193,6 +193,7 @@ class DailySalesActions:
                 start_date=start_datetime[:10],
                 end_date=end_datetime[:10],
             )
+            rows = self._normal_sale_activity_rows(rows)
             if client_filter:
                 needle = client_filter.lower()
                 rows = [row for row in rows if needle in str(row.get('client_name') or 'Passager').lower()]
@@ -246,6 +247,7 @@ class DailySalesActions:
                 OR cp.sale_id IS NOT NULL
                 OR mt.sale_id IS NOT NULL
             )
+            AND COALESCE(s.source_type, 'NORMAL') = 'NORMAL'
             {client_clause}
             ORDER BY activity_date DESC, s.id DESC
             LIMIT %s OFFSET %s
@@ -269,6 +271,7 @@ class DailySalesActions:
                 start_date=start_datetime[:10],
                 end_date=end_datetime[:10],
             )
+            rows = self._normal_sale_activity_rows(rows)
             if client_filter:
                 needle = client_filter.lower()
                 rows = [row for row in rows if needle in str(row.get('client_name') or 'Passager').lower()]
@@ -285,6 +288,14 @@ class DailySalesActions:
             sale['display_paid_amount'] = display_amount if sale['is_payment_activity'] else sale.get('paid_amount')
 
         return sales
+
+    @staticmethod
+    def _normal_sale_activity_rows(rows):
+        excluded_sources = {"LEGACY_CLIENT_CREDIT", "LEGACY_OPENING_BALANCE"}
+        return [
+            row for row in rows
+            if str(row.get('source_type') or 'NORMAL').upper() not in excluded_sources
+        ]
 
     def _build_action_buttons(self, sale: dict) -> QWidget:
         sale_id = sale['id']
