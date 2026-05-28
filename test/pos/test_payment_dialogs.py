@@ -1,11 +1,21 @@
 import os
+import sys
+import types
 import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton
+
+try:
+    import qtawesome  # noqa: F401
+except ModuleNotFoundError:
+    qtawesome = types.ModuleType("qtawesome")
+    qtawesome.icon = lambda *_args, **_kwargs: QIcon()
+    sys.modules["qtawesome"] = qtawesome
 
 from ui.widgets.sales.multi_currency_dialog._payment_calculator import PaymentCalculator
 from ui.widgets.sales.multi_currency_dialog.multi_currency_payment_dialog import MultiCurrencyPaymentDialog
