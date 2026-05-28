@@ -119,6 +119,22 @@ class SalesManagerFacadeTests(unittest.TestCase):
             source_filter="LEGACY_CLIENT_CREDIT",
         )
 
+    def test_reader_pagination_keeps_source_filter_default_for_existing_callers(self):
+        self.manager._reader.get_excel_style_transactions_paginated.return_value = []
+
+        self.assertEqual(self.manager.get_excel_style_transactions_paginated(), [])
+
+        self.manager._reader.get_excel_style_transactions_paginated.assert_called_once_with(
+            search_text="",
+            debt_status="ALL",
+            payment_type="ALL",
+            start_date=None,
+            end_date=None,
+            limit=50,
+            offset=0,
+            source_filter="ALL",
+        )
+
 
 class LabDataManagerTests(unittest.TestCase):
     def test_manager_is_loaded_lazily_and_cached_after_first_access(self):

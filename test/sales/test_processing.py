@@ -140,7 +140,10 @@ class SaleReaderTests(unittest.TestCase):
 
     def test_transaction_listing_uses_and_searches_versement_document_number(self):
         cursor = ScriptedCursor(
-            responses=[[{"NO": "VRS-000323", "record_type": "PAYMENT", "document_type": "VERSEMENT"}]]
+            responses=[
+                [],
+                [{"NO": "VRS-000323", "record_type": "PAYMENT", "document_type": "VERSEMENT"}],
+            ]
         )
         reader = SaleReader(FakeDB(FakeConnection(cursor)))
 
@@ -150,7 +153,7 @@ class SaleReaderTests(unittest.TestCase):
             end_date="2026-05-31",
         )
 
-        query, params = cursor.executed[0]
+        query, params = cursor.executed[-1]
         self.assertEqual(rows[0]["NO"], "VRS-000323")
         self.assertIn("MAX(NULLIF(vo.operation_number, ''))", query)
         self.assertIn("LEFT JOIN VersementOperations vo", query)
@@ -170,7 +173,7 @@ class SaleReaderTests(unittest.TestCase):
             payment_type="FREE",
         )
 
-        query, _params = cursor.executed[0]
+        query, _params = cursor.executed[-1]
         self.assertIn("document_type = 'VERSEMENT' AND versement_type = 'LIBRE'", query)
         self.assertIn("Disponible > 0.05", query)
 
@@ -183,7 +186,7 @@ class SaleReaderTests(unittest.TestCase):
             debt_status="WITH_DEBT",
         )
 
-        query, _params = cursor.executed[0]
+        query, _params = cursor.executed[-1]
         self.assertIn("document_type = 'FACTURE'", query)
         self.assertIn("document_type = 'FACTURE' AND (Reste_g > 0.005 OR Reste_DA > 0.05)", query)
 
@@ -191,22 +194,72 @@ class SaleReaderTests(unittest.TestCase):
         consumed_cursor = ScriptedCursor(responses=[[]])
         reader = SaleReader(FakeDB(FakeConnection(consumed_cursor)))
         reader.get_excel_style_transactions_paginated(debt_status="CONSUMED", payment_type="FREE")
-        consumed_query, _params = consumed_cursor.executed[0]
+        consumed_query, _params = consumed_cursor.executed[-1]
         self.assertIn("Disponible <= 0.05", consumed_query)
         self.assertIn("versement_type = 'LIBRE'", consumed_query)
 
         product_cursor = ScriptedCursor(responses=[[]])
         reader = SaleReader(FakeDB(FakeConnection(product_cursor)))
         reader.get_excel_style_transactions_paginated(payment_type="PRODUCT")
-        product_query, _params = product_cursor.executed[0]
+        product_query, _params = product_cursor.executed[-1]
         self.assertIn("document_type = 'VERSEMENT' AND versement_type = 'FACTURE'", product_query)
 
     def test_transaction_listing_bounds_untrusted_page_values(self):
         cursor = ScriptedCursor(responses=[[]])
         reader = SaleReader(FakeDB(FakeConnection(cursor)))
         reader.get_excel_style_transactions_paginated(limit=10000, offset=-5)
-        query, _params = cursor.executed[0]
+        query, _params = cursor.executed[-1]
         self.assertIn("LIMIT 500 OFFSET 0", query)
+
+    def test_transaction_listing_default_source_filter_does_not_require_legacy_columns(self):
+        cursor = ScriptedCursor(responses=[[], []])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        rows = reader.get_excel_style_transactions_paginated()
+
+        self.assertEqual(rows, [])
+        self.assertEqual(len(cursor.executed), 2)
+        query, params = cursor.executed[-1]
+        self.assertIn("'NORMAL' AS source_type", query)
+        self.assertNotIn("AND source_type = %s", query)
+        self.assertNotIn("AND COALESCE(source_type, 'NORMAL') = %s", query)
+        self.assertEqual(params, ())
+
+    def test_transaction_listing_filters_legacy_credit_when_sales_columns_exist(self):
+        legacy_columns = [
+            {"Field": "source_type"},
+            {"Field": "legacy_source_ref"},
+            {"Field": "legacy_import_batch_id"},
+            {"Field": "legacy_description"},
+        ]
+        cursor = ScriptedCursor(responses=[legacy_columns, []])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        reader.get_excel_style_transactions_paginated(
+            search_text="CC-2026",
+            source_filter="LEGACY_CLIENT_CREDIT",
+        )
+
+        query, params = cursor.executed[-1]
+        self.assertIn("s.legacy_source_ref AS legacy_source_ref", query)
+        self.assertIn("s.legacy_description AS legacy_description", query)
+        self.assertIn("s.legacy_source_ref LIKE %s", query)
+        self.assertIn("s.legacy_description LIKE %s", query)
+        self.assertIn("AND source_type = %s", query)
+        self.assertEqual(params.count("%CC-2026%"), 12)
+        self.assertEqual(params[-1], "LEGACY_CLIENT_CREDIT")
+
+    def test_transaction_listing_returns_empty_legacy_filter_on_pre_upgrade_schema(self):
+        cursor = ScriptedCursor(responses=[[]])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        self.assertEqual(
+            reader.get_excel_style_transactions_paginated(source_filter="LEGACY_CLIENT_CREDIT"),
+            [],
+        )
+
+        self.assertEqual(len(cursor.executed), 1)
+        self.assertIn("SHOW COLUMNS FROM Sales", cursor.executed[0][0])
 
 
 class SaleWriterSynchronizationTests(unittest.TestCase):

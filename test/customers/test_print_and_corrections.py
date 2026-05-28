@@ -478,6 +478,40 @@ class ClientExcelTabTests(QtWidgetTestCase):
         kwargs = manager.sales.get_excel_style_transactions_paginated.call_args.kwargs
         self.assertEqual(kwargs["source_filter"], "LEGACY_CLIENT_CREDIT")
 
+    def test_empty_backend_keeps_tab_ready_for_fresh_database(self):
+        tab, manager = self.make_tab()
+        manager.sales.get_excel_style_transactions_paginated.return_value = []
+
+        tab.load_excel_data(reset=True)
+
+        self.assertEqual(tab.tbl.rowCount(), 0)
+        self.assertEqual(tab.loaded_documents, [])
+        self.assertEqual(tab.loaded_document_keys, set())
+        self.assertFalse(tab.has_more_data)
+        self.assertFalse(tab.btn_details.isEnabled())
+        self.assertFalse(tab.btn_sale_payments.isEnabled())
+        self.assertIn("Factures : 0", tab.lbl_summary.text())
+        self.assertIn("Versements : 0", tab.lbl_summary.text())
+
+    def test_existing_rows_without_legacy_fields_still_render_as_normal_factures(self):
+        tab, _manager = self.make_tab()
+        row = dict(self.rows()[0])
+        for key in (
+            "source_type",
+            "is_legacy_credit",
+            "legacy_source_ref",
+            "legacy_import_batch_id",
+            "legacy_description",
+        ):
+            row.pop(key, None)
+
+        tab._append_data_to_table([row])
+
+        self.assertEqual(tab.tbl.item(0, 1).text(), "Facture")
+        self.assertFalse(bool(tab.tbl.item(0, 0).data(tab.ROLE_IS_LEGACY_CREDIT)))
+        self.assertEqual(tab.tbl.item(0, 13).text(), "")
+        self.assertEqual(tab.tbl.item(0, 0).data(tab.ROLE_SALE_ID), 321)
+
     def test_selection_opens_sale_payments_for_linked_vrs_and_details_for_free_vrs(self):
         tab, _manager = self.make_tab()
         tab._append_data_to_table(self.rows()[1:])

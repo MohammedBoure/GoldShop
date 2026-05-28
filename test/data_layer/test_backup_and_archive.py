@@ -21,6 +21,7 @@ from database.base.config import TABLE_IMPORT_ORDER
 from database.base.schema_initializer import SchemaInitializer
 from database.base.tables import (
     FINANCIAL_TABLE_QUERIES,
+    INVENTORY_SALES_TABLE_QUERIES,
     PARTNER_TABLE_QUERIES,
     PAYMENT_TABLE_QUERIES,
     TREASURY_SESSION_TABLE_QUERIES,
@@ -346,6 +347,41 @@ class LegacySchemaUpgradeTests(unittest.TestCase):
         self.assertNotIn("DELETE FROM ClientPayments", payment_sql)
         self.assertIn("related_payment_id", financial_sql)
         self.assertIn("REFERENCES ClientPayments", financial_sql)
+
+
+class ClientCreditSchemaTests(unittest.TestCase):
+    def test_sales_schema_defines_legacy_credit_columns_for_new_and_existing_databases(self):
+        sales_sql = "\n".join(INVENTORY_SALES_TABLE_QUERIES)
+
+        self.assertIn("CREATE TABLE IF NOT EXISTS Sales", sales_sql)
+        self.assertIn("source_type ENUM('NORMAL', 'LEGACY_CLIENT_CREDIT', 'LEGACY_OPENING_BALANCE')", sales_sql)
+        self.assertIn("source_type", sales_sql)
+        self.assertIn("NOT NULL DEFAULT 'NORMAL'", sales_sql)
+        for column in (
+            "legacy_import_batch_id",
+            "legacy_import_row_id",
+            "legacy_source_ref",
+            "legacy_description",
+            "legacy_imported_at",
+        ):
+            self.assertIn(column, sales_sql)
+            self.assertIn(f"ALTER TABLE Sales ADD COLUMN {column}", sales_sql)
+        self.assertIn("ALTER TABLE Sales ADD COLUMN source_type", sales_sql)
+        self.assertIn("idx_sales_source_date", sales_sql)
+        self.assertIn("(source_type, sale_date)", sales_sql)
+        self.assertIn("idx_sales_legacy_import_batch", sales_sql)
+        self.assertIn("(legacy_import_batch_id)", sales_sql)
+
+    def test_forced_schema_initialization_runs_client_credit_migrations(self):
+        cursor = SchemaCursor()
+
+        SchemaInitializer(FakeDB(FakeConnection(cursor))).initialize(force=True)
+
+        statements = "\n".join(query for query, _params in cursor.executed)
+        self.assertIn("ALTER TABLE Sales ADD COLUMN source_type", statements)
+        self.assertIn("ALTER TABLE Sales ADD COLUMN legacy_source_ref", statements)
+        self.assertIn("ALTER TABLE Sales ADD INDEX idx_sales_source_date", statements)
+        self.assertIn("ALTER TABLE Sales ADD INDEX idx_sales_legacy_import_batch", statements)
 
 
 class SupplierOperationLedgerSchemaTests(unittest.TestCase):

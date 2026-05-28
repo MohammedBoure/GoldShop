@@ -466,9 +466,24 @@ INVENTORY_SALES_TABLE_QUERIES = [
         paid_weight DECIMAL(10, 3) DEFAULT 0,
         remaining_weight DECIMAL(10, 3) DEFAULT 0,
         payment_status ENUM('Paid', 'Partial', 'Unpaid') DEFAULT 'Unpaid',
+        source_type ENUM('NORMAL', 'LEGACY_CLIENT_CREDIT', 'LEGACY_OPENING_BALANCE') NOT NULL DEFAULT 'NORMAL',
+        legacy_import_batch_id BIGINT NULL,
+        legacy_import_row_id BIGINT NULL,
+        legacy_source_ref VARCHAR(255) NULL,
+        legacy_description TEXT NULL,
+        legacy_imported_at DATETIME NULL,
         FOREIGN KEY (client_id) REFERENCES Clients(id) ON DELETE SET NULL,
         FOREIGN KEY (currency_id) REFERENCES Currencies(id)
     );""",
+    """ALTER TABLE Sales ADD COLUMN source_type
+        ENUM('NORMAL', 'LEGACY_CLIENT_CREDIT', 'LEGACY_OPENING_BALANCE') NOT NULL DEFAULT 'NORMAL';""",
+    """ALTER TABLE Sales ADD COLUMN legacy_import_batch_id BIGINT NULL;""",
+    """ALTER TABLE Sales ADD COLUMN legacy_import_row_id BIGINT NULL;""",
+    """ALTER TABLE Sales ADD COLUMN legacy_source_ref VARCHAR(255) NULL;""",
+    """ALTER TABLE Sales ADD COLUMN legacy_description TEXT NULL;""",
+    """ALTER TABLE Sales ADD COLUMN legacy_imported_at DATETIME NULL;""",
+    """ALTER TABLE Sales ADD INDEX idx_sales_source_date (source_type, sale_date);""",
+    """ALTER TABLE Sales ADD INDEX idx_sales_legacy_import_batch (legacy_import_batch_id);""",
 
     """CREATE TABLE IF NOT EXISTS SaleItems (
         id INT PRIMARY KEY AUTO_INCREMENT,
