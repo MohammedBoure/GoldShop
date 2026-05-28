@@ -3,14 +3,20 @@
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox, 
     QPushButton, QFrame, QGridLayout, QTableWidget, QTableWidgetItem, 
-    QHeaderView, QGroupBox, QDialog, QDateEdit
+    QHeaderView, QGroupBox, QDialog, QDateEdit, QFileDialog, QMessageBox
 )
 from PySide6.QtCore import Qt, QDate
-from PySide6.QtGui import QFont, QColor
+from PySide6.QtGui import QFont, QColor, QTextDocument
+from PySide6.QtPrintSupport import QPrinter
 import qtawesome as qta
 import datetime
 import calendar
 from ui.deferred_loading import defer_initial_load
+from ui.touch_design import (
+    apply_touch_button_defaults,
+    apply_touch_input_defaults,
+    apply_touch_table_defaults,
+)
 
 # ============================================================
 # 1. Dialog: Détails des Artisans
@@ -34,6 +40,7 @@ class ArtisanStatsDialog(QDialog):
         table.setHorizontalHeaderLabels(["Nom de l'Artisan", "Nombre de Pièces", "Total Payé (DA)"])
         table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         table.setEditTriggers(QTableWidget.NoEditTriggers)
+        apply_touch_table_defaults(table)
         
         table.setRowCount(len(artisan_data))
         for row, data in enumerate(artisan_data):
@@ -53,6 +60,7 @@ class ArtisanStatsDialog(QDialog):
         
         btn_close = QPushButton("Fermer")
         btn_close.clicked.connect(self.accept)
+        apply_touch_button_defaults(btn_close)
         layout.addWidget(btn_close)
 
 # ============================================================
@@ -106,6 +114,8 @@ class ReportsView(QWidget):
         super().__init__()
         self.manager = manager
         self.artisan_breakdown_data = [] 
+        self.current_report = None
+        self.current_report_dates = None
         self.init_ui()
 
     def init_ui(self):
@@ -128,20 +138,41 @@ class ReportsView(QWidget):
         self.date_start.setDisplayFormat("yyyy-MM-dd")
         self.date_start.setDate(QDate(current_date.year, current_date.month, 1))
         self.date_start.setStyleSheet("font-size: 14px; padding: 5px; min-width: 120px;")
+        apply_touch_input_defaults(self.date_start)
 
         self.date_end = QDateEdit()
         self.date_end.setCalendarPopup(True)
         self.date_end.setDisplayFormat("yyyy-MM-dd")
         self.date_end.setDate(QDate(current_date.year, current_date.month, current_date.day))
         self.date_end.setStyleSheet("font-size: 14px; padding: 5px; min-width: 120px;")
+        apply_touch_input_defaults(self.date_end)
 
-        btn_generate = QPushButton(" Générer le Rapport")
-        btn_generate.setIcon(qta.icon("fa5s.chart-line", color="white"))
-        btn_generate.setStyleSheet("""
+        self.btn_generate = QPushButton(" Générer le Rapport")
+        self.btn_generate.setIcon(qta.icon("fa5s.chart-line", color="white"))
+        self.btn_generate.setStyleSheet("""
             QPushButton { background-color: #2980b9; color: white; font-weight: bold; padding: 8px 15px; border-radius: 5px; font-size: 14px; }
             QPushButton:hover { background-color: #3498db; }
         """)
-        btn_generate.clicked.connect(self.generate_report)
+        self.btn_generate.clicked.connect(self.generate_report)
+        apply_touch_button_defaults(self.btn_generate, primary=True)
+
+        self.btn_print = QPushButton(" Imprimer")
+        self.btn_print.setIcon(qta.icon("fa5s.print", color="white"))
+        self.btn_print.clicked.connect(self.print_report)
+        self.btn_export_xlsx = QPushButton(" Exporter XLSX")
+        self.btn_export_xlsx.setIcon(qta.icon("fa5s.file-excel", color="white"))
+        self.btn_export_xlsx.setProperty("permission_key", "reports_export")
+        self.btn_export_xlsx.clicked.connect(self.export_report_xlsx)
+        self.btn_export_pdf = QPushButton(" Exporter PDF")
+        self.btn_export_pdf.setIcon(qta.icon("fa5s.file-pdf", color="white"))
+        self.btn_export_pdf.setProperty("permission_key", "reports_export")
+        self.btn_export_pdf.clicked.connect(self.export_report_pdf)
+        for button in (self.btn_print, self.btn_export_xlsx, self.btn_export_pdf):
+            button.setStyleSheet(
+                "background-color: #34495e; color: white; font-weight: bold; "
+                "padding: 8px 15px; border-radius: 5px; font-size: 14px;"
+            )
+            apply_touch_button_defaults(button)
 
         header_layout.addWidget(lbl_title)
         header_layout.addStretch()
@@ -149,9 +180,21 @@ class ReportsView(QWidget):
         header_layout.addWidget(self.date_start)
         header_layout.addWidget(QLabel("<b>Au :</b>"))
         header_layout.addWidget(self.date_end)
-        header_layout.addWidget(btn_generate)
+        header_layout.addWidget(self.btn_generate)
+        header_layout.addWidget(self.btn_print)
+        header_layout.addWidget(self.btn_export_xlsx)
+        header_layout.addWidget(self.btn_export_pdf)
         
         layout.addLayout(header_layout)
+
+        catalog = QGroupBox("Catalogue des rapports")
+        catalog_layout = QHBoxLayout(catalog)
+        self.btn_financial_card = QPushButton("Rapport financier periodique\nVentes, reparations, depenses")
+        self.btn_financial_card.clicked.connect(self.generate_report)
+        apply_touch_button_defaults(self.btn_financial_card, primary=True)
+        catalog_layout.addWidget(self.btn_financial_card)
+        catalog_layout.addWidget(QLabel("Choisissez la periode puis actualisez, imprimez ou exportez."))
+        layout.addWidget(catalog)
 
         # ==========================================
         # 2. Section: Ventes
@@ -184,6 +227,7 @@ class ReportsView(QWidget):
         self.btn_artisan_details.setIcon(qta.icon("fa5s.users-cog", color="white"))
         self.btn_artisan_details.setStyleSheet("background-color: #f39c12; color: white; font-weight: bold; padding: 10px; border-radius: 5px; height: 40px;")
         self.btn_artisan_details.clicked.connect(self.show_artisan_stats)
+        apply_touch_button_defaults(self.btn_artisan_details)
         
         grid_repairs.addWidget(self.box_rep_revenue, 0, 0)
         grid_repairs.addWidget(self.box_rep_cost, 0, 1)
@@ -218,6 +262,7 @@ class ReportsView(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self.table.setAlternatingRowColors(True)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        apply_touch_table_defaults(self.table)
         self.table.setStyleSheet("""
             QTableWidget { background-color: white; border: 1px solid #ced4da; border-radius: 5px; font-size: 14px;}
             QHeaderView::section { background-color: #f1f3f5; font-weight: bold; padding: 8px; border: none; border-bottom: 2px solid #dee2e6;}
@@ -234,6 +279,8 @@ class ReportsView(QWidget):
         try:
             # 1. جلب المصاريف عبر الدالة المخصصة للنطاق التاريخي
             report = self.manager.reports.get_custom_range_summary(start_date, end_date)
+            self.current_report = report
+            self.current_report_dates = (start_date, end_date)
             expenses = float(report.get('expenses_total') or 0.0)
             
             sales_total = float(report.get('sales_total', 0.0))
@@ -266,6 +313,15 @@ class ReportsView(QWidget):
 
             # 5. ملء جدول المصاريف بالتفاصيل المعالجة بالوقت
             breakdown = report.get('expenses_breakdown', [])
+            if not breakdown:
+                self.table.setRowCount(1)
+                self.table.clearSpans()
+                self.table.setSpan(0, 0, 1, self.table.columnCount())
+                empty_item = QTableWidgetItem("Aucune depense trouvee pour cette periode.")
+                empty_item.setTextAlignment(Qt.AlignCenter)
+                self.table.setItem(0, 0, empty_item)
+                return
+            self.table.clearSpans()
             self.table.setRowCount(len(breakdown))
             for row_idx, row_data in enumerate(breakdown):
                 
@@ -296,6 +352,135 @@ class ReportsView(QWidget):
         except Exception as e:
             import logging
             logging.error(f"Erreur génération rapport: {e}")
+            self._show_action_error(
+                "Rapport impossible",
+                "Impossible de generer le rapport. Verifiez la periode puis touchez Generer le Rapport pour reessayer.",
+                e,
+            )
+
+    def _show_action_error(self, title, message, error):
+        QMessageBox.warning(
+            self,
+            title,
+            f"{message}\n\nDetail technique: {error}",
+        )
+
+    def _ensure_current_report(self):
+        if not self.current_report:
+            self.generate_report()
+        return bool(self.current_report)
+
+    def _report_rows(self):
+        report = self.current_report or {}
+        return report.get("expenses_breakdown") or []
+
+    def _report_html(self):
+        start_date, end_date = self.current_report_dates or ("-", "-")
+        rows = self._report_rows()
+        body = "".join(
+            "<tr>"
+            f"<td>{row.get('category', '')}</td>"
+            f"<td>{float(row.get('original_amount', 0)):,.3f}</td>"
+            f"<td>{row.get('currency_code', 'DZD')}</td>"
+            f"<td>{float(row.get('amount_dzd', 0)):,.2f} DA</td>"
+            "</tr>"
+            for row in rows
+        ) or "<tr><td colspan='4'>Aucune depense trouvee pour cette periode.</td></tr>"
+        return f"""
+        <h1>Rapport financier periodique</h1>
+        <p>Periode: {start_date} au {end_date}</p>
+        <p>Ventes: {float((self.current_report or {}).get('sales_total') or 0):,.2f} DA</p>
+        <p>Depenses: {float((self.current_report or {}).get('expenses_total') or 0):,.2f} DA</p>
+        <table border="1" cellspacing="0" cellpadding="5">
+            <tr><th>Categorie</th><th>Montant original</th><th>Devise</th><th>Equivalent DA</th></tr>
+            {body}
+        </table>
+        """
+
+    def export_report_xlsx(self):
+        if not self._ensure_current_report():
+            return
+        start_date, end_date = self.current_report_dates or ("rapport", "rapport")
+        default_name = f"Rapport_Financier_{start_date}_{end_date}.xlsx"
+        path, _selected = QFileDialog.getSaveFileName(
+            self, "Exporter le rapport financier", default_name, "Excel Workbook (*.xlsx)"
+        )
+        if not path:
+            return
+        try:
+            from openpyxl import Workbook
+
+            workbook = Workbook()
+            sheet = workbook.active
+            sheet.title = "Rapport"
+            sheet.append(["Periode", start_date, end_date])
+            sheet.append(["Ventes", float(self.current_report.get("sales_total") or 0)])
+            sheet.append(["Couts", float(self.current_report.get("cogs_total") or 0)])
+            sheet.append(["Depenses", float(self.current_report.get("expenses_total") or 0)])
+            sheet.append([])
+            sheet.append(["Categorie", "Montant original", "Devise", "Equivalent DA"])
+            for row in self._report_rows():
+                sheet.append([
+                    row.get("category", ""),
+                    float(row.get("original_amount", 0)),
+                    row.get("currency_code", "DZD"),
+                    float(row.get("amount_dzd", 0)),
+                ])
+            workbook.save(path)
+        except Exception as exc:
+            self._show_action_error(
+                "Export XLSX impossible",
+                "Le fichier XLSX n'a pas ete cree. Verifiez le chemin puis reessayez l'export.",
+                exc,
+            )
+            return
+        QMessageBox.information(self, "Export", "Rapport XLSX exporte.")
+
+    def export_report_pdf(self):
+        if not self._ensure_current_report():
+            return
+        start_date, end_date = self.current_report_dates or ("rapport", "rapport")
+        default_name = f"Rapport_Financier_{start_date}_{end_date}.pdf"
+        path, _selected = QFileDialog.getSaveFileName(
+            self, "Exporter le rapport financier", default_name, "PDF (*.pdf)"
+        )
+        if not path:
+            return
+        try:
+            printer = QPrinter(QPrinter.PrinterResolution)
+            printer.setOutputFormat(QPrinter.PdfFormat)
+            printer.setOutputFileName(path)
+            document = QTextDocument()
+            document.setHtml(self._report_html())
+            document.print_(printer)
+        except Exception as exc:
+            self._show_action_error(
+                "Export PDF impossible",
+                "Le fichier PDF n'a pas ete cree. Verifiez le chemin puis reessayez l'export.",
+                exc,
+            )
+            return
+        QMessageBox.information(self, "Export", "Rapport PDF exporte.")
+
+    def _send_to_printer(self):
+        printer = QPrinter(QPrinter.PrinterResolution)
+        document = QTextDocument()
+        document.setHtml(self._report_html())
+        document.print_(printer)
+
+    def print_report(self):
+        if not self._ensure_current_report():
+            return
+        try:
+            self._send_to_printer()
+        except Exception as exc:
+            self._show_action_error(
+                "Impression impossible",
+                "Le rapport n'a pas ete imprime. Verifiez l'imprimante puis touchez Imprimer pour reessayer.",
+                exc,
+            )
+            return
+        QMessageBox.information(self, "Impression", "Rapport envoye a l'imprimante.")
 
     def show_artisan_stats(self):
         if not self.artisan_breakdown_data:
