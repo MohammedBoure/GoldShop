@@ -16,6 +16,11 @@ from PySide6.QtCore import Qt
 import qtawesome as qta
 
 from database.system_logger import active_user_id
+from ui.touch_design import apply_touch_button_defaults, apply_touch_input_defaults
+from ui.widgets.inventory.touch_product_entry import (
+    confirm_product_entry,
+    wrap_with_numpad,
+)
 from .product_name_selection import ProductNameSelectionDialog
 from .category_selection import CategorySelectionDialog
 
@@ -35,7 +40,8 @@ class QuickAddProductDialog(QDialog):
         self.selected_category_id = None
 
         self.setWindowTitle("Ajout Rapide & Vente")
-        self.setFixedSize(1000, 600)
+        self.setMinimumSize(1000, 640)
+        self.resize(1100, 700)
         self.setStyleSheet("QDialog { background-color: #f4f7fa; }")
 
         self.init_ui()
@@ -217,10 +223,35 @@ class QuickAddProductDialog(QDialog):
         self.spin_profit_margin.setRange(0, 1000000)
         self.spin_profit_margin.setButtonSymbols(QAbstractSpinBox.NoButtons)
 
+        for input_widget in (
+            self.inp_barcode,
+            self.inp_name_display,
+            self.inp_category_display,
+            self.combo_item_type,
+            self.combo_metal,
+            self.combo_location,
+            self.combo_supplier,
+            self.combo_receipt_mode,
+            self.combo_supplier_account,
+            self.combo_margin_type,
+            self.spin_qty,
+            self.spin_weight,
+            self.spin_metal_cost,
+            self.spin_labor_cost,
+            self.spin_profit_margin,
+        ):
+            apply_touch_input_defaults(input_widget)
+
+        for button in (self.btn_gen_barcode, self.btn_select_name, self.btn_select_category):
+            apply_touch_button_defaults(button)
+
         margin_lay = QHBoxLayout()
         margin_lay.setContentsMargins(0,0,0,0)
         margin_lay.addWidget(self.combo_margin_type, 1)
-        margin_lay.addWidget(self.spin_profit_margin, 2)
+        margin_lay.addWidget(
+            wrap_with_numpad(self, self.spin_profit_margin, "Marge benefice", allow_decimal=True),
+            2,
+        )
         margin_widget = QWidget()
         margin_widget.setLayout(margin_lay)
 
@@ -243,11 +274,27 @@ class QuickAddProductDialog(QDialog):
         grid.addLayout(create_vbox("Emplacement:", self.combo_location), 1, 2)
 
         grid.addLayout(create_vbox("Fournisseur:", self.combo_supplier), 2, 0)
-        grid.addLayout(create_vbox("Poids (g):", self.spin_weight), 2, 1)
-        grid.addLayout(create_vbox("Quantité (pcs):", self.spin_qty), 2, 2)
+        grid.addLayout(
+            create_vbox("Poids (g):", wrap_with_numpad(self, self.spin_weight, "Poids", allow_decimal=True)),
+            2,
+            1,
+        )
+        grid.addLayout(
+            create_vbox("Quantité (pcs):", wrap_with_numpad(self, self.spin_qty, "Quantite", allow_decimal=False)),
+            2,
+            2,
+        )
 
-        grid.addLayout(create_vbox("Coût Métal (par g):", self.spin_metal_cost), 3, 0)
-        grid.addLayout(create_vbox("Coût Façon (par g):", self.spin_labor_cost), 3, 1)
+        grid.addLayout(
+            create_vbox("Coût Métal (par g):", wrap_with_numpad(self, self.spin_metal_cost, "Cout metal", allow_decimal=True)),
+            3,
+            0,
+        )
+        grid.addLayout(
+            create_vbox("Coût Façon (par g):", wrap_with_numpad(self, self.spin_labor_cost, "Cout facon", allow_decimal=True)),
+            3,
+            1,
+        )
         grid.addLayout(create_vbox("Marge Bénéfice:", margin_widget), 3, 2)
 
         grid.addLayout(create_vbox("Traitement fournisseur:", self.combo_receipt_mode), 4, 0)
@@ -276,6 +323,10 @@ class QuickAddProductDialog(QDialog):
         btn_save.setFixedHeight(55)
         btn_save.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; font-size: 16px; border-radius: 8px;")
         btn_save.clicked.connect(self.save_and_sell)
+
+        apply_touch_button_defaults(btn_cancel, danger=True)
+        apply_touch_button_defaults(btn_kb)
+        apply_touch_button_defaults(btn_save, primary=True)
 
         btn_box.addWidget(btn_cancel)
         btn_box.addWidget(btn_kb)
@@ -447,6 +498,12 @@ class QuickAddProductDialog(QDialog):
             return
 
         w = self.spin_weight.value()
+        if self.combo_item_type.currentData() == "WEIGHT" and w <= 0:
+            QMessageBox.warning(self, "Erreur", "Indiquez un poids superieur a 0 g pour un article au poids.")
+            return
+        if self.spin_qty.value() <= 0:
+            QMessageBox.warning(self, "Erreur", "Indiquez une quantite superieure a 0.")
+            return
         mc = self.spin_metal_cost.value()
         lc = self.spin_labor_cost.value()
         margin = self.spin_profit_margin.value()
@@ -479,6 +536,26 @@ class QuickAddProductDialog(QDialog):
 
         try:
             receipt = self._receipt_posting_data()
+        except ValueError as e:
+            QMessageBox.warning(self, "Reception fournisseur", str(e))
+            return
+
+        supplier_label = self.combo_supplier.currentText() if hasattr(self.combo_supplier, "currentText") else ""
+        account_label = (
+            self.combo_supplier_account.currentText()
+            if hasattr(self.combo_supplier_account, "currentText")
+            else ""
+        )
+        if not confirm_product_entry(
+            self,
+            data,
+            receipt,
+            supplier_label=supplier_label,
+            account_label=account_label,
+        ):
+            return
+
+        try:
             if receipt:
                 success, message, _operation_id, new_id = self.manager.supplier_operations.post_stocked_goods_receipt(
                     supplier_id=receipt["supplier_id"],

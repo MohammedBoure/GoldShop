@@ -14,10 +14,20 @@ from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 
 from database.system_logger import active_user_id
+from ui.touch_design import (
+    apply_touch_button_defaults,
+    apply_touch_input_defaults,
+    apply_touch_table_defaults,
+)
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 from ui.dialogs.printer_label import LabelPrintPreviewDialog
 from ui.dialogs.Product_edit import ProductEditDialog
 from ui.deferred_loading import defer_initial_load
+from ui.widgets.inventory.touch_product_entry import (
+    after_save_options_text,
+    confirm_product_entry,
+    wrap_with_numpad,
+)
 from ._helpers import SortableTableWidgetItem, ProductNameSelectionDialog, load_label_config
 
 
@@ -181,6 +191,29 @@ class InventoryFormTab(QWidget):
         self.combo_margin_type.addItem("Fixe (DA)", "FIXED")
         self.combo_margin_type.addItem("Pourcentage (%)", "PERCENTAGE")
 
+        for input_widget in (
+            self.inp_barcode,
+            self.inp_name,
+            self.combo_item_type,
+            self.combo_category,
+            self.combo_metal,
+            self.combo_location,
+            self.combo_supplier,
+            self.combo_receipt_mode,
+            self.combo_supplier_account,
+            self.combo_margin_type,
+            self.spin_weight,
+            self.spin_qty,
+            self.spin_metal_cost,
+            self.spin_labor_cost,
+            self.spin_total_cost,
+            self.spin_selling_price,
+            self.spin_profit_margin,
+        ):
+            apply_touch_input_defaults(input_widget)
+        for button in (btn_gen, btn_choose):
+            apply_touch_button_defaults(button)
+
         # Signals
         self.spin_weight.valueChanged.connect(self.calculate_totals)
         self.spin_metal_cost.valueChanged.connect(self.calculate_totals)
@@ -193,7 +226,10 @@ class InventoryFormTab(QWidget):
         margin_lay = QHBoxLayout()
         margin_lay.setSpacing(5); margin_lay.setContentsMargins(0, 0, 0, 0)
         margin_lay.addWidget(self.combo_margin_type, 1)
-        margin_lay.addWidget(self.spin_profit_margin, 2)
+        margin_lay.addWidget(
+            wrap_with_numpad(self, self.spin_profit_margin, "Marge benefice", allow_decimal=True),
+            2,
+        )
         margin_widget = QWidget(); margin_widget.setLayout(margin_lay)
 
         # Grid layout
@@ -204,13 +240,37 @@ class InventoryFormTab(QWidget):
         grid.addLayout(vbox("Métal:", self.combo_metal),        1, 1)
         grid.addLayout(vbox("Emplacement:", self.combo_location), 1, 2)
         grid.addLayout(vbox("Fournisseur:", self.combo_supplier), 2, 0)
-        grid.addLayout(vbox("Poids (g):", self.spin_weight),    2, 1)
-        grid.addLayout(vbox("Quantité (pcs):", self.spin_qty),  2, 2)
-        grid.addLayout(vbox("Coût Métal (par g):", self.spin_metal_cost), 3, 0)
-        grid.addLayout(vbox("Coût Façon (par g):", self.spin_labor_cost), 3, 1)
+        grid.addLayout(
+            vbox("Poids (g):", wrap_with_numpad(self, self.spin_weight, "Poids", allow_decimal=True)),
+            2,
+            1,
+        )
+        grid.addLayout(
+            vbox("Quantité (pcs):", wrap_with_numpad(self, self.spin_qty, "Quantite", allow_decimal=False)),
+            2,
+            2,
+        )
+        grid.addLayout(
+            vbox("Coût Métal (par g):", wrap_with_numpad(self, self.spin_metal_cost, "Cout metal", allow_decimal=True)),
+            3,
+            0,
+        )
+        grid.addLayout(
+            vbox("Coût Façon (par g):", wrap_with_numpad(self, self.spin_labor_cost, "Cout facon", allow_decimal=True)),
+            3,
+            1,
+        )
         grid.addLayout(vbox("Marge Bénéfice:", margin_widget),  3, 2)
-        grid.addLayout(vbox("Coût Total / Achat:", self.spin_total_cost), 4, 0)
-        grid.addLayout(vbox("Prix Vente Fixe / Auto:", self.spin_selling_price), 4, 1)
+        grid.addLayout(
+            vbox("Coût Total / Achat:", wrap_with_numpad(self, self.spin_total_cost, "Cout total", allow_decimal=True)),
+            4,
+            0,
+        )
+        grid.addLayout(
+            vbox("Prix Vente Fixe / Auto:", wrap_with_numpad(self, self.spin_selling_price, "Prix vente", allow_decimal=True)),
+            4,
+            1,
+        )
 
         grid.addLayout(vbox("Traitement fournisseur:", self.combo_receipt_mode), 5, 0)
         grid.addLayout(vbox("Compte LOCAL / IMPORT:", self.combo_supplier_account), 5, 1)
@@ -231,6 +291,7 @@ class InventoryFormTab(QWidget):
         btn_clear.setStyleSheet(
             "background-color: #ecf0f1; color: #2c3e50; font-weight: bold; font-size: 16px; border-radius: 8px;"
         )
+        apply_touch_button_defaults(btn_clear)
         btn_clear.clicked.connect(self.clear_form)
 
         btn_kb = QPushButton(" ⌨️ Clavier")
@@ -239,6 +300,7 @@ class InventoryFormTab(QWidget):
         btn_kb.setStyleSheet(
             "background-color: #34495e; color: white; font-size: 16px; font-weight: bold; border-radius: 8px;"
         )
+        apply_touch_button_defaults(btn_kb)
         btn_kb.clicked.connect(self.show_virtual_keyboard)
 
         self.btn_save = QPushButton(" Ajouter le Produit")
@@ -248,6 +310,7 @@ class InventoryFormTab(QWidget):
         self.btn_save.setStyleSheet(
             "background-color: #27ae60; color: white; font-weight: bold; font-size: 18px; border-radius: 8px;"
         )
+        apply_touch_button_defaults(self.btn_save, primary=True)
         self.btn_save.clicked.connect(self.save_item)
 
         btn_box.addWidget(btn_clear)
@@ -263,6 +326,15 @@ class InventoryFormTab(QWidget):
         )
         recent_layout = QVBoxLayout(self.recent_wrapper)
 
+        self.lbl_after_save_hint = QLabel("")
+        self.lbl_after_save_hint.setVisible(False)
+        self.lbl_after_save_hint.setStyleSheet(
+            "font-size: 14px; font-weight: bold; color: #1e8449;"
+            " background-color: #eafaf1; border: 1px solid #82e0aa;"
+            " border-radius: 8px; padding: 8px 12px;"
+        )
+        recent_layout.addWidget(self.lbl_after_save_hint)
+
         self.table_recent = QTableWidget()
         cols = ["Code", "Article", "Poids U.", "Pds Reste", "Coût Façon", "Type Marge", "Marge", "P.Vente", "Actions"]
         self.table_recent.setColumnCount(len(cols))
@@ -272,12 +344,14 @@ class InventoryFormTab(QWidget):
         header.setSectionResizeMode(QHeaderView.Stretch)
         header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(8, QHeaderView.Fixed)
-        self.table_recent.setColumnWidth(8, 140)
+        self.table_recent.setColumnWidth(8, 170)
 
         self.table_recent.setSelectionBehavior(QTableWidget.SelectRows)
         self.table_recent.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table_recent.setAlternatingRowColors(True)
         self.table_recent.verticalHeader().setVisible(False)
+        self.table_recent.verticalHeader().setDefaultSectionSize(55)
+        apply_touch_table_defaults(self.table_recent)
         self.table_recent.verticalHeader().setDefaultSectionSize(55)
         self.table_recent.setSortingEnabled(True)
         self.table_recent.setStyleSheet("""
@@ -410,7 +484,16 @@ class InventoryFormTab(QWidget):
     def save_item(self):
         name = self.inp_name.text().strip()
         if not name:
-            QMessageBox.warning(self, "Erreur", "Le nom est obligatoire.")
+            QMessageBox.warning(self, "Erreur", "Le nom est obligatoire. Saisissez un nom ou utilisez le bouton de selection.")
+            return
+        if self.combo_category.currentData() is None:
+            QMessageBox.warning(self, "Erreur", "Selectionnez une categorie avant d'ajouter le produit.")
+            return
+        if self.combo_item_type.currentData() == "WEIGHT" and self.spin_weight.value() <= 0:
+            QMessageBox.warning(self, "Erreur", "Indiquez un poids superieur a 0 g pour un article au poids.")
+            return
+        if self.spin_qty.value() <= 0:
+            QMessageBox.warning(self, "Erreur", "Indiquez une quantite superieure a 0.")
             return
 
         data = {
@@ -433,6 +516,26 @@ class InventoryFormTab(QWidget):
 
         try:
             receipt = self._receipt_posting_data()
+        except ValueError as e:
+            QMessageBox.warning(self, "Reception fournisseur", str(e))
+            return
+
+        supplier_label = self.combo_supplier.currentText() if hasattr(self.combo_supplier, "currentText") else ""
+        account_label = (
+            self.combo_supplier_account.currentText()
+            if hasattr(self.combo_supplier_account, "currentText")
+            else ""
+        )
+        if not confirm_product_entry(
+            self,
+            data,
+            receipt,
+            supplier_label=supplier_label,
+            account_label=account_label,
+        ):
+            return
+
+        try:
             if receipt:
                 success, message, _operation_id, new_id = self.manager.supplier_operations.post_stocked_goods_receipt(
                     supplier_id=receipt["supplier_id"],
@@ -455,6 +558,9 @@ class InventoryFormTab(QWidget):
                 self.update_recent_table()
                 self.clear_form()
                 self.inp_barcode.setFocus()
+                if hasattr(self, "lbl_after_save_hint"):
+                    self.lbl_after_save_hint.setText(after_save_options_text(new_item_data.get("name", name)))
+                    self.lbl_after_save_hint.setVisible(True)
         except Exception as e:
             QMessageBox.critical(self, "Erreur", f"Impossible d'ajouter le produit : {e}")
 
@@ -520,7 +626,8 @@ class InventoryFormTab(QWidget):
             def make_btn(icon_name, color, bg, callback):
                 btn = QPushButton()
                 btn.setIcon(qta.icon(icon_name, color=color))
-                btn.setFixedSize(40, 40)
+                btn.setFixedSize(48, 48)
+                apply_touch_button_defaults(btn)
                 btn.setStyleSheet(f"background-color: {bg}; border-radius: 8px;")
                 btn.clicked.connect(callback)
                 return btn

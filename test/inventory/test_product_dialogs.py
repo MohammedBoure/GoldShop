@@ -19,6 +19,7 @@ except ModuleNotFoundError:
 from ui.dialogs.Product_edit import ProductEditDialog
 from ui.dialogs import quick_add_product
 from ui.dialogs.quick_add_product import QuickAddProductDialog
+from ui.widgets.inventory.touch_product_entry import build_product_entry_summary
 
 
 def combo(data=None):
@@ -373,6 +374,27 @@ class QuickAddProductTests(unittest.TestCase):
         self.assertEqual((kwargs["supplier_id"], kwargs["supplier_account_id"]), (4, 10))
         self.assertEqual(kwargs["user_id"], 8)
         self.assertEqual(dialog.added_item_id, 71)
+
+    def test_product_entry_summary_explains_supplier_receipt_effect(self):
+        summary = build_product_entry_summary(
+            {
+                "name": "Bracelet",
+                "item_type": "WEIGHT",
+                "weight": 3,
+                "quantity": 1,
+                "metal_cost_per_gram": 100,
+                "labor_cost_per_gram": 20,
+                "total_cost": 360,
+                "selling_price": 450,
+            },
+            {"supplier_account_id": 10},
+            supplier_label="Atelier",
+            account_label="LOCAL",
+        )
+
+        self.assertIn("Reception fournisseur a credit", summary)
+        self.assertIn("Atelier", summary)
+        self.assertIn("LOCAL", summary)
 
 
 if __name__ == "__main__":

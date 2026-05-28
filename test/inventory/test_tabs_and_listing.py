@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton
 
 try:
     import qtawesome as qta
@@ -450,6 +450,18 @@ class FormInputSectionTests(QtWidgetTestCase):
         self.assertEqual(len(barcode), 13)
         self.assertEqual(int(barcode[-1]), expected)
 
+    def test_touch_numeric_fields_expose_numpad_buttons(self):
+        form, _manager = self.make_form()
+
+        numpad_buttons = [
+            button
+            for button in form.findChildren(QPushButton)
+            if button.toolTip() == "Pave numerique"
+        ]
+
+        self.assertGreaterEqual(len(numpad_buttons), 6)
+        self.assertTrue(all(button.minimumHeight() >= 48 for button in numpad_buttons))
+
 
 class SessionTableSectionTests(QtWidgetTestCase):
     def make_table(self):
@@ -573,20 +585,27 @@ class BatchedInventoryFormTabTests(QtWidgetTestCase):
         tab, manager = self.make_tab()
         tab.form.inp_name.setText("Ring")
         tab.form.inp_barcode.setText("R-1")
+        tab.form.combo_category.addItem("Rings", 3)
+        tab.form.spin_weight.setValue(2.5)
         manager.inventory.add_item.return_value = 12
         manager.inventory.get_item_by_id.return_value = inventory_item(12, name="Ring")
         notified = MagicMock()
         tab.item_saved.connect(notified)
 
-        with patch.object(batch_module.StateManager, "save") as save:
+        with patch.object(batch_module.StateManager, "save") as save, patch(
+            "ui.widgets.inventory.touch_product_entry.QMessageBox.question",
+            return_value=QMessageBox.Yes,
+        ) as question:
             tab._save_item()
 
+        question.assert_called_once()
         manager.inventory.add_item.assert_called_once()
         manager.supplier_operations.post_stocked_goods_receipt.assert_not_called()
         self.assertEqual(tab.session_table.table.rowCount(), 1)
         save.assert_called_once()
         notified.assert_called_once_with()
         self.assertEqual(tab.form.inp_barcode.text(), "")
+        self.assertIn("Imprimer", tab.lbl_after_save_hint.text())
 
     def test_save_item_rejects_blank_name_without_inventory_write(self):
         tab, manager = self.make_tab()
@@ -600,6 +619,8 @@ class BatchedInventoryFormTabTests(QtWidgetTestCase):
     def test_supplier_receipt_mode_calls_atomic_service_instead_of_regular_add(self):
         tab, manager = self.make_tab()
         tab.form.inp_name.setText("Bracelet")
+        tab.form.combo_category.addItem("Bracelets", 3)
+        tab.form.spin_weight.setValue(3.0)
         tab.form.combo_supplier.addItem("Atelier", 5)
         manager.supplier_operations.get_supplier_accounts.return_value = [{"id": 10, "code": "LOCAL"}]
         tab.form.combo_receipt_mode.setCurrentIndex(1)
@@ -610,9 +631,13 @@ class BatchedInventoryFormTabTests(QtWidgetTestCase):
         token = batch_module.active_user_id.set(7)
         self.addCleanup(batch_module.active_user_id.reset, token)
 
-        with patch.object(batch_module.StateManager, "save"):
+        with patch.object(batch_module.StateManager, "save"), patch(
+            "ui.widgets.inventory.touch_product_entry.QMessageBox.question",
+            return_value=QMessageBox.Yes,
+        ) as question:
             tab._save_item()
 
+        self.assertIn("Reception fournisseur a credit", question.call_args.args[2])
         manager.inventory.add_item.assert_not_called()
         kwargs = manager.supplier_operations.post_stocked_goods_receipt.call_args.kwargs
         self.assertEqual((kwargs["supplier_id"], kwargs["supplier_account_id"]), (5, 10))
@@ -622,6 +647,8 @@ class BatchedInventoryFormTabTests(QtWidgetTestCase):
     def test_supplier_receipt_service_failure_does_not_show_saved_row(self):
         tab, manager = self.make_tab()
         tab.form.inp_name.setText("Bracelet")
+        tab.form.combo_category.addItem("Bracelets", 3)
+        tab.form.spin_weight.setValue(3.0)
         tab.form.combo_supplier.addItem("Atelier", 5)
         manager.supplier_operations.get_supplier_accounts.return_value = [{"id": 10, "code": "IMPORT"}]
         tab.form.combo_receipt_mode.setCurrentIndex(1)
@@ -629,7 +656,10 @@ class BatchedInventoryFormTabTests(QtWidgetTestCase):
             False, "ledger failed", None, None
         )
 
-        with patch.object(batch_module.QMessageBox, "critical") as critical:
+        with patch.object(batch_module.QMessageBox, "critical") as critical, patch(
+            "ui.widgets.inventory.touch_product_entry.QMessageBox.question",
+            return_value=QMessageBox.Yes,
+        ):
             tab._save_item()
 
         critical.assert_called_once()

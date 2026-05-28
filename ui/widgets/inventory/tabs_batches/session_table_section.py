@@ -10,6 +10,8 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 
+from ui.touch_design import apply_touch_button_defaults, apply_touch_table_defaults
+
 
 
 
@@ -61,6 +63,7 @@ class SessionTableSection(QGroupBox):
             "background-color: #e74c3c; color: white; font-weight: bold;"
             " font-size: 14px; padding: 5px 15px; border-radius: 6px;"
         )
+        apply_touch_button_defaults(btn_clear, danger=True)
         btn_clear.clicked.connect(self._clear_session)
 
         # تحديد المسافة بين النص والزر (مثلا 15 بيكسل)
@@ -85,11 +88,13 @@ class SessionTableSection(QGroupBox):
         hdr.setSectionResizeMode(QHeaderView.Stretch)
         hdr.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         hdr.setSectionResizeMode(5, QHeaderView.Fixed)
-        self.table.setColumnWidth(5, 140)
+        self.table.setColumnWidth(5, 170)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(60)
+        apply_touch_table_defaults(self.table)
         self.table.verticalHeader().setDefaultSectionSize(60)
         self.table.setStyleSheet("""
             QTableWidget { font-size: 15px; background-color: white; border: none; }
@@ -106,6 +111,7 @@ class SessionTableSection(QGroupBox):
         btn_up.setIcon(qta.icon("fa5s.chevron-up", color="white"))
         btn_up.setFixedSize(60, 80)
         btn_up.setCursor(Qt.PointingHandCursor)
+        apply_touch_button_defaults(btn_up)
         btn_up.setStyleSheet("background-color: #34495e; border-radius: 8px;")
         btn_up.clicked.connect(lambda: self._scroll(-1))
 
@@ -113,6 +119,7 @@ class SessionTableSection(QGroupBox):
         btn_down.setIcon(qta.icon("fa5s.chevron-down", color="white"))
         btn_down.setFixedSize(60, 80)
         btn_down.setCursor(Qt.PointingHandCursor)
+        apply_touch_button_defaults(btn_down)
         btn_down.setStyleSheet("background-color: #34495e; border-radius: 8px;")
         btn_down.clicked.connect(lambda: self._scroll(1))
 
@@ -228,7 +235,8 @@ class SessionTableSection(QGroupBox):
         def btn(icon_name, color, bg):
             b = QPushButton()
             b.setIcon(qta.icon(icon_name, color=color))
-            b.setFixedSize(35, 35)
+            b.setFixedSize(48, 48)
+            apply_touch_button_defaults(b)
             b.setStyleSheet(f"background-color: {bg}; border-radius: 6px;")
             return b
 

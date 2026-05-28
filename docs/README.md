@@ -28,6 +28,7 @@
 | [touch-auth-workflow.md](touch-auth-workflow.md) | تجربة تسجيل الدخول وتبديل الحسابات على شاشة لمس وحالات الحساب المحفوظ |
 | [touch-pos-workflow.md](touch-pos-workflow.md) | تجربة نقطة البيع على شاشة لمس وأزرار السلة والخصم والدفع |
 | [touch-clients-versements.md](touch-clients-versements.md) | تجربة العملاء والدفعات والرصيد المتاح من شاشة لمس |
+| [touch-inventory-product-entry.md](touch-inventory-product-entry.md) | Touch-first inventory product entry, numpad buttons, supplier receipt confirmation, and after-save options |
 | [credit-fournisseurs-2026-coverage-plan.md](credit-fournisseurs-2026-coverage-plan.md) | تحليل ملف موردين Excel وخطة تغطيته الكاملة والهجرة والمطابقة |
 | [credit-fournisseurs-supplier-implementation-prompts.md](credit-fournisseurs-supplier-implementation-prompts.md) | Prompts متسلسلة لتنفيذ تغطية قسم الموردين من ملف Excel بصورة مدققة |
 | [credit-fournisseurs-supplier-baseline.md](credit-fournisseurs-supplier-baseline.md) | Baseline القراءة فقط ومحلل نطاق أوراق الموردين في ملف Excel |

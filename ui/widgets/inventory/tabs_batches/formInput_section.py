@@ -11,6 +11,9 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, Signal
 import qtawesome as qta
 
+from ui.touch_design import apply_touch_button_defaults, apply_touch_input_defaults
+from ui.widgets.inventory.touch_product_entry import wrap_with_numpad
+
 # ============================================================
 # 3. FormInputSection — قسم حقول الإدخال
 # ============================================================
@@ -65,6 +68,7 @@ class FormInputSection(QWidget):
         btn_gen.setIcon(qta.icon("fa5s.magic", color="#d4af37"))
         btn_gen.setFixedSize(50, 45)
         btn_gen.setCursor(Qt.PointingHandCursor)
+        apply_touch_button_defaults(btn_gen)
         btn_gen.setStyleSheet("background-color: #ecf0f1; border: 2px solid #bdc3c7; border-radius: 8px;")
         btn_gen.clicked.connect(self._generate_barcode)
         bc_widget = self._hbox(self.inp_barcode, btn_gen)
@@ -81,6 +85,7 @@ class FormInputSection(QWidget):
         btn_name.setCursor(Qt.PointingHandCursor)
         btn_name.setToolTip("Choisir depuis la liste pré-définie")
         btn_name.setStyleSheet("background-color: #ecf0f1; border: 2px solid #bdc3c7; border-radius: 8px;")
+        apply_touch_button_defaults(btn_name)
         btn_name.clicked.connect(self._open_name_dialog)
         name_widget = self._hbox(self.inp_name, btn_name)
 
@@ -102,6 +107,7 @@ class FormInputSection(QWidget):
         btn_cat.setCursor(Qt.PointingHandCursor)
         btn_cat.setToolTip("Choisir une catégorie")
         btn_cat.setStyleSheet("background-color: #ecf0f1; border: 2px solid #bdc3c7; border-radius: 8px;")
+        apply_touch_button_defaults(btn_cat)
         btn_cat.clicked.connect(self._open_category_dialog)
         cat_widget = self._hbox(self.combo_category, btn_cat)
 
@@ -136,6 +142,7 @@ class FormInputSection(QWidget):
         btn_supp.setCursor(Qt.PointingHandCursor)
         btn_supp.setToolTip("Choisir un fournisseur")
         btn_supp.setStyleSheet("background-color: #ecf0f1; border: 2px solid #bdc3c7; border-radius: 8px;")
+        apply_touch_button_defaults(btn_supp)
         btn_supp.clicked.connect(self._open_supplier_dialog)
         supp_widget = self._hbox(self.combo_supplier, btn_supp)
 
@@ -156,11 +163,35 @@ class FormInputSection(QWidget):
 
         self.spin_profit_margin = self._dspin(suffix=" DA/g", max_val=100_000_000)
 
+        for input_widget in (
+            self.inp_barcode,
+            self.inp_name,
+            self.combo_item_type,
+            self.combo_category,
+            self.combo_metal,
+            self.combo_location,
+            self.combo_supplier,
+            self.combo_receipt_mode,
+            self.combo_supplier_account,
+            self.combo_margin_type,
+            self.spin_weight,
+            self.spin_qty,
+            self.spin_metal_cost,
+            self.spin_labor_cost,
+            self.spin_total_cost,
+            self.spin_selling_price,
+            self.spin_profit_margin,
+        ):
+            apply_touch_input_defaults(input_widget)
+
         margin_row = QHBoxLayout()
         margin_row.setSpacing(5)
         margin_row.setContentsMargins(0, 0, 0, 0)
         margin_row.addWidget(self.combo_margin_type, 1)
-        margin_row.addWidget(self.spin_profit_margin, 2)
+        margin_row.addWidget(
+            wrap_with_numpad(self, self.spin_profit_margin, "Marge benefice", allow_decimal=True),
+            2,
+        )
         margin_widget = QWidget()
         margin_widget.setLayout(margin_row)
 
@@ -189,13 +220,37 @@ class FormInputSection(QWidget):
         grid.addLayout(vbox("Métal:",              self.combo_metal),    1, 1)
         grid.addLayout(vbox("Emplacement:",        self.combo_location), 1, 2)
         grid.addLayout(vbox("Fournisseur:",        supp_widget),         2, 0)
-        grid.addLayout(vbox("Poids (g):",          self.spin_weight),    2, 1)
-        grid.addLayout(vbox("Quantité (pcs):",     self.spin_qty),       2, 2)
-        grid.addLayout(vbox("Coût Métal (par g):", self.spin_metal_cost),3, 0)
-        grid.addLayout(vbox("Coût Façon (par g):", self.spin_labor_cost),3, 1)
+        grid.addLayout(
+            vbox("Poids (g):", wrap_with_numpad(self, self.spin_weight, "Poids", allow_decimal=True)),
+            2,
+            1,
+        )
+        grid.addLayout(
+            vbox("Quantité (pcs):", wrap_with_numpad(self, self.spin_qty, "Quantite", allow_decimal=False)),
+            2,
+            2,
+        )
+        grid.addLayout(
+            vbox("Coût Métal (par g):", wrap_with_numpad(self, self.spin_metal_cost, "Cout metal", allow_decimal=True)),
+            3,
+            0,
+        )
+        grid.addLayout(
+            vbox("Coût Façon (par g):", wrap_with_numpad(self, self.spin_labor_cost, "Cout facon", allow_decimal=True)),
+            3,
+            1,
+        )
         grid.addLayout(vbox("Marge Bénéfice:",     margin_widget),       3, 2)
-        grid.addLayout(vbox("Coût Total / Achat:", self.spin_total_cost),4, 0)
-        grid.addLayout(vbox("Prix Vente Fixe / Auto:", self.spin_selling_price), 4, 1)
+        grid.addLayout(
+            vbox("Coût Total / Achat:", wrap_with_numpad(self, self.spin_total_cost, "Cout total", allow_decimal=True)),
+            4,
+            0,
+        )
+        grid.addLayout(
+            vbox("Prix Vente Fixe / Auto:", wrap_with_numpad(self, self.spin_selling_price, "Prix vente", allow_decimal=True)),
+            4,
+            1,
+        )
 
         grid.addLayout(vbox("Traitement fournisseur:", self.combo_receipt_mode), 5, 0)
         grid.addLayout(vbox("Compte LOCAL / IMPORT:", self.combo_supplier_account), 5, 1)
