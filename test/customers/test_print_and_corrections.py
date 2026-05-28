@@ -5,6 +5,7 @@ import sys
 import tempfile
 import types
 import unittest
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -12,7 +13,7 @@ from unittest.mock import MagicMock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, Qt, QDate
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QTreeWidgetItem
 
 try:
@@ -491,6 +492,73 @@ class ClientExcelTabTests(QtWidgetTestCase):
         tab.tbl.selectRow(1)
         tab._open_selected_document()
         tab._open_selected_client_details.assert_called_once_with()
+        self.assertFalse(tab.btn_sale_payments.isEnabled())
+
+    def test_legacy_credit_row_shows_nature_and_source_observation(self):
+        tab, _manager = self.make_tab()
+        row = {
+            "NO": "00901",
+            "record_type": "SALE",
+            "document_type": "FACTURE",
+            "source_type": "LEGACY_CLIENT_CREDIT",
+            "is_legacy_credit": "1",
+            "sale_id": 901,
+            "client_id": 8,
+            "Nom": "Aya",
+            "Dates": "2026-01-15",
+            "Objets": "Ancien solde",
+            "Poids": Decimal("2.500"),
+            "Prix": Decimal("200.00"),
+            "Vers": Decimal("50.00"),
+            "Reste_DA": Decimal("150.00"),
+            "Reste_g": Decimal("1.250"),
+            "Etat": "Partial",
+            "Observation": "Solde repris",
+            "legacy_source_ref": "CC-2026-R9",
+            "legacy_description": "Credit Client 2026",
+        }
+
+        tab._append_data_to_table([row])
+
+        self.assertEqual(tab.tbl.item(0, 1).text(), "Crédit ancien")
+        self.assertEqual(tab.tbl.item(0, 1).foreground().color(), QColor("#8e44ad"))
+        observation = tab.tbl.item(0, 13).text()
+        self.assertIn("Ancien Excel", observation)
+        self.assertIn("CC-2026-R9", observation)
+        self.assertIn("Solde repris", observation)
+
+    def test_legacy_credit_with_sale_keeps_payment_history_navigation(self):
+        tab, _manager = self.make_tab()
+        row = dict(self.rows()[0], source_type="LEGACY_CLIENT_CREDIT", is_legacy_credit=True)
+        tab._append_data_to_table([row])
+        tab._open_sale_payments = MagicMock()
+        tab._open_selected_client_details = MagicMock()
+
+        tab.tbl.selectRow(0)
+        tab._open_selected_document()
+
+        tab._open_sale_payments.assert_called_once_with(321)
+        tab._open_selected_client_details.assert_not_called()
+        self.assertTrue(tab.btn_sale_payments.isEnabled())
+
+    def test_legacy_credit_without_sale_opens_client_details(self):
+        tab, _manager = self.make_tab()
+        row = dict(
+            self.rows()[0],
+            NO="LEGACY-001",
+            sale_id=None,
+            source_type="LEGACY_CLIENT_CREDIT",
+            is_legacy_credit=True,
+        )
+        tab._append_data_to_table([row])
+        tab._open_sale_payments = MagicMock()
+        tab._open_selected_client_details = MagicMock()
+
+        tab.tbl.selectRow(0)
+        tab._open_selected_document()
+
+        tab._open_selected_client_details.assert_called_once_with()
+        tab._open_sale_payments.assert_not_called()
         self.assertFalse(tab.btn_sale_payments.isEnabled())
 
     def test_lazy_scroll_loads_next_page_only_when_more_data_is_available(self):
