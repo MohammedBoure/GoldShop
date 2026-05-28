@@ -11,6 +11,16 @@ from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+from ui.touch_design import (
+    apply_touch_button_defaults,
+    apply_touch_input_defaults,
+    apply_touch_table_defaults,
+)
+from ui.widgets.finance.finance_touch_helpers import (
+    build_transfer_summary,
+    confirm_finance_summary,
+    make_finance_numpad_button,
+)
 
 # =========================================================
 # 🟢 نافذة منبثقة جديدة لاختيار القطع الفيزيائية قبل تحويلها (محسنة لشاشات اللمس)
@@ -256,6 +266,7 @@ class TransferDialog(QDialog):
         self.combo_from = QComboBox()
         self.combo_from.setFixedHeight(45)
         self.combo_from.setStyleSheet("font-size: 15px; padding: 5px; border: 1px solid #bdc3c7; border-radius: 4px;")
+        apply_touch_input_defaults(self.combo_from)
         vbox_src.addWidget(self.combo_from)
         hbox_locs.addLayout(vbox_src)
 
@@ -271,6 +282,7 @@ class TransferDialog(QDialog):
         self.combo_to = QComboBox()
         self.combo_to.setFixedHeight(45)
         self.combo_to.setStyleSheet("font-size: 15px; padding: 5px; border: 1px solid #bdc3c7; border-radius: 4px;")
+        apply_touch_input_defaults(self.combo_to)
         vbox_dst.addWidget(self.combo_to)
         hbox_locs.addLayout(vbox_dst)
         
@@ -287,6 +299,7 @@ class TransferDialog(QDialog):
         self.combo_curr.setFixedHeight(45)
         self.combo_curr.setStyleSheet("font-size: 15px; padding: 5px; border: 1px solid #bdc3c7; border-radius: 4px; background-color: white;")
         self.combo_curr.currentIndexChanged.connect(self.on_curr_changed)
+        apply_touch_input_defaults(self.combo_curr)
         
         self.spin_amount = QDoubleSpinBox()
         self.spin_amount.setRange(0, 999999999)
@@ -300,6 +313,8 @@ class TransferDialog(QDialog):
             }
             QDoubleSpinBox:focus { border: 2px solid #3498db; background-color: #f1f8ff; }
         """)
+        apply_touch_input_defaults(self.spin_amount)
+        self.btn_amount_numpad = make_finance_numpad_button(self, self.spin_amount, "Montant transfert")
         
         self.btn_add = QPushButton(" Ajouter")
         self.btn_add.setIcon(qta.icon("fa5s.plus", color="white"))
@@ -310,6 +325,7 @@ class TransferDialog(QDialog):
             QPushButton:hover { background-color: #219150; }
         """)
         self.btn_add.clicked.connect(self.add_to_queue)
+        apply_touch_button_defaults(self.btn_add, primary=True)
 
         # 🟢 زر إضافي يظهر فقط للمعادن
         self.btn_select_metals = QPushButton(" Sélect. Pièces")
@@ -322,6 +338,7 @@ class TransferDialog(QDialog):
         """)
         self.btn_select_metals.clicked.connect(self.open_metal_selection)
         self.btn_select_metals.setVisible(False)
+        apply_touch_button_defaults(self.btn_select_metals)
 
         btn_add_all = QPushButton(" Vider la Source")
         btn_add_all.setIcon(qta.icon("fa5s.angle-double-down", color="white"))
@@ -333,8 +350,10 @@ class TransferDialog(QDialog):
             QPushButton:hover { background-color: #732d91; }
         """)
         btn_add_all.clicked.connect(self.add_all_balances_to_queue)
+        apply_touch_button_defaults(btn_add_all)
         
         add_layout.addWidget(self.spin_amount, stretch=2)
+        add_layout.addWidget(self.btn_amount_numpad)
         add_layout.addWidget(self.btn_select_metals, stretch=2)
         add_layout.addWidget(self.combo_curr, stretch=1)
         add_layout.addWidget(self.btn_add, stretch=1)
@@ -355,6 +374,7 @@ class TransferDialog(QDialog):
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setDefaultSectionSize(55)
         self.table.verticalHeader().setVisible(False)
+        apply_touch_table_defaults(self.table)
         self.table.setStyleSheet("""
             QTableWidget { border: 1px solid #dcdde1; font-size: 15px; background-color: white; border-radius: 5px; }
             QHeaderView::section { background-color: #ecf0f1; font-weight: bold; padding: 8px; border-bottom: 2px solid #2980b9; color: #2c3e50; }
@@ -369,6 +389,7 @@ class TransferDialog(QDialog):
         self.inp_note.setFixedHeight(45)
         self.inp_note.setPlaceholderText("Ex: Versement fin de journée...")
         self.inp_note.setStyleSheet("border: 1px solid #bdc3c7; border-radius: 4px; padding: 5px; font-size: 15px; background-color: white;")
+        apply_touch_input_defaults(self.inp_note)
         layout.addWidget(self.inp_note)
 
         btn_box = QHBoxLayout()
@@ -379,12 +400,14 @@ class TransferDialog(QDialog):
         self.btn_cancel.setFixedHeight(45)
         self.btn_cancel.setStyleSheet("background-color: #95a5a6; color: white; font-weight: bold; padding: 10px; border-radius: 5px; font-size: 14px;")
         self.btn_cancel.clicked.connect(self.reject)
+        apply_touch_button_defaults(self.btn_cancel)
         
         self.btn_kb = QPushButton("⌨️ Clavier")
         self.btn_kb.setCursor(Qt.PointingHandCursor)
         self.btn_kb.setFixedHeight(45)
         self.btn_kb.setStyleSheet("background-color: #34495e; color: white; font-weight: bold; padding: 10px; border-radius: 5px; font-size: 14px;")
         self.btn_kb.clicked.connect(self.show_virtual_keyboard)
+        apply_touch_button_defaults(self.btn_kb)
         
         self.btn_transfer = QPushButton(" Exécuter le Transfert")
         self.btn_transfer.setIcon(qta.icon("fa5s.check-double", color="white"))
@@ -395,6 +418,7 @@ class TransferDialog(QDialog):
             QPushButton:hover { background-color: #3498db; }
         """)
         self.btn_transfer.clicked.connect(self.do_batch_transfer)
+        apply_touch_button_defaults(self.btn_transfer, primary=True)
         
         btn_box.addWidget(self.btn_cancel)
         btn_box.addWidget(self.btn_kb)
@@ -543,6 +567,8 @@ class TransferDialog(QDialog):
         btn_del.setFlat(True)
         btn_del.setCursor(Qt.PointingHandCursor)
         btn_del.setIconSize(QSize(24, 24))
+        btn_del.setFixedSize(48, 48)
+        apply_touch_button_defaults(btn_del, danger=True)
         btn_del.clicked.connect(lambda _, r=row: self.remove_from_queue(r))
         self.table.setCellWidget(row, 2, btn_del)
 
@@ -572,7 +598,6 @@ class TransferDialog(QDialog):
             return
 
         final_list = []
-        summary_text = ""
         for item in self.transfers_queue:
             final_list.append({
                 'from_id': src_id,
@@ -581,15 +606,16 @@ class TransferDialog(QDialog):
                 'amount': item['amount'],
                 'metal_ids': item.get('metal_ids', []) # 🟢 تمرير معرفات القطع
             })
-            summary_text += f"- {item['amount']:,.2f} {item['currency_code']}\n"
 
-        confirm = QMessageBox.question(self, "Confirmation de Transfert", 
-            f"Confirmer le transfert de:\n{summary_text}\nDe: {self.combo_from.currentText()}\nVers: {self.combo_to.currentText()}",
-            QMessageBox.Yes | QMessageBox.No)
-        
-        if confirm == QMessageBox.Yes:
-            success, msg = self.manager.treasury.process_batch_transfer(final_list, 1, note)
-            if success:
-                self.accept()
-            else:
-                QMessageBox.critical(self, "Erreur", msg)
+        if not confirm_finance_summary(
+            self,
+            "Confirmer le transfert",
+            build_transfer_summary(self),
+        ):
+            return
+
+        success, msg = self.manager.treasury.process_batch_transfer(final_list, 1, note)
+        if success:
+            self.accept()
+        else:
+            QMessageBox.critical(self, "Erreur", msg)

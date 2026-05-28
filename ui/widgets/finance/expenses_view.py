@@ -11,6 +11,11 @@ import datetime
 import calendar
 
 from ui.deferred_loading import defer_initial_load
+from ui.touch_design import (
+    apply_touch_button_defaults,
+    apply_touch_input_defaults,
+    apply_touch_table_defaults,
+)
 from .expense_dialogs import ExpenseDialog
 
 class ExpensesView(QWidget):
@@ -53,6 +58,7 @@ class ExpensesView(QWidget):
         btn_add.setCursor(Qt.PointingHandCursor)
         btn_add.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; font-size: 15px; border-radius: 6px; padding: 0 15px;")
         btn_add.clicked.connect(self.open_add_dialog)
+        apply_touch_button_defaults(btn_add, primary=True)
         header_layout.addWidget(btn_add)
         
         layout.addLayout(header_layout)
@@ -69,6 +75,7 @@ class ExpensesView(QWidget):
         for i, m in enumerate(months):
             self.filter_month.addItem(m, i + 1)
         self.filter_month.setCurrentIndex(datetime.datetime.now().month - 1)
+        apply_touch_input_defaults(self.filter_month)
 
         self.filter_year = QComboBox()
         self.filter_year.setFixedHeight(35)
@@ -76,22 +83,27 @@ class ExpensesView(QWidget):
         for y in range(current_year - 5, current_year + 2):
             self.filter_year.addItem(str(y), y)
         self.filter_year.setCurrentText(str(current_year))
+        apply_touch_input_defaults(self.filter_year)
 
         self.filter_type = QComboBox()
         self.filter_type.setFixedHeight(35)
         self.filter_type.addItems(["All", "OPERATIONAL", "PERSONAL_DRAWING", "ZAKAT"])
+        apply_touch_input_defaults(self.filter_type)
 
         self.filter_location = QComboBox()
         self.filter_location.setFixedHeight(35)
+        apply_touch_input_defaults(self.filter_location)
 
         self.filter_currency = QComboBox()
         self.filter_currency.setFixedHeight(35)
+        apply_touch_input_defaults(self.filter_currency)
 
         btn_refresh = QPushButton(" Actualiser")
         btn_refresh.setIcon(qta.icon("fa5s.sync-alt", color="white"))
         btn_refresh.setFixedHeight(35)
         btn_refresh.setStyleSheet("background-color: #2980b9; color: white; font-weight: bold; font-size: 14px; border-radius: 6px; padding: 0 15px;")
         btn_refresh.clicked.connect(self.refresh_data) # 🟢 ربط بدالة التحديث الكامل
+        apply_touch_button_defaults(btn_refresh)
 
         filter_layout.addWidget(QLabel("Mois:"))
         filter_layout.addWidget(self.filter_month)
@@ -129,6 +141,7 @@ class ExpensesView(QWidget):
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.verticalHeader().setDefaultSectionSize(50) 
+        apply_touch_table_defaults(self.table)
         self.table.setStyleSheet("""
             QTableWidget { font-size: 14px; border: 1px solid #dcdde1; border-radius: 6px; background-color: white; }
             QHeaderView::section { background-color: #ecf0f1; font-weight: bold; padding: 10px; border-bottom: 2px solid #2980b9; color: #2c3e50; font-size: 13px;}
@@ -282,17 +295,19 @@ class ExpensesView(QWidget):
                 
                 btn_edit = QPushButton()
                 btn_edit.setIcon(qta.icon("fa5s.pen", color="white"))
-                btn_edit.setFixedSize(35, 35) 
+                btn_edit.setFixedSize(48, 48) 
                 btn_edit.setCursor(Qt.PointingHandCursor)
                 btn_edit.setStyleSheet("background-color: #2980b9; border-radius: 6px;")
                 btn_edit.clicked.connect(lambda _, d=exp: self.open_edit_dialog(d))
+                apply_touch_button_defaults(btn_edit)
                 
                 btn_del = QPushButton()
                 btn_del.setIcon(qta.icon("fa5s.trash", color="white"))
-                btn_del.setFixedSize(35, 35) 
+                btn_del.setFixedSize(48, 48) 
                 btn_del.setCursor(Qt.PointingHandCursor)
                 btn_del.setStyleSheet("background-color: #e74c3c; border-radius: 6px;")
                 btn_del.clicked.connect(lambda _, eid=exp['id']: self.delete_expense(eid))
+                apply_touch_button_defaults(btn_del, danger=True)
 
                 lay_btns.addWidget(btn_edit)
                 lay_btns.addWidget(btn_del)

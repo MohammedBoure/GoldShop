@@ -635,19 +635,27 @@ class TillAuditAndCloseDialogTests(QtWidgetTestCase):
     def test_close_session_returns_physical_counts_and_requires_confirmation_for_gap(self):
         dialog = CloseSessionDialog(self._manager(), 10, "Sales", self._pos_parent())
         self.addCleanup(dialog.close)
+        self.assertGreaterEqual(dialog.btn_numpad.minimumHeight(), TOUCH_BUTTON_HEIGHT)
         spin = dialog.table.cellWidget(0, 2)
         spin.setValue(75.0)
         dialog.txt_notes.setText("counted")
         dialog.accept = MagicMock()
 
-        with patch(
-            "ui.dialogs.close_session.QMessageBox.warning",
-            side_effect=[QMessageBox.No, QMessageBox.Yes],
+        with (
+            patch(
+                "ui.dialogs.close_session.QMessageBox.warning",
+                side_effect=[QMessageBox.No, QMessageBox.Yes],
+            ),
+            patch(
+                "ui.dialogs.close_session.QMessageBox.question",
+                return_value=QMessageBox.Yes,
+            ) as question,
         ):
             dialog.validate_and_accept()
             dialog.validate_and_accept()
 
         dialog.accept.assert_called_once_with()
+        self.assertIn("Verifier les montants", question.call_args.args[2])
         counts, notes = dialog.get_data()
         self.assertEqual(counts, {1: 75.0})
         self.assertEqual(notes, "counted")

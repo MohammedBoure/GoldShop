@@ -13,6 +13,11 @@ from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 from ui.tools.virtual_numpad import VirtualNumpad
 
 from ui.widgets.finance.transfer_dialog import MetalSelectionDialog
+from ui.touch_design import apply_touch_button_defaults, apply_touch_input_defaults
+from ui.widgets.finance.finance_touch_helpers import (
+    build_cashbox_transaction_summary,
+    confirm_finance_summary,
+)
 # 🟢 استدعاء نافذة اختيار الزبون الاحترافية
 from ui.dialogs.client_selection import ClientSelectionDialog
 
@@ -85,11 +90,14 @@ class TransactionDialog(QDialog):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(5)
         lay.addWidget(widget)
-        btn = QPushButton("🔢")
+        btn = QPushButton("123")
+        btn.setObjectName("btn_finance_transaction_numpad")
+        btn.setToolTip("Pavé numérique")
         btn.setFixedSize(50, 45)
         btn.setCursor(Qt.PointingHandCursor)
         btn.setStyleSheet("background-color: #34495e; color: white; border-radius: 6px; font-size: 20px;")
         btn.clicked.connect(lambda: self.open_numpad(widget, title))
+        apply_touch_button_defaults(btn)
         lay.addWidget(btn)
         return lay
 
@@ -132,6 +140,7 @@ class TransactionDialog(QDialog):
         self.btn_clear_client.setStyleSheet("color: #e74c3c; border: none; font-weight: bold; font-size: 16px; background: transparent;")
         self.btn_clear_client.clicked.connect(self.clear_client_selection)
         self.btn_clear_client.setVisible(False) # مخفي افتراضياً
+        apply_touch_button_defaults(self.btn_clear_client, danger=True)
 
         self.btn_select_client = QPushButton(" 🔍 Choisir")
         self.btn_select_client.setCursor(Qt.PointingHandCursor)
@@ -140,6 +149,7 @@ class TransactionDialog(QDialog):
             QPushButton:hover { background-color: #2c3e50; }
         """)
         self.btn_select_client.clicked.connect(self.open_client_selection)
+        apply_touch_button_defaults(self.btn_select_client)
 
         client_lay.addWidget(self.lbl_selected_client)
         client_lay.addStretch()
@@ -150,10 +160,12 @@ class TransactionDialog(QDialog):
         self.combo_loc = QComboBox()
         self.combo_loc.setStyleSheet(f"QComboBox {{ {base_style} }} QComboBox:focus {focus_style}")
         self._load_locations(self.default_loc_id)
+        apply_touch_input_defaults(self.combo_loc)
 
         self.combo_currency = QComboBox()
         self.combo_currency.setStyleSheet(f"QComboBox {{ {base_style} }} QComboBox:focus {focus_style}")
         self._load_currencies(self.default_curr_id)
+        apply_touch_input_defaults(self.combo_currency)
 
         self.chk_assayed = QCheckBox("☑️ Titre Confirmé (Assayed)")
         self.chk_assayed.setStyleSheet("font-weight: bold; color: #27ae60; font-size: 15px; padding: 5px;")
@@ -172,6 +184,7 @@ class TransactionDialog(QDialog):
 
         color = '#27ae60' if self.t_type=='IN' else '#c0392b'
         self.spin_amount.setStyleSheet(f"QDoubleSpinBox {{ {base_style} color: {color}; font-size: 22px; }} QDoubleSpinBox:focus {focus_style}")
+        apply_touch_input_defaults(self.spin_amount)
         amt_lay.addLayout(self.create_numpad_row(self.spin_amount, "Montant / Poids"))
 
         self.chk_casse = QCheckBox("Métal Cassé (Fonte Physique)")
@@ -186,16 +199,19 @@ class TransactionDialog(QDialog):
         self.spin_poids_brut = QDoubleSpinBox(); self.spin_poids_brut.setButtonSymbols(QAbstractSpinBox.NoButtons)
         self.spin_poids_brut.setRange(0, 100000); self.spin_poids_brut.setDecimals(3); self.spin_poids_brut.setSuffix(" g")
         self.spin_poids_brut.setStyleSheet(f"QDoubleSpinBox {{ {base_style} color: #34495e; }}")
+        apply_touch_input_defaults(self.spin_poids_brut)
         self.spin_poids_brut.valueChanged.connect(self.calculate_net_weight)
 
         self.spin_perte = QDoubleSpinBox(); self.spin_perte.setButtonSymbols(QAbstractSpinBox.NoButtons)
         self.spin_perte.setRange(0, 10000); self.spin_perte.setDecimals(3); self.spin_perte.setSuffix(" g")
         self.spin_perte.setStyleSheet(f"QDoubleSpinBox {{ {base_style} color: #c0392b; }}")
+        apply_touch_input_defaults(self.spin_perte)
         self.spin_perte.valueChanged.connect(self.calculate_net_weight)
 
         self.spin_titre_out = QDoubleSpinBox(); self.spin_titre_out.setButtonSymbols(QAbstractSpinBox.NoButtons)
         self.spin_titre_out.setRange(1, 1000); self.spin_titre_out.setDecimals(1); self.spin_titre_out.setSuffix(" ‰"); self.spin_titre_out.setValue(750.0)
         self.spin_titre_out.setStyleSheet(f"QDoubleSpinBox {{ {base_style} color: #27ae60; }}")
+        apply_touch_input_defaults(self.spin_titre_out)
         self.spin_titre_out.valueChanged.connect(self.calculate_net_weight)
 
         casse_layout.addRow(QLabel("Poids Brut:"), self.create_numpad_row(self.spin_poids_brut, "Poids Brut"))
@@ -214,6 +230,7 @@ class TransactionDialog(QDialog):
         self.txt_desc.setPlaceholderText("Motif...")
         self.txt_desc.setMaximumHeight(80)
         self.txt_desc.setStyleSheet(f"QTextEdit {{ {base_style} }} QTextEdit:focus {focus_style}")
+        apply_touch_input_defaults(self.txt_desc)
 
         def add_row_styled(label_text, widget_or_layout):
             lbl = QLabel(label_text); lbl.setStyleSheet(lbl_style)
@@ -245,6 +262,7 @@ class TransactionDialog(QDialog):
             QPushButton:hover { background-color: #e67e22; }
         """)
         self.btn_select_metals.clicked.connect(self.open_metal_selection)
+        apply_touch_button_defaults(self.btn_select_metals)
 
         self.btn_select_metals.setVisible(False)
         self.lbl_table.setVisible(False)
@@ -261,16 +279,19 @@ class TransactionDialog(QDialog):
         btn_cancel.setFixedHeight(55)
         btn_cancel.setStyleSheet("background-color: #95a5a6; color: white; font-weight: bold; font-size: 16px; border-radius: 8px;")
         btn_cancel.clicked.connect(self.reject)
+        apply_touch_button_defaults(btn_cancel)
 
         btn_kb = QPushButton("⌨️ Texte")
         btn_kb.setFixedHeight(55)
         btn_kb.setStyleSheet("background-color: #34495e; color: white; font-weight: bold; font-size: 16px; border-radius: 8px;")
         btn_kb.clicked.connect(self.show_virtual_keyboard)
+        apply_touch_button_defaults(btn_kb)
 
         btn_confirm = QPushButton("✔ Confirmer")
         btn_confirm.setFixedHeight(55)
         btn_confirm.setStyleSheet(f"background-color: {color}; color: white; font-weight: bold; font-size: 16px; border-radius: 8px;")
         btn_confirm.clicked.connect(self.validate_and_accept)
+        apply_touch_button_defaults(btn_confirm, primary=True)
 
         btn_box.addWidget(btn_cancel)
         btn_box.addWidget(btn_kb)
@@ -448,6 +469,13 @@ class TransactionDialog(QDialog):
             if self.spin_amount.value() <= 0:
                 QMessageBox.warning(self, "Erreur", "Le montant/poids doit être supérieur à zéro.")
                 return
+
+        if isinstance(self, QWidget) and not confirm_finance_summary(
+            self,
+            "Confirmer le mouvement",
+            build_cashbox_transaction_summary(self),
+        ):
+            return
 
         self.accept()
 

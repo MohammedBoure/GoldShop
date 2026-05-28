@@ -18,6 +18,11 @@ from ui.tools.virtual_numpad import VirtualNumpad
 
 # Physical Metal Selection
 from ui.widgets.finance.transfer_dialog import MetalSelectionDialog
+from ui.touch_design import apply_touch_button_defaults, apply_touch_input_defaults
+from ui.widgets.finance.finance_touch_helpers import (
+    build_expense_summary,
+    confirm_finance_summary,
+)
 
 class ExpenseDialog(QDialog):
     def __init__(self, manager, edit_data=None, parent=None):
@@ -105,6 +110,12 @@ class ExpenseDialog(QDialog):
         if not self.combo_category.currentData():
             QMessageBox.warning(self, "Erreur", "Veuillez sélectionner une catégorie.")
             return
+        if isinstance(self, QWidget) and not confirm_finance_summary(
+            self,
+            "Confirmer la depense",
+            build_expense_summary(self),
+        ):
+            return
 
         self.close_keyboard()
         self.accept()
@@ -152,13 +163,17 @@ class ExpenseDialog(QDialog):
         # 🟢 ارتفاع معدل (45px بدلاً من 50px)
         self.spin_amount.setFixedHeight(45)
         self.spin_amount.setStyleSheet(input_style + " font-weight: bold; color: #c0392b;")
+        apply_touch_input_defaults(self.spin_amount)
         n_lay.addWidget(self.spin_amount)
 
         btn_num = QPushButton("🔢")
+        btn_num.setObjectName("btn_finance_expense_numpad")
+        btn_num.setToolTip("Pavé numérique")
         btn_num.setFixedSize(60, 45)
         btn_num.setCursor(Qt.PointingHandCursor)
         btn_num.setStyleSheet("background-color: #34495e; color: white; border-radius: 6px; font-size: 20px;")
         btn_num.clicked.connect(lambda: self.open_numpad(self.spin_amount, "Montant"))
+        apply_touch_button_defaults(btn_num)
         n_lay.addWidget(btn_num)
 
         self.btn_select_metals = QPushButton(" Sélect. Pièces")
@@ -168,6 +183,7 @@ class ExpenseDialog(QDialog):
         self.btn_select_metals.setStyleSheet("background-color: #d35400; color: white; font-weight: bold; font-size: 15px; border-radius: 6px;")
         self.btn_select_metals.clicked.connect(self.open_metal_selection)
         self.btn_select_metals.setVisible(False)
+        apply_touch_button_defaults(self.btn_select_metals)
 
         amt_lay.addWidget(self.numpad_widget)
         amt_lay.addWidget(self.btn_select_metals)
@@ -201,6 +217,16 @@ class ExpenseDialog(QDialog):
         self.txt_desc.setStyleSheet(input_style)
         self.txt_desc.setPlaceholderText("Détails supplémentaires...")
 
+        for widget in (
+            self.combo_currency,
+            self.combo_location,
+            self.combo_type,
+            self.combo_category,
+            self.inp_beneficiary,
+            self.txt_desc,
+        ):
+            apply_touch_input_defaults(widget)
+
         self.chk_deduct_cash = QCheckBox(" Déduire automatiquement de la caisse/coffre")
         self.chk_deduct_cash.setChecked(True)
         self.chk_deduct_cash.setStyleSheet("font-size: 15px; font-weight: bold; color: #d35400; margin-top: 5px;")
@@ -232,18 +258,21 @@ class ExpenseDialog(QDialog):
         btn_cancel.setCursor(Qt.PointingHandCursor)
         btn_cancel.setStyleSheet("background-color: #95a5a6; color: white; font-weight: bold; font-size: 16px; border-radius: 6px;")
         btn_cancel.clicked.connect(self.reject)
+        apply_touch_button_defaults(btn_cancel)
 
         btn_kb = QPushButton("⌨️ Clavier")
         btn_kb.setFixedHeight(50)
         btn_kb.setCursor(Qt.PointingHandCursor)
         btn_kb.setStyleSheet("background-color: #34495e; color: white; font-weight: bold; font-size: 16px; border-radius: 6px;")
         btn_kb.clicked.connect(self.show_virtual_keyboard)
+        apply_touch_button_defaults(btn_kb)
 
         btn_confirm = QPushButton("✔ Enregistrer la Dépense")
         btn_confirm.setFixedHeight(50)
         btn_confirm.setCursor(Qt.PointingHandCursor)
         btn_confirm.setStyleSheet("background-color: #27ae60; color: white; font-size: 16px; font-weight: bold; border-radius: 6px;")
         btn_confirm.clicked.connect(self.accept_dialog)
+        apply_touch_button_defaults(btn_confirm, primary=True)
 
         bottom_layout.addWidget(btn_cancel, 1)
         bottom_layout.addWidget(btn_kb, 1)

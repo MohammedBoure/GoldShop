@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox, QPushButton
 
 try:
     import qtawesome  # noqa: F401
@@ -27,6 +27,7 @@ from ui.widgets.finance.cashbox_view import CashBoxView
 from ui.widgets.finance.expense_dialogs import ExpenseDialog
 from ui.widgets.finance.expenses_view import ExpensesView
 from ui.widgets.finance.treasury_dashboard import TreasuryDashboard
+from ui.touch_design import TOUCH_BUTTON_HEIGHT
 
 
 class QtWidgetTestCase(unittest.TestCase):
@@ -198,7 +199,7 @@ class ExpenseValidationHarness:
         self.accept = MagicMock()
 
 
-class ExpenseDialogValidationTests(unittest.TestCase):
+class ExpenseDialogValidationTests(QtWidgetTestCase):
     def test_zero_nonfinite_and_missing_location_are_refused(self):
         invalid_cases = (
             (0, 2),
@@ -220,6 +221,27 @@ class ExpenseDialogValidationTests(unittest.TestCase):
 
         dialog.close_keyboard.assert_called_once_with()
         dialog.accept.assert_called_once_with()
+
+    def test_expense_dialog_has_touch_numpad_and_summary_confirmation(self):
+        manager = finance_manager()
+        manager.currencies.get_all_currencies.return_value = [{"id": 1, "code": "DZD"}]
+        manager.treasury.get_all_locations.return_value = [{"id": 2, "name": "Caisse", "type": "REGISTER"}]
+        manager.expense_categories.get_all.return_value = [{"id": 5, "name": "Loyer"}]
+        dialog = self.keep_widget(ExpenseDialog(manager))
+
+        numpad = dialog.findChild(QPushButton, "btn_finance_expense_numpad")
+        self.assertIsNotNone(numpad)
+        self.assertGreaterEqual(numpad.minimumHeight(), TOUCH_BUTTON_HEIGHT)
+
+        dialog.spin_amount.setValue(25)
+        with patch(
+            "ui.widgets.finance.expense_dialogs.confirm_finance_summary",
+            return_value=False,
+        ) as confirm:
+            dialog.accept_dialog()
+
+        confirm.assert_called_once()
+        self.assertNotEqual(dialog.result(), QDialog.Accepted)
 
 
 class ExpensesViewTests(QtWidgetTestCase):

@@ -416,14 +416,30 @@ class TransferDialogLogicTests(unittest.TestCase):
         with patch(
             "ui.widgets.finance.transfer_dialog.QMessageBox.question",
             return_value=QMessageBox.Yes,
-        ):
+        ) as question:
             dialog.do_batch_transfer()
 
         transfers = dialog.manager.treasury.process_batch_transfer.call_args.args[0]
         self.assertEqual(transfers[1]["metal_ids"], [7, 8])
         self.assertEqual(transfers[1]["from_id"], 4)
         self.assertEqual(transfers[1]["to_id"], 9)
+        self.assertIn("Verifier le transfert", question.call_args.args[2])
         dialog.accept.assert_called_once_with()
+
+    def test_batch_transfer_can_be_cancelled_from_summary_confirmation(self):
+        dialog = TransferHarness()
+        dialog.transfers_queue = [
+            {"currency_id": 1, "currency_code": "DZD", "amount": 100, "metal_ids": []},
+        ]
+
+        with patch(
+            "ui.widgets.finance.transfer_dialog.QMessageBox.question",
+            return_value=QMessageBox.No,
+        ):
+            dialog.do_batch_transfer()
+
+        dialog.manager.treasury.process_batch_transfer.assert_not_called()
+        dialog.accept.assert_not_called()
 
     def test_batch_transfer_rejects_identical_source_and_destination(self):
         dialog = TransferHarness()
