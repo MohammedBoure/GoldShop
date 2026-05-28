@@ -561,6 +561,55 @@ class ClientExcelTabTests(QtWidgetTestCase):
         tab._open_sale_payments.assert_not_called()
         self.assertFalse(tab.btn_sale_payments.isEnabled())
 
+    def test_summary_includes_legacy_credit_totals_only_for_factures(self):
+        tab, _manager = self.make_tab()
+        legacy_facture = dict(
+            self.rows()[0],
+            source_type="LEGACY_CLIENT_CREDIT",
+            is_legacy_credit=True,
+            Reste_DA=Decimal("150.00"),
+            Reste_g=Decimal("1.25"),
+        )
+        legacy_payment = dict(
+            self.rows()[1],
+            source_type="LEGACY_CLIENT_CREDIT",
+            is_legacy_credit=True,
+            Reste_DA=Decimal("999.00"),
+            Reste_g=Decimal("9.99"),
+        )
+        tab.loaded_documents = [legacy_facture, legacy_payment, self.rows()[2]]
+
+        tab._update_loaded_summary()
+
+        summary = tab.lbl_summary.text()
+        self.assertIn("Factures : 1", summary)
+        self.assertIn("Versements : 2", summary)
+        self.assertIn("Crédit ancien : 1", summary)
+        self.assertIn("Dette ancienne : 150.00 DA", summary)
+        self.assertIn("Poids ancien : 1.25 g", summary)
+        self.assertNotIn("999.00", summary)
+
+    def test_summary_does_not_double_count_legacy_duplicate_from_lazy_pages(self):
+        tab, manager = self.make_tab()
+        legacy_facture = dict(
+            self.rows()[0],
+            source_type="LEGACY_CLIENT_CREDIT",
+            is_legacy_credit=True,
+        )
+        tab.page_limit = 1
+        manager.sales.get_excel_style_transactions_paginated.side_effect = [
+            [legacy_facture],
+            [legacy_facture],
+        ]
+
+        tab.load_excel_data(reset=True)
+        tab.load_excel_data(reset=False)
+
+        summary = tab.lbl_summary.text()
+        self.assertEqual(len(tab.loaded_documents), 1)
+        self.assertIn("Crédit ancien : 1", summary)
+        self.assertIn("Dette ancienne : 150.00 DA", summary)
+
     def test_lazy_scroll_loads_next_page_only_when_more_data_is_available(self):
         tab, _manager = self.make_tab()
         tab.tbl.verticalScrollBar().setMaximum(100)

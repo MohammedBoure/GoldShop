@@ -545,11 +545,26 @@ class ClientExcelTab(QWidget):
             for row in self.loaded_documents
             if row.get('document_type') == 'FACTURE'
         )
-        self.lbl_summary.setText(
+        legacy_factures = [
+            row for row in self.loaded_documents
+            if row.get('document_type') == 'FACTURE' and self._is_legacy_credit(row)
+        ]
+        legacy_count = len(legacy_factures)
+        legacy_debt = sum(float(row.get('Reste_DA') or row.get('reste_da') or 0) for row in legacy_factures)
+        legacy_weight = sum(float(row.get('Reste_g') or row.get('reste_g') or 0) for row in legacy_factures)
+        summary = (
             f"Résultats chargés : {len(self.loaded_documents)} document(s)  |  "
             f"Factures : {factures}  |  Versements : {versements}  |  "
             f"Disponible libre : {available:,.2f} DA  |  Dette factures : {debt:,.2f} DA"
         )
+        if legacy_count:
+            summary += (
+                f"  |  Crédit ancien : {legacy_count}"
+                f"  |  Dette ancienne : {legacy_debt:,.2f} DA"
+            )
+            if legacy_weight > 0.005:
+                summary += f"  |  Poids ancien : {legacy_weight:.2f} g"
+        self.lbl_summary.setText(summary)
 
     def _on_selection_changed(self):
         has_selection = len(self.tbl.selectedItems()) > 0
