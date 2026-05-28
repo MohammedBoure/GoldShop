@@ -1,13 +1,17 @@
+import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from PySide6.QtWidgets import QDialog, QMessageBox
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton
 
 from ui.widgets.sales.multi_currency_dialog._payment_calculator import PaymentCalculator
 from ui.widgets.sales.multi_currency_dialog.multi_currency_payment_dialog import MultiCurrencyPaymentDialog
 from ui.widgets.sales.payment_distribution_dialog import PaymentDistributionDialog
 from ui.widgets.sales.weighted_versement_conversion_dialog import WeightedVersementConversionDialog
+from ui.touch_design import TOUCH_BUTTON_HEIGHT
 
 
 class FakeSpin:
@@ -116,6 +120,25 @@ class PaymentDistributionLogicTests(unittest.TestCase):
         self.assertEqual(items[0]["remaining_weight"], 5.0)
         self.assertEqual(items[1]["allocated_paid_weight"], 0.0)
         dialog.accept.assert_called_once_with()
+
+
+class PaymentDistributionTouchTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_distribution_dialog_exposes_numpad_buttons_for_allocations(self):
+        dialog = PaymentDistributionDialog(
+            [{"name": "Ring", "cart_line_total": 100, "item_type": "WEIGHT", "cart_sold_weight": 2}],
+            total_paid=50,
+        )
+        self.addCleanup(dialog.close)
+
+        buttons = dialog.findChildren(QPushButton)
+        numpad_buttons = [button for button in buttons if button.toolTip() == "Pav\u00e9 num\u00e9rique"]
+
+        self.assertEqual(len(numpad_buttons), 1)
+        self.assertGreaterEqual(numpad_buttons[0].minimumHeight(), TOUCH_BUTTON_HEIGHT)
 
 
 class WeightedConversionLogicTests(unittest.TestCase):

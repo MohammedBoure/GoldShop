@@ -9,6 +9,11 @@ from PySide6.QtCore import QDateTime, Qt
 
 # Import the virtual keyboard dialog
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+from ui.touch_design import (
+    apply_touch_button_defaults,
+    apply_touch_input_defaults,
+    apply_touch_table_defaults,
+)
 
 class AdvancedPaymentDialog(QDialog):
     """
@@ -65,6 +70,25 @@ class AdvancedPaymentDialog(QDialog):
         self._close_keyboard()
         super().reject()
 
+    def open_numpad_for_spinbox(self, spinbox, title="Saisie"):
+        from ui.tools.virtual_numpad import VirtualNumpad
+
+        pad = VirtualNumpad(
+            title,
+            mode="direct",
+            target_widget=spinbox,
+            allow_decimal=True,
+            parent=self,
+        )
+        return pad.exec()
+
+    def create_numpad_button(self, spinbox, title="Saisie"):
+        button = QPushButton("123")
+        button.setToolTip("Pavé numérique")
+        apply_touch_button_defaults(button)
+        button.clicked.connect(lambda: self.open_numpad_for_spinbox(spinbox, title))
+        return button
+
     def init_ui(self):
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
@@ -78,10 +102,10 @@ class AdvancedPaymentDialog(QDialog):
         
         self.date_edit = QDateTimeEdit(QDateTime.currentDateTime())
         self.date_edit.setCalendarPopup(True)
-        self.date_edit.setFixedHeight(45) # Increased for touch
+        apply_touch_input_defaults(self.date_edit)
         
         self.combo_ref_metal = QComboBox()
-        self.combo_ref_metal.setFixedHeight(45) # Increased for touch
+        apply_touch_input_defaults(self.combo_ref_metal)
         for mid, purity in self.metal_purities.items():
             self.combo_ref_metal.addItem(f"Réf ({purity})", purity)
         self.combo_ref_metal.setCurrentText("Réf (750.0)")
@@ -89,7 +113,7 @@ class AdvancedPaymentDialog(QDialog):
         self.spin_ref_price = QDoubleSpinBox()
         self.spin_ref_price.setRange(0, 1000000)
         self.spin_ref_price.setSuffix(" DA/g")
-        self.spin_ref_price.setFixedHeight(45) # Increased for touch
+        apply_touch_input_defaults(self.spin_ref_price)
         self.spin_ref_price.setStyleSheet("font-weight: bold; color: #2980b9; font-size: 16px;")
         if self.cart_items:
             self.spin_ref_price.setValue(float(self.cart_items[0].get('metal_cost_per_gram', 0)))
@@ -100,6 +124,7 @@ class AdvancedPaymentDialog(QDialog):
         lay_base.addWidget(QLabel("Cours de Référence:"))
         lay_base.addWidget(self.combo_ref_metal)
         lay_base.addWidget(self.spin_ref_price)
+        lay_base.addWidget(self.create_numpad_button(self.spin_ref_price, "Cours de reference"))
         layout.addWidget(group_base)
 
         # ==========================================
@@ -112,27 +137,30 @@ class AdvancedPaymentDialog(QDialog):
         self.spin_discount_pct = QDoubleSpinBox()
         self.spin_discount_pct.setRange(0, 100)
         self.spin_discount_pct.setSuffix(" %")
-        self.spin_discount_pct.setFixedHeight(45) # Increased for touch
+        apply_touch_input_defaults(self.spin_discount_pct)
         
         self.spin_discount_value = QDoubleSpinBox()
         self.spin_discount_value.setRange(0, 10000000)
         self.spin_discount_value.setSuffix(" DA")
-        self.spin_discount_value.setFixedHeight(45) # Increased for touch
+        apply_touch_input_defaults(self.spin_discount_value)
         self.spin_discount_value.setStyleSheet("color: #c0392b; font-size: 16px;")
 
         self.spin_final_price = QDoubleSpinBox()
         self.spin_final_price.setRange(0, 100000000)
         self.spin_final_price.setSuffix(" DA")
-        self.spin_final_price.setFixedHeight(50) # Increased for touch
+        apply_touch_input_defaults(self.spin_final_price)
         self.spin_final_price.setStyleSheet("font-size: 18px; font-weight: bold; color: #27ae60; border: 2px solid #2ecc71;")
 
         lay_discount.addWidget(QLabel("Remise (%):"))
         lay_discount.addWidget(self.spin_discount_pct)
+        lay_discount.addWidget(self.create_numpad_button(self.spin_discount_pct, "Remise pourcentage"))
         lay_discount.addWidget(QLabel("Remise (Valeur):"))
         lay_discount.addWidget(self.spin_discount_value)
+        lay_discount.addWidget(self.create_numpad_button(self.spin_discount_value, "Remise valeur"))
         lay_discount.addStretch()
         lay_discount.addWidget(QLabel("PRIX FINAL (NET):"))
         lay_discount.addWidget(self.spin_final_price)
+        lay_discount.addWidget(self.create_numpad_button(self.spin_final_price, "Prix final"))
         layout.addWidget(group_discount)
 
         # ==========================================
@@ -145,17 +173,19 @@ class AdvancedPaymentDialog(QDialog):
         self.spin_total_paid = QDoubleSpinBox()
         self.spin_total_paid.setRange(0, 10000000)
         self.spin_total_paid.setSuffix(" DA")
-        self.spin_total_paid.setFixedHeight(55) # Increased for touch
+        apply_touch_input_defaults(self.spin_total_paid)
         self.spin_total_paid.setStyleSheet("font-size: 20px; font-weight: bold; color: white; background-color: #2c3e50; border-radius: 4px;")
         
         lay_payment.addWidget(QLabel("Ce que le client verse pour cette opération :"))
         lay_payment.addWidget(self.spin_total_paid, 1)
+        lay_payment.addWidget(self.create_numpad_button(self.spin_total_paid, "Montant verse"))
         layout.addWidget(group_payment)
 
         # ==========================================
         # 4. Details Table & Summary
         # ==========================================
         self.table = QTableWidget(len(self.cart_items), 8)
+        apply_touch_table_defaults(self.table)
         self.table.setHorizontalHeaderLabels([
             "Article", "Poids (g)", "Prix/g Brut", "Prix/g Net", "Total Brut", "Total Net", "Poids Payé", "Versement Alloué"
         ])
@@ -183,17 +213,17 @@ class AdvancedPaymentDialog(QDialog):
         btns_lay = QHBoxLayout()
         
         btn_cancel = QPushButton("Annuler")
-        btn_cancel.setFixedHeight(55) # Increased for touch
+        apply_touch_button_defaults(btn_cancel)
         btn_cancel.setStyleSheet("background-color: #95a5a6; color: white; font-weight: bold; font-size: 16px; border-radius: 6px;")
         btn_cancel.clicked.connect(self.reject)
         
         btn_kb = QPushButton("⌨️ Clavier")
-        btn_kb.setFixedHeight(55) # Increased for touch
+        apply_touch_button_defaults(btn_kb)
         btn_kb.setStyleSheet("background-color: #34495e; color: white; font-weight: bold; font-size: 16px; border-radius: 6px;")
         btn_kb.clicked.connect(self.show_virtual_keyboard)
 
         btn_save = QPushButton("✅ Enregistrer la Vente et l'Acompte")
-        btn_save.setFixedHeight(55) # Increased for touch
+        apply_touch_button_defaults(btn_save, primary=True)
         btn_save.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; font-size: 16px; border-radius: 6px;")
         btn_save.clicked.connect(self.handle_save)
         
@@ -339,8 +369,24 @@ class AdvancedPaymentDialog(QDialog):
             return
 
         hist_datetime = self.date_edit.dateTime().toString("yyyy-MM-dd HH:mm:ss")
-        
-        confirm = QMessageBox.question(self, "Confirmer", "Voulez-vous enregistrer cette opération historique avec ces tarifs ?")
+        total_net_text = self.lbl_total_net.text() if hasattr(self, 'lbl_total_net') else ""
+        paid_weight_text = self.lbl_total_w_paid.text() if hasattr(self, 'lbl_total_w_paid') else ""
+
+        summary = (
+            f"Date: {hist_datetime}\n"
+            f"Articles: {len(self.cart_items)}\n"
+            f"Montant verse: {paid_total:,.2f} DA\n"
+            f"{total_net_text}\n"
+            f"{paid_weight_text}\n\n"
+            "Cette operation enregistre une vente et un acompte avec les tarifs affiches."
+        )
+        confirm = QMessageBox.question(
+            self,
+            "Confirmer la vente historique",
+            summary + "\n\nVoulez-vous enregistrer cette operation ?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
         if confirm == QMessageBox.No: return
 
         try:

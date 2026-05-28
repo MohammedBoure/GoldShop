@@ -22,6 +22,7 @@ from ui.widgets.sales.POS.pos_interface_widget import POSInterfaceWidget
 from ui.widgets.sales.POS.pos_inventory_loader import POSInventoryLoader
 from ui.widgets.sales.POS.pos_session_manager import POSSessionManager
 from ui.widgets.sales.POS.pos_ui_builder import POSUIBuilder
+from ui.touch_design import TOUCH_BUTTON_HEIGHT, TOUCH_TABLE_ROW_HEIGHT
 from ui.widgets.sales.advanced_payment_dialog import AdvancedPaymentDialog
 from ui.widgets.sales.sales_view import SalesView
 from ui.widgets.sales.session_startwidget import SessionStartWidget
@@ -241,6 +242,12 @@ class POSUIBuilderTests(QtWidgetTestCase):
             POSUIBuilder.init_ui(host)
 
         self.assertEqual(host.cart_table.columnCount(), 6)
+        self.assertGreaterEqual(host.cart_table.verticalHeader().defaultSectionSize(), TOUCH_TABLE_ROW_HEIGHT)
+        self.assertGreaterEqual(host.btn_direct_checkout.minimumHeight(), TOUCH_BUTTON_HEIGHT)
+        self.assertGreaterEqual(host.btn_multi_checkout.minimumHeight(), TOUCH_BUTTON_HEIGHT)
+        self.assertGreaterEqual(host.btn_discount_pct.minimumHeight(), TOUCH_BUTTON_HEIGHT)
+        self.assertGreaterEqual(host.btn_price_per_gram.minimumHeight(), TOUCH_BUTTON_HEIGHT)
+        self.assertGreaterEqual(host.btn_discount_value.minimumHeight(), TOUCH_BUTTON_HEIGHT)
         self.assertIn("Versement Libre", host.btn_add_versement.text())
         self.assertIn("Versement Produit", host.btn_advanced_payment.text())
         host.btn_add_versement.click()

@@ -3,6 +3,8 @@ from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import QFont, QColor
 import qtawesome as qta
 
+from ui.touch_design import apply_touch_button_defaults
+
 
 class POSCartManager:
     """
@@ -217,6 +219,7 @@ class POSCartManager:
             real_index = len(self.cart_items) - 1 - i
 
             btn_edit_qty = QPushButton(vendu_str)
+            apply_touch_button_defaults(btn_edit_qty, primary=True)
             btn_edit_qty.setStyleSheet(
                 "background-color: #3498db; color: white; font-weight: bold; "
                 "font-size: 14px; border-radius: 6px; padding: 5px;"
@@ -241,7 +244,8 @@ class POSCartManager:
             btn_delete.setIcon(qta.icon("fa5s.trash", color="white"))
             btn_delete.setIconSize(QSize(20, 20))
             btn_delete.setCursor(Qt.PointingHandCursor)
-            btn_delete.setFixedSize(50, 45)
+            apply_touch_button_defaults(btn_delete, danger=True)
+            btn_delete.setFixedWidth(56)
             btn_delete.setStyleSheet("background-color: #e74c3c; border-radius: 6px;")
             btn_delete.clicked.connect(
                 lambda checked=False, idx=real_index: self.on_delete_clicked(idx)
@@ -261,11 +265,20 @@ class POSCartManager:
         if not self.cart_items:
             return
 
+        total_amount = sum(float(item.get('cart_line_total') or 0) for item in self.cart_items)
+        total_weight = sum(float(item.get('cart_sold_weight') or 0) for item in self.cart_items)
+        summary = (
+            f"Articles dans le panier: {len(self.cart_items)}\n"
+            f"Montant total: {total_amount:,.2f} DA\n"
+            f"Poids total: {total_weight:,.3f} g\n\n"
+            "Cette action vide uniquement le panier actuel. Elle n'annule aucune vente deja enregistree."
+        )
+
         # إظهار رسالة التأكيد
         reply = QMessageBox.question(
             self, 
-            "Confirmation",
-            "Voulez-vous vraiment vider tout le panier ?",
+            "Vider le panier",
+            summary + "\n\nVoulez-vous vraiment vider tout le panier ?",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No  # جعل خيار "لا" هو الافتراضي لتجنب الحذف بالخطأ
         )

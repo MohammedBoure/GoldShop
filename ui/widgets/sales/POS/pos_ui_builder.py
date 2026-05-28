@@ -8,6 +8,12 @@ from PySide6.QtGui import QFont
 import qtawesome as qta
 from PySide6.QtWidgets import QScroller
 
+from ui.touch_design import (
+    apply_touch_button_defaults,
+    apply_touch_input_defaults,
+    apply_touch_table_defaults,
+)
+
 
 class POSUIBuilder:
     """
@@ -41,7 +47,7 @@ class POSUIBuilder:
             (" Fermer Session",       "#c0392b", self.request_close),
         ]:
             btn = QPushButton(text)
-            btn.setFixedHeight(45)
+            apply_touch_button_defaults(btn)
             btn.setStyleSheet(
                 f"background-color: {color}; color: white; font-weight: bold; "
                 f"border-radius: 6px; padding: 0 20px; font-size: 15px;"
@@ -87,7 +93,7 @@ class POSUIBuilder:
         self.btn_select_client.setIcon(qta.icon("fa5s.user", color="#3498db"))
         self.btn_select_client.setIconSize(QSize(20, 20))
         self.btn_select_client.setFixedWidth(300)
-        self.btn_select_client.setFixedHeight(50)
+        apply_touch_button_defaults(self.btn_select_client)
         self.btn_select_client.setStyleSheet("""
             QPushButton {
                 font-size: 18px; font-weight: bold; color: #2c3e50;
@@ -102,7 +108,7 @@ class POSUIBuilder:
 
         self.btn_add_versement = QPushButton(" + Versement Libre")
         self.btn_add_versement.setIcon(qta.icon("fa5s.wallet", color="white"))
-        self.btn_add_versement.setFixedHeight(50)
+        apply_touch_button_defaults(self.btn_add_versement)
         self.btn_add_versement.setStyleSheet("""
             QPushButton {
                 font-size: 16px; font-weight: bold; color: white;
@@ -119,7 +125,7 @@ class POSUIBuilder:
         # تعديل مقترح في pos_ui_builder.py
         self.btn_advanced_payment = QPushButton(" + Versement Produit")
         self.btn_advanced_payment.setIcon(qta.icon("fa5s.hand-holding-usd", color="white"))
-        self.btn_advanced_payment.setFixedHeight(50)
+        apply_touch_button_defaults(self.btn_advanced_payment)
         self.btn_advanced_payment.setStyleSheet("""
             QPushButton {
                 font-size: 16px; font-weight: bold; color: white;
@@ -150,7 +156,7 @@ class POSUIBuilder:
         self.inp_barcode = QLineEdit()
         self.inp_barcode.installEventFilter(self)
         self.inp_barcode.setPlaceholderText("Scanner ou taper le nom...")
-        self.inp_barcode.setFixedHeight(50)
+        apply_touch_input_defaults(self.inp_barcode)
         self.inp_barcode.setStyleSheet("""
             QLineEdit { font-size: 18px; font-weight: bold; border: 2px solid #3498db;
                         border-radius: 6px; padding: 0 15px; }
@@ -177,14 +183,18 @@ class POSUIBuilder:
 
         btn_manual_code = QPushButton()
         btn_manual_code.setIcon(qta.icon("fa5s.keyboard", color="white"))
-        btn_manual_code.setFixedSize(60, 50)
+        btn_manual_code.setToolTip("Clavier / saisie manuelle du code")
+        apply_touch_button_defaults(btn_manual_code)
+        btn_manual_code.setFixedWidth(60)
         btn_manual_code.setStyleSheet("background-color: #34495e; border-radius: 6px;")
         btn_manual_code.clicked.connect(self.open_numpad_for_barcode)
         bar_row.addWidget(btn_manual_code)
 
         self.btn_weight_filter = QPushButton()
         self.btn_weight_filter.setIcon(qta.icon("fa5s.filter", color="white"))
-        self.btn_weight_filter.setFixedSize(60, 50)
+        self.btn_weight_filter.setToolTip("Filtrer par poids")
+        apply_touch_button_defaults(self.btn_weight_filter)
+        self.btn_weight_filter.setFixedWidth(60)
         self.btn_weight_filter.setStyleSheet("background-color: #7f8c8d; border-radius: 6px;")
         self.btn_weight_filter.clicked.connect(self.open_weight_filter)
         bar_row.addWidget(self.btn_weight_filter)
@@ -194,7 +204,8 @@ class POSUIBuilder:
         # --- زر التفريغ الكامل للسلة ---
         self.btn_clear_cart = QPushButton()
         self.btn_clear_cart.setIcon(qta.icon("fa5s.broom", color="white"))  # أيقونة المكنسة/التنظيف
-        self.btn_clear_cart.setFixedSize(60, 50)
+        apply_touch_button_defaults(self.btn_clear_cart, danger=True)
+        self.btn_clear_cart.setFixedWidth(60)
         self.btn_clear_cart.setCursor(Qt.PointingHandCursor)
         self.btn_clear_cart.setToolTip("Vider le panier (Tirer tout)")
         self.btn_clear_cart.setStyleSheet("background-color: #e74c3c; border-radius: 6px;") # لون أحمر
@@ -209,6 +220,7 @@ class POSUIBuilder:
 
         # ---- Cart Table ----
         self.cart_table = QTableWidget(0, 6)
+        apply_touch_table_defaults(self.cart_table)
         self.cart_table.setHorizontalHeaderLabels(
             ["Code", "Article", "Dispo.", "À Vendre", "Total", "Act."]
         )
@@ -250,8 +262,9 @@ class POSUIBuilder:
         btns_layout.setSpacing(10)
 
         btn_direct = QPushButton(" PAIEMENT RAPIDE (DZD)")
+        self.btn_direct_checkout = btn_direct
         btn_direct.setIcon(qta.icon("fa5s.money-bill-wave", color="white"))
-        btn_direct.setFixedHeight(50)
+        apply_touch_button_defaults(btn_direct, primary=True)
         btn_direct.setStyleSheet(
             "background-color: #2980b9; color: white; font-weight: bold; "
             "border-radius: 8px; font-size: 15px;"
@@ -259,8 +272,9 @@ class POSUIBuilder:
         btn_direct.clicked.connect(self.quick_checkout_dzd)
 
         btn_multi = QPushButton(" PAIEMENT MULTI-DEVISES")
+        self.btn_multi_checkout = btn_multi
         btn_multi.setIcon(qta.icon("fa5s.coins", color="white"))
-        btn_multi.setFixedHeight(50)
+        apply_touch_button_defaults(btn_multi, primary=True)
         btn_multi.setStyleSheet(
             "background-color: #27ae60; color: white; font-weight: bold; "
             "border-radius: 8px; font-size: 15px;"
@@ -314,7 +328,7 @@ class POSUIBuilder:
         edit_buttons_layout.setSpacing(10)
 
         self.btn_discount_pct = QPushButton("Remise: 0.00 %")
-        self.btn_discount_pct.setFixedHeight(35)
+        apply_touch_button_defaults(self.btn_discount_pct)
         self.btn_discount_pct.setCursor(Qt.PointingHandCursor)
         self.btn_discount_pct.setStyleSheet(
             "background-color: #fdf2e9; border: 1px solid #e67e22; border-radius: 6px; "
@@ -323,7 +337,7 @@ class POSUIBuilder:
         self.btn_discount_pct.clicked.connect(self.open_numpad_for_discount_pct)
 
         self.btn_price_per_gram = QPushButton("Prix/g: 0.00 DA")
-        self.btn_price_per_gram.setFixedHeight(35)
+        apply_touch_button_defaults(self.btn_price_per_gram)
         self.btn_price_per_gram.setCursor(Qt.PointingHandCursor)
         self.btn_price_per_gram.setStyleSheet(
             "background-color: #f5eef8; border: 1px solid #8e44ad; border-radius: 6px; "
@@ -332,7 +346,7 @@ class POSUIBuilder:
         self.btn_price_per_gram.clicked.connect(self.open_numpad_for_price_per_gram)
 
         self.btn_discount_value = QPushButton("Final: 0.00 DA")
-        self.btn_discount_value.setFixedHeight(35)
+        apply_touch_button_defaults(self.btn_discount_value)
         self.btn_discount_value.setCursor(Qt.PointingHandCursor)
         self.btn_discount_value.setStyleSheet(
             "background-color: #ebf5fb; border: 1px solid #2980b9; border-radius: 6px; "

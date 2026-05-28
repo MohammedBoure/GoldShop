@@ -8,6 +8,12 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont, QColor
 
+from ui.touch_design import (
+    apply_touch_button_defaults,
+    apply_touch_input_defaults,
+    apply_touch_table_defaults,
+)
+
 
 class PaymentDistributionDialog(QDialog):
     def __init__(self, cart_items, total_paid, parent=None):
@@ -66,6 +72,25 @@ class PaymentDistributionDialog(QDialog):
         self.close_keyboard()
         super().reject()
 
+    def open_numpad_for_spinbox(self, spinbox, title="Montant alloue"):
+        from ui.tools.virtual_numpad import VirtualNumpad
+
+        pad = VirtualNumpad(
+            title,
+            mode="direct",
+            target_widget=spinbox,
+            allow_decimal=True,
+            parent=self,
+        )
+        return pad.exec()
+
+    def create_numpad_button(self, spinbox, title="Montant alloue"):
+        button = QPushButton("123")
+        button.setToolTip("Pavé numérique")
+        apply_touch_button_defaults(button)
+        button.clicked.connect(lambda: self.open_numpad_for_spinbox(spinbox, title))
+        return button
+
     def init_ui(self):
         layout = QVBoxLayout(self)
         layout.setSpacing(15)
@@ -95,6 +120,7 @@ class PaymentDistributionDialog(QDialog):
 
         # --- الجدول ---
         self.table = QTableWidget(len(self.cart_items), 5)
+        apply_touch_table_defaults(self.table)
         self.table.setHorizontalHeaderLabels(["Article (Poids)", "Prix Total", "Montant Alloué (Saisie Rapide)", "Reste (Poids)", "Statut"])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
@@ -132,7 +158,7 @@ class PaymentDistributionDialog(QDialog):
             spin.setDecimals(2)
             spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
             spin.setAlignment(Qt.AlignCenter)
-            spin.setFixedHeight(40)
+            apply_touch_input_defaults(spin)
             spin.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             spin.valueChanged.connect(self.calculate_remaining)
             self.spinboxes.append(spin)
@@ -141,15 +167,18 @@ class PaymentDistributionDialog(QDialog):
             btn_fill_rest = QPushButton("⏬ Reste")
             btn_fill_rest.setCursor(Qt.PointingHandCursor)
             btn_fill_rest.setToolTip("Insérer tout le montant restant non alloué ici")
-            btn_fill_rest.setFixedHeight(40)
+            apply_touch_button_defaults(btn_fill_rest, primary=True)
             btn_fill_rest.setStyleSheet("background-color: #3498db; color: white; font-weight: bold; border-radius: 4px; padding: 0 10px;")
             btn_fill_rest.clicked.connect(lambda checked=False, idx=i: self.fill_remaining_for_item(idx))
+
+            btn_numpad = self.create_numpad_button(spin, f"Montant alloue - {name}")
 
             # زر التصفير
             btn_clear_row = QPushButton("❌")
             btn_clear_row.setCursor(Qt.PointingHandCursor)
             btn_clear_row.setToolTip("Remettre à zéro")
-            btn_clear_row.setFixedSize(40, 40)
+            apply_touch_button_defaults(btn_clear_row, danger=True)
+            btn_clear_row.setFixedWidth(48)
             btn_clear_row.setStyleSheet("background-color: #e74c3c; color: white; font-weight: bold; border-radius: 4px;")
             btn_clear_row.clicked.connect(lambda checked=False, idx=i: self.clear_item_allocation(idx))
 
@@ -158,6 +187,7 @@ class PaymentDistributionDialog(QDialog):
             spin_lay.setContentsMargins(5, 2, 5, 2)
             spin_lay.setSpacing(8)
             spin_lay.addWidget(spin)
+            spin_lay.addWidget(btn_numpad)
             spin_lay.addWidget(btn_fill_rest)
             spin_lay.addWidget(btn_clear_row)
             self.table.setCellWidget(i, 2, spin_cont)
@@ -179,27 +209,27 @@ class PaymentDistributionDialog(QDialog):
         btn_layout.setSpacing(10)
 
         btn_kb = QPushButton("⌨️ Clavier")
-        btn_kb.setFixedHeight(50)
+        apply_touch_button_defaults(btn_kb)
         btn_kb.setStyleSheet("background-color: #7f8c8d; color: white; font-weight: bold; border-radius: 8px; font-size: 15px; padding: 0 15px;")
         btn_kb.clicked.connect(self.show_virtual_keyboard)
 
         btn_clear_all = QPushButton("🧹 Tout Vider")
-        btn_clear_all.setFixedHeight(50)
+        apply_touch_button_defaults(btn_clear_all, danger=True)
         btn_clear_all.setStyleSheet("background-color: #f39c12; color: white; font-weight: bold; border-radius: 8px; font-size: 15px; padding: 0 15px;")
         btn_clear_all.clicked.connect(self.clear_all)
 
         btn_auto = QPushButton("🔄 Auto Distribution")
-        btn_auto.setFixedHeight(50)
+        apply_touch_button_defaults(btn_auto)
         btn_auto.setStyleSheet("background-color: #34495e; color: white; font-weight: bold; border-radius: 8px; font-size: 15px; padding: 0 15px;")
         btn_auto.clicked.connect(self.auto_distribute)
 
         btn_cancel = QPushButton("❌ Annuler")
-        btn_cancel.setFixedHeight(50)
+        apply_touch_button_defaults(btn_cancel)
         btn_cancel.setStyleSheet("background-color: white; color: #c0392b; border: 2px solid #c0392b; font-weight: bold; border-radius: 8px; font-size: 15px; padding: 0 20px;")
         btn_cancel.clicked.connect(self.reject)
 
         btn_ok = QPushButton("✅ Valider l'Acompte")
-        btn_ok.setFixedHeight(50)
+        apply_touch_button_defaults(btn_ok, primary=True)
         btn_ok.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; border-radius: 8px; font-size: 16px; padding: 0 20px;")
         btn_ok.clicked.connect(self.validate)
 

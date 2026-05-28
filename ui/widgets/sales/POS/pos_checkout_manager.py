@@ -1,6 +1,8 @@
 from PySide6.QtWidgets import QMessageBox
 from PySide6.QtCore import Qt
 
+from ui.touch_design import apply_touch_button_defaults
+
 
 class POSCheckoutManager:
     """
@@ -38,6 +40,7 @@ class POSCheckoutManager:
         total_brut   = sum(float(item.get('cart_line_total') or 0) for item in self.cart_items)
         discount_val = self.calculated_discount_amount
         net          = max(0, total_brut - discount_val)
+        total_weight = sum(float(item.get('cart_sold_weight') or 0) for item in self.cart_items)
 
         msg = QMessageBox(self)
         msg.setWindowTitle("Confirmation de Paiement Rapide")
@@ -45,6 +48,9 @@ class POSCheckoutManager:
             f"<div style='font-size: 15px;'>"
             f"Voulez-vous vraiment valider cette vente immédiatement ?<br><br>"
             f"<center><b style='font-size: 26px; color: #27ae60;'>{net:,.2f} DA</b></center><br>"
+            f"<b>Articles:</b> {len(self.cart_items)} &nbsp; "
+            f"<b>Poids:</b> {total_weight:,.3f} g<br>"
+            f"<b>Remise:</b> {discount_val:,.2f} DA<br>"
             f"<span style='color: #7f8c8d; font-size: 13px;'>"
             f"⚠️ Le montant sera considéré comme payé en totalité.</span>"
             f"</div>"
@@ -52,8 +58,10 @@ class POSCheckoutManager:
         msg.setIcon(QMessageBox.Question)
         btn_yes = msg.addButton("✅ Oui, Valider", QMessageBox.AcceptRole)
         btn_yes.setCursor(Qt.PointingHandCursor)
+        apply_touch_button_defaults(btn_yes, primary=True)
         btn_no  = msg.addButton("❌ Non, Annuler", QMessageBox.RejectRole)
         btn_no.setCursor(Qt.PointingHandCursor)
+        apply_touch_button_defaults(btn_no)
         msg.exec()
 
         if msg.clickedButton() == btn_no:
