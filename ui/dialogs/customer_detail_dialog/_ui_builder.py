@@ -7,6 +7,12 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 import qtawesome as qta
 
+from ui.touch_design import (
+    apply_touch_button_defaults,
+    apply_touch_input_defaults,
+    apply_touch_table_defaults,
+)
+
 
 class UIBuilder:
     """مسؤول عن بناء كامل واجهة CustomerDetailDialog."""
@@ -35,7 +41,7 @@ class UIBuilder:
         root.addWidget(sep_bot)
 
         btn_close = QPushButton("✖   Fermer")
-        btn_close.setFixedHeight(50)
+        apply_touch_button_defaults(btn_close)
         btn_close.setStyleSheet("""
             QPushButton {
                 background-color: #2c3e50; color: white;
@@ -89,7 +95,7 @@ class UIBuilder:
 
         d.btn_deposit = QPushButton("  + Versement Libre")
         d.btn_deposit.setIcon(qta.icon("fa5s.hand-holding-usd", color="white"))
-        d.btn_deposit.setFixedHeight(42)
+        apply_touch_button_defaults(d.btn_deposit, primary=True)
         d.btn_deposit.setMinimumWidth(170)
         d.btn_deposit.setStyleSheet(
             "background-color:#27ae60;color:white;font-weight:bold;"
@@ -100,7 +106,7 @@ class UIBuilder:
 
         d.btn_withdraw = QPushButton("  - Retrait")
         d.btn_withdraw.setIcon(qta.icon("fa5s.money-bill-wave", color="white"))
-        d.btn_withdraw.setFixedHeight(42)
+        apply_touch_button_defaults(d.btn_withdraw, danger=True)
         d.btn_withdraw.setMinimumWidth(170)
         d.btn_withdraw.setStyleSheet(
             "background-color:#c0392b;color:white;font-weight:bold;"
@@ -182,7 +188,7 @@ class UIBuilder:
         row.addStretch()
 
         d.btn_print_a4 = QPushButton("📄 A4/A5")
-        d.btn_print_a4.setFixedHeight(32)
+        apply_touch_button_defaults(d.btn_print_a4)
         d.btn_print_a4.setStyleSheet(
             "background-color:#8e44ad;color:white;font-weight:bold;"
             "border-radius:6px;padding:0 12px;font-size:12px;"
@@ -191,7 +197,7 @@ class UIBuilder:
         d.btn_print_a4.clicked.connect(d._print_global_versement)
 
         d.btn_print_ticket = QPushButton("🧾 Ticket")
-        d.btn_print_ticket.setFixedHeight(32)
+        apply_touch_button_defaults(d.btn_print_ticket)
         d.btn_print_ticket.setStyleSheet(
             "background-color:#2c3e50;color:white;font-weight:bold;"
             "border-radius:6px;padding:0 12px;font-size:12px;"
@@ -204,6 +210,7 @@ class UIBuilder:
         lay.addLayout(row)
 
         d.tbl_active = QTableWidget(0, 6)
+        apply_touch_table_defaults(d.tbl_active)
         d.tbl_active.setHorizontalHeaderLabels(
             ["Date / Produit", "Initial", "Consomme", "Disponible", "Poids", "Action"]
         )
@@ -250,7 +257,7 @@ class UIBuilder:
         header_lay.addStretch()
 
         btn_all_pdf = QPushButton("📄 Tout Imprimer (PDF)")
-        btn_all_pdf.setFixedHeight(32)
+        apply_touch_button_defaults(btn_all_pdf)
         btn_all_pdf.setStyleSheet(
             "background-color:#e67e22;color:white;font-weight:bold;"
             "border-radius:6px;padding:0 12px;font-size:12px;"
@@ -259,7 +266,7 @@ class UIBuilder:
         btn_all_pdf.clicked.connect(lambda: d._print_all_ongoing_acomptes(is_thermal=False))
 
         btn_all_ticket = QPushButton("🧾 Tout (Ticket)")
-        btn_all_ticket.setFixedHeight(32)
+        apply_touch_button_defaults(btn_all_ticket)
         btn_all_ticket.setStyleSheet(
             "background-color:#2c3e50;color:white;font-weight:bold;"
             "border-radius:6px;padding:0 12px;font-size:12px;"
@@ -273,6 +280,7 @@ class UIBuilder:
 
         # 🟢 تعديل عدد الأعمدة ليصبح 6 (لإضافة زر الحذف)
         d.tbl_ongoing = QTableWidget(0, 6)
+        apply_touch_table_defaults(d.tbl_ongoing)
         d.tbl_ongoing.setHorizontalHeaderLabels(
             ["Date", "Produit", "Facture", "Montant", "Poids", "Action"]
         )
@@ -333,7 +341,7 @@ class UIBuilder:
 
         d.combo_filter_history = QComboBox()
         d.combo_filter_history.setMinimumWidth(240)
-        d.combo_filter_history.setFixedHeight(34)
+        apply_touch_input_defaults(d.combo_filter_history)
         d.combo_filter_history.setStyleSheet("""
             QComboBox {
                 font-size:13px; padding:4px 8px;
@@ -356,6 +364,7 @@ class UIBuilder:
 
         # --- الشجرة ---
         d.tree_history = QTreeWidget()
+        apply_touch_table_defaults(d.tree_history)
         d.tree_history.setHeaderLabels(
             ["Date / Groupe", "Type", "Montant", "Notes / Produit", "Action"]
         )

@@ -10,6 +10,11 @@ from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 
 from ui.deferred_loading import defer_initial_load
+from ui.touch_design import (
+    apply_touch_button_defaults,
+    apply_touch_input_defaults,
+    apply_touch_table_defaults,
+)
 
 # استيراد نافذة التفاصيل (تأكد من صحة المسار حسب مشروعك)
 
@@ -25,6 +30,7 @@ class ClientsTab(QWidget):
         self.current_search = ""
         self.is_loading = False
         self.has_more_data = True
+        self._touch_keyboard = None
         
         # مؤقت للبحث (Debounce) لتخفيف الضغط على قاعدة البيانات
         self.search_timer = QTimer()
@@ -46,11 +52,13 @@ class ClientsTab(QWidget):
         
         self.btn_refresh = QPushButton(" Actualiser")
         self.btn_refresh.setIcon(qta.icon("fa5s.sync-alt", color="#2c3e50"))
+        apply_touch_button_defaults(self.btn_refresh)
         self.btn_refresh.clicked.connect(self.refresh_data)
         
         # زر التفاصيل (الذي طلبته)
         self.btn_details = QPushButton(" Détails & Versements")
         self.btn_details.setIcon(qta.icon("fa5s.folder-open", color="white"))
+        apply_touch_button_defaults(self.btn_details, primary=True)
         self.btn_details.setStyleSheet("""
             QPushButton { background-color: #27ae60; color: white; font-weight: bold; padding: 6px 12px; border-radius: 5px; }
             QPushButton:hover { background-color: #2ecc71; }
@@ -61,6 +69,7 @@ class ClientsTab(QWidget):
         
         self.btn_delete = QPushButton(" Supprimer")
         self.btn_delete.setIcon(qta.icon("fa5s.trash", color="#e74c3c"))
+        apply_touch_button_defaults(self.btn_delete, danger=True)
         self.btn_delete.setStyleSheet("color: #e74c3c; font-weight: bold;")
         self.btn_delete.clicked.connect(self.delete_client)
         
@@ -71,14 +80,22 @@ class ClientsTab(QWidget):
         table_container.addLayout(btn_layout)
 
         # مربع البحث الذكي
+        search_row = QHBoxLayout()
         self.inp_search = QLineEdit()
-        self.inp_search.setPlaceholderText("🔍 Rechercher un client (Nom ou Téléphone)...")
+        self.inp_search.setPlaceholderText("🔍 Rechercher client: nom, téléphone, facture ou VRS...")
+        apply_touch_input_defaults(self.inp_search)
         self.inp_search.setStyleSheet("font-size: 15px; padding: 8px; border: 1px solid #bdc3c7; border-radius: 5px;")
         self.inp_search.textChanged.connect(self.on_search_text_changed)
-        table_container.addWidget(self.inp_search)
+        search_row.addWidget(self.inp_search, 1)
+        self.btn_search_keyboard = QPushButton("Clavier")
+        apply_touch_button_defaults(self.btn_search_keyboard)
+        self.btn_search_keyboard.clicked.connect(lambda: self.open_virtual_keyboard(self.inp_search))
+        search_row.addWidget(self.btn_search_keyboard)
+        table_container.addLayout(search_row)
 
         # إعداد الجدول مع دعم التحميل التدريجي
         self.table = QTableWidget()
+        apply_touch_table_defaults(self.table)
         self.table.setColumnCount(3)
         self.table.setHorizontalHeaderLabels(["ID", "Nom du Client", "Téléphone"])
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
@@ -104,8 +121,12 @@ class ClientsTab(QWidget):
         self.inp_name = QLineEdit()
         self.inp_phone = QLineEdit()
         self.inp_address = QTextEdit()
+        apply_touch_input_defaults(self.inp_name)
+        apply_touch_input_defaults(self.inp_phone)
+        apply_touch_input_defaults(self.inp_address)
         self.inp_address.setMaximumHeight(60)
         self.inp_notes = QTextEdit()
+        apply_touch_input_defaults(self.inp_notes)
         self.inp_notes.setMaximumHeight(60)
         
         self.form.addRow("Nom:", self.inp_name)
@@ -115,12 +136,19 @@ class ClientsTab(QWidget):
         form_layout.addLayout(self.form)
         
         actions_box = QHBoxLayout()
+        self.btn_form_keyboard = QPushButton("Clavier")
+        apply_touch_button_defaults(self.btn_form_keyboard)
+        self.btn_form_keyboard.clicked.connect(lambda: self.open_virtual_keyboard(self.inp_name))
+        actions_box.addWidget(self.btn_form_keyboard)
+
         self.btn_save = QPushButton(" Enregistrer")
         self.btn_save.setIcon(qta.icon("fa5s.save", color="white"))
+        apply_touch_button_defaults(self.btn_save, primary=True)
         self.btn_save.setStyleSheet("background-color: #2980b9; color: white; font-weight: bold; padding: 8px;")
         self.btn_save.clicked.connect(self.save_client)
         
         self.btn_clear = QPushButton(" Nouveau")
+        apply_touch_button_defaults(self.btn_clear)
         self.btn_clear.clicked.connect(self.clear_form)
         
         actions_box.addWidget(self.btn_save)
@@ -132,6 +160,19 @@ class ClientsTab(QWidget):
         
         # تحميل البيانات لأول مرة
         defer_initial_load(self, self.refresh_data)
+
+    def open_virtual_keyboard(self, target=None):
+        if target is not None:
+            target.setFocus()
+        if self._touch_keyboard is None:
+            from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+            self._touch_keyboard = VirtualKeyboardDialog(self)
+        self._touch_keyboard.show()
+        self._touch_keyboard.raise_()
+
+    def close_virtual_keyboard(self):
+        if self._touch_keyboard and self._touch_keyboard.isVisible():
+            self._touch_keyboard.close()
 
     # ==========================================
     # منطق Lazy Loading والبحث

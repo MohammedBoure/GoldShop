@@ -11,6 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QLabel,
     QMessageBox,
     QPushButton,
@@ -31,7 +32,13 @@ from ui.dialogs.client_selection import ClientSelectionDialog
 from ui.dialogs.close_session import CloseSessionDialog
 from ui.dialogs.customer_detail_dialog._actions import ActionHandler
 from ui.dialogs.customer_detail_dialog._data_loader import DataLoader
-from ui.dialogs.customer_detail_dialog.dialogs import DepositSelectionDialog, PrintChoiceDialog
+from ui.dialogs.customer_detail_dialog.dialogs import (
+    DepositSelectionDialog,
+    PrintChoiceDialog,
+    TransactionDialog,
+)
+from ui.widgets.partners.clients_tab import ClientsTab
+from ui.touch_design import TOUCH_BUTTON_HEIGHT, TOUCH_TABLE_ROW_HEIGHT
 
 
 def text_widget(value=""):
@@ -542,6 +549,20 @@ class CustomerActionWorkflowTests(unittest.TestCase):
 
 
 class CustomerMiniDialogsTests(QtWidgetTestCase):
+    def test_clients_tab_exposes_touch_search_form_and_keyboard_buttons(self):
+        manager = SimpleNamespace(
+            clients=SimpleNamespace(get_clients_paginated=MagicMock(return_value=[]))
+        )
+        with patch("ui.widgets.partners.clients_tab.defer_initial_load"):
+            tab = ClientsTab(manager)
+        self.addCleanup(tab.close)
+
+        self.assertIn("VRS", tab.inp_search.placeholderText())
+        self.assertGreaterEqual(tab.inp_search.minimumHeight(), TOUCH_BUTTON_HEIGHT - 2)
+        self.assertGreaterEqual(tab.table.verticalHeader().defaultSectionSize(), TOUCH_TABLE_ROW_HEIGHT)
+        self.assertGreaterEqual(tab.btn_search_keyboard.minimumHeight(), TOUCH_BUTTON_HEIGHT)
+        self.assertGreaterEqual(tab.btn_form_keyboard.minimumHeight(), TOUCH_BUTTON_HEIGHT)
+
     def test_deposit_selection_returns_checked_rows_and_total(self):
         first = {"id": 1, "payment_date": "2026-05-01", "remaining_amount": 25}
         second = {"id": 2, "payment_date": "2026-05-02", "remaining_amount": 40}
@@ -550,6 +571,7 @@ class CustomerMiniDialogsTests(QtWidgetTestCase):
 
         self.assertEqual(dialog.get_selected(), [second])
         self.assertIn("40.00 DA", dialog.lbl_total.text())
+        self.assertGreaterEqual(dialog.table.verticalHeader().defaultSectionSize(), TOUCH_TABLE_ROW_HEIGHT)
 
     def test_print_choice_exposes_facture_and_versement_options_separately(self):
         paid_dialog = PrintChoiceDialog(True)
@@ -567,6 +589,30 @@ class CustomerMiniDialogsTests(QtWidgetTestCase):
         versement_dialog._choose(True, True)
         self.assertTrue(versement_dialog.is_acompte)
         self.assertFalse(versement_dialog.show_discount)
+
+    def test_transaction_dialog_has_touch_numpads_keyboard_and_summary_confirmation(self):
+        locations = [{"id": 3, "name": "Caisse", "type": "REGISTER"}]
+        currencies = [{"id": 1, "code": "DZD"}, {"id": 2, "code": "OR", "exchange_rate": 9000, "symbol": "g"}]
+        dialog = TransactionDialog("DEPOSIT", locations, currencies)
+        self.addCleanup(dialog.close)
+
+        buttons = dialog.findChildren(QPushButton)
+        numpad_buttons = [button for button in buttons if button.toolTip() == "Pav\u00e9 num\u00e9rique"]
+        keyboard_buttons = [button for button in buttons if button.toolTip() == "Clavier"]
+
+        self.assertGreaterEqual(len(numpad_buttons), 3)
+        self.assertEqual(len(keyboard_buttons), 1)
+        self.assertGreaterEqual(numpad_buttons[0].minimumHeight(), TOUCH_BUTTON_HEIGHT)
+
+        dialog.inp_amount.setText("1200")
+        with patch(
+            "ui.dialogs.customer_detail_dialog.dialogs.QMessageBox.question",
+            return_value=QMessageBox.Yes,
+        ) as question:
+            dialog.accept()
+
+        self.assertEqual(dialog.result(), QDialog.Accepted)
+        self.assertIn("Montant: 1,200.00", question.call_args.args[2])
 
 
 class TillAuditAndCloseDialogTests(QtWidgetTestCase):

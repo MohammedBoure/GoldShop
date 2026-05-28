@@ -22,6 +22,11 @@ import qtawesome as qta
 
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 from ui.tools.virtual_numpad import VirtualNumpad
+from ui.touch_design import (
+    apply_touch_button_defaults,
+    apply_touch_input_defaults,
+    apply_touch_table_defaults,
+)
 
 
 # ─────────────────────────────────────────────────────────
@@ -295,7 +300,7 @@ class DepositSelectionDialog(QDialog):
         super().__init__(parent)
         self.available_deposits = available_deposits
         self.setWindowTitle("Sélectionner les versements à retirer")
-        self.resize(550, 400)
+        self.resize(680, 520)
         self.setStyleSheet("QDialog{background-color:white;border-top:5px solid #34495e;}")
 
         layout = QVBoxLayout(self)
@@ -305,6 +310,7 @@ class DepositSelectionDialog(QDialog):
         layout.addWidget(lbl)
 
         self.table = QTableWidget(len(available_deposits), 3)
+        apply_touch_table_defaults(self.table)
         self.table.setHorizontalHeaderLabels(["", "Date du Versement", "Reste Disponible"])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
@@ -321,6 +327,7 @@ class DepositSelectionDialog(QDialog):
         for i, dep in enumerate(available_deposits):
             chk = QCheckBox()
             chk.setChecked(dep['id'] in selected_ids)
+            chk.setMinimumSize(44, 44)
             chk.stateChanged.connect(self._update_total)
 
             chk_w = QWidget()
@@ -353,7 +360,7 @@ class DepositSelectionDialog(QDialog):
 
         btn_row = QHBoxLayout()
         btn_cancel = QPushButton("Annuler")
-        btn_cancel.setFixedHeight(45)
+        apply_touch_button_defaults(btn_cancel)
         btn_cancel.setStyleSheet(
             "background-color:white;border:1px solid #bdc3c7;border-radius:4px;"
             "font-size:14px;font-weight:bold;"
@@ -361,7 +368,7 @@ class DepositSelectionDialog(QDialog):
         btn_cancel.clicked.connect(self.reject)
 
         btn_ok = QPushButton("✅ Valider la sélection")
-        btn_ok.setFixedHeight(45)
+        apply_touch_button_defaults(btn_ok, primary=True)
         btn_ok.setStyleSheet(
             "background-color:#34495e;color:white;font-size:15px;font-weight:bold;border-radius:4px;"
         )
@@ -455,7 +462,8 @@ class TransactionDialog(QDialog):
             color     = "#c0392b"
             btn_title = "✅ Confirmer le Retrait"
 
-        self.setFixedWidth(520)
+        self.setMinimumSize(620, 640)
+        self.resize(620, 680)
         self.setStyleSheet(f"QDialog{{border-top:5px solid {color};background-color:white;}}")
 
         layout = QVBoxLayout(self)
@@ -468,7 +476,7 @@ class TransactionDialog(QDialog):
 
         # Currency combo
         self.combo_currency = QComboBox()
-        self.combo_currency.setFixedHeight(40)
+        apply_touch_input_defaults(self.combo_currency)
         self.combo_currency.setStyleSheet(input_style)
         for curr in currencies:
             self.combo_currency.addItem(curr['code'], curr['id'])
@@ -478,11 +486,12 @@ class TransactionDialog(QDialog):
         al = QHBoxLayout(self.amt_widget)
         al.setContentsMargins(0, 0, 0, 0)
         self.inp_amount = QLineEdit()
-        self.inp_amount.setFixedHeight(40)
+        apply_touch_input_defaults(self.inp_amount)
         self.inp_amount.setStyleSheet(input_style)
         self.inp_amount.setPlaceholderText("0.00")
         btn_num = QPushButton("🔢")
-        btn_num.setFixedSize(40, 40)
+        btn_num.setToolTip("Pavé numérique")
+        apply_touch_button_defaults(btn_num)
         btn_num.clicked.connect(self._open_numpad)
         al.addWidget(self.inp_amount)
         al.addWidget(btn_num)
@@ -497,32 +506,34 @@ class TransactionDialog(QDialog):
 
         rate_row = QHBoxLayout()
         self.inp_gold_rate = QLineEdit()
-        self.inp_gold_rate.setFixedHeight(38)
+        apply_touch_input_defaults(self.inp_gold_rate)
         self.inp_gold_rate.setStyleSheet(input_style)
         self.inp_gold_rate.setPlaceholderText("Prix/g")
         default_rate = self._default_gold_rate()
         if default_rate > 0:
             self.inp_gold_rate.setText(f"{default_rate:.2f}")
         btn_rate = QPushButton("123")
-        btn_rate.setFixedSize(38, 38)
+        btn_rate.setToolTip("Pavé numérique")
+        apply_touch_button_defaults(btn_rate)
         btn_rate.clicked.connect(self._open_rate_numpad)
         rate_row.addWidget(self.inp_gold_rate)
         rate_row.addWidget(btn_rate)
 
         purity_row = QHBoxLayout()
         self.inp_gold_purity = QLineEdit()
-        self.inp_gold_purity.setFixedHeight(38)
+        apply_touch_input_defaults(self.inp_gold_purity)
         self.inp_gold_purity.setStyleSheet(input_style)
         self.inp_gold_purity.setPlaceholderText("Titre")
         self.inp_gold_purity.setText("750")
         btn_purity = QPushButton("123")
-        btn_purity.setFixedSize(38, 38)
+        btn_purity.setToolTip("Pavé numérique")
+        apply_touch_button_defaults(btn_purity)
         btn_purity.clicked.connect(self._open_purity_numpad)
         purity_row.addWidget(self.inp_gold_purity)
         purity_row.addWidget(btn_purity)
 
         self.inp_purchased_weight = QLineEdit()
-        self.inp_purchased_weight.setFixedHeight(38)
+        apply_touch_input_defaults(self.inp_purchased_weight)
         self.inp_purchased_weight.setReadOnly(True)
         self.inp_purchased_weight.setStyleSheet(
             input_style + "font-weight:bold;color:#2980b9;background-color:#f4f8fb;"
@@ -539,7 +550,7 @@ class TransactionDialog(QDialog):
         wl.setContentsMargins(0, 0, 0, 0)
         self.selected_deposits = list(self.available_deposits)
         self.btn_select = QPushButton()
-        self.btn_select.setFixedHeight(45)
+        apply_touch_button_defaults(self.btn_select)
         self.btn_select.setIcon(qta.icon("fa5s.tasks", color="white"))
         self.btn_select.setStyleSheet(
             "background-color:#34495e;color:white;font-size:14px;font-weight:bold;"
@@ -564,7 +575,7 @@ class TransactionDialog(QDialog):
 
         # Source location
         self.combo_source = QComboBox()
-        self.combo_source.setFixedHeight(40)
+        apply_touch_input_defaults(self.combo_source)
         self.combo_source.setStyleSheet(input_style)
         for loc in locations:
             icon_name = "fa5s.cash-register" if loc['type'] == 'REGISTER' else "fa5s.lock"
@@ -573,11 +584,12 @@ class TransactionDialog(QDialog):
         # Notes
         notes_row = QHBoxLayout()
         self.inp_notes = QLineEdit()
-        self.inp_notes.setFixedHeight(40)
+        apply_touch_input_defaults(self.inp_notes)
         self.inp_notes.setStyleSheet(input_style)
         self.inp_notes.setPlaceholderText("Raison ou note...")
         btn_kb = QPushButton("⌨️")
-        btn_kb.setFixedSize(40, 40)
+        btn_kb.setToolTip("Clavier")
+        apply_touch_button_defaults(btn_kb)
         btn_kb.clicked.connect(self._open_keyboard)
         notes_row.addWidget(self.inp_notes)
         notes_row.addWidget(btn_kb)
@@ -594,7 +606,7 @@ class TransactionDialog(QDialog):
 
         btn_row = QHBoxLayout()
         btn_cancel = QPushButton("Annuler")
-        btn_cancel.setFixedHeight(45)
+        apply_touch_button_defaults(btn_cancel)
         btn_cancel.setStyleSheet(
             "background-color:white;border:1px solid #bdc3c7;border-radius:4px;"
             "font-size:15px;font-weight:bold;color:#7f8c8d;"
@@ -602,7 +614,7 @@ class TransactionDialog(QDialog):
         btn_cancel.clicked.connect(self.reject)
 
         btn_confirm = QPushButton(btn_title)
-        btn_confirm.setFixedHeight(45)
+        apply_touch_button_defaults(btn_confirm, primary=True)
         btn_confirm.setStyleSheet(
             f"background-color:{color};border-radius:4px;font-size:15px;font-weight:bold;color:white;"
         )
@@ -701,6 +713,59 @@ class TransactionDialog(QDialog):
             self._vkb = VirtualKeyboardDialog(self)
         self._vkb.show()
         self._vkb.raise_()
+
+    def _confirmation_text(self, data):
+        action_label = "Versement" if self.action_type == 'DEPOSIT' else "Retrait"
+        lines = [
+            f"Operation: {action_label}",
+            f"Devise / metal: {data['currency_code']}",
+            f"Montant: {data['amount']:,.2f}",
+            f"Caisse/coffre: {'Oui' if data['apply_caisse'] else 'Non'}",
+        ]
+        if data.get('track_weight'):
+            lines.append(
+                f"Poids acquis: {data['purchased_weight']:.3f} g "
+                f"@ {data['metal_rate_at_payment']:,.2f} DA/g "
+                f"[{data['metal_purity_at_payment']:.0f}‰]"
+            )
+        if data.get('is_dzd_withdrawal'):
+            lines.append(f"Versements selectionnes: {len(data['selected_deposits'])}")
+        if data.get('notes'):
+            lines.append(f"Note: {data['notes']}")
+        lines.append("")
+        lines.append("Verifiez ce resume avant validation.")
+        return "\n".join(lines)
+
+    def accept(self):
+        data = self.get_data()
+        if data['amount'] <= 0:
+            QMessageBox.warning(
+                self,
+                "Montant invalide",
+                "Saisissez un montant positif ou selectionnez au moins un versement a retirer.",
+            )
+            return
+        if data.get('track_weight') and (
+            data['metal_rate_at_payment'] <= 0
+            or data['metal_purity_at_payment'] <= 0
+            or data['purchased_weight'] <= 0
+        ):
+            QMessageBox.warning(
+                self,
+                "Poids invalide",
+                "Verifiez le prix par gramme et le titre avant de valider le versement par poids.",
+            )
+            return
+        reply = QMessageBox.question(
+            self,
+            "Confirmer l'operation",
+            self._confirmation_text(data),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        super().accept()
 
     def get_data(self):
         is_dzd_w = (self.action_type == 'WITHDRAWAL' and self.combo_currency.currentText() == 'DZD')
