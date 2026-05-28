@@ -21,6 +21,7 @@
 | [user-guide.md](user-guide.md) | شرح أقسام الواجهة وسير العمل اليومي في المحل |
 | [sales-and-versements.md](sales-and-versements.md) | المعنى المحاسبي للمبيعات والدفعات والوثائق والأرقام |
 | [excel-complete-replacement-prompts.md](excel-complete-replacement-prompts.md) | Prompts وخطة قبول لجعل GoldShop بديلا كاملا لكل ملفات Excel داخل `exel/` |
+| [credit-client-2026-coverage-plan.md](credit-client-2026-coverage-plan.md) | خطة إضافة تغطية كاملة لملف `Credit Client 2026.xls`: قاعدة البيانات، الاستيراد، المطابقة، الواجهة، التقارير والقطع عن Excel |
 | [touch-ux-completion-prompts.md](touch-ux-completion-prompts.md) | Prompts لإكمال تجربة البرنامج على شاشة لمس مع حوارات كبيرة وكيبورد/نمباد داخل الحوارات |
 | [touch-dialog-gap-inventory.md](touch-dialog-gap-inventory.md) | طريقة جرد حوارات الواجهة وتصنيف نواقص الكيبورد/النمباد/التمرير والتأكيدات لشاشة اللمس |
 | [touch-design-system.md](touch-design-system.md) | ثوابت ودوال تصميم موحدة لأزرار وحقول وجداول شاشة اللمس |
