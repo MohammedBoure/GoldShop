@@ -106,6 +106,8 @@ class SupplierStatementDialogTests(unittest.TestCase):
         self.assertEqual(dialog.table.item(0, 4).text(), "IMPORT / A REVOIR")
         self.assertIn("LegacyImportRows:7", dialog.txt_detail.toPlainText())
         self.assertIn("Ouverture", dialog.lbl_opening.text())
+        self.assertEqual(dialog.btn_export.property("permission_key"), "supplier_statement_export")
+        self.assertGreaterEqual(dialog.table.verticalHeader().defaultSectionSize(), 42)
 
     def test_statement_dialog_exports_current_report(self):
         manager = self.make_manager()

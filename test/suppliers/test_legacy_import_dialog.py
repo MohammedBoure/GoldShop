@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from database.system_logger import active_user_id
 from ui.widgets.partners.supplier_import_dialog import SupplierLegacyImportDialog
@@ -98,8 +98,25 @@ class SupplierLegacyImportDialogTests(unittest.TestCase):
         self.assertEqual(dialog.table.rowCount(), 1)
         self.assertEqual(dialog.table.item(0, 1).text(), "LOCAL")
         self.assertEqual(dialog.table.item(0, 4).text(), "2.000")
+        self.assertIn("Revue requise", dialog.table.item(0, 8).text())
         self.assertTrue(hasattr(dialog, "btn_publish"))
         dialog.manager.legacy_supplier_publish.publish_batch.assert_not_called()
+
+    def test_import_mapping_exposes_touch_controls(self):
+        dialog, _service = self.make_dialog()
+
+        numpad_buttons = [
+            button for button in dialog.findChildren(QPushButton)
+            if button.toolTip() == "Pave numerique"
+        ]
+        keyboard_buttons = [
+            button for button in dialog.findChildren(QPushButton)
+            if button.text() == "Clavier"
+        ]
+
+        self.assertGreaterEqual(len(numpad_buttons), 1)
+        self.assertGreaterEqual(len(keyboard_buttons), 1)
+        self.assertTrue(all(button.minimumHeight() >= 48 for button in numpad_buttons))
 
     def test_mapping_can_be_saved_for_entire_section_via_staging_service(self):
         dialog, service = self.make_dialog()

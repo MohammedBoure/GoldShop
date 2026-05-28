@@ -18,6 +18,12 @@ from database.system_logger import active_user_id
 from ui.widgets.finance.transfer_dialog import MetalSelectionDialog
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 from ui.tools.virtual_numpad import VirtualNumpad
+from ui.touch_design import (
+    apply_touch_button_defaults,
+    apply_touch_input_defaults,
+    apply_touch_table_defaults,
+)
+from ui.widgets.partners.supplier_touch_helpers import confirm_settlement
 
 # =============================================================================
 # 1. نافذة تعديل المعاملة
@@ -141,12 +147,14 @@ class SupplierEditTransactionDialog(QDialog):
         btn_cancel.setFixedHeight(50)
         btn_cancel.setCursor(Qt.PointingHandCursor)
         btn_cancel.setStyleSheet("background-color: #95a5a6; color: white; font-weight: bold; font-size: 16px; border-radius: 6px;")
+        apply_touch_button_defaults(btn_cancel)
         btn_cancel.clicked.connect(self.reject)
 
         btn_kb = QPushButton("⌨️ Clavier")
         btn_kb.setFixedHeight(50)
         btn_kb.setCursor(Qt.PointingHandCursor)
         btn_kb.setStyleSheet("background-color: #34495e; color: white; font-weight: bold; font-size: 16px; border-radius: 6px;")
+        apply_touch_button_defaults(btn_kb)
         btn_kb.clicked.connect(self.show_virtual_keyboard)
 
         btn_save = QPushButton("✔ Enregistrer")
@@ -508,9 +516,12 @@ class SupplierTransactionDialog(QDialog):
         btn = QPushButton("🔢")
         btn.setFixedSize(55, 45)
         btn.setCursor(Qt.PointingHandCursor)
+        btn.setToolTip("Pave numerique")
+        apply_touch_button_defaults(btn)
         btn.setStyleSheet("background-color: #34495e; color: white; border-radius: 6px; font-size: 20px;")
         btn.clicked.connect(lambda: self.open_numpad(widget, title))
-        self.numpad_btn = btn
+        if not hasattr(self, "numpad_btn"):
+            self.numpad_btn = btn
         lay.addWidget(btn)
         return lay
 
@@ -519,6 +530,15 @@ class SupplierTransactionDialog(QDialog):
         super().reject()
 
     def accept(self):
+        if not self.payment_items:
+            QMessageBox.warning(
+                self,
+                "Reglement vide",
+                "Ajoutez au moins une ligne de paiement, achat, fixing ou retour avant validation.",
+            )
+            return
+        if not confirm_settlement(self):
+            return
         self.close_keyboard()
         super().accept()
 
@@ -660,6 +680,14 @@ class SupplierTransactionDialog(QDialog):
         self.spin_fix_price.valueChanged.connect(self._update_fixing_total)
         self.numpad_fix_price = self.create_numpad_row(self.spin_fix_price, "Prix / g")
 
+        for input_widget in (
+            self.combo_coffre,
+            self.combo_currency,
+            self.spin_val,
+            self.spin_fix_price,
+        ):
+            apply_touch_input_defaults(input_widget)
+
         self.lbl_fix_total = QLabel("Total: 0.00 DA")
         self.lbl_fix_total.setStyleSheet("font-weight: bold; color: #c0392b; font-size: 18px; padding-left: 15px;")
 
@@ -680,12 +708,14 @@ class SupplierTransactionDialog(QDialog):
         btn_append.setIcon(qta.icon("fa5s.plus-circle", color="white"))
         btn_append.setFixedHeight(45)
         btn_append.setStyleSheet("background-color: #27ae60; color: white; padding: 0 20px; font-weight: bold; font-size: 14px; border-radius: 6px;")
+        apply_touch_button_defaults(btn_append, primary=True)
         btn_append.clicked.connect(self._add_item)
 
         self.btn_solder = QPushButton("  Solder Dettes (Argent Uniquement)")
         self.btn_solder.setIcon(qta.icon("fa5s.check-double", color="white"))
         self.btn_solder.setFixedHeight(45)
         self.btn_solder.setStyleSheet("background-color: #8e44ad; color: white; padding: 0 20px; font-weight: bold; font-size: 14px; border-radius: 6px;")
+        apply_touch_button_defaults(self.btn_solder)
         self.btn_solder.clicked.connect(self._solder_dette)
 
         row_btns.addStretch()
@@ -704,6 +734,8 @@ class SupplierTransactionDialog(QDialog):
         hh.setSectionResizeMode(3, QHeaderView.Stretch)
         hh.setSectionResizeMode(4, QHeaderView.ResizeToContents)
         self.pay_table.verticalHeader().setDefaultSectionSize(55)
+        apply_touch_table_defaults(self.pay_table)
+        self.pay_table.verticalHeader().setDefaultSectionSize(55)
         self.pay_table.setSelectionMode(QAbstractItemView.NoSelection)
         self.pay_table.setFocusPolicy(Qt.NoFocus)
         self.pay_table.setAlternatingRowColors(True)
@@ -718,6 +750,7 @@ class SupplierTransactionDialog(QDialog):
         self.inp_note.setFixedHeight(45)
         self.inp_note.setStyleSheet("background-color: white; border: 2px solid #bdc3c7; border-radius: 6px; padding: 5px; font-size: 15px;")
         self.inp_note.setPlaceholderText("Saisissez une note globale (facultatif)…")
+        apply_touch_input_defaults(self.inp_note)
         content_layout.addWidget(self.inp_note)
 
         self.scroll_area.setWidget(content_widget)
@@ -751,6 +784,7 @@ class SupplierTransactionDialog(QDialog):
         self.btn_validate.setFixedHeight(50)
         self.btn_validate.setCursor(Qt.PointingHandCursor)
         self.btn_validate.setStyleSheet("background-color: #2980b9; color: white; font-weight: bold; font-size: 15px; border-radius: 6px; padding: 0 20px;")
+        apply_touch_button_defaults(self.btn_validate, primary=True)
         self.btn_validate.clicked.connect(self.accept)
 
         bottom_layout.addWidget(btn_cancel)
@@ -883,7 +917,8 @@ class SupplierTransactionDialog(QDialog):
         btn = QPushButton()
         btn.setIcon(qta.icon("fa5s.trash", color="#e74c3c"))
         btn.setCursor(Qt.PointingHandCursor)
-        btn.setFixedSize(40, 40)
+        btn.setFixedSize(48, 48)
+        apply_touch_button_defaults(btn)
         btn.setStyleSheet("QPushButton { background-color: transparent; border: none; } QPushButton:hover { background-color: #fadbd8; border-radius: 6px; }")
         return btn
 

@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton
 
 from database.system_logger import active_user_id
 from ui.widgets.partners.supplier_ledger_dialogs import (
@@ -67,6 +67,17 @@ class SupplierLedgerDialogTests(unittest.TestCase):
         dialog.combo_account.setCurrentIndex(1)
         self.assertEqual(dialog.combo_account.currentData()["account_code"], "IMPORT")
 
+    def test_receipt_dialog_exposes_touch_numpads(self):
+        dialog = self.make_receipt()
+
+        buttons = [
+            button for button in dialog.findChildren(QPushButton)
+            if button.toolTip() == "Pave numerique"
+        ]
+
+        self.assertGreaterEqual(len(buttons), 4)
+        self.assertTrue(all(button.minimumHeight() >= 48 for button in buttons))
+
     def test_weight_and_labor_preview_uses_account_purity(self):
         values = SupplierReceiptDialog.calculate_values(10, 710, 750, 8)
 
@@ -90,6 +101,22 @@ class SupplierLedgerDialogTests(unittest.TestCase):
         self.assertTrue(data["requires_review"])
         self.assertEqual(data["lines"][0]["money_amount"], Decimal("90.00"))
         self.assertIn("revue requise", dialog.lbl_review.text())
+
+    def test_receipt_validate_shows_summary_before_accepting(self):
+        dialog = self.make_receipt()
+        dialog.spin_weight.setValue(10)
+        dialog.spin_purity.setValue(750)
+        dialog.spin_labor.setValue(8)
+        dialog.add_line()
+
+        with patch(
+            "ui.widgets.partners.supplier_touch_helpers.QMessageBox.question",
+            return_value=QMessageBox.Yes,
+        ) as question:
+            dialog.validate_and_accept()
+
+        self.assertEqual(dialog.result(), QDialog.Accepted)
+        self.assertIn("Poids brut total", question.call_args.args[2])
 
     def test_account_dialog_saves_local_and_import_via_service(self):
         service = MagicMock()
@@ -167,7 +194,8 @@ class SupplierLedgerDialogTests(unittest.TestCase):
 
         token = active_user_id.set(9)
         try:
-            dialog.toggle_account()
+            with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+                dialog.toggle_account()
         finally:
             active_user_id.reset(token)
 

@@ -18,6 +18,7 @@ from ui.widgets.partners.supplier_dialogs import (
     SupplierTransactionDialog,
     _get_supplier_purity,
 )
+from ui.widgets.partners.supplier_touch_helpers import build_settlement_summary
 from database.system_logger import active_user_id
 
 
@@ -231,6 +232,21 @@ class SupplierDialogCalculationTests(unittest.TestCase):
         self.assertIn("25,100.00 DA", text)
         self.assertIn("2.000 g Or", text)
         self.assertIn("4.000 g Arg", text)
+
+    def test_settlement_confirmation_summary_mentions_cash_fixing_and_gold(self):
+        dialog = SupplierTransactionHarness()
+        dialog.payment_items = [
+            {"mode": "METAL", "source_name": "OR", "value": 2, "paid_value": 28000, "is_fixing": True},
+            {"mode": "MONEY", "source_name": "DZD", "value": 150, "paid_value": 150},
+        ]
+        dialog.btn_purchase.isChecked.return_value = False
+        dialog.supplier_name = "Supplier Anonymous"
+
+        summary = build_settlement_summary(dialog)
+
+        self.assertIn("Supplier Anonymous", summary)
+        self.assertIn("Cash / fixing : 28150.00 DA", summary)
+        self.assertIn("Or equiv. : 2.000 g", summary)
 
     def test_final_data_appends_global_note_and_suppresses_hidden_coffre_move(self):
         dialog = SupplierTransactionHarness()

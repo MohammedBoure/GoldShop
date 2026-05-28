@@ -26,6 +26,16 @@ from PySide6.QtWidgets import (
 )
 
 from database.system_logger import active_user_id
+from ui.touch_design import (
+    apply_touch_button_defaults,
+    apply_touch_input_defaults,
+    apply_touch_table_defaults,
+)
+from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+from ui.widgets.partners.supplier_touch_helpers import (
+    friendly_import_status,
+    wrap_supplier_numpad,
+)
 
 
 class SupplierLegacyImportDialog(QDialog):
@@ -39,10 +49,29 @@ class SupplierLegacyImportDialog(QDialog):
         self.manually_included_sheets = set()
         self.metals = []
         self.reconciliation_report = None
+        self.vkb = None
         self.setWindowTitle("Import ancien registre fournisseurs - revue et publication rapprochee")
         self.resize(1280, 760)
         self._build_ui()
         self._load_suppliers()
+
+    def show_virtual_keyboard(self):
+        if not self.vkb:
+            self.vkb = VirtualKeyboardDialog(self)
+        self.vkb.show()
+        self.vkb.raise_()
+
+    def close_keyboard(self):
+        if self.vkb and self.vkb.isVisible():
+            self.vkb.close()
+
+    def accept(self):
+        self.close_keyboard()
+        super().accept()
+
+    def reject(self):
+        self.close_keyboard()
+        super().reject()
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
@@ -56,6 +85,9 @@ class SupplierLegacyImportDialog(QDialog):
         self.btn_stage.setProperty("permission_key", "supplier_import_stage")
         self.btn_stage.clicked.connect(self.stage_selected_file)
         self.lbl_batch = QLabel("Aucun batch")
+        apply_touch_input_defaults(self.inp_path)
+        for button in (self.btn_choose, self.btn_stage):
+            apply_touch_button_defaults(button, primary=button is self.btn_stage)
         source.addWidget(self.inp_path, stretch=1)
         source.addWidget(self.btn_choose)
         source.addWidget(self.btn_stage)
@@ -72,6 +104,8 @@ class SupplierLegacyImportDialog(QDialog):
         self.table.setHorizontalHeaderLabels(
             ["Feuille", "Section", "Ligne", "Date", "Poids", "Afacon", "Montant", "Etat", "Message"]
         )
+        apply_touch_table_defaults(self.table)
+        self.table.verticalHeader().setDefaultSectionSize(44)
         self.table.cellClicked.connect(self.select_row)
         layout.addWidget(self.table, stretch=1)
 
@@ -79,6 +113,7 @@ class SupplierLegacyImportDialog(QDialog):
         self.txt_values = QPlainTextEdit()
         self.txt_values.setReadOnly(True)
         self.txt_values.setPlaceholderText("Valeurs normalisees et originales de la ligne selectionnee")
+        apply_touch_input_defaults(self.txt_values)
         detail_layout.addWidget(self.txt_values, stretch=1)
 
         mapping = QGroupBox("Affectation proposee (staging)")
@@ -116,12 +151,25 @@ class SupplierLegacyImportDialog(QDialog):
         self.btn_map = QPushButton("Enregistrer l'affectation de revue")
         self.btn_map.setProperty("permission_key", "supplier_import_stage")
         self.btn_map.clicked.connect(self.save_mapping)
+        for input_widget in (
+            self.combo_supplier,
+            self.inp_new_supplier,
+            self.combo_account,
+            self.inp_account_code,
+            self.combo_reference_metal,
+            self.spin_reference_purity,
+            self.combo_type,
+            self.inp_review_message,
+        ):
+            apply_touch_input_defaults(input_widget)
+        for button in (self.btn_include_sheet, self.btn_map):
+            apply_touch_button_defaults(button, primary=button is self.btn_map)
         mapping_form.addRow("Fournisseur existant :", self.combo_supplier)
         mapping_form.addRow("Ou nouveau fournisseur :", self.inp_new_supplier)
         mapping_form.addRow("Compte existant :", self.combo_account)
         mapping_form.addRow("Ou code compte :", self.inp_account_code)
         mapping_form.addRow("Metal reference :", self.combo_reference_metal)
-        mapping_form.addRow("Titre reference :", self.spin_reference_purity)
+        mapping_form.addRow("Titre reference :", wrap_supplier_numpad(self, self.spin_reference_purity, "Titre reference"))
         mapping_form.addRow("Type propose :", self.combo_type)
         mapping_form.addRow("Message :", self.inp_review_message)
         mapping_form.addRow("", self.chk_section)
@@ -156,6 +204,15 @@ class SupplierLegacyImportDialog(QDialog):
         self.btn_export_report.setProperty("permission_key", "supplier_statement_export")
         self.btn_export_report.setEnabled(False)
         self.btn_export_report.clicked.connect(self.export_reconciliation_report)
+        for input_widget in (
+            self.combo_publication_mode,
+            self.date_cutoff,
+            self.inp_override_reason,
+            self.txt_reconciliation,
+        ):
+            apply_touch_input_defaults(input_widget)
+        for button in (self.btn_reconcile, self.btn_publish, self.btn_export_report):
+            apply_touch_button_defaults(button, primary=button is self.btn_reconcile)
         publish_actions.addWidget(self.btn_reconcile)
         publish_actions.addWidget(self.btn_publish)
         publish_actions.addWidget(self.btn_export_report)
@@ -169,8 +226,13 @@ class SupplierLegacyImportDialog(QDialog):
 
         close_layout = QHBoxLayout()
         close_layout.addStretch()
+        keyboard = QPushButton("Clavier")
+        keyboard.clicked.connect(self.show_virtual_keyboard)
+        apply_touch_button_defaults(keyboard)
+        close_layout.addWidget(keyboard)
         close = QPushButton("Fermer")
         close.clicked.connect(self.accept)
+        apply_touch_button_defaults(close)
         close_layout.addWidget(close)
         layout.addLayout(close_layout)
 
@@ -261,7 +323,11 @@ class SupplierLegacyImportDialog(QDialog):
                 str(normalized.get("labor_price_per_gram") or ""),
                 str(normalized.get("money_amount") or ""),
                 row_data.get("validation_status", ""),
-                row_data.get("validation_message", ""),
+                friendly_import_status(
+                    row_data.get("validation_status", ""),
+                    row_data.get("validation_message", ""),
+                    row_data.get("sheet_classification", ""),
+                ),
             ]
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)

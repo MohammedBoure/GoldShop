@@ -25,6 +25,11 @@ from PySide6.QtWidgets import (
 )
 
 from database.system_logger import active_user_id
+from ui.touch_design import (
+    apply_touch_button_defaults,
+    apply_touch_input_defaults,
+    apply_touch_table_defaults,
+)
 
 
 class SupplierStatementDialog(QDialog):
@@ -59,6 +64,10 @@ class SupplierStatementDialog(QDialog):
         self.btn_load.clicked.connect(self.load_statement)
         self.btn_export.clicked.connect(self.export_statement)
         self.btn_close.clicked.connect(self.accept)
+        for input_widget in (self.combo_account, self.date_from, self.date_to):
+            apply_touch_input_defaults(input_widget)
+        for button in (self.btn_load, self.btn_export, self.btn_close):
+            apply_touch_button_defaults(button, primary=button is self.btn_load)
         actions.addWidget(self.btn_load)
         actions.addWidget(self.btn_export)
         actions.addStretch()
@@ -85,6 +94,8 @@ class SupplierStatementDialog(QDialog):
             "Poids brut", "Titre", "Poids compte", "Afacon", "Main oeuvre",
             "Montant", "Delta poids", "Delta DA", "Solde poids", "Solde DA",
         ])
+        apply_touch_table_defaults(self.table)
+        self.table.verticalHeader().setDefaultSectionSize(44)
         self.table.cellClicked.connect(self.select_row)
         layout.addWidget(self.table, stretch=1)
 
@@ -92,6 +103,7 @@ class SupplierStatementDialog(QDialog):
         self.txt_detail.setReadOnly(True)
         self.txt_detail.setMaximumHeight(125)
         self.txt_detail.setPlaceholderText("Selectionnez une ligne pour lire la source et les details.")
+        apply_touch_input_defaults(self.txt_detail)
         layout.addWidget(self.txt_detail)
 
     def _load_accounts(self):
@@ -244,6 +256,8 @@ class SupplierDebtSummaryDialog(QDialog):
         self.table.setHorizontalHeaderLabels([
             "Fournisseur", "Compte", "Titre", "Or original", "Or equiv. 750", "Argent", "DA"
         ])
+        apply_touch_table_defaults(self.table)
+        self.table.verticalHeader().setDefaultSectionSize(44)
         layout.addWidget(self.table)
         actions = QHBoxLayout()
         refresh = QPushButton("Actualiser")
@@ -253,6 +267,8 @@ class SupplierDebtSummaryDialog(QDialog):
         refresh.clicked.connect(self.load_report)
         export.clicked.connect(self.export_report)
         close.clicked.connect(self.accept)
+        for button in (refresh, export, close):
+            apply_touch_button_defaults(button, primary=button is refresh)
         actions.addWidget(refresh)
         actions.addWidget(export)
         actions.addStretch()

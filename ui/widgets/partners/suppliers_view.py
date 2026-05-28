@@ -15,6 +15,12 @@ import logging
 
 from database.system_logger import active_user_id
 from ui.deferred_loading import defer_initial_load
+from ui.touch_design import (
+    apply_touch_button_defaults,
+    apply_touch_input_defaults,
+    apply_touch_table_defaults,
+)
+from ui.widgets.partners.supplier_touch_helpers import wrap_supplier_numpad
 
 # =============================================================================
 # 5. Vue principale des Fournisseurs
@@ -58,6 +64,7 @@ class SuppliersView(QWidget):
         filter_layout = QHBoxLayout()
         self.search_input = QLineEdit()
         self.search_input.setPlaceholderText("🔍 Rechercher (Nom, Tél)…")
+        apply_touch_input_defaults(self.search_input)
         self.search_input.textChanged.connect(self.filter_table)
 
         self.radio_all          = QRadioButton("Tout")
@@ -87,6 +94,8 @@ class SuppliersView(QWidget):
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().setDefaultSectionSize(50)
+        apply_touch_table_defaults(self.table)
         self.table.verticalHeader().setDefaultSectionSize(50)
         self.table.clicked.connect(self.on_table_click)
 
@@ -121,6 +130,16 @@ class SuppliersView(QWidget):
         self.spin_init_gold   = QDoubleSpinBox(); self.spin_init_gold.setRange(-1e6, 1e6);  self.spin_init_gold.setSuffix(" g")
         self.spin_init_silver = QDoubleSpinBox(); self.spin_init_silver.setRange(-1e6, 1e6); self.spin_init_silver.setSuffix(" g")
         self.spin_init_money  = QDoubleSpinBox(); self.spin_init_money.setRange(-1e9, 1e9);  self.spin_init_money.setSuffix(" DA")
+        for input_widget in (
+            self.inp_name,
+            self.inp_phone,
+            self.inp_address,
+            self.combo_metal,
+            self.spin_init_gold,
+            self.spin_init_silver,
+            self.spin_init_money,
+        ):
+            apply_touch_input_defaults(input_widget)
 
         form.addRow("Nom :",             self.inp_name)
         form.addRow("Tél :",             self.inp_phone)
@@ -133,9 +152,9 @@ class SuppliersView(QWidget):
         form.addRow("Solde DA actuel :", self.lbl_bal_money)
         form.addRow("Comptes :",         self.lbl_account_summary)
         form.addRow(QLabel("<hr>"))
-        form.addRow("Dette init. Or :",  self.spin_init_gold)
-        form.addRow("Dette init. Arg.:", self.spin_init_silver)
-        form.addRow("Dette init. DA :",  self.spin_init_money)
+        form.addRow("Dette init. Or :",  wrap_supplier_numpad(self, self.spin_init_gold, "Dette initiale or"))
+        form.addRow("Dette init. Arg.:", wrap_supplier_numpad(self, self.spin_init_silver, "Dette initiale argent"))
+        form.addRow("Dette init. DA :",  wrap_supplier_numpad(self, self.spin_init_money, "Dette initiale DA"))
 
         form_layout.addLayout(form)
 
@@ -193,6 +212,20 @@ class SuppliersView(QWidget):
         self.btn_clear  = QPushButton("Nouveau");     self.btn_clear.clicked.connect(self.clear_form)
         self.btn_delete = QPushButton("Supprimer");   self.btn_delete.clicked.connect(self.delete_supplier)
         self.btn_delete.setStyleSheet("color: #c0392b;")
+
+        for btn in (
+            self.btn_trans,
+            self.btn_history,
+            self.btn_statement,
+            self.btn_accounts,
+            self.btn_receipt,
+            self.btn_legacy_import,
+            self.btn_debt_report,
+            self.btn_save,
+            self.btn_clear,
+            self.btn_delete,
+        ):
+            apply_touch_button_defaults(btn, primary=btn in (self.btn_save, self.btn_receipt))
 
         for btn in (self.btn_save, self.btn_clear, self.btn_delete):
             form_layout.addWidget(btn)
@@ -276,7 +309,8 @@ class SuppliersView(QWidget):
 
             btn_edit = QPushButton()
             btn_edit.setIcon(qta.icon("fa5s.edit", color="#546e7a"))
-            btn_edit.setFixedSize(32, 32)
+            btn_edit.setFixedSize(48, 48)
+            apply_touch_button_defaults(btn_edit)
             btn_edit.setToolTip("Modifier les informations")
             btn_edit.clicked.connect(lambda _, r=row: self.select_supplier_for_edit(r))
 

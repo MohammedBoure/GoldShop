@@ -24,6 +24,15 @@ from PySide6.QtWidgets import (
 )
 
 from database.system_logger import active_user_id
+from ui.touch_design import (
+    apply_touch_button_defaults,
+    apply_touch_input_defaults,
+    apply_touch_table_defaults,
+)
+from ui.widgets.partners.supplier_touch_helpers import (
+    confirm_receipt_save,
+    wrap_supplier_numpad,
+)
 
 
 class SupplierAccountsDialog(QDialog):
@@ -36,10 +45,31 @@ class SupplierAccountsDialog(QDialog):
         self.metals = list(metals or [])
         self.selected_account_id = None
         self.selected_account_active = None
+        self.vkb = None
         self.setWindowTitle(f"Comptes fournisseur - {supplier_name}")
         self.resize(980, 600)
         self._build_ui()
         self.load_accounts()
+
+    def show_virtual_keyboard(self):
+        if not self.vkb:
+            from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+
+            self.vkb = VirtualKeyboardDialog(self)
+        self.vkb.show()
+        self.vkb.raise_()
+
+    def close_keyboard(self):
+        if self.vkb and self.vkb.isVisible():
+            self.vkb.close()
+
+    def accept(self):
+        self.close_keyboard()
+        super().accept()
+
+    def reject(self):
+        self.close_keyboard()
+        super().reject()
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
@@ -47,6 +77,8 @@ class SupplierAccountsDialog(QDialog):
         self.table.setHorizontalHeaderLabels(
             ["Code", "Nom", "Type", "Metal", "Titre", "Etat", "Or (g)", "Arg. (g)", "DA"]
         )
+        apply_touch_table_defaults(self.table)
+        self.table.verticalHeader().setDefaultSectionSize(48)
         self.table.cellClicked.connect(self.select_account)
         layout.addWidget(self.table)
 
@@ -70,11 +102,19 @@ class SupplierAccountsDialog(QDialog):
         self.chk_active = QCheckBox("Actif")
         self.chk_active.setChecked(True)
         self.chk_active.setEnabled(False)
+        for input_widget in (
+            self.inp_code,
+            self.inp_name,
+            self.combo_type,
+            self.combo_metal,
+            self.spin_purity,
+        ):
+            apply_touch_input_defaults(input_widget)
         form.addRow("Code :", self.inp_code)
         form.addRow("Nom :", self.inp_name)
         form.addRow("Type :", self.combo_type)
         form.addRow("Metal reference :", self.combo_metal)
-        form.addRow("Titre reference :", self.spin_purity)
+        form.addRow("Titre reference :", wrap_supplier_numpad(self, self.spin_purity, "Titre reference"))
         form.addRow("", self.chk_active)
         layout.addWidget(editor)
 
@@ -84,12 +124,15 @@ class SupplierAccountsDialog(QDialog):
         self.btn_save.setProperty("permission_key", "supplier_operation_create")
         self.btn_toggle = QPushButton("Activer / Desactiver")
         self.btn_toggle.setProperty("permission_key", "supplier_operation_create")
+        self.btn_keyboard = QPushButton("Clavier")
         self.btn_close = QPushButton("Fermer")
         self.btn_new.clicked.connect(self.clear_editor)
         self.btn_save.clicked.connect(self.save_account)
         self.btn_toggle.clicked.connect(self.toggle_account)
+        self.btn_keyboard.clicked.connect(self.show_virtual_keyboard)
         self.btn_close.clicked.connect(self.accept)
-        for button in (self.btn_new, self.btn_save, self.btn_toggle, self.btn_close):
+        for button in (self.btn_new, self.btn_save, self.btn_toggle, self.btn_keyboard, self.btn_close):
+            apply_touch_button_defaults(button, primary=button is self.btn_save)
             actions.addWidget(button)
         layout.addLayout(actions)
 
@@ -184,6 +227,16 @@ class SupplierAccountsDialog(QDialog):
         user_id = self._operator_id()
         if not user_id:
             return
+        action_text = "activer" if not self.selected_account_active else "desactiver"
+        reply = QMessageBox.question(
+            self,
+            "Confirmer le changement",
+            f"Voulez-vous {action_text} ce compte fournisseur ?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
         success, message = self.manager.supplier_operations.set_supplier_account_active(
             self.supplier_id,
             self.selected_account_id,
@@ -207,9 +260,30 @@ class SupplierReceiptDialog(QDialog):
         super().__init__(parent)
         self.accounts = list(accounts or [])
         self.lines = []
+        self.vkb = None
         self.setWindowTitle(f"Bon d'achat fournisseur - {supplier_name}")
         self.resize(1220, 760)
         self._build_ui(locations, currencies)
+
+    def show_virtual_keyboard(self):
+        if not self.vkb:
+            from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+
+            self.vkb = VirtualKeyboardDialog(self)
+        self.vkb.show()
+        self.vkb.raise_()
+
+    def close_keyboard(self):
+        if self.vkb and self.vkb.isVisible():
+            self.vkb.close()
+
+    def accept(self):
+        self.close_keyboard()
+        super().accept()
+
+    def reject(self):
+        self.close_keyboard()
+        super().reject()
 
     @classmethod
     def calculate_values(cls, raw_weight, input_purity, reference_purity, labor_price, entered_amount=None):
@@ -258,6 +332,15 @@ class SupplierReceiptDialog(QDialog):
         for currency in currencies or []:
             self.combo_currency.addItem(currency.get("code", ""), currency.get("id"))
         self.inp_document_note = QLineEdit()
+        for input_widget in (
+            self.date_operation,
+            self.combo_account,
+            self.combo_type,
+            self.combo_location,
+            self.combo_currency,
+            self.inp_document_note,
+        ):
+            apply_touch_input_defaults(input_widget)
         header_form.addRow("Date :", self.date_operation)
         header_form.addRow("Compte :", self.combo_account)
         header_form.addRow("Type :", self.combo_type)
@@ -292,15 +375,25 @@ class SupplierReceiptDialog(QDialog):
         self.lbl_review.setStyleSheet("color: #c0392b; font-weight: bold;")
         self.btn_add_line = QPushButton("Ajouter ligne")
         self.btn_add_line.clicked.connect(self.add_line)
+        for input_widget in (
+            self.inp_item,
+            self.spin_weight,
+            self.spin_purity,
+            self.spin_labor,
+            self.spin_amount,
+            self.inp_notes,
+        ):
+            apply_touch_input_defaults(input_widget)
+        apply_touch_button_defaults(self.btn_add_line, primary=True)
         for control in (self.spin_weight, self.spin_purity, self.spin_labor, self.spin_amount):
             control.valueChanged.connect(self.update_preview)
         self.chk_entered_amount.toggled.connect(self.update_preview)
         self.combo_account.currentIndexChanged.connect(self.update_preview)
         form.addRow("Description / article :", self.inp_item)
-        form.addRow("Poids brut :", self.spin_weight)
-        form.addRow("Titre entree :", self.spin_purity)
-        form.addRow("Afacon :", self.spin_labor)
-        form.addRow(self.chk_entered_amount, self.spin_amount)
+        form.addRow("Poids brut :", wrap_supplier_numpad(self, self.spin_weight, "Poids brut"))
+        form.addRow("Titre entree :", wrap_supplier_numpad(self, self.spin_purity, "Titre entree"))
+        form.addRow("Afacon :", wrap_supplier_numpad(self, self.spin_labor, "Afacon"))
+        form.addRow(self.chk_entered_amount, wrap_supplier_numpad(self, self.spin_amount, "Montant"))
         form.addRow("Notes :", self.inp_notes)
         form.addRow("Calcul :", self.lbl_preview)
         form.addRow("", self.lbl_review)
@@ -311,6 +404,8 @@ class SupplierReceiptDialog(QDialog):
         self.table.setHorizontalHeaderLabels(
             ["Article", "Poids", "Titre", "Poids compte", "Afacon", "Calc.", "Montant", "Ecart", "Revue"]
         )
+        apply_touch_table_defaults(self.table)
+        self.table.verticalHeader().setDefaultSectionSize(48)
         layout.addWidget(self.table)
 
         actions = QHBoxLayout()
@@ -318,11 +413,16 @@ class SupplierReceiptDialog(QDialog):
         self.btn_remove.clicked.connect(self.remove_selected_line)
         self.btn_cancel = QPushButton("Annuler")
         self.btn_cancel.clicked.connect(self.reject)
+        self.btn_keyboard = QPushButton("Clavier")
+        self.btn_keyboard.clicked.connect(self.show_virtual_keyboard)
         self.btn_save = QPushButton("Enregistrer le bon")
         self.btn_save.setProperty("permission_key", "supplier_operation_create")
         self.btn_save.clicked.connect(self.validate_and_accept)
+        for button in (self.btn_remove, self.btn_cancel, self.btn_keyboard, self.btn_save):
+            apply_touch_button_defaults(button, primary=button is self.btn_save)
         actions.addWidget(self.btn_remove)
         actions.addStretch()
+        actions.addWidget(self.btn_keyboard)
         actions.addWidget(self.btn_cancel)
         actions.addWidget(self.btn_save)
         layout.addLayout(actions)
@@ -417,6 +517,8 @@ class SupplierReceiptDialog(QDialog):
             return
         if not self.lines:
             QMessageBox.warning(self, "Lignes requises", "Ajoutez au moins une ligne.")
+            return
+        if not confirm_receipt_save(self):
             return
         self.accept()
 
