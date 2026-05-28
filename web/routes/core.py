@@ -57,6 +57,7 @@ def register_core_routes(flask_app, api):
             end_date=end_date,
             limit=per_page,
             offset=offset,
+            source_filter=api._str_arg("source_filter", "ALL") or "ALL",
         )
         return api._json_response(sales_data)
 
@@ -85,6 +86,7 @@ def register_core_routes(flask_app, api):
             end_date=end_date,
             limit=per_page,
             offset=offset,
+            source_filter=api._str_arg("source_filter", "ALL") or "ALL",
         )
         return api._ok(
             data,

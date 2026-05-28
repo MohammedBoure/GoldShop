@@ -220,6 +220,7 @@ class AuthenticatedApiTests(unittest.TestCase):
             end_date="2026-05-20",
             limit=200,
             offset=200,
+            source_filter="ALL",
         )
 
         root_app.sale_reader.get_sale_details.return_value = {"id": 13, "items": [{"id": 2}]}
@@ -231,6 +232,39 @@ class AuthenticatedApiTests(unittest.TestCase):
         missing = self.client.get("/api/v1/sales/999")
         self.assertEqual(missing.status_code, 404)
         self.assertFalse(missing.get_json()["success"])
+
+    def test_sales_routes_forward_legacy_credit_source_filter(self):
+        root_app.sale_reader.get_excel_style_transactions_paginated.return_value = []
+
+        self.client.get("/api/v1/sales?source_filter=LEGACY_CLIENT_CREDIT")
+
+        root_app.sale_reader.get_excel_style_transactions_paginated.assert_called_once_with(
+            search_text="",
+            debt_status="ALL",
+            payment_type="ALL",
+            start_date=None,
+            end_date=None,
+            limit=30,
+            offset=0,
+            source_filter="LEGACY_CLIENT_CREDIT",
+        )
+
+    def test_legacy_sales_route_forwards_source_filter(self):
+        root_app.sale_reader.get_excel_style_transactions_paginated.return_value = []
+
+        response = self.client.get("/api/sales?source_filter=NORMAL")
+
+        self.assertEqual(response.status_code, 200)
+        root_app.sale_reader.get_excel_style_transactions_paginated.assert_called_once_with(
+            search_text="",
+            debt_status="ALL",
+            payment_type="ALL",
+            start_date=None,
+            end_date=None,
+            limit=30,
+            offset=0,
+            source_filter="NORMAL",
+        )
 
     def test_client_routes_cover_listing_balances_payments_and_unpaid_sales(self):
         root_app.client_manager.get_clients_paginated.return_value = [{"id": 7, "name": "Aya"}]

@@ -249,6 +249,37 @@ class SaleReaderTests(unittest.TestCase):
         self.assertEqual(params.count("%CC-2026%"), 12)
         self.assertEqual(params[-1], "LEGACY_CLIENT_CREDIT")
 
+    def test_transaction_listing_returns_optional_legacy_fields_from_reader(self):
+        legacy_columns = [
+            {"Field": "source_type"},
+            {"Field": "legacy_source_ref"},
+            {"Field": "legacy_import_batch_id"},
+            {"Field": "legacy_description"},
+        ]
+        legacy_row = {
+            "NO": "00901",
+            "record_type": "SALE",
+            "document_type": "FACTURE",
+            "source_type": "LEGACY_CLIENT_CREDIT",
+            "is_legacy_credit": 1,
+            "legacy_source_ref": "CC-2026-R9",
+            "legacy_import_batch_id": 77,
+            "legacy_description": "Opening client credit",
+        }
+        cursor = ScriptedCursor(responses=[legacy_columns, [legacy_row]])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        rows = reader.get_excel_style_transactions_paginated(
+            source_filter="LEGACY_CLIENT_CREDIT",
+        )
+
+        self.assertEqual(rows, [legacy_row])
+        self.assertEqual(rows[0]["source_type"], "LEGACY_CLIENT_CREDIT")
+        self.assertEqual(rows[0]["is_legacy_credit"], 1)
+        self.assertEqual(rows[0]["legacy_source_ref"], "CC-2026-R9")
+        self.assertEqual(rows[0]["legacy_import_batch_id"], 77)
+        self.assertEqual(rows[0]["legacy_description"], "Opening client credit")
+
     def test_transaction_listing_returns_empty_legacy_filter_on_pre_upgrade_schema(self):
         cursor = ScriptedCursor(responses=[[]])
         reader = SaleReader(FakeDB(FakeConnection(cursor)))
