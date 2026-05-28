@@ -21,6 +21,7 @@
 | [user-guide.md](user-guide.md) | شرح أقسام الواجهة وسير العمل اليومي في المحل |
 | [sales-and-versements.md](sales-and-versements.md) | المعنى المحاسبي للمبيعات والدفعات والوثائق والأرقام |
 | [excel-complete-replacement-prompts.md](excel-complete-replacement-prompts.md) | Prompts وخطة قبول لجعل GoldShop بديلا كاملا لكل ملفات Excel داخل `exel/` |
+| [touch-ux-completion-prompts.md](touch-ux-completion-prompts.md) | Prompts لإكمال تجربة البرنامج على شاشة لمس مع حوارات كبيرة وكيبورد/نمباد داخل الحوارات |
 | [credit-fournisseurs-2026-coverage-plan.md](credit-fournisseurs-2026-coverage-plan.md) | تحليل ملف موردين Excel وخطة تغطيته الكاملة والهجرة والمطابقة |
 | [credit-fournisseurs-supplier-implementation-prompts.md](credit-fournisseurs-supplier-implementation-prompts.md) | Prompts متسلسلة لتنفيذ تغطية قسم الموردين من ملف Excel بصورة مدققة |
 | [credit-fournisseurs-supplier-baseline.md](credit-fournisseurs-supplier-baseline.md) | Baseline القراءة فقط ومحلل نطاق أوراق الموردين في ملف Excel |
