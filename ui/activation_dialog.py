@@ -1,26 +1,27 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
-    QDialogButtonBox,
     QFormLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
-    QPushButton,
     QVBoxLayout,
 )
 
 from licensing import LicenseError, LicenseStatus, activate_license
+from ui.dialogs.touch_dialog import TouchDialogMixin
+from ui.touch_design import apply_touch_input_defaults
 
 
-class ActivationDialog(QDialog):
+class ActivationDialog(TouchDialogMixin, QDialog):
     def __init__(self, status: LicenseStatus, parent=None):
         super().__init__(parent)
         self.status = status
         self.setWindowTitle("Activation GoldShop")
-        self.setMinimumWidth(560)
         self.setWindowFlag(Qt.WindowContextHelpButtonHint, False)
         self._build_ui()
+        self.setup_touch_dialog(size="compact", dirty_tracking=True)
+        self.activation_key_input.setFocus(Qt.OtherFocusReason)
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
@@ -41,11 +42,14 @@ class ActivationDialog(QDialog):
         self.request_code_input.setReadOnly(True)
         self.request_code_input.setAlignment(Qt.AlignCenter)
         self.request_code_input.setStyleSheet("font-size: 18px; font-weight: bold; letter-spacing: 2px;")
+        apply_touch_input_defaults(self.request_code_input)
 
         self.activation_key_input = QLineEdit()
         self.activation_key_input.setPlaceholderText("XXXX-XXXX-XXXX-XXXX")
         self.activation_key_input.setAlignment(Qt.AlignCenter)
         self.activation_key_input.returnPressed.connect(self._activate)
+        self.activation_key_input.textEdited.connect(self.mark_dirty)
+        apply_touch_input_defaults(self.activation_key_input)
 
         form.addRow("Code demande:", self.request_code_input)
         form.addRow("Cle d'activation:", self.activation_key_input)
@@ -59,14 +63,14 @@ class ActivationDialog(QDialog):
         hint.setStyleSheet("font-size: 12px; color: #7f8c8d;")
         layout.addWidget(hint)
 
-        buttons = QDialogButtonBox()
-        activate_button = QPushButton("Activer")
-        close_button = QPushButton("Fermer")
-        buttons.addButton(activate_button, QDialogButtonBox.AcceptRole)
-        buttons.addButton(close_button, QDialogButtonBox.RejectRole)
-        activate_button.clicked.connect(self._activate)
-        close_button.clicked.connect(self.reject)
-        layout.addWidget(buttons)
+        keyboard_button = self.add_keyboard_button(text="Clavier", target=self.activation_key_input)
+        footer, _buttons = self.create_touch_footer(
+            primary_text="Activer",
+            cancel_text="Fermer",
+            primary_slot=self._activate,
+            extra_buttons=(keyboard_button,),
+        )
+        layout.addLayout(footer)
 
     def _message_text(self) -> str:
         if self.status.reason == "trial_expired":
@@ -94,4 +98,5 @@ class ActivationDialog(QDialog):
             return
 
         QMessageBox.information(self, "Activation", "GoldShop est active sur ce poste.")
+        self.clear_dirty()
         self.accept()

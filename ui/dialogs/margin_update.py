@@ -2,19 +2,23 @@
 
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QDoubleSpinBox,
-    QComboBox, QPushButton, QMessageBox, QGroupBox, QFormLayout
+    QComboBox, QMessageBox, QGroupBox, QFormLayout
 )
 from PySide6.QtCore import Qt
-import qtawesome as qta
 
-class MarginUpdateDialog(QDialog):
+from ui.dialogs.touch_dialog import TouchDialogMixin
+from ui.touch_design import apply_touch_input_defaults
+
+
+class MarginUpdateDialog(TouchDialogMixin, QDialog):
     def __init__(self, manager, parent=None):
         super().__init__(parent)
         self.manager = manager
         self.setWindowTitle("Mise à jour de la Marge par Poids")
-        self.setFixedSize(450, 320)
+        self.setMinimumSize(560, 420)
         self.setStyleSheet("QDialog { background-color: #f4f7fa; }")
         self.init_ui()
+        self.setup_touch_dialog(size="compact")
 
     def init_ui(self):
         layout = QVBoxLayout(self)
@@ -43,6 +47,7 @@ class MarginUpdateDialog(QDialog):
         self.spin_min_weight.setDecimals(2)
         self.spin_min_weight.setSuffix(" g")
         self.spin_min_weight.setStyleSheet(input_style)
+        apply_touch_input_defaults(self.spin_min_weight)
 
         self.spin_max_weight = QDoubleSpinBox()
         self.spin_max_weight.setRange(0, 10000)
@@ -50,13 +55,16 @@ class MarginUpdateDialog(QDialog):
         self.spin_max_weight.setValue(5.0) # قيمة افتراضية
         self.spin_max_weight.setSuffix(" g")
         self.spin_max_weight.setStyleSheet(input_style)
+        apply_touch_input_defaults(self.spin_max_weight)
 
         lbl_to = QLabel(" à ")
         lbl_to.setStyleSheet("font-weight: bold; font-size: 14px;")
 
         weight_layout.addWidget(self.spin_min_weight)
+        weight_layout.addWidget(self.create_numpad_button(self.spin_min_weight, "Poids minimum"))
         weight_layout.addWidget(lbl_to)
         weight_layout.addWidget(self.spin_max_weight)
+        weight_layout.addWidget(self.create_numpad_button(self.spin_max_weight, "Poids maximum"))
 
         form_layout.addRow("Nid de Poids (De - À) :", weight_layout)
 
@@ -66,33 +74,30 @@ class MarginUpdateDialog(QDialog):
         self.combo_margin_type.addItem("Fixe (DA/g)", "FIXED")
         self.combo_margin_type.setStyleSheet(input_style)
         self.combo_margin_type.currentIndexChanged.connect(self.update_suffix)
+        apply_touch_input_defaults(self.combo_margin_type)
         form_layout.addRow("Type de Marge :", self.combo_margin_type)
 
         # 3. الفائدة الجديدة
+        margin_layout = QHBoxLayout()
         self.spin_new_margin = QDoubleSpinBox()
         self.spin_new_margin.setRange(0, 1000000)
         self.spin_new_margin.setDecimals(2)
         self.spin_new_margin.setSuffix(" %")
         self.spin_new_margin.setStyleSheet(input_style + "background-color: #e8f8f5; color: #27ae60;")
-        form_layout.addRow("Nouvelle Marge :", self.spin_new_margin)
+        apply_touch_input_defaults(self.spin_new_margin)
+        margin_layout.addWidget(self.spin_new_margin)
+        margin_layout.addWidget(self.create_numpad_button(self.spin_new_margin, "Nouvelle marge"))
+        form_layout.addRow("Nouvelle Marge :", margin_layout)
 
         layout.addWidget(group_box)
 
         # الأزرار
-        btn_layout = QHBoxLayout()
-        btn_cancel = QPushButton(" Annuler")
-        btn_cancel.setIcon(qta.icon("fa5s.times", color="#c0392b"))
-        btn_cancel.setStyleSheet("padding: 8px; font-weight: bold; font-size: 14px;")
-        btn_cancel.clicked.connect(self.reject)
-
-        btn_update = QPushButton(" Mettre à jour")
-        btn_update.setIcon(qta.icon("fa5s.check-circle", color="white"))
-        btn_update.setStyleSheet("background-color: #27ae60; color: white; padding: 8px; font-weight: bold; font-size: 14px; border-radius: 5px;")
-        btn_update.clicked.connect(self.apply_update)
-
-        btn_layout.addWidget(btn_cancel)
-        btn_layout.addWidget(btn_update)
-        layout.addLayout(btn_layout)
+        footer, _buttons = self.create_touch_footer(
+            primary_text="Mettre à jour",
+            cancel_text="Annuler",
+            primary_slot=self.apply_update,
+        )
+        layout.addLayout(footer)
 
     def update_suffix(self):
         """تغيير الرمز % أو DA حسب نوع الفائدة المختار"""

@@ -56,6 +56,8 @@ FOOTER_CALLS = {
 
 KEYBOARD_MARKERS = {
     "VirtualKeyboardDialog",
+    "TouchDialogMixin",
+    "add_keyboard_button",
     "show_virtual_keyboard",
     "Afficher clavier",
     "Clavier",
@@ -64,6 +66,9 @@ KEYBOARD_MARKERS = {
 
 NUMPAD_MARKERS = {
     "VirtualNumpad",
+    "TouchDialogMixin",
+    "create_numpad_button",
+    "open_numpad_for",
     "open_numpad",
     "Pave numerique",
     "Pavé numérique",
