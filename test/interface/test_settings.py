@@ -243,6 +243,8 @@ class SettingsTabLogicTests(unittest.TestCase):
             "QFrame { background-color: white; border: 1px solid #dcdde1; }"
             "QLineEdit { background: #ffffff; color: #2c3e50; }"
             "QTableWidget { background-color: #f8f9fa; }"
+            "QScrollArea { background-color: #f4f7fa; }"
+            "QPushButton:hover { background: #fdfdfd; }"
         )
 
         adapted = adapt_inline_stylesheet_for_theme(stylesheet, ui_config)
@@ -250,9 +252,12 @@ class SettingsTabLogicTests(unittest.TestCase):
         self.assertIn("background-color: #17222c", adapted)
         self.assertIn("background: #17222c", adapted)
         self.assertIn("background-color: #22303d", adapted)
+        self.assertIn("QScrollArea { background-color: #111820", adapted)
         self.assertIn("color: #eef4f8", adapted)
         self.assertNotIn("background-color: white", adapted)
         self.assertNotIn("#ffffff", adapted)
+        self.assertNotIn("#f4f7fa", adapted)
+        self.assertNotIn("#fdfdfd", adapted)
 
     def test_dark_theme_syncs_and_restores_existing_inline_styles(self):
         dark_config = ensure_ui_customization({"ui_customization": {"active_theme": DARK_THEME_NAME}})
@@ -270,6 +275,23 @@ class SettingsTabLogicTests(unittest.TestCase):
             sync_application_inline_styles(self.app, light_config)
             self.assertIn("background-color: white", widget.styleSheet())
             self.assertIn("color: #2c3e50", widget.styleSheet())
+        finally:
+            widget.deleteLater()
+            sync_application_inline_styles(self.app, light_config)
+
+    def test_dark_theme_adapts_inline_styles_set_after_sync(self):
+        dark_config = ensure_ui_customization({"ui_customization": {"active_theme": DARK_THEME_NAME}})
+        light_config = ensure_ui_customization({})
+        widget = QWidget()
+
+        try:
+            sync_application_inline_styles(self.app, dark_config)
+            widget.show()
+            widget.setStyleSheet("QWidget { background-color: #f4f7fa; color: #2c3e50; }")
+            self.app.processEvents()
+
+            self.assertIn("#111820", widget.styleSheet())
+            self.assertIn("#eef4f8", widget.styleSheet())
         finally:
             widget.deleteLater()
             sync_application_inline_styles(self.app, light_config)

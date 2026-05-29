@@ -19,6 +19,7 @@ _COLUMN_BASE_PROP = "_ui_customization_column_base_state"
 _COLUMN_APPLIED_PROP = "_ui_customization_column_applied"
 _INLINE_THEME_ORIGINAL_PROP = "_ui_customization_inline_theme_original"
 _INLINE_THEME_APPLIED_PROP = "_ui_customization_inline_theme_applied"
+_INLINE_THEME_SYNCING_PROP = "_ui_customization_inline_theme_syncing"
 _INLINE_THEME_FILTER_ATTR = "_ui_customization_inline_theme_filter"
 
 DEFAULT_SIDEBAR_ITEMS = [
@@ -1007,8 +1008,10 @@ def adapt_inline_stylesheet_for_theme(stylesheet, ui_config):
         "#fef9e7": palette.get("surface_alt", "#22303d"),
         "#f8fbff": palette.get("surface_alt", "#22303d"),
         "#f8f9fa": palette.get("surface_alt", "#22303d"),
+        "#f4f7fa": palette.get("background", "#111820"),
         "#f5f5f5": palette.get("surface_alt", "#22303d"),
         "#f5f7f9": palette.get("background", "#111820"),
+        "#fdfdfd": palette.get("surface", "#17222c"),
         "#f1f2f6": palette.get("surface_alt", "#22303d"),
         "#ecf0f1": palette.get("surface_alt", "#22303d"),
         "#ebf5fb": palette.get("surface_alt", "#22303d"),
@@ -1087,6 +1090,9 @@ class _InlineThemeEventFilter(QObject):
         event_type = event.type()
         if event_type in (QEvent.Show, QEvent.Polish):
             _sync_widget_inline_styles(obj, self._ui_config)
+        elif event_type == QEvent.StyleChange:
+            if isinstance(obj, QWidget) and not bool(obj.property(_INLINE_THEME_SYNCING_PROP)):
+                _apply_inline_stylesheet_theme(obj, self._ui_config)
         elif event_type == QEvent.ChildAdded:
             child = event.child()
             _sync_widget_inline_styles(child, self._ui_config)
@@ -1116,7 +1122,11 @@ def _apply_inline_stylesheet_theme(widget, ui_config):
 
         if not dark:
             if applied:
-                widget.setStyleSheet(str(original or ""))
+                try:
+                    widget.setProperty(_INLINE_THEME_SYNCING_PROP, True)
+                    widget.setStyleSheet(str(original or ""))
+                finally:
+                    widget.setProperty(_INLINE_THEME_SYNCING_PROP, False)
                 widget.setProperty(_INLINE_THEME_ORIGINAL_PROP, None)
                 widget.setProperty(_INLINE_THEME_APPLIED_PROP, False)
             return
@@ -1138,7 +1148,11 @@ def _apply_inline_stylesheet_theme(widget, ui_config):
         widget.setProperty(_INLINE_THEME_ORIGINAL_PROP, source)
         widget.setProperty(_INLINE_THEME_APPLIED_PROP, True)
         if current != adapted:
-            widget.setStyleSheet(adapted)
+            try:
+                widget.setProperty(_INLINE_THEME_SYNCING_PROP, True)
+                widget.setStyleSheet(adapted)
+            finally:
+                widget.setProperty(_INLINE_THEME_SYNCING_PROP, False)
     except RuntimeError:
         return
 

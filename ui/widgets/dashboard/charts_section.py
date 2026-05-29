@@ -2,7 +2,7 @@
 
 import logging
 from datetime import date, datetime, timedelta
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QFrame, QGraphicsDropShadowEffect, QSizePolicy
+from PySide6.QtWidgets import QApplication, QWidget, QVBoxLayout, QFrame, QGraphicsDropShadowEffect, QSizePolicy
 from PySide6.QtCharts import (QChart, QChartView, QSplineSeries, QDateTimeAxis, 
                               QValueAxis, QAreaSeries)
 from PySide6.QtCore import Qt, QDateTime, QTime, QPointF, QMargins
@@ -33,7 +33,6 @@ class ChartsSection(QWidget):
         self.chart = QChart()
         self.chart.setTitle("📈 Évolution du Chiffre d'Affaires (30 derniers jours)")
         self.chart.setTitleFont(QFont("Segoe UI", 14, QFont.Bold))
-        self.chart.setTitleBrush(QColor("#2c3e50"))
         self.chart.setAnimationOptions(QChart.SeriesAnimations)
         self.chart.setMargins(QMargins(10, 10, 10, 10))
         self.chart.setBackgroundRoundness(0)
@@ -46,9 +45,41 @@ class ChartsSection(QWidget):
         cont_layout.addWidget(self.chart_view)
 
         layout.addWidget(container)
+        self._apply_chart_theme()
+
+    def _theme_colors(self):
+        app = QApplication.instance()
+        if app is None:
+            return {
+                "surface": QColor("#ffffff"),
+                "background": QColor("#f4f7fa"),
+                "text": QColor("#2c3e50"),
+                "muted": QColor("#7f8c8d"),
+                "grid": QColor("#ecf0f1"),
+            }
+        palette = app.palette()
+        return {
+            "surface": palette.base().color(),
+            "background": palette.window().color(),
+            "text": palette.text().color(),
+            "muted": palette.placeholderText().color(),
+            "grid": palette.mid().color(),
+        }
+
+    def _apply_chart_theme(self):
+        colors = self._theme_colors()
+        self.chart.setBackgroundBrush(colors["surface"])
+        self.chart.setPlotAreaBackgroundBrush(colors["background"])
+        self.chart.setPlotAreaBackgroundVisible(True)
+        self.chart.setTitleBrush(colors["text"])
+        self.chart.legend().setLabelBrush(colors["text"])
+        for axis in self.chart.axes():
+            axis.setLabelsColor(colors["muted"])
+            axis.setGridLineColor(colors["grid"])
 
     def update_data(self, sales_trend):
         """تحديث بيانات الشارت لعرض المبيعات فقط بشكل واسع وجميل"""
+        colors = self._theme_colors()
         self.chart.removeAllSeries()
         for ax in self.chart.axes():
             self.chart.removeAxis(ax)
@@ -106,7 +137,8 @@ class ChartsSection(QWidget):
         axis_x.setFormat("dd MMM")
         axis_x.setRange(QDateTime(start_date, QTime(0,0)), QDateTime(today, QTime(0,0)))
         axis_x.setLabelsFont(QFont("Segoe UI", 10, QFont.Bold))
-        axis_x.setLabelsColor(QColor("#7f8c8d"))
+        axis_x.setLabelsColor(colors["muted"])
+        axis_x.setGridLineColor(colors["grid"])
         self.chart.addAxis(axis_x, Qt.AlignmentFlag.AlignBottom)
 
         # محور Y (القيمة)
@@ -114,7 +146,8 @@ class ChartsSection(QWidget):
         axis_y.setRange(0, max_val * 1.2) # زيادة 20% للأعلى لكي لا يلمس الخط السقف
         axis_y.setLabelFormat("%.0f DA")
         axis_y.setLabelsFont(QFont("Segoe UI", 10, QFont.Bold))
-        axis_y.setLabelsColor(QColor("#7f8c8d"))
+        axis_y.setLabelsColor(colors["muted"])
+        axis_y.setGridLineColor(colors["grid"])
         self.chart.addAxis(axis_y, Qt.AlignmentFlag.AlignLeft)
 
         # ربط السلاسل بالمحاور
@@ -127,3 +160,4 @@ class ChartsSection(QWidget):
         self.chart.legend().setVisible(True)
         self.chart.legend().setAlignment(Qt.AlignTop)
         self.chart.legend().setFont(QFont("Segoe UI", 11, QFont.Bold))
+        self._apply_chart_theme()
