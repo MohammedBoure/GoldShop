@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont
+import datetime
+import os
+import re
+
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QFont
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -33,6 +37,12 @@ from ui.touch_design import (
 )
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 from ui.tools.virtual_numpad import VirtualNumpad
+from ui.tools.invoice_generator import (
+    PdfHelper,
+    ReceiptGenerator,
+    build_product_versement_filename,
+)
+from ui.tools.versement_receipt_numbers import prompt_manual_receipt_number_for_pdf
 
 
 def _clean_text(value) -> str:
@@ -88,6 +98,14 @@ def _product_line(item: dict) -> str:
     if supplier:
         parts.append(f"Fournisseur: {supplier}")
     return " | ".join(parts)
+
+
+def _display_versement_number(operation_number, manual_number="") -> str:
+    operation_number = str(operation_number or "").strip()
+    manual_number = str(manual_number or "").strip()
+    if operation_number and manual_number:
+        return f"{operation_number} / {manual_number}"
+    return operation_number or manual_number
 
 
 class VersementEntryDialog(QDialog):
@@ -755,7 +773,11 @@ class PaymentHistoryDialog(QDialog):
         for row, payment in enumerate(self.payments):
             pay_id = payment.get("id", "N/A")
             operation_number = str(payment.get("operation_number") or "").strip()
-            id_text = f"{operation_number}\nPaiement #{pay_id}" if operation_number else f"#{pay_id}"
+            display_number = _display_versement_number(
+                operation_number,
+                payment.get("manual_receipt_number"),
+            )
+            id_text = f"{display_number}\nPaiement #{pay_id}" if display_number else f"#{pay_id}"
 
             it_id = QTableWidgetItem(id_text)
             it_id.setTextAlignment(Qt.AlignCenter)
@@ -796,7 +818,7 @@ class PaymentHistoryDialog(QDialog):
             self.table.setItem(row, 3, it_amt)
             self.table.setItem(row, 4, it_w)
             self.table.setItem(row, 5, it_note)
-            self.table.setRowHeight(row, 58 if operation_number else 46)
+            self.table.setRowHeight(row, 58 if display_number else 46)
 
         self.payments_title.setText(
             f"Historique des versements - total {total_paid:,.2f} DA / {total_weight:.3f} g"
@@ -828,6 +850,7 @@ class PaymentHistoryDialog(QDialog):
         can_add_sale = bool(self.sale_id and self.sale_details and not self._sale_is_paid())
         can_add_free = bool(self.client_id and not self.sale_id)
         self.btn_add_versement.setEnabled(can_add_sale or can_add_free)
+        self.btn_print.setEnabled(bool(self.payments))
         if self.sale_id:
             label = " Ajouter versement crédit" if self._source_label() == "Crédit client" else " Ajouter versement facture"
         else:
@@ -964,3 +987,80 @@ class PaymentHistoryDialog(QDialog):
     def print_receipt_via_parent(self):
         if self.parent() and hasattr(self.parent(), "print_versement_receipt") and self.sale_id:
             self.parent().print_versement_receipt(self.sale_id)
+            return
+        self._print_receipt_locally()
+
+    def _print_receipt_locally(self):
+        if not self.payments:
+            QMessageBox.information(self, "Versement", "Aucun versement a imprimer.")
+            return
+        try:
+            if self.sale_id:
+                self._print_sale_versement_receipt()
+            else:
+                self._print_free_versement_receipt()
+        except Exception as exc:
+            QMessageBox.critical(self, "Erreur", f"Erreur lors de la generation du recu :\n{exc}")
+
+    def _print_sale_versement_receipt(self):
+        details = self.sale_details or self._load_details()
+        items_for_pdf = []
+        total_paid_weight = 0.0
+        real_total_weight = 0.0
+        for item in details.get("items", []) or []:
+            new_item = dict(item)
+            sold_weight = float(item.get("sold_weight") or item.get("weight") or 0)
+            paid_weight = float(item.get("item_paid_weight") or 0)
+            new_item["cart_sold_weight"] = sold_weight
+            items_for_pdf.append(new_item)
+            real_total_weight += sold_weight
+            total_paid_weight += paid_weight
+
+        if real_total_weight <= 0:
+            real_total_weight = float(details.get("total_weight") or 0)
+        if total_paid_weight <= 0:
+            total_paid_weight = float(details.get("paid_weight") or 0)
+
+        client_name = details.get("client_name") or self._client_name(self.client_id) or "Passager"
+        data = {
+            "customer_name": client_name,
+            "sale_id": self.sale_id,
+            "items": items_for_pdf,
+            "total_price": float(details.get("final_amount") or details.get("total_amount") or 0),
+            "total_weight": real_total_weight,
+            "versements": [dict(payment) for payment in self.payments],
+            "exact_paid_weight": total_paid_weight,
+        }
+        if not prompt_manual_receipt_number_for_pdf(self, self.manager, data):
+            return
+
+        client_dir = self._receipt_client_dir(client_name)
+        out_path = os.path.abspath(os.path.join(client_dir, build_product_versement_filename(data)))
+        pdf_path = ReceiptGenerator.generate_product_versement_receipt(data, out_path)
+        if pdf_path and os.path.exists(pdf_path):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(pdf_path))
+
+    def _print_free_versement_receipt(self):
+        client_name = self.sale_details.get("client_name") or self._client_name(self.client_id)
+        data = {
+            "customer_name": client_name,
+            "phone": self.sale_details.get("phone", ""),
+            "versements": [dict(payment) for payment in self.payments],
+        }
+        if not prompt_manual_receipt_number_for_pdf(self, self.manager, data):
+            return
+
+        client_dir = self._receipt_client_dir(client_name)
+        filename = f"{datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}_Bon_Versement_Global.pdf"
+        out_path = os.path.abspath(os.path.join(client_dir, filename))
+        pdf_path = ReceiptGenerator.generate_global_versement_receipt(data, out_path)
+        if pdf_path and os.path.exists(pdf_path):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(pdf_path))
+
+    def _receipt_client_dir(self, client_name: str) -> str:
+        global_cfg, _ = PdfHelper.load_pdf_config()
+        invoice_dir = global_cfg.get("invoice_path", "./factures")
+        safe_client = re.sub(r'[\\/*?:"<>|]', "", str(client_name or "")).strip() or "Client"
+        client_dir = os.path.join(invoice_dir, safe_client)
+        os.makedirs(client_dir, exist_ok=True)
+        return client_dir

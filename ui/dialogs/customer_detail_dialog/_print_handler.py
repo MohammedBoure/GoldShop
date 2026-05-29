@@ -17,6 +17,7 @@ from ui.tools.invoice_generator import (
     build_product_versement_filename,
     generate_invoice_pdf,
 )
+from ui.tools.versement_receipt_numbers import prompt_manual_receipt_number_for_pdf
 from .dialogs import PrintChoiceDialog, InvoiceItemsDialog
 
 
@@ -59,10 +60,15 @@ class PrintHandler:
             f"{datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}_Bon_Versement_Global.pdf"
         ))
         try:
+            data_pkg = {
+                'customer_name': cust_name,
+                'phone': d.customer.get('phone', ''),
+                'versements': self._versements_with_print_weight(d.current_available_versements),
+            }
+            if not prompt_manual_receipt_number_for_pdf(d, d.manager, data_pkg):
+                return
             final = ReceiptGenerator.generate_global_versement_receipt(
-                {'customer_name': cust_name,
-                 'phone': d.customer.get('phone', ''),
-                 'versements': self._versements_with_print_weight(d.current_available_versements)},
+                data_pkg,
                 pdf_path
             )
             QDesktopServices.openUrl(QUrl.fromLocalFile(final))
@@ -192,6 +198,8 @@ class PrintHandler:
                 except Exception as e:
                     QMessageBox.warning(d, "Erreur Impression", str(e))
             else:
+                if not prompt_manual_receipt_number_for_pdf(d, d.manager, data_pkg):
+                    return
                 invoice_dir = cfg.get("invoice_path", "./factures")
                 safe        = re.sub(r'[\\/*?:"<>|]', "", d.customer['name']).strip() or "Client"
                 client_dir  = os.path.join(invoice_dir, safe)
@@ -383,6 +391,17 @@ class PrintHandler:
                           final_history, items, user_discount, cfg):
         d = self.dlg
         if is_acompte:
+            data_pkg = {
+                'customer_name': cust_name,
+                'sale_id': sale_id,
+                'total_price': net or 0.0,
+                'total_weight': total_weight,
+                'versements': final_history,
+                'items': items,
+                'exact_paid_weight': exact_paid_weight,
+            }
+            if not prompt_manual_receipt_number_for_pdf(d, d.manager, data_pkg):
+                return
             invoice_dir = cfg.get("invoice_path", "./factures")
             safe        = re.sub(r'[\\/*?:"<>|]', "", cust_name).strip() or "Client_Inconnu"
             client_dir  = os.path.join(invoice_dir, safe)
@@ -392,19 +411,13 @@ class PrintHandler:
                 os.path.join(
                     client_dir,
                     build_product_versement_filename(
-                        {
-                            'sale_id': sale_id,
-                            'versements': final_history,
-                        },
+                        data_pkg,
                         ds,
                     ),
                 )
             )
             final = ReceiptGenerator.generate_product_versement_receipt(
-                {'customer_name': cust_name, 'sale_id': sale_id,
-                 'total_price': net or 0.0, 'total_weight': total_weight,
-                 'versements': final_history, 'items': items,
-                 'exact_paid_weight': exact_paid_weight},
+                data_pkg,
                 pdf_path
             )
             QDesktopServices.openUrl(QUrl.fromLocalFile(final))

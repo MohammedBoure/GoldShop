@@ -320,6 +320,7 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         payment = {
             "id": 12,
             "operation_number": "VRS-000003",
+            "manual_receipt_number": "REF-12",
             "payment_date": datetime.datetime(2026, 5, 24, 13, 15),
             "amount": 9000,
             "weight": 1.25,
@@ -334,7 +335,7 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         dialog = PaymentHistoryDialog(321, manager)
         self.addCleanup(dialog.close)
 
-        self.assertEqual(dialog.table.item(0, 0).text(), "VRS-000003\nPaiement #12")
+        self.assertEqual(dialog.table.item(0, 0).text(), "VRS-000003 / REF-12\nPaiement #12")
         self.assertEqual(dialog.table.item(0, 1).text(), "2026-05-24 13:15")
         self.assertIn("Vente #00321", dialog.windowTitle())
 
@@ -614,6 +615,56 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         PaymentHistoryDialog.print_receipt_via_parent(view)
 
         parent.print_versement_receipt.assert_called_once_with(321)
+
+    def test_receipt_button_prints_pdf_locally_without_parent_delegate(self):
+        details = {
+            "id": 321,
+            "client_id": 8,
+            "client_name": "Aya",
+            "final_amount": 20000,
+            "total_weight": 2.0,
+            "items": [{"item_name": "Bague", "sold_weight": 2.0, "item_paid_weight": 0.5}],
+            "payments_history": [{
+                "id": 5,
+                "versement_operation_id": 8,
+                "operation_number": "VRS-000008",
+                "payment_date": datetime.datetime(2026, 5, 24, 8, 0),
+                "amount": 5000,
+                "weight": 0.5,
+            }],
+        }
+        client_payments = SimpleNamespace(update_versement_manual_receipt_number=MagicMock(return_value=True))
+        manager = SimpleNamespace(
+            sales=SimpleNamespace(get_sale_details=MagicMock(return_value=details)),
+            client_payments=client_payments,
+        )
+        dialog = PaymentHistoryDialog(321, manager)
+        self.addCleanup(dialog.close)
+
+        def fake_generate(data, path):
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write("pdf")
+            return path
+
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "ui.tools.versement_receipt_numbers.QInputDialog.getText",
+            return_value=(" REF-77 ", True),
+        ), patch(
+            "ui.widgets.sales.sales.payment_history_dialog.PdfHelper.load_pdf_config",
+            return_value=({"invoice_path": directory}, {}),
+        ), patch(
+            "ui.widgets.sales.sales.payment_history_dialog.ReceiptGenerator.generate_product_versement_receipt",
+            side_effect=fake_generate,
+        ) as generate, patch(
+            "ui.widgets.sales.sales.payment_history_dialog.QDesktopServices.openUrl",
+        ) as open_url:
+            dialog.print_receipt_via_parent()
+
+        client_payments.update_versement_manual_receipt_number.assert_called_once_with(8, "REF-77")
+        data = generate.call_args.args[0]
+        self.assertEqual(data["manual_receipt_number"], "REF-77")
+        self.assertEqual(data["versements"][0]["manual_receipt_number"], "REF-77")
+        open_url.assert_called_once()
 
 
 if __name__ == "__main__":

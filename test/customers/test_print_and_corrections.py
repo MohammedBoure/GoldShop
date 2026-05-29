@@ -197,6 +197,38 @@ class PrintHandlerWorkflowTests(QtWidgetTestCase):
         self.assertIn(os.path.join("Aya", ""), output)
         open_url.assert_called_once()
 
+    def test_global_pdf_prompts_and_saves_manual_versement_number(self):
+        manager = customer_manager()
+        manager.client_payments.update_versement_manual_receipt_number.return_value = True
+        dialog = payment_dialog(manager)
+        dialog.current_available_versements = [
+            {
+                "id": 11,
+                "versement_operation_id": 11,
+                "operation_number": "VRS-000011",
+                "amount": 100,
+                "remaining_amount": 50,
+                "metal_rate_at_payment": 25,
+            }
+        ]
+        handler = PrintHandler(dialog)
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            handler, "get_config", return_value={"invoice_path": directory}
+        ), patch(
+            "ui.tools.versement_receipt_numbers.QInputDialog.getText",
+            return_value=(" REF-11 ", True),
+        ), patch.object(
+            print_module.ReceiptGenerator,
+            "generate_global_versement_receipt",
+            return_value=str(Path(directory) / "receipt.pdf"),
+        ) as generate, patch.object(print_module.QDesktopServices, "openUrl"):
+            handler.print_global_versement()
+
+        manager.client_payments.update_versement_manual_receipt_number.assert_called_once_with(11, "REF-11")
+        data = generate.call_args.args[0]
+        self.assertEqual(data["manual_receipt_number"], "REF-11")
+        self.assertEqual(data["versements"][0]["manual_receipt_number"], "REF-11")
+
     def test_global_thermal_print_includes_numbered_versements_and_theme(self):
         dialog = payment_dialog()
         dialog.current_available_versements = [
