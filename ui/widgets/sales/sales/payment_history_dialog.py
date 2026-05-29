@@ -40,10 +40,11 @@ class VersementEntryDialog(QDialog):
     MODE_SALE = "SALE"
     MODE_FREE = "FREE"
 
-    def __init__(self, sale_details: dict | None, manager, parent=None):
+    def __init__(self, sale_details: dict | None, manager, parent=None, allow_free: bool = True):
         super().__init__(parent)
         self.sale_details = sale_details or {}
         self.manager = manager
+        self.allow_free = allow_free
         self.sale_id = self.sale_details.get("id")
         self.client_id = self.sale_details.get("client_id")
         self._locations = self._load_locations()
@@ -75,7 +76,7 @@ class VersementEntryDialog(QDialog):
         if self.sale_id and not self._sale_is_paid():
             label = "Versement crédit" if self._is_legacy_credit() else "Versement produit / facture"
             self.combo_mode.addItem(label, self.MODE_SALE)
-        if self.client_id:
+        if self.client_id and self.allow_free:
             self.combo_mode.addItem("Versement libre", self.MODE_FREE)
         if self.combo_mode.count() == 0:
             self.combo_mode.addItem("Aucun versement disponible", None)
@@ -712,8 +713,13 @@ class PaymentHistoryDialog(QDialog):
 
     def _update_actions(self):
         can_add_sale = bool(self.sale_id and self.sale_details and not self._sale_is_paid())
-        can_add_free = bool(self.client_id)
+        can_add_free = bool(self.client_id and not self.sale_id)
         self.btn_add_versement.setEnabled(can_add_sale or can_add_free)
+        if self.sale_id:
+            label = " Ajouter versement crédit" if self._source_label() == "Crédit client" else " Ajouter versement facture"
+        else:
+            label = " Ajouter versement libre"
+        self.btn_add_versement.setText(label)
 
     def _sale_is_paid(self) -> bool:
         status = str(self.sale_details.get("payment_status") or "").strip().lower()
@@ -728,7 +734,12 @@ class PaymentHistoryDialog(QDialog):
         return status == "paid" or (self.sale_id and remaining_da <= 0.05 and remaining_g <= 0.005)
 
     def _open_add_versement_dialog(self):
-        dialog = VersementEntryDialog(self.sale_details, self.manager, parent=self)
+        dialog = VersementEntryDialog(
+            self.sale_details,
+            self.manager,
+            parent=self,
+            allow_free=not bool(self.sale_id),
+        )
         if dialog.exec() != QDialog.Accepted:
             return
 
@@ -736,6 +747,13 @@ class PaymentHistoryDialog(QDialog):
         if data["mode"] == VersementEntryDialog.MODE_SALE:
             ok = self._add_sale_versement(data)
         elif data["mode"] == VersementEntryDialog.MODE_FREE:
+            if self.sale_id:
+                QMessageBox.warning(
+                    self,
+                    "Versement",
+                    "Depuis cette fenêtre, le versement doit être lié à la facture ou au crédit affiché.",
+                )
+                return
             ok = self._add_free_versement(data)
         else:
             ok = False
