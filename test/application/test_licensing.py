@@ -36,6 +36,24 @@ class LicensingTests(unittest.TestCase):
         self.assertEqual(code[4], "-")
         self.assertEqual(code[9], "-")
 
+    def test_windows_disk_serial_keeps_request_code_stable_when_hostname_changes(self):
+        self.machine.stop()
+        with (
+            patch.object(licensing.platform, "system", return_value="Windows"),
+            patch.object(licensing.platform, "machine", return_value="AMD64"),
+            patch.object(licensing.platform, "node", side_effect=["old-name", "new-name"]),
+            patch.object(licensing.socket, "gethostname", side_effect=["old-host", "new-host"]),
+            patch.object(licensing.uuid, "getnode", side_effect=[111, 222]),
+            patch.object(licensing, "_windows_system_drive_serial", return_value="A1B2C3D4"),
+            patch.object(licensing, "_windows_machine_guid", return_value="GUID-1"),
+        ):
+            first = licensing.request_code()
+            second = licensing.request_code()
+
+        self.machine.start()
+
+        self.assertEqual(first, second)
+
     def test_trial_starts_and_expires_after_seven_days(self):
         start = datetime(2026, 5, 1, 10, 0, tzinfo=timezone.utc)
 
@@ -58,6 +76,32 @@ class LicensingTests(unittest.TestCase):
 
         self.assertTrue(activated.activated)
         self.assertTrue(later.can_run)
+        self.assertTrue(later.activated)
+
+    def test_existing_activation_survives_legacy_fingerprint_change(self):
+        self.machine.stop()
+        now = datetime(2026, 5, 1, tzinfo=timezone.utc)
+
+        with patch.object(licensing, "machine_fingerprint", return_value="old-machine"):
+            old_code = licensing.request_code()
+            old_key = licensing.expected_activation_key(old_code, "private-jewelry-token")
+            licensing.activate_license(old_key, now)
+
+        with (
+            patch.object(licensing, "machine_fingerprint", return_value="new-disk-machine"),
+            patch.object(licensing, "_legacy_machine_fingerprints", return_value=["old-machine"]),
+        ):
+            migrated = licensing.check_license(now + timedelta(days=30))
+
+        with (
+            patch.object(licensing, "machine_fingerprint", return_value="new-disk-machine"),
+            patch.object(licensing, "_legacy_machine_fingerprints", return_value=[]),
+        ):
+            later = licensing.check_license(now + timedelta(days=31))
+
+        self.machine.start()
+
+        self.assertTrue(migrated.activated)
         self.assertTrue(later.activated)
 
     def test_wrong_key_is_rejected(self):

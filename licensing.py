@@ -7,6 +7,7 @@ import platform
 import socket
 import sys
 import uuid
+import ctypes
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -74,6 +75,23 @@ def license_state_path() -> Path:
 
 
 def machine_fingerprint() -> str:
+    parts = [PRODUCT_NAME, platform.system(), platform.machine()]
+
+    disk_serial = _windows_system_drive_serial()
+    if disk_serial:
+        parts.append(f"disk:{disk_serial}")
+        return "|".join(str(part or "").strip().lower() for part in parts)
+
+    machine_guid = _windows_machine_guid()
+    if machine_guid:
+        parts.append(f"guid:{machine_guid}")
+        return "|".join(str(part or "").strip().lower() for part in parts)
+
+    parts.extend([platform.node(), socket.gethostname(), str(uuid.getnode())])
+    return "|".join(str(part or "").strip().lower() for part in parts)
+
+
+def _legacy_machine_fingerprints() -> list[str]:
     parts = [
         PRODUCT_NAME,
         platform.system(),
@@ -85,7 +103,32 @@ def machine_fingerprint() -> str:
     machine_guid = _windows_machine_guid()
     if machine_guid:
         parts.append(machine_guid)
-    return "|".join(str(part or "").strip().lower() for part in parts)
+    legacy = "|".join(str(part or "").strip().lower() for part in parts)
+    current = machine_fingerprint()
+    return [legacy] if legacy and legacy != current else []
+
+
+def _windows_system_drive_serial() -> str:
+    if platform.system().lower() != "windows":
+        return ""
+    root = os.getenv("SystemDrive", "C:").rstrip("\\/") + "\\"
+    volume_serial = ctypes.c_ulong()
+    try:
+        ok = ctypes.windll.kernel32.GetVolumeInformationW(
+            ctypes.c_wchar_p(root),
+            None,
+            0,
+            ctypes.byref(volume_serial),
+            None,
+            None,
+            None,
+            0,
+        )
+    except Exception:
+        return ""
+    if not ok:
+        return ""
+    return f"{volume_serial.value:08X}"
 
 
 def _windows_machine_guid() -> str:
@@ -201,11 +244,10 @@ def activate_license(key: str, now: datetime | None = None) -> LicenseStatus:
 def _state_has_valid_activation(state: dict, code: str) -> bool:
     if not state or not state.get("activated"):
         return False
-    if state.get("request_code") != code:
-        return False
     if not _valid_state_signature(state):
         return False
-    return verify_activation_key(code, state.get("activation_key", ""))
+    stored_code = normalise_code(state.get("request_code", ""))
+    return bool(stored_code) and verify_activation_key(stored_code, state.get("activation_key", ""))
 
 
 def _read_state() -> dict:
@@ -245,10 +287,11 @@ def _new_trial_state(code: str, now: datetime) -> dict:
     }
 
 
-def _state_signature(state: dict) -> str:
+def _state_signature(state: dict, fingerprint: str | None = None) -> str:
     payload = {key: value for key, value in state.items() if key != "signature"}
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    key = hashlib.sha256(f"{machine_fingerprint()}::{SIGNATURE_SALT}".encode("utf-8")).digest()
+    fingerprint = fingerprint or machine_fingerprint()
+    key = hashlib.sha256(f"{fingerprint}::{SIGNATURE_SALT}".encode("utf-8")).digest()
     return base64.urlsafe_b64encode(hmac.new(key, raw, hashlib.sha256).digest()).decode("ascii")
 
 
@@ -256,7 +299,11 @@ def _valid_state_signature(state: dict) -> bool:
     signature = str(state.get("signature", ""))
     if not signature:
         return False
-    return hmac.compare_digest(signature, _state_signature(state))
+    fingerprints = [machine_fingerprint(), *_legacy_machine_fingerprints()]
+    return any(
+        hmac.compare_digest(signature, _state_signature(state, fingerprint))
+        for fingerprint in fingerprints
+    )
 
 
 def _normalise_datetime(value: datetime | None) -> datetime:
