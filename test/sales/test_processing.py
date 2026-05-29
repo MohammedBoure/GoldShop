@@ -71,6 +71,47 @@ class SalePaymentProcessorTests(unittest.TestCase):
         self.assertEqual(cursor.executed[2][1][5], "PAIEMENT_FACTURE")
         self.assertEqual(cursor.executed[2][1][8], 2.0)
 
+    @patch("database.sales_manager.sale_payment_processor.ensure_versement_operation", return_value=44)
+    def test_add_payment_can_write_linked_cash_transaction(self, _ensure_operation):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "id": 3,
+                    "client_id": 8,
+                    "final_amount": 100,
+                    "paid_amount": 0,
+                    "remaining_weight": 10,
+                    "paid_weight": 0,
+                },
+                [],
+                [],
+                [],
+            ],
+            lastrowid=99,
+        )
+        manager = SalePaymentProcessor(FakeDB(FakeConnection(cursor)))
+
+        self.assertTrue(
+            manager.add_payment(
+                3,
+                40,
+                2000,
+                "part",
+                cash_transaction={
+                    "location_id": 4,
+                    "currency_id": 1,
+                    "transaction_type": "DEBT_PAYMENT",
+                    "description": "Versement facture #00003",
+                    "session_id": 12,
+                },
+                user_id=7,
+            )
+        )
+
+        money_query, money_params = cursor.executed[3]
+        self.assertIn("INSERT INTO MoneyTransactions", money_query)
+        self.assertEqual(money_params, (4, 1, 40.0, "DEBT_PAYMENT", "Versement facture #00003", 12, 3, 99, 8, 7))
+
     @patch("database.sales_manager.sale_payment_processor.ensure_versement_operation", return_value=42)
     def test_legacy_credit_payment_uses_current_gold_rate_for_remaining_weight(self, _ensure_operation):
         cursor = ScriptedCursor(

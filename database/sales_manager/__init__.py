@@ -1,4 +1,4 @@
-"""
+r"""
 database\sales_manager\__init__.py
 ----------------
 الواجهة الرئيسية لإدارة المبيعات — Facade يجمع:
@@ -45,8 +45,19 @@ class SalesManager:
 
     # ── الدفعات ───────────────────────────────────────────────────
     def add_payment(self, sale_id: int, amount: float,
-                    current_gold_rate: float = None, notes: str = "") -> bool:
-        return self._payment.add_payment(sale_id, amount, current_gold_rate, notes)
+                    current_gold_rate: float = None, notes: str = "",
+                    cash_transaction: Optional[Dict] = None,
+                    user_id: Optional[int] = None) -> bool:
+        if cash_transaction is None and user_id is None:
+            return self._payment.add_payment(sale_id, amount, current_gold_rate, notes)
+        return self._payment.add_payment(
+            sale_id,
+            amount,
+            current_gold_rate,
+            notes,
+            cash_transaction=cash_transaction,
+            user_id=user_id,
+        )
 
     def process_installment_payment(self, client_id: int, total_paid: float,
                                     allocations: list, session_id: int,

@@ -303,6 +303,119 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.addCleanup(dialog.close)
 
         self.assertEqual(dialog.table.rowCount(), 0)
+        self.assertFalse(dialog.btn_add_versement.isEnabled())
+
+    def test_payment_history_exposes_details_and_add_versement_action(self):
+        details = {
+            "id": 321,
+            "client_id": 8,
+            "client_name": "Aya",
+            "final_amount": 20000,
+            "paid_amount": 5000,
+            "remaining_weight": 1.5,
+            "total_weight": 2.0,
+            "payment_status": "Partial",
+            "payments_history": [],
+        }
+        manager = SimpleNamespace(sales=SimpleNamespace(get_sale_details=lambda _sale_id: details))
+
+        dialog = PaymentHistoryDialog(321, manager)
+        self.addCleanup(dialog.close)
+
+        self.assertTrue(dialog.btn_add_versement.isEnabled())
+        self.assertIn("Reste", dialog.lbl_remaining.text())
+        self.assertEqual(dialog.items_table.rowCount(), 1)
+
+    def test_add_sale_versement_uses_rate_and_refreshes_history(self):
+        details = {
+            "id": 321,
+            "client_id": 8,
+            "client_name": "Aya",
+            "final_amount": 20000,
+            "paid_amount": 5000,
+            "remaining_weight": 1.5,
+            "total_weight": 2.0,
+            "payment_status": "Partial",
+            "payments_history": [],
+        }
+        updated = dict(details, paid_amount=10000)
+        sales = SimpleNamespace(
+            get_sale_details=MagicMock(side_effect=[details, updated]),
+            add_payment=MagicMock(return_value=True),
+        )
+        manager = SimpleNamespace(sales=sales)
+        dialog = PaymentHistoryDialog(321, manager)
+        self.addCleanup(dialog.close)
+
+        with (
+            patch("ui.widgets.sales.sales.payment_history_dialog.VersementEntryDialog") as entry_dialog,
+            patch("ui.widgets.sales.sales.payment_history_dialog.QMessageBox.information"),
+        ):
+            entry_dialog.MODE_SALE = "SALE"
+            entry_dialog.MODE_FREE = "FREE"
+            entry = entry_dialog.return_value
+            entry.exec.return_value = QDialog.Accepted
+            entry.get_payment_data.return_value = {
+                "mode": "SALE",
+                "amount": 5000.0,
+                "current_gold_rate": 12000.0,
+                "apply_caisse": False,
+                "notes": "part",
+            }
+
+            dialog._open_add_versement_dialog()
+
+        sales.add_payment.assert_called_once()
+        args, kwargs = sales.add_payment.call_args
+        self.assertEqual(args[:2], (321, 5000.0))
+        self.assertEqual(kwargs["current_gold_rate"], 12000.0)
+        self.assertEqual(kwargs["notes"], "part")
+        self.assertEqual(sales.get_sale_details.call_count, 2)
+
+    def test_add_free_versement_uses_client_payment_manager(self):
+        details = {
+            "id": 321,
+            "client_id": 8,
+            "client_name": "Aya",
+            "final_amount": 20000,
+            "paid_amount": 5000,
+            "remaining_weight": 1.5,
+            "total_weight": 2.0,
+            "payment_status": "Partial",
+            "payments_history": [],
+        }
+        sales = SimpleNamespace(get_sale_details=MagicMock(return_value=details))
+        client_payments = SimpleNamespace(add_free_deposit=MagicMock(return_value=88))
+        manager = SimpleNamespace(sales=sales, client_payments=client_payments)
+        dialog = PaymentHistoryDialog(321, manager)
+        self.addCleanup(dialog.close)
+
+        with (
+            patch("ui.widgets.sales.sales.payment_history_dialog.VersementEntryDialog") as entry_dialog,
+            patch("ui.widgets.sales.sales.payment_history_dialog.QMessageBox.information"),
+        ):
+            entry_dialog.MODE_SALE = "SALE"
+            entry_dialog.MODE_FREE = "FREE"
+            entry = entry_dialog.return_value
+            entry.exec.return_value = QDialog.Accepted
+            entry.get_payment_data.return_value = {
+                "mode": "FREE",
+                "amount": 2500.0,
+                "current_gold_rate": 10000.0,
+                "purchased_weight": 0.25,
+                "metal_purity_at_payment": 750.0,
+                "track_weight": True,
+                "apply_caisse": False,
+                "notes": "avance",
+            }
+
+            dialog._open_add_versement_dialog()
+
+        client_payments.add_free_deposit.assert_called_once()
+        kwargs = client_payments.add_free_deposit.call_args.kwargs
+        self.assertEqual(kwargs["client_id"], 8)
+        self.assertEqual(kwargs["amount"], 2500.0)
+        self.assertIn("Poids acquis", kwargs["notes"])
 
     def test_receipt_request_preserves_sale_id_when_delegating_to_parent(self):
         parent = MagicMock()

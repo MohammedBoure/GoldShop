@@ -40,7 +40,8 @@ class SalePaymentProcessor:
     # دفعة عادية على فاتورة واحدة
     # ══════════════════════════════════════════════════════════════
     def add_payment(self, sale_id: int, amount: float,
-                    current_gold_rate: float = None, notes: str = "") -> bool:
+                    current_gold_rate: float = None, notes: str = "",
+                    cash_transaction: dict = None, user_id: int = None) -> bool:
         conn = None
         try:
             amount = float(amount or 0)
@@ -126,11 +127,35 @@ class SalePaymentProcessor:
             cursor.execute("""
                 INSERT INTO ClientPayments
                 (client_id, sale_id, versement_operation_id, payment_date, amount, used_amount, payment_type,
-                 notes, metal_rate_at_payment, purchased_weight)
-                VALUES (%s, %s, %s, NOW(), %s, %s, %s, %s, %s, %s)
+                 notes, metal_rate_at_payment, purchased_weight, user_id)
+                VALUES (%s, %s, %s, NOW(), %s, %s, %s, %s, %s, %s, %s)
             """, (sale['client_id'], sale_id, operation_id, amount, amount, payment_type,
                   f"Reglement Vente #{sale_id}{rate_note}. {notes}",
-                  effective_rate, purchased_weight))
+                  effective_rate, purchased_weight, user_id))
+            payment_id = cursor.lastrowid
+
+            if cash_transaction is not None:
+                location_id = cash_transaction.get('location_id')
+                if not location_id:
+                    conn.rollback()
+                    return False
+                cursor.execute("""
+                    INSERT INTO MoneyTransactions
+                    (transaction_date, location_id, currency_id, amount, transaction_type,
+                     description, session_id, related_sale_id, related_payment_id, client_id, user_id)
+                    VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """, (
+                    location_id,
+                    cash_transaction.get('currency_id') or 1,
+                    amount,
+                    cash_transaction.get('transaction_type') or 'DEBT_PAYMENT',
+                    cash_transaction.get('description') or f"Versement facture #{sale_id}",
+                    cash_transaction.get('session_id'),
+                    sale_id,
+                    payment_id,
+                    sale['client_id'],
+                    user_id,
+                ))
 
             conn.commit()
             return True

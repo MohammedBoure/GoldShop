@@ -587,6 +587,7 @@ class ClientsTab(QWidget):
             return
         from ui.widgets.sales.sales.payment_history_dialog import PaymentHistoryDialog
         PaymentHistoryDialog(int(sale_id), self.manager, parent=self).exec()
+        self.load_credit_client_data()
 
     # ==========================================
     # منطق فتح التفاصيل والعمليات
