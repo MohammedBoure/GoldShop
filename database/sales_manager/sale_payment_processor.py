@@ -20,6 +20,58 @@ class SalePaymentProcessor:
         self.db = db
 
     @staticmethod
+    def _sync_sale_item_paid_weights(cursor, sale_id: int, total_remaining_weight: float) -> None:
+        cursor.execute(
+            "SELECT id, inventory_id, sold_weight FROM SaleItems WHERE sale_id = %s ORDER BY id ASC",
+            (sale_id,),
+        )
+        items = cursor.fetchall() or []
+        if not items:
+            return
+
+        total_sold_weight = sum(float(item.get('sold_weight') or 0.0) for item in items)
+        if total_sold_weight <= 0:
+            return
+
+        remaining_to_distribute = max(0.0, min(float(total_remaining_weight or 0.0), total_sold_weight))
+        distributed_weight = 0.0
+        for index, item in enumerate(items):
+            item_weight = float(item.get('sold_weight') or 0.0)
+            if index == len(items) - 1:
+                item_remaining_weight = max(0.0, round(remaining_to_distribute - distributed_weight, 3))
+            else:
+                item_remaining_weight = round(remaining_to_distribute * (item_weight / total_sold_weight), 3)
+                distributed_weight += item_remaining_weight
+
+            item_paid_weight = max(0.0, round(item_weight - item_remaining_weight, 3))
+            is_delivered = item_remaining_weight <= 0.005
+            cursor.execute(
+                """
+                UPDATE SaleItems
+                SET item_paid_weight = %s,
+                    is_delivered = %s,
+                    delivery_date = IF(%s, COALESCE(delivery_date, NOW()), delivery_date)
+                WHERE id = %s
+                """,
+                (item_paid_weight, is_delivered, is_delivered, item.get('id')),
+            )
+
+            inventory_id = item.get('inventory_id')
+            if inventory_id:
+                cursor.execute(
+                    """
+                    UPDATE Inventory
+                    SET remaining_weight = CASE
+                            WHEN weight IS NOT NULL THEN LEAST(weight, %s)
+                            ELSE %s
+                        END,
+                        status = CASE WHEN %s <= 0.005 THEN 'Sold' ELSE 'Partially_Sold' END
+                    WHERE id = %s
+                    """,
+                    (item_remaining_weight, item_remaining_weight, item_remaining_weight, inventory_id),
+                )
+
+    @staticmethod
     def _sale_price_per_gram(sale) -> float:
         final_amount = float(sale.get('final_amount') or 0)
         total_weight = float(sale.get('total_weight') or 0)
@@ -110,6 +162,7 @@ class SalePaymentProcessor:
                     paid_weight = %s, remaining_weight = %s
                 WHERE id = %s
             """, (final_price, new_paid_amount, new_status, new_paid_weight, new_remaining_w, sale_id))
+            self._sync_sale_item_paid_weights(cursor, sale_id, new_remaining_w)
 
             effective_rate = (
                 self._legacy_payment_rate(sale, current_gold_rate or 0)
@@ -524,6 +577,7 @@ class SalePaymentProcessor:
                     SET paid_amount = %s, paid_weight = %s, remaining_weight = %s, payment_status = %s
                     WHERE id = %s
                 """, (total_paid, total_paid_w, remaining_w, new_status, sale_id))
+                self._sync_sale_item_paid_weights(cursor, sale_id, remaining_w)
                 conn.commit()
                 return True
 

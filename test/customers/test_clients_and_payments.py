@@ -147,6 +147,41 @@ class ClientManagerTests(unittest.TestCase):
         self.assertEqual(insert_params, ("manual-client-credit", 9))
         self.assertEqual(conn.commits, 1)
 
+    def test_list_staged_client_credit_uses_live_published_sale_balance(self):
+        cursor = ScriptedCursor(responses=[[
+            {
+                "id": 7,
+                "client_id": 8,
+                "client_name": "Aya",
+                "credit_date": "2026-05-29",
+                "object_description": "Bague",
+                "weight_g": "2.000",
+                "amount_da": "20000.00",
+                "paid_amount_da": "5000.00",
+                "remaining_amount_da": "15000.00",
+                "normalized_values_json": json.dumps({"remaining_weight_g": "1.500"}),
+                "validation_status": "PUBLISHED",
+                "published_sale_id": 91,
+                "live_final_amount_da": "18000.00",
+                "live_paid_amount_da": "9000.00",
+                "live_paid_weight_g": "1.100",
+                "live_remaining_weight_g": "0.900",
+                "live_total_weight_g": "2.000",
+                "live_payment_status": "Partial",
+            }
+        ]])
+        manager = ClientCreditManager(FakeDB(FakeConnection(cursor)))
+
+        rows = manager.list_staged_credit_rows()
+
+        self.assertIn("LEFT JOIN Sales", cursor.executed[0][0])
+        self.assertEqual(rows[0]["amount_da"], "18000.00")
+        self.assertEqual(rows[0]["paid_amount_da"], "9000.00")
+        self.assertEqual(rows[0]["remaining_amount_da"], "9000.00")
+        self.assertEqual(rows[0]["paid_weight_g"], "1.100")
+        self.assertEqual(rows[0]["remaining_weight_g"], "0.900")
+        self.assertEqual(rows[0]["payment_status"], "Partial")
+
     def test_update_staged_client_credit_rejects_published_rows(self):
         cursor = ScriptedCursor(responses=[ADMIN, {"validation_status": "PUBLISHED", "published_sale_id": 91}])
         manager = ClientCreditManager(FakeDB(FakeConnection(cursor)))

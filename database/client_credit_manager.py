@@ -89,6 +89,58 @@ class ClientCreditManager:
                 data[key] = normalized.get(key)
         return data
 
+    @classmethod
+    def _with_live_published_balance(cls, row: Dict[str, Any]) -> Dict[str, Any]:
+        data = cls._with_normalized_values(row)
+        if not data.get("published_sale_id"):
+            return data
+
+        live_final = data.get("live_final_amount_da")
+        live_paid = data.get("live_paid_amount_da")
+        live_paid_weight = data.get("live_paid_weight_g")
+        live_remaining_weight = data.get("live_remaining_weight_g")
+        live_total_weight = data.get("live_total_weight_g")
+        if live_final is None and live_paid is None and live_remaining_weight is None:
+            return data
+
+        final_amount = cls._money(cls._decimal(live_final, "published credit total"))
+        paid_amount = cls._money(cls._decimal(live_paid, "published credit paid amount"))
+        remaining_amount = cls._money(max(final_amount - paid_amount, Decimal("0")))
+        remaining_weight = cls._weight(cls._decimal(live_remaining_weight, "published credit remaining weight"))
+        paid_weight = cls._weight(cls._decimal(live_paid_weight, "published credit paid weight"))
+        total_weight = cls._weight(cls._decimal(live_total_weight, "published credit total weight"))
+
+        data["amount_da"] = str(final_amount)
+        data["paid_amount_da"] = str(paid_amount)
+        data["remaining_amount_da"] = str(remaining_amount)
+        data["weight_g"] = str(total_weight)
+        data["paid_weight_g"] = str(paid_weight)
+        data["remaining_weight_g"] = str(remaining_weight)
+        data["payment_status"] = data.get("live_payment_status") or data.get("payment_status")
+
+        normalized = dict(data.get("normalized_values") or {})
+        normalized.update({
+            "amount_da": str(final_amount),
+            "paid_amount_da": str(paid_amount),
+            "remaining_amount_da": str(remaining_amount),
+            "weight_g": str(total_weight),
+            "paid_weight_g": str(paid_weight),
+            "remaining_weight_g": str(remaining_weight),
+        })
+        if total_weight > 0 and final_amount > 0:
+            normalized["price_per_gram_da"] = str(cls._money(final_amount / total_weight))
+        data["normalized_values"] = normalized
+        for key in (
+            "live_final_amount_da",
+            "live_paid_amount_da",
+            "live_paid_weight_g",
+            "live_remaining_weight_g",
+            "live_total_weight_g",
+            "live_payment_status",
+        ):
+            data.pop(key, None)
+        return data
+
     @staticmethod
     def _row_identity(row: Dict[str, Any]) -> str:
         identity = "{client}\x1f{date}\x1f{ref}\x1f{row}".format(
@@ -409,23 +461,30 @@ class ClientCreditManager:
             clauses = []
             params: list[Any] = []
             if batch_id is not None:
-                clauses.append("batch_id = %s")
+                clauses.append("l.batch_id = %s")
                 params.append(int(batch_id))
             if status:
-                clauses.append("validation_status = %s")
+                clauses.append("l.validation_status = %s")
                 params.append(status)
             where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
             cursor.execute(
                 f"""
-                SELECT *
-                FROM LegacyClientCreditRows
+                SELECT l.*,
+                       s.final_amount AS live_final_amount_da,
+                       s.paid_amount AS live_paid_amount_da,
+                       s.paid_weight AS live_paid_weight_g,
+                       s.remaining_weight AS live_remaining_weight_g,
+                       s.total_weight AS live_total_weight_g,
+                       s.payment_status AS live_payment_status
+                FROM LegacyClientCreditRows l
+                LEFT JOIN Sales s ON s.id = l.published_sale_id
                 {where}
-                ORDER BY credit_date DESC, id DESC
+                ORDER BY l.credit_date DESC, l.id DESC
                 LIMIT {int(limit)}
                 """,
                 tuple(params),
             )
-            return [self._with_normalized_values(row) for row in cursor.fetchall()]
+            return [self._with_live_published_balance(row) for row in cursor.fetchall()]
 
     def update_staged_credit_row(
         self,

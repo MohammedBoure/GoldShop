@@ -7,6 +7,13 @@ from database.sales_manager.sale_writer import SaleWriter
 from test.support import FakeConnection, FakeDB, ScriptedCursor
 
 
+def params_for(cursor, fragment):
+    for query, params in cursor.executed:
+        if fragment in query:
+            return params
+    raise AssertionError(f"Query fragment not executed: {fragment}")
+
+
 class SalePaymentProcessorTests(unittest.TestCase):
     def test_rejects_nonpositive_payment_without_opening_transaction(self):
         manager = SalePaymentProcessor(FakeDB())
@@ -41,8 +48,8 @@ class SalePaymentProcessorTests(unittest.TestCase):
         conn = FakeConnection(cursor)
         manager = SalePaymentProcessor(FakeDB(conn))
         self.assertTrue(manager.add_payment(1, 40, 2000, "part"))
-        self.assertEqual(cursor.executed[1][1], (100, 40.0, "Partial", 4.0, 6.0, 1))
-        inserted = cursor.executed[2][1]
+        self.assertEqual(params_for(cursor, "UPDATE Sales"), (100, 40.0, "Partial", 4.0, 6.0, 1))
+        inserted = params_for(cursor, "INSERT INTO ClientPayments")
         self.assertEqual(inserted[2], 40)
         self.assertEqual(inserted[5], "ACOMPTE_PRODUIT")
         self.assertEqual(inserted[8], 4.0)
@@ -67,9 +74,10 @@ class SalePaymentProcessorTests(unittest.TestCase):
         )
         manager = SalePaymentProcessor(FakeDB(FakeConnection(cursor)))
         self.assertTrue(manager.add_payment(2, 30))
-        self.assertEqual(cursor.executed[1][1], (100, 100.0, "Paid", 10.0, 0.0, 2))
-        self.assertEqual(cursor.executed[2][1][5], "PAIEMENT_FACTURE")
-        self.assertEqual(cursor.executed[2][1][8], 2.0)
+        self.assertEqual(params_for(cursor, "UPDATE Sales"), (100, 100.0, "Paid", 10.0, 0.0, 2))
+        inserted = params_for(cursor, "INSERT INTO ClientPayments")
+        self.assertEqual(inserted[5], "PAIEMENT_FACTURE")
+        self.assertEqual(inserted[8], 2.0)
 
     @patch("database.sales_manager.sale_payment_processor.ensure_versement_operation", return_value=44)
     def test_add_payment_can_write_linked_cash_transaction(self, _ensure_operation):
@@ -108,7 +116,8 @@ class SalePaymentProcessorTests(unittest.TestCase):
             )
         )
 
-        money_query, money_params = cursor.executed[3]
+        money_params = params_for(cursor, "INSERT INTO MoneyTransactions")
+        money_query = next(query for query, _params in cursor.executed if "INSERT INTO MoneyTransactions" in query)
         self.assertIn("INSERT INTO MoneyTransactions", money_query)
         self.assertEqual(money_params, (4, 1, 40.0, "DEBT_PAYMENT", "Versement facture #00003", 12, 3, 99, 8, 7))
 
@@ -134,8 +143,8 @@ class SalePaymentProcessorTests(unittest.TestCase):
 
         self.assertTrue(manager.add_payment(9, 400, 1000, "credit"))
 
-        self.assertEqual(cursor.executed[1][1], (1450.0, 600.0, "Partial", 0.65, 0.85, 9))
-        inserted = cursor.executed[2][1]
+        self.assertEqual(params_for(cursor, "UPDATE Sales"), (1450.0, 600.0, "Partial", 0.65, 0.85, 9))
+        inserted = params_for(cursor, "INSERT INTO ClientPayments")
         self.assertEqual(inserted[7], 1000.0)
         self.assertEqual(inserted[8], 0.4)
 
@@ -161,12 +170,41 @@ class SalePaymentProcessorTests(unittest.TestCase):
 
         self.assertTrue(manager.add_payment(9, 2000, 1000, "credit"))
 
-        self.assertEqual(cursor.executed[1][1], (1450.0, 1450.0, "Paid", 1.5, 0.0, 9))
-        inserted = cursor.executed[2][1]
+        self.assertEqual(params_for(cursor, "UPDATE Sales"), (1450.0, 1450.0, "Paid", 1.5, 0.0, 9))
+        inserted = params_for(cursor, "INSERT INTO ClientPayments")
         self.assertEqual(inserted[3], 1250.0)
         self.assertEqual(inserted[4], 1250.0)
         self.assertEqual(inserted[7], 1000.0)
         self.assertEqual(inserted[8], 1.25)
+
+    @patch("database.sales_manager.sale_payment_processor.ensure_versement_operation", return_value=45)
+    def test_sale_payment_syncs_product_paid_and_remaining_weight(self, _ensure_operation):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "id": 5,
+                    "client_id": 8,
+                    "final_amount": 100,
+                    "paid_amount": 0,
+                    "total_weight": 10,
+                    "remaining_weight": 10,
+                    "paid_weight": 0,
+                    "source_type": "NORMAL",
+                },
+                [],
+                [{"id": 4, "inventory_id": 11, "sold_weight": 10}],
+                [],
+                [],
+                [],
+            ]
+        )
+        manager = SalePaymentProcessor(FakeDB(FakeConnection(cursor)))
+
+        self.assertTrue(manager.add_payment(5, 40, 1000, "part"))
+
+        self.assertEqual(params_for(cursor, "UPDATE Sales"), (100, 40.0, "Partial", 4.0, 6.0, 5))
+        self.assertEqual(params_for(cursor, "UPDATE SaleItems"), (4.0, False, False, 4))
+        self.assertEqual(params_for(cursor, "UPDATE Inventory"), (6.0, 6.0, 6.0, 11))
 
     def test_legacy_credit_payment_rejects_closed_credit_weight(self):
         cursor = ScriptedCursor(
@@ -201,7 +239,7 @@ class SalePaymentProcessorTests(unittest.TestCase):
         conn = FakeConnection(cursor)
         manager = SalePaymentProcessor(FakeDB(conn))
         self.assertTrue(manager.recalculate_sale_status(2))
-        self.assertEqual(cursor.executed[2][1], (100.0, 10.0, 0.0, "Paid", 2))
+        self.assertEqual(params_for(cursor, "SET paid_amount = %s"), (100.0, 10.0, 0.0, "Paid", 2))
         self.assertEqual(conn.commits, 1)
 
     def test_recalculation_adjusts_invoice_when_full_weight_costs_more(self):
@@ -215,8 +253,8 @@ class SalePaymentProcessorTests(unittest.TestCase):
         )
         manager = SalePaymentProcessor(FakeDB(FakeConnection(cursor)))
         self.assertTrue(manager.recalculate_sale_status(3))
-        self.assertEqual(cursor.executed[2][1], (120.0, 150.0, 120.0, 3))
-        self.assertEqual(cursor.executed[3][1], (120.0, 10.0, 0.0, "Paid", 3))
+        self.assertEqual(params_for(cursor, "SET final_amount = %s"), (120.0, 150.0, 120.0, 3))
+        self.assertEqual(params_for(cursor, "SET paid_amount = %s"), (120.0, 10.0, 0.0, "Paid", 3))
 
     def test_recalculation_returns_false_for_missing_sale(self):
         manager = SalePaymentProcessor(FakeDB(FakeConnection(ScriptedCursor(responses=[None]))))

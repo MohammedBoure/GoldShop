@@ -518,12 +518,21 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
             "client_name": "Aya",
             "final_amount": 20000,
             "paid_amount": 5000,
+            "remaining_amount": 15000,
             "remaining_weight": 1.5,
             "total_weight": 2.0,
             "payment_status": "Partial",
+            "items": [{"item_name": "Bague", "sold_weight": 2.0, "sold_price": 20000, "item_paid_weight": 0.5}],
             "payments_history": [],
         }
-        updated = dict(details, paid_amount=10000)
+        updated = dict(
+            details,
+            paid_amount=10000,
+            remaining_amount=10000,
+            remaining_weight=1.0,
+            items=[{"item_name": "Bague", "sold_weight": 2.0, "sold_price": 20000, "item_paid_weight": 1.0}],
+            payments_history=[{"id": 3, "amount": 5000, "weight": 0.5, "payment_date": "2026-05-30"}],
+        )
         sales = SimpleNamespace(
             get_sale_details=MagicMock(side_effect=[details, updated]),
             add_payment=MagicMock(return_value=True),
@@ -558,6 +567,10 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.assertEqual(kwargs["current_gold_rate"], 12000.0)
         self.assertEqual(kwargs["notes"], "part")
         self.assertEqual(sales.get_sale_details.call_count, 2)
+        self.assertIn("10,000.00", dialog.lbl_remaining.text())
+        self.assertIn("reste 1.000 g", dialog.lbl_weight.text())
+        self.assertEqual(dialog.items_table.item(0, 3).text(), "1.000 g")
+        self.assertEqual(dialog.items_table.item(0, 4).text(), "1.000 g")
 
     def test_add_free_versement_uses_client_payment_manager(self):
         client_payments = SimpleNamespace(
