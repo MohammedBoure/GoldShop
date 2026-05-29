@@ -112,9 +112,10 @@ class LegacySupplierImportManager:
             (
                 batch_id, sheet_name, sheet_classification, section_hint,
                 segment_start_column, row_number, row_identity, raw_values_json, normalized_values_json,
-                proposed_operation_type, validation_status, validation_message
+                proposed_operation_type, proposed_client_id, proposed_client_name,
+                validation_status, validation_message
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (
                 batch_id,
@@ -127,6 +128,8 @@ class LegacySupplierImportManager:
                 LegacySupplierImportManager._json_payload(row.get("raw_values") or {}),
                 LegacySupplierImportManager._json_payload(row.get("normalized_values") or {}),
                 row.get("proposed_operation_type"),
+                row.get("proposed_client_id"),
+                (row.get("proposed_client_name") or None),
                 row["validation_status"],
                 row.get("validation_message"),
             ),
@@ -277,8 +280,9 @@ class LegacySupplierImportManager:
                        raw_values_json, normalized_values_json, proposed_operation_type,
                        proposed_supplier_id, proposed_supplier_name,
                        proposed_supplier_account_id, proposed_account_code,
+                       proposed_client_id, proposed_client_name,
                        proposed_reference_metal_type_id, proposed_reference_purity,
-                       published_operation_id,
+                       published_operation_id, published_sale_id, published_payment_id,
                        validation_status, validation_message
                 FROM LegacyImportRows
                 WHERE batch_id = %s
@@ -396,6 +400,8 @@ class LegacySupplierImportManager:
                         proposed_supplier_name = %s, proposed_supplier_account_id = %s,
                         proposed_account_code = %s, proposed_reference_metal_type_id = %s,
                         proposed_reference_purity = %s,
+                        proposed_client_id = NULL, proposed_client_name = NULL,
+                        published_sale_id = NULL, published_payment_id = NULL,
                         validation_status = CASE
                             WHEN %s = FALSE
                              AND JSON_UNQUOTE(JSON_EXTRACT(normalized_values_json, '$.requires_review')) = 'true'
@@ -422,7 +428,10 @@ class LegacySupplierImportManager:
                     SET proposed_operation_type = %s, proposed_supplier_id = %s,
                         proposed_supplier_name = %s, proposed_supplier_account_id = %s,
                         proposed_account_code = %s, proposed_reference_metal_type_id = %s,
-                        proposed_reference_purity = %s, validation_status = %s,
+                        proposed_reference_purity = %s,
+                        proposed_client_id = NULL, proposed_client_name = NULL,
+                        published_sale_id = NULL, published_payment_id = NULL,
+                        validation_status = %s,
                         validation_message = %s
                     WHERE id = %s
                     """,

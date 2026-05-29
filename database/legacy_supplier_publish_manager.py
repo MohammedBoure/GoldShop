@@ -105,8 +105,10 @@ class LegacySupplierPublishManager:
                    row_number, normalized_values_json, proposed_operation_type,
                    proposed_supplier_id, proposed_supplier_name,
                    proposed_supplier_account_id, proposed_account_code,
+                   proposed_client_id, proposed_client_name,
                    proposed_reference_metal_type_id, proposed_reference_purity,
-                   validation_status, validation_message, published_operation_id
+                   validation_status, validation_message, published_operation_id,
+                   published_sale_id, published_payment_id
             FROM LegacyImportRows
             WHERE batch_id = %s
             ORDER BY sheet_name, section_hint, row_number, id{lock}
@@ -140,6 +142,14 @@ class LegacySupplierPublishManager:
                 continue
             if row_number == 0 and classification == "NEEDS_MAPPING":
                 pending_mapping_sheets += 1
+                continue
+            if (
+                row.get("proposed_client_id")
+                or str(row.get("proposed_client_name") or "").strip()
+                or row.get("published_sale_id")
+                or row.get("published_payment_id")
+            ):
+                rejected.append({"id": row.get("id"), "reason": "Client credit row is not publishable by supplier publisher."})
                 continue
             if status != "READY":
                 rejected.append({"id": row.get("id"), "reason": "Supplier row is not READY."})

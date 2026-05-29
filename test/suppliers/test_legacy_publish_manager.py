@@ -49,6 +49,8 @@ def ready_row(
         "validation_status": "READY",
         "validation_message": "Reviewed",
         "published_operation_id": None,
+        "published_sale_id": None,
+        "published_payment_id": None,
     }
 
 
@@ -231,6 +233,21 @@ class LegacySupplierPublishManagerTests(unittest.TestCase):
         sql = "\n".join(query for query, _params in cursor.executed)
         self.assertNotIn("INSERT INTO SupplierOperations", sql)
         self.assertNotIn("INSERT INTO Suppliers", sql)
+        self.assertEqual(connection.rollbacks, 1)
+
+    def test_client_credit_rows_are_not_published_as_supplier_operations(self):
+        row = ready_row(1, "CLIENTS", "LOCAL")
+        row["proposed_client_id"] = 27
+        row["proposed_client_name"] = "Client Credit"
+        manager, cursor, connection = self.make_manager([row])
+
+        success, message, report = manager.publish_batch(31, 9, "HISTORICAL_ROWS")
+
+        self.assertFalse(success)
+        self.assertIn("not mapped and READY", message)
+        self.assertIsNone(report)
+        sql = "\n".join(query for query, _params in cursor.executed)
+        self.assertNotIn("INSERT INTO SupplierOperations", sql)
         self.assertEqual(connection.rollbacks, 1)
 
     def test_inactive_mapped_supplier_is_refused_before_ledger_writes(self):

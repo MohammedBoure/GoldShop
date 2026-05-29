@@ -115,8 +115,34 @@ class LegacySupplierImportManagerTests(unittest.TestCase):
         self.assertEqual(raw["notes"], "review")
         self.assertEqual(normalized["operation_date"], "2026-04-02")
         self.assertEqual(normalized["amount_difference"], "10.00")
-        self.assertEqual(inserted_rows[1][10], "IGNORED_TOTAL")
-        self.assertEqual(inserted_rows[2][10], "OUT_OF_SCOPE")
+        self.assertEqual(inserted_rows[1][12], "IGNORED_TOTAL")
+        self.assertEqual(inserted_rows[2][12], "OUT_OF_SCOPE")
+
+    def test_staging_insert_can_carry_client_credit_mapping_columns(self):
+        cursor = ScriptedCursor()
+        row = {
+            "sheet_name": "Credit Client 2026",
+            "sheet_classification": "CLIENT_CREDIT",
+            "section_hint": "CLIENTS",
+            "segment_start_column": 1,
+            "row_number": 9,
+            "raw_values": {"client": "Client Review", "reste": 1200},
+            "normalized_values": {"remaining_amount": 1200},
+            "proposed_operation_type": "LEGACY_CLIENT_CREDIT",
+            "proposed_client_id": 17,
+            "proposed_client_name": "Client Review",
+            "validation_status": "READY",
+            "validation_message": "Client credit mapped.",
+        }
+
+        LegacySupplierImportManager._insert_row(cursor, 45, row)
+
+        query, params = cursor.executed[0]
+        self.assertIn("proposed_client_id", query)
+        self.assertIn("proposed_client_name", query)
+        self.assertEqual(params[10], 17)
+        self.assertEqual(params[11], "Client Review")
+        self.assertEqual(params[12], "READY")
 
     def test_row_identity_separates_two_unmapped_horizontal_sections_on_same_row(self):
         first = {
@@ -229,6 +255,7 @@ class LegacySupplierImportManagerTests(unittest.TestCase):
         self.assertIn("UPDATE LegacyImportRows", statements)
         self.assertIn("section_hint", statements)
         self.assertIn("JSON_EXTRACT", statements)
+        self.assertIn("proposed_client_id = NULL", statements)
         self.assertNotIn("SupplierOperations", statements)
         self.assertIn("INSERT INTO SystemLogs", statements)
         self.assertEqual(connection.commits, 1)
