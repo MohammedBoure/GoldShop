@@ -41,7 +41,7 @@ class SalePaymentProcessorTests(unittest.TestCase):
         conn = FakeConnection(cursor)
         manager = SalePaymentProcessor(FakeDB(conn))
         self.assertTrue(manager.add_payment(1, 40, 2000, "part"))
-        self.assertEqual(cursor.executed[1][1], (40.0, "Partial", 4.0, 6.0, 1))
+        self.assertEqual(cursor.executed[1][1], (100, 40.0, "Partial", 4.0, 6.0, 1))
         inserted = cursor.executed[2][1]
         self.assertEqual(inserted[2], 40)
         self.assertEqual(inserted[5], "ACOMPTE_PRODUIT")
@@ -67,12 +67,12 @@ class SalePaymentProcessorTests(unittest.TestCase):
         )
         manager = SalePaymentProcessor(FakeDB(FakeConnection(cursor)))
         self.assertTrue(manager.add_payment(2, 30))
-        self.assertEqual(cursor.executed[1][1], (100.0, "Paid", 10.0, 0.0, 2))
+        self.assertEqual(cursor.executed[1][1], (100, 100.0, "Paid", 10.0, 0.0, 2))
         self.assertEqual(cursor.executed[2][1][5], "PAIEMENT_FACTURE")
         self.assertEqual(cursor.executed[2][1][8], 2.0)
 
     @patch("database.sales_manager.sale_payment_processor.ensure_versement_operation", return_value=42)
-    def test_legacy_credit_payment_uses_product_price_for_remaining_weight(self, _ensure_operation):
+    def test_legacy_credit_payment_uses_current_gold_rate_for_remaining_weight(self, _ensure_operation):
         cursor = ScriptedCursor(
             responses=[
                 {
@@ -91,12 +91,63 @@ class SalePaymentProcessorTests(unittest.TestCase):
         )
         manager = SalePaymentProcessor(FakeDB(FakeConnection(cursor)))
 
-        self.assertTrue(manager.add_payment(9, 400, 9999, "credit"))
+        self.assertTrue(manager.add_payment(9, 400, 1000, "credit"))
 
-        self.assertEqual(cursor.executed[1][1], (600.0, "Partial", 0.75, 0.75, 9))
+        self.assertEqual(cursor.executed[1][1], (1450.0, 600.0, "Partial", 0.65, 0.85, 9))
         inserted = cursor.executed[2][1]
-        self.assertEqual(inserted[7], 800.0)
-        self.assertEqual(inserted[8], 0.5)
+        self.assertEqual(inserted[7], 1000.0)
+        self.assertEqual(inserted[8], 0.4)
+
+    @patch("database.sales_manager.sale_payment_processor.ensure_versement_operation", return_value=43)
+    def test_legacy_credit_payment_clamps_overpayment_to_remaining_weight(self, _ensure_operation):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "id": 9,
+                    "client_id": 8,
+                    "final_amount": 1200,
+                    "paid_amount": 200,
+                    "total_weight": 1.5,
+                    "remaining_weight": 1.25,
+                    "paid_weight": 0.25,
+                    "source_type": "LEGACY_CLIENT_CREDIT",
+                },
+                [],
+                [],
+            ]
+        )
+        manager = SalePaymentProcessor(FakeDB(FakeConnection(cursor)))
+
+        self.assertTrue(manager.add_payment(9, 2000, 1000, "credit"))
+
+        self.assertEqual(cursor.executed[1][1], (1450.0, 1450.0, "Paid", 1.5, 0.0, 9))
+        inserted = cursor.executed[2][1]
+        self.assertEqual(inserted[3], 1250.0)
+        self.assertEqual(inserted[4], 1250.0)
+        self.assertEqual(inserted[7], 1000.0)
+        self.assertEqual(inserted[8], 1.25)
+
+    def test_legacy_credit_payment_rejects_closed_credit_weight(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "id": 9,
+                    "client_id": 8,
+                    "final_amount": 1200,
+                    "paid_amount": 1200,
+                    "total_weight": 1.5,
+                    "remaining_weight": 0,
+                    "paid_weight": 1.5,
+                    "source_type": "LEGACY_CLIENT_CREDIT",
+                },
+            ]
+        )
+        conn = FakeConnection(cursor)
+        manager = SalePaymentProcessor(FakeDB(conn))
+
+        self.assertFalse(manager.add_payment(9, 200, 1000, "closed credit"))
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertEqual(len(cursor.executed), 1)
 
     def test_recalculation_marks_fully_paid_sale_as_paid(self):
         cursor = ScriptedCursor(

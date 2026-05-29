@@ -83,6 +83,48 @@ class InstallmentPaymentExtendedTests(unittest.TestCase):
         self.assertEqual(cursor.executed[6][1], ("Paid", 11))
         self.assertEqual(cursor.executed[7][1][6], "PAIEMENT_FACTURE")
 
+    @patch("database.sales_manager.sale_payment_processor.ensure_versement_operation", return_value=63)
+    def test_legacy_installment_clamps_extra_money_to_remaining_weight(self, _ensure):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "total_amount": 1450,
+                    "final_amount": 1200,
+                    "total_weight": 1.5,
+                    "paid_amount": 200,
+                    "paid_weight": 0.25,
+                    "remaining_weight": 1.25,
+                    "source_type": "LEGACY_CLIENT_CREDIT",
+                },
+                [],
+                [],
+                {"final_amount": 1450, "paid_amount": 1450, "remaining_weight": 0},
+                [],
+                [],
+                [],
+                [],
+            ]
+        )
+        conn = FakeConnection(cursor)
+        manager = SalePaymentProcessor(FakeDB(conn))
+        manager.recalculate_sale_status = Mock(return_value=True)
+
+        self.assertTrue(manager.process_installment_payment(
+            3, 2000, [{"sale_id": 12, "amount_allocated": 2000}], 8, current_gold_rate=1000
+        ))
+
+        self.assertEqual(cursor.executed[1][1], (1250.0, 1.25, 1.25, 12))
+        self.assertEqual(cursor.executed[4][1], (1450.0, 12))
+        self.assertEqual(cursor.executed[5][1], ("Paid", 12))
+        payment_params = cursor.executed[6][1]
+        self.assertEqual(payment_params[4], 1250.0)
+        self.assertEqual(payment_params[5], 1250.0)
+        self.assertEqual(payment_params[9], 1000.0)
+        self.assertEqual(payment_params[10], 1.25)
+        self.assertIn("ClientWalletTransactions", cursor.executed[7][0])
+        self.assertEqual(cursor.executed[7][1], (3, 750.0, 1))
+        manager.recalculate_sale_status.assert_called_once_with(12)
+
     def test_zero_allocation_creates_only_free_wallet_deposit_and_cash_entry(self):
         cursor = ScriptedCursor()
         manager = SalePaymentProcessor(FakeDB(FakeConnection(cursor)))
