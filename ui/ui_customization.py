@@ -9,6 +9,8 @@ from PySide6.QtWidgets import QTableWidget, QTreeWidget
 
 
 DEFAULT_THEME_NAME = "ERP Clair"
+DARK_THEME_NAME = "ERP Sombre"
+BUILTIN_THEME_NAMES = (DEFAULT_THEME_NAME, DARK_THEME_NAME)
 _CONTROL_BASE_PROP = "_ui_customization_base_state"
 _CONTROL_APPLIED_PROP = "_ui_customization_applied"
 _COLUMN_BASE_PROP = "_ui_customization_column_base_state"
@@ -104,39 +106,62 @@ DEFAULT_LAYOUT_STRUCTURE = {
     "hidden_elements": [],
 }
 
+DEFAULT_LAYOUT_THEME = {
+    "font_size": 13,
+    "button_height": 32,
+    "input_height": 32,
+    "table_row_height": 34,
+    "radius": 5,
+    "spacing": 8,
+    "sidebar_full_width": 250,
+    "sidebar_compact_width": 70,
+    "density": "compact",
+}
+
+DEFAULT_BUILTIN_THEMES = {
+    DEFAULT_THEME_NAME: {
+        "description": "Theme clair, sobre et dense pour usage ERP.",
+        "palette": {
+            "primary": "#007572",
+            "primary_hover": "#006a67",
+            "accent": "#d88a21",
+            "background": "#f5f7f9",
+            "surface": "#ffffff",
+            "surface_alt": "#eef3f7",
+            "text": "#1f2933",
+            "muted": "#6b7280",
+            "border": "#d9e1e8",
+            "success": "#1f8f61",
+            "danger": "#b42318",
+            "sidebar": "#ffffff",
+            "selection": "#dff2f1",
+        },
+        "layout": copy.deepcopy(DEFAULT_LAYOUT_THEME),
+    },
+    DARK_THEME_NAME: {
+        "description": "Theme sombre complet pour usage tactile et caisse.",
+        "palette": {
+            "primary": "#33c7b8",
+            "primary_hover": "#4fd9cb",
+            "accent": "#f1a849",
+            "background": "#111820",
+            "surface": "#17222c",
+            "surface_alt": "#22303d",
+            "text": "#eef4f8",
+            "muted": "#a8b5c2",
+            "border": "#354655",
+            "success": "#58d68d",
+            "danger": "#ff7b72",
+            "sidebar": "#0e151c",
+            "selection": "#204f55",
+        },
+        "layout": copy.deepcopy(DEFAULT_LAYOUT_THEME),
+    },
+}
+
 DEFAULT_UI_CUSTOMIZATION = {
     "active_theme": DEFAULT_THEME_NAME,
-    "themes": {
-        DEFAULT_THEME_NAME: {
-            "description": "Theme clair, sobre et dense pour usage ERP.",
-            "palette": {
-                "primary": "#007572",
-                "primary_hover": "#006a67",
-                "accent": "#d88a21",
-                "background": "#f5f7f9",
-                "surface": "#ffffff",
-                "surface_alt": "#eef3f7",
-                "text": "#1f2933",
-                "muted": "#6b7280",
-                "border": "#d9e1e8",
-                "success": "#1f8f61",
-                "danger": "#b42318",
-                "sidebar": "#ffffff",
-                "selection": "#dff2f1",
-            },
-            "layout": {
-                "font_size": 13,
-                "button_height": 32,
-                "input_height": 32,
-                "table_row_height": 34,
-                "radius": 5,
-                "spacing": 8,
-                "sidebar_full_width": 250,
-                "sidebar_compact_width": 70,
-                "density": "compact",
-            },
-        }
-    },
+    "themes": copy.deepcopy(DEFAULT_BUILTIN_THEMES),
     "element_overrides": {},
     "custom_qss": "",
     "active_qss_profile": "",
@@ -156,9 +181,11 @@ def ensure_ui_customization(config):
         themes = {}
         ui_config["themes"] = themes
     if not themes:
-        themes.update(defaults["themes"])
-    elif DEFAULT_THEME_NAME not in themes:
-        themes[DEFAULT_THEME_NAME] = defaults["themes"][DEFAULT_THEME_NAME]
+        themes.update(copy.deepcopy(defaults["themes"]))
+    else:
+        for theme_name in BUILTIN_THEME_NAMES:
+            if theme_name not in themes:
+                themes[theme_name] = copy.deepcopy(defaults["themes"][theme_name])
 
     active = str(ui_config.get("active_theme") or "").strip() or DEFAULT_THEME_NAME
     if active not in themes:
@@ -328,18 +355,44 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
     spacing = _px(layout.get("spacing", 8), scale)
 
     stylesheet = f"""
+    * {{
+        color: {palette['text']};
+        selection-background-color: {palette['selection']};
+        selection-color: {palette['text']};
+    }}
     QMainWindow, QDialog, QWidget {{
+        background: {palette['background']};
         color: {palette['text']};
         font-size: {font_size}px;
     }}
-    QDialog {{
+    QDialog, QMessageBox {{
         background: {palette['background']};
         color: {palette['text']};
+    }}
+    QLabel {{
+        background: transparent;
+        color: {palette['text']};
+    }}
+    QLabel:disabled,
+    QPushButton:disabled,
+    QLineEdit:disabled,
+    QComboBox:disabled,
+    QSpinBox:disabled,
+    QDoubleSpinBox:disabled,
+    QDateEdit:disabled,
+    QTimeEdit:disabled,
+    QDateTimeEdit:disabled,
+    QTextEdit:disabled,
+    QPlainTextEdit:disabled {{
+        color: {palette['muted']};
     }}
     QDialog#structureDesignerDialog, QWidget#interfaceCustomizationTab {{
         background: {palette['background']};
     }}
-    QWidget#main_widget, QStackedWidget {{
+    QWidget#main_widget, QStackedWidget, QScrollArea, QAbstractScrollArea {{
+        background: {palette['background']};
+    }}
+    QScrollArea > QWidget > QWidget {{
         background: {palette['background']};
     }}
     QLabel#pageTitle {{
@@ -360,8 +413,17 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
         border: 1px solid {palette['border']};
         border-radius: {radius}px;
     }}
+    QFrame#card {{
+        background: {palette['surface']};
+        border: 1px solid {palette['border']};
+        border-radius: {radius}px;
+    }}
     QFrame#sidebar_container, QWidget#header_container, QWidget#nav_content {{
         background: {palette['sidebar']};
+    }}
+    QFrame[frameShape="4"], QFrame[frameShape="5"] {{
+        color: {palette['border']};
+        background: {palette['border']};
     }}
     QPushButton {{
         min-height: {button_height}px;
@@ -375,6 +437,16 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
     QPushButton:hover {{
         background: {palette['surface_alt']};
         border-color: {palette['primary']};
+    }}
+    QPushButton:pressed, QPushButton:checked {{
+        background: {palette['selection']};
+        border-color: {palette['primary']};
+        color: {palette['text']};
+    }}
+    QPushButton:disabled {{
+        background: {palette['surface_alt']};
+        border-color: {palette['border']};
+        color: {palette['muted']};
     }}
     QPushButton[primary="true"] {{
         background: {palette['primary']};
@@ -416,7 +488,19 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
         background: {palette['selection']};
         color: {palette['primary']};
     }}
-    QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
+    QToolButton {{
+        border: 1px solid {palette['border']};
+        border-radius: {radius}px;
+        background: {palette['surface']};
+        color: {palette['text']};
+        padding: 4px;
+    }}
+    QToolButton:hover, QToolButton:checked {{
+        background: {palette['surface_alt']};
+        border-color: {palette['primary']};
+    }}
+    QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QSpinBox, QDoubleSpinBox,
+    QDateEdit, QTimeEdit, QDateTimeEdit {{
         min-height: {input_height}px;
         border: 1px solid {palette['border']};
         border-radius: {radius}px;
@@ -425,8 +509,28 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
         color: {palette['text']};
     }}
     QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus,
-    QSpinBox:focus, QDoubleSpinBox:focus {{
+    QSpinBox:focus, QDoubleSpinBox:focus, QDateEdit:focus, QTimeEdit:focus, QDateTimeEdit:focus {{
         border-color: {palette['primary']};
+    }}
+    QComboBox::drop-down,
+    QAbstractSpinBox::up-button,
+    QAbstractSpinBox::down-button {{
+        background: {palette['surface_alt']};
+        border: none;
+        border-left: 1px solid {palette['border']};
+        width: {_px(24, scale)}px;
+    }}
+    QComboBox QAbstractItemView,
+    QAbstractItemView {{
+        background: {palette['surface']};
+        border: 1px solid {palette['border']};
+        color: {palette['text']};
+        selection-background-color: {palette['selection']};
+        selection-color: {palette['text']};
+        outline: none;
+    }}
+    QAbstractItemView::item:hover {{
+        background: {palette['surface_alt']};
     }}
     QGroupBox {{
         background: {palette['surface']};
@@ -442,7 +546,7 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
         padding: 0 4px;
         color: {palette['text']};
     }}
-    QTableWidget, QTreeWidget, QListWidget {{
+    QTableWidget, QTableView, QTreeWidget, QListWidget {{
         background: {palette['surface']};
         alternate-background-color: {palette['background']};
         border: 1px solid {palette['border']};
@@ -454,6 +558,13 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
     QTableView::item, QTableWidget::item, QTreeWidget::item {{
         min-height: {row_height}px;
     }}
+    QTableView::item:hover, QTableWidget::item:hover, QTreeWidget::item:hover, QListWidget::item:hover {{
+        background: {palette['surface_alt']};
+    }}
+    QTableView::item:selected, QTableWidget::item:selected, QTreeWidget::item:selected, QListWidget::item:selected {{
+        background: {palette['selection']};
+        color: {palette['text']};
+    }}
     QHeaderView::section {{
         background: {palette['surface_alt']};
         color: {palette['text']};
@@ -461,6 +572,10 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
         border-right: 1px solid {palette['border']};
         padding: 6px;
         font-weight: 700;
+    }}
+    QTableCornerButton::section {{
+        background: {palette['surface_alt']};
+        border: 1px solid {palette['border']};
     }}
     QTabWidget::pane {{
         border: 1px solid {palette['border']};
@@ -480,6 +595,139 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
         color: {palette['primary']};
         border-top: 2px solid {palette['primary']};
         font-weight: 700;
+    }}
+    QMenu {{
+        background: {palette['surface']};
+        border: 1px solid {palette['border']};
+        border-radius: {radius}px;
+        color: {palette['text']};
+        padding: 5px;
+    }}
+    QMenu::item {{
+        color: {palette['text']};
+        padding: 7px 28px 7px 24px;
+        border-radius: {radius}px;
+    }}
+    QMenu::item:selected {{
+        background: {palette['selection']};
+        color: {palette['text']};
+    }}
+    QMenu::separator {{
+        background: {palette['border']};
+        height: 1px;
+        margin: 5px 8px;
+    }}
+    QToolTip {{
+        background: {palette['surface_alt']};
+        border: 1px solid {palette['border']};
+        border-radius: {radius}px;
+        color: {palette['text']};
+        padding: 6px 8px;
+    }}
+    QCheckBox, QRadioButton {{
+        background: transparent;
+        color: {palette['text']};
+        spacing: {spacing}px;
+    }}
+    QCheckBox::indicator, QRadioButton::indicator {{
+        background: {palette['surface']};
+        border: 1px solid {palette['border']};
+        height: {_px(16, scale)}px;
+        width: {_px(16, scale)}px;
+    }}
+    QCheckBox::indicator {{
+        border-radius: {_px(4, scale)}px;
+    }}
+    QRadioButton::indicator {{
+        border-radius: {_px(8, scale)}px;
+    }}
+    QCheckBox::indicator:checked, QRadioButton::indicator:checked {{
+        background: {palette['primary']};
+        border-color: {palette['primary']};
+    }}
+    QSlider::groove:horizontal {{
+        background: {palette['border']};
+        border-radius: {_px(3, scale)}px;
+        height: {_px(6, scale)}px;
+    }}
+    QSlider::handle:horizontal {{
+        background: {palette['primary']};
+        border: 2px solid {palette['surface']};
+        border-radius: {_px(8, scale)}px;
+        margin: -5px 0px;
+        width: {_px(16, scale)}px;
+    }}
+    QProgressBar {{
+        background: {palette['surface_alt']};
+        border: 1px solid {palette['border']};
+        border-radius: {radius}px;
+        color: {palette['text']};
+        font-weight: 700;
+        text-align: center;
+    }}
+    QProgressBar::chunk {{
+        background: {palette['primary']};
+        border-radius: {radius}px;
+    }}
+    QScrollBar:vertical {{
+        background: {palette['surface_alt']};
+        border: none;
+        border-radius: {_px(5, scale)}px;
+        margin: 0px;
+        width: {_px(10, scale)}px;
+    }}
+    QScrollBar::handle:vertical {{
+        background: {palette['border']};
+        border-radius: {_px(5, scale)}px;
+        min-height: {_px(26, scale)}px;
+    }}
+    QScrollBar::handle:vertical:hover {{
+        background: {palette['primary']};
+    }}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+        height: 0px;
+    }}
+    QScrollBar:horizontal {{
+        background: {palette['surface_alt']};
+        border: none;
+        border-radius: {_px(5, scale)}px;
+        height: {_px(10, scale)}px;
+        margin: 0px;
+    }}
+    QScrollBar::handle:horizontal {{
+        background: {palette['border']};
+        border-radius: {_px(5, scale)}px;
+        min-width: {_px(26, scale)}px;
+    }}
+    QScrollBar::handle:horizontal:hover {{
+        background: {palette['primary']};
+    }}
+    QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
+        width: 0px;
+    }}
+    QCalendarWidget QWidget {{
+        background: {palette['surface']};
+        color: {palette['text']};
+    }}
+    QCalendarWidget QToolButton {{
+        background: {palette['surface_alt']};
+        color: {palette['text']};
+        border: 1px solid {palette['border']};
+    }}
+    QCalendarWidget QMenu {{
+        background: {palette['surface']};
+        color: {palette['text']};
+    }}
+    QSplitter::handle {{
+        background: {palette['border']};
+    }}
+    QSplitter::handle:hover {{
+        background: {palette['primary']};
+    }}
+    QStatusBar {{
+        background: {palette['surface']};
+        color: {palette['text']};
+        border-top: 1px solid {palette['border']};
     }}
     """
     if include_custom:

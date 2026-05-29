@@ -24,7 +24,12 @@ from duckdns_updater import (
 )
 from ui.deferred_loading import defer_initial_load
 from ui.touch_design import apply_touch_button_defaults, apply_touch_input_defaults
-from ui.ui_customization import DEFAULT_UI_CUSTOMIZATION, ensure_ui_customization
+from ui.ui_customization import (
+    DARK_THEME_NAME,
+    DEFAULT_THEME_NAME,
+    DEFAULT_UI_CUSTOMIZATION,
+    ensure_ui_customization,
+)
 
 CONFIG_FILE = str(get_config_path())
 
@@ -529,6 +534,20 @@ class SettingsTab(QWidget):
 
     def create_graphics_tab(self):
         widget, layout = self._create_scroll_page()
+
+        ui_config = ensure_ui_customization(self.config)
+
+        grp_theme = QGroupBox("Theme de l'application")
+        theme_layout = QFormLayout(grp_theme)
+        self.combo_app_theme = QComboBox()
+        self.combo_app_theme.addItem("Clair", DEFAULT_THEME_NAME)
+        self.combo_app_theme.addItem("Sombre", DARK_THEME_NAME)
+        active_theme_name = ui_config.get("active_theme", DEFAULT_THEME_NAME)
+        theme_index = self.combo_app_theme.findData(active_theme_name)
+        self.combo_app_theme.setCurrentIndex(theme_index if theme_index >= 0 else 0)
+        self.combo_app_theme.currentIndexChanged.connect(self.apply_graphics_live)
+        theme_layout.addRow("Mode:", self.combo_app_theme)
+        layout.addWidget(grp_theme)
         
         grp = QGroupBox("Zoom")
         h = QHBoxLayout(grp)
@@ -785,6 +804,9 @@ class SettingsTab(QWidget):
 
         if hasattr(self, "spin_zoom"):
             self.config["zoom_level"] = self.spin_zoom.value()
+        if hasattr(self, "combo_app_theme"):
+            ui_config = ensure_ui_customization(self.config)
+            ui_config["active_theme"] = self.combo_app_theme.currentData() or DEFAULT_THEME_NAME
         if hasattr(self, "chk_auto_virtual_keyboard"):
             self.config["auto_virtual_keyboard_enabled"] = self.chk_auto_virtual_keyboard.isChecked()
 
@@ -877,7 +899,12 @@ class SettingsTab(QWidget):
 
     def apply_graphics_live(self):
         main_window = self.window()
-        if hasattr(main_window, 'zoom_scale'):
+        if hasattr(self, "combo_app_theme"):
+            ui_config = ensure_ui_customization(self.config)
+            ui_config["active_theme"] = self.combo_app_theme.currentData() or DEFAULT_THEME_NAME
+            if hasattr(main_window, 'apply_ui_customization_config'):
+                main_window.apply_ui_customization_config(ui_config)
+        if hasattr(main_window, 'zoom_scale') and hasattr(self, "spin_zoom"):
             main_window.zoom_scale = self.spin_zoom.value() / 100.0
             main_window.refresh_ui_scaling()
             main_window.save_zoom_setting()

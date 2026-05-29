@@ -22,6 +22,17 @@ QWidget {
     color: #24313f;
 }
 
+QWidget#main_widget,
+QStackedWidget,
+QScrollArea,
+QAbstractScrollArea {
+    background-color: #f3f5f8;
+}
+
+QScrollArea > QWidget > QWidget {
+    background-color: #f3f5f8;
+}
+
 QLabel {
     color: #24313f;
 }
@@ -244,6 +255,20 @@ QPushButton[class="btn_danger"]:pressed {
     color: #ffffff;
 }
 
+QToolButton {
+    background-color: #ffffff;
+    border: 1px solid #cbd5df;
+    border-radius: 6px;
+    color: #24313f;
+    padding: 4px;
+}
+
+QToolButton:hover,
+QToolButton:checked {
+    background-color: #f7f9fb;
+    border-color: #0f8f83;
+}
+
 /* Inputs */
 QLineEdit,
 QSpinBox,
@@ -322,6 +347,14 @@ QComboBox QAbstractItemView {
     border-radius: 6px;
     outline: none;
     padding: 4px;
+    selection-background-color: #aee5da;
+    selection-color: #17202a;
+}
+
+QAbstractItemView {
+    background-color: #ffffff;
+    border: 1px solid #cbd5df;
+    color: #24313f;
     selection-background-color: #aee5da;
     selection-color: #17202a;
 }
@@ -471,6 +504,31 @@ QProgressBar {
 QProgressBar::chunk {
     background-color: #0f8f83;
     border-radius: 5px;
+}
+
+QCalendarWidget QWidget {
+    background-color: #ffffff;
+    color: #24313f;
+}
+
+QCalendarWidget QToolButton {
+    background-color: #edf2f6;
+    border: 1px solid #d9e1ea;
+    color: #24313f;
+}
+
+QSplitter::handle {
+    background-color: #d7dee6;
+}
+
+QSplitter::handle:hover {
+    background-color: #0f8f83;
+}
+
+QStatusBar {
+    background-color: #ffffff;
+    border-top: 1px solid #d9e1ea;
+    color: #24313f;
 }
 
 /* Scrollbars */

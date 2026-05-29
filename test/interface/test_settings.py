@@ -40,6 +40,7 @@ from ui.widgets.settings.system_logs_tab import SystemLogsTab
 from ui.widgets.settings.thermal_printer_tab import ThermalPrinterTab
 from ui.widgets.settings.users_view import UsersManagementView
 from ui.widgets.settings.web_access_settings import WebAccessSettingsGroup
+from ui.ui_customization import DARK_THEME_NAME, build_application_stylesheet, ensure_ui_customization
 from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton
 
 
@@ -147,6 +148,7 @@ class SettingsTabLogicTests(unittest.TestCase):
             ),
             web_access_settings=MagicMock(),
             spin_zoom=value_widget(120),
+            combo_app_theme=combo_widget(data=DARK_THEME_NAME),
             chk_auto_virtual_keyboard=checked_widget(True),
             list_backup_paths=ListStore(["backup-a", "backup-b"]),
             chk_auto_backup=checked_widget(True),
@@ -168,6 +170,7 @@ class SettingsTabLogicTests(unittest.TestCase):
         self.assertEqual(view.config["shop_name"], "Gold Corner")
         self.assertEqual(view.config["default_gold_purity"], 750.0)
         self.assertEqual(view.config["duckdns"]["domain"], "shop")
+        self.assertEqual(view.config["ui_customization"]["active_theme"], DARK_THEME_NAME)
         self.assertTrue(view.config["auto_virtual_keyboard_enabled"])
         self.assertEqual(view.config["backup_paths"], ["backup-a", "backup-b"])
         self.assertEqual(view.config["auto_backup_interval"], 15.5)
@@ -185,6 +188,17 @@ class SettingsTabLogicTests(unittest.TestCase):
 
         self.assertNotIn("zoom_level", view.config)
         view.tab_pdf_printer.update_config_dict.assert_not_called()
+
+    def test_dark_application_theme_is_available_and_covers_common_widgets(self):
+        config = {"ui_customization": {"active_theme": DARK_THEME_NAME}}
+        ui_config = ensure_ui_customization(config)
+        stylesheet = build_application_stylesheet(ui_config)
+
+        self.assertEqual(ui_config["active_theme"], DARK_THEME_NAME)
+        self.assertIn("QMenu", stylesheet)
+        self.assertIn("QCalendarWidget", stylesheet)
+        self.assertIn("QScrollBar:vertical", stylesheet)
+        self.assertIn("#111820", stylesheet)
 
     def test_duckdns_completion_persists_status_and_reenables_button(self):
         view = SimpleNamespace(
