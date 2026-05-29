@@ -31,6 +31,7 @@ from ui.touch_design import (
     apply_touch_input_defaults,
     apply_touch_table_defaults,
 )
+from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 from ui.tools.virtual_numpad import VirtualNumpad
 
 
@@ -47,15 +48,17 @@ class VersementEntryDialog(QDialog):
         self.allow_free = allow_free
         self.sale_id = self.sale_details.get("id")
         self.client_id = self.sale_details.get("client_id")
+        self.vkb = None
         self._locations = self._load_locations()
         self._currencies = self._load_currencies()
 
         self.setWindowTitle("Ajouter versement")
-        self.setMinimumSize(760, 560)
+        self.setMinimumSize(640, 460)
+        self.resize(760, 540)
         self._build_ui()
         self._connect_signals()
         self._sync_mode()
-        self._maximize_to_screen()
+        self._fit_to_screen_top()
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
@@ -67,6 +70,13 @@ class VersementEntryDialog(QDialog):
         title.setProperty("ui_element_type", "display_field")
         title.setFont(QFont("", 16, QFont.Bold))
         layout.addWidget(title)
+
+        self.lbl_product_info = QLabel(self._product_name_summary())
+        self.lbl_product_info.setObjectName("mutedLabel")
+        self.lbl_product_info.setWordWrap(True)
+        self.lbl_product_info.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.lbl_product_info.setVisible(bool(self.lbl_product_info.text().strip()))
+        layout.addWidget(self.lbl_product_info)
 
         form = QFormLayout()
         form.setVerticalSpacing(10)
@@ -141,6 +151,11 @@ class VersementEntryDialog(QDialog):
         apply_touch_button_defaults(self.btn_cancel)
         self.btn_cancel.clicked.connect(self.reject)
 
+        self.btn_keyboard = QPushButton(" Clavier")
+        self.btn_keyboard.setIcon(qta.icon("fa5s.keyboard"))
+        apply_touch_button_defaults(self.btn_keyboard)
+        self.btn_keyboard.clicked.connect(self.show_virtual_keyboard)
+
         self.btn_confirm = QPushButton("Enregistrer versement")
         apply_touch_button_defaults(self.btn_confirm, primary=True)
         self.btn_confirm.setIcon(qta.icon("fa5s.check", color="white"))
@@ -148,8 +163,63 @@ class VersementEntryDialog(QDialog):
 
         buttons.addStretch()
         buttons.addWidget(self.btn_cancel)
+        buttons.addWidget(self.btn_keyboard)
         buttons.addWidget(self.btn_confirm)
         layout.addLayout(buttons)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._fit_to_screen_top()
+
+    def show_virtual_keyboard(self):
+        self.inp_notes.setFocus()
+        if self.vkb is None:
+            self.vkb = VirtualKeyboardDialog(self)
+        self.vkb.show()
+        self.vkb.raise_()
+
+    def close_virtual_keyboard(self):
+        if self.vkb and self.vkb.isVisible():
+            self.vkb.close()
+
+    def accept(self):
+        data = self.get_payment_data()
+        if data["mode"] is None:
+            QMessageBox.warning(self, "Versement", "Aucun type de versement disponible.")
+            return
+        if data["amount"] <= 0:
+            QMessageBox.warning(self, "Montant invalide", "Saisissez un montant positif.")
+            return
+        if data["mode"] == self.MODE_SALE and data["current_gold_rate"] <= 0:
+            QMessageBox.warning(
+                self,
+                "Prix/g requis",
+                "Saisissez le prix actuel par gramme pour calculer le poids payé.",
+            )
+            return
+        if data.get("track_weight") and data["current_gold_rate"] <= 0:
+            QMessageBox.warning(
+                self,
+                "Prix/g requis",
+                "Saisissez le prix actuel par gramme pour calculer le poids.",
+            )
+            return
+
+        reply = QMessageBox.question(
+            self,
+            "Confirmer versement",
+            self._confirmation_text(data),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        self.close_virtual_keyboard()
+        super().accept()
+
+    def reject(self):
+        self.close_virtual_keyboard()
+        super().reject()
 
     def _spin_with_numpad(self, spin: QDoubleSpinBox, title: str):
         container = QWidget()
@@ -184,11 +254,60 @@ class VersementEntryDialog(QDialog):
         except (TypeError, ValueError):
             QMessageBox.warning(self, "Valeur invalide", "La valeur saisie n'est pas numérique.")
 
-    def _maximize_to_screen(self):
+    def _fit_to_screen_top(self):
         screen = self.screen() or QApplication.primaryScreen()
-        if screen is not None:
-            self.resize(screen.availableGeometry().size())
-        self.setWindowState(self.windowState() | Qt.WindowMaximized)
+        if screen is None:
+            return
+        screen_geom = screen.availableGeometry()
+        width = min(780, max(640, screen_geom.width() - 40))
+        height = min(560, max(460, screen_geom.height() - 320))
+        self.resize(width, height)
+        x = screen_geom.x() + (screen_geom.width() - self.width()) // 2
+        self.move(x, screen_geom.y())
+
+    @staticmethod
+    def _clean_text(value) -> str:
+        return str(value or "").strip()
+
+    def _product_line(self, item: dict) -> str:
+        name = (
+            self._clean_text(item.get("item_name"))
+            or self._clean_text(item.get("name"))
+            or "Article"
+        )
+        category = self._clean_text(item.get("category_name"))
+        metal = (
+            self._clean_text(item.get("metal_invoice_name"))
+            or self._clean_text(item.get("metal_type_name"))
+            or self._clean_text(item.get("metal_name"))
+        )
+        purity = self._clean_text(item.get("metal_purity"))
+        supplier = self._clean_text(item.get("supplier_name"))
+
+        parts = [name]
+        if category:
+            parts.append(f"Catégorie: {category}")
+        if metal or purity:
+            metal_text = " ".join(part for part in (metal, purity) if part)
+            parts.append(f"Métal/Titre: {metal_text}")
+        if supplier:
+            parts.append(f"Fournisseur: {supplier}")
+        return " | ".join(parts)
+
+    def _product_name_summary(self) -> str:
+        items = self.sale_details.get("items") or []
+        if items:
+            lines = [self._product_line(item) for item in items[:3]]
+            if len(items) > 3:
+                lines.append(f"+ {len(items) - 3} autre(s) article(s)")
+            return "\n".join(lines)
+
+        legacy_description = self._clean_text(self.sale_details.get("legacy_description"))
+        source_ref = self._clean_text(self.sale_details.get("legacy_source_ref"))
+        if legacy_description or source_ref:
+            parts = [part for part in ("Crédit client", legacy_description, source_ref) if part]
+            return " | ".join(parts)
+        return ""
 
     def _connect_signals(self):
         self.combo_mode.currentIndexChanged.connect(self._sync_mode)
@@ -313,40 +432,6 @@ class VersementEntryDialog(QDialog):
             )
         else:
             self.lbl_preview.setText(f"Versement libre: {amount:,.2f} DA.")
-
-    def accept(self):
-        data = self.get_payment_data()
-        if data["mode"] is None:
-            QMessageBox.warning(self, "Versement", "Aucun type de versement disponible.")
-            return
-        if data["amount"] <= 0:
-            QMessageBox.warning(self, "Montant invalide", "Saisissez un montant positif.")
-            return
-        if data["mode"] == self.MODE_SALE and data["current_gold_rate"] <= 0:
-            QMessageBox.warning(
-                self,
-                "Prix/g requis",
-                "Saisissez le prix actuel par gramme pour calculer le poids payé.",
-            )
-            return
-        if data.get("track_weight") and data["current_gold_rate"] <= 0:
-            QMessageBox.warning(
-                self,
-                "Prix/g requis",
-                "Saisissez le prix actuel par gramme pour calculer le poids.",
-            )
-            return
-
-        reply = QMessageBox.question(
-            self,
-            "Confirmer versement",
-            self._confirmation_text(data),
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
-        )
-        if reply != QMessageBox.Yes:
-            return
-        super().accept()
 
     def _confirmation_text(self, data: dict) -> str:
         lines = [

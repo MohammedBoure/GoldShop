@@ -345,7 +345,45 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         modes = [dialog.combo_mode.itemData(index) for index in range(dialog.combo_mode.count())]
         self.assertEqual(modes, [VersementEntryDialog.MODE_SALE])
 
-    def test_versement_entry_dialog_is_fullscreen_and_has_numeric_keypads(self):
+    def test_versement_entry_dialog_is_compact_top_aligned_and_has_keyboards(self):
+        details = {
+            "id": 321,
+            "client_id": 8,
+            "final_amount": 20000,
+            "paid_amount": 5000,
+            "remaining_weight": 1.5,
+            "total_weight": 2.0,
+            "payment_status": "Partial",
+            "items": [
+                {
+                    "item_name": "Bracelet",
+                    "category_name": "Bracelets",
+                    "metal_invoice_name": "Or",
+                    "metal_purity": 750,
+                    "supplier_name": "Atelier",
+                }
+            ],
+        }
+
+        dialog = VersementEntryDialog(details, SimpleNamespace())
+        self.addCleanup(dialog.close)
+        dialog.show()
+        self.app.processEvents()
+
+        self.assertFalse(dialog.windowState() & Qt.WindowMaximized)
+        self.assertLessEqual(dialog.height(), 560)
+        self.assertEqual(dialog.y(), 0)
+        self.assertTrue(dialog.btn_amount_numpad.isEnabled())
+        self.assertTrue(dialog.btn_rate_numpad.isEnabled())
+        self.assertTrue(dialog.btn_purity_numpad.isEnabled())
+        self.assertTrue(dialog.btn_keyboard.isEnabled())
+        product_text = dialog.lbl_product_info.text()
+        self.assertIn("Bracelet", product_text)
+        self.assertIn("Bracelets", product_text)
+        self.assertIn("750", product_text)
+        self.assertIn("Atelier", product_text)
+
+    def test_versement_entry_keyboard_button_opens_virtual_keyboard(self):
         details = {
             "id": 321,
             "client_id": 8,
@@ -355,14 +393,15 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
             "total_weight": 2.0,
             "payment_status": "Partial",
         }
-
         dialog = VersementEntryDialog(details, SimpleNamespace())
         self.addCleanup(dialog.close)
 
-        self.assertTrue(dialog.windowState() & Qt.WindowMaximized)
-        self.assertTrue(dialog.btn_amount_numpad.isEnabled())
-        self.assertTrue(dialog.btn_rate_numpad.isEnabled())
-        self.assertTrue(dialog.btn_purity_numpad.isEnabled())
+        with patch("ui.widgets.sales.sales.payment_history_dialog.VirtualKeyboardDialog") as keyboard:
+            dialog.show_virtual_keyboard()
+
+        keyboard.assert_called_once_with(dialog)
+        keyboard.return_value.show.assert_called_once_with()
+        keyboard.return_value.raise_.assert_called_once_with()
 
     def test_numeric_keypad_updates_spin_value(self):
         details = {
