@@ -190,6 +190,34 @@ class ClientManagerTests(unittest.TestCase):
         self.assertEqual(update_params[9], "READY")
         self.assertEqual(conn.commits, 1)
 
+    def test_update_staged_client_credit_accepts_empty_optional_text_fields(self):
+        cursor = ScriptedCursor(responses=[ADMIN, {"validation_status": "NEEDS_REVIEW", "published_sale_id": None}])
+        conn = FakeConnection(cursor)
+        manager = ClientCreditManager(FakeDB(conn))
+
+        self.assertTrue(manager.update_staged_credit_row(
+            7,
+            client_id=8,
+            client_name=None,
+            credit_date="2026-05-29",
+            object_description=None,
+            weight_g=2,
+            amount_da=1000,
+            paid_amount_da=250,
+            observation=None,
+            validation_status="READY",
+            validation_message=None,
+            user_id=9,
+        ))
+
+        update_params = cursor.executed[2][1]
+        self.assertEqual(update_params[1], "")
+        self.assertIsNone(update_params[3])
+        self.assertIsNone(update_params[8])
+        self.assertEqual(update_params[9], "READY")
+        self.assertIsNone(update_params[10])
+        self.assertEqual(conn.commits, 1)
+
     def test_publish_staged_client_credit_creates_sale_payment_and_marks_rows(self):
         staged_row = {
             "id": 7,

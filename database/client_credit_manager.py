@@ -40,6 +40,10 @@ class ClientCreditManager:
         return row[position] if row else None
 
     @staticmethod
+    def _text(value) -> str:
+        return "" if value is None else str(value).strip()
+
+    @staticmethod
     def _json_payload(payload: Any) -> str:
         return json.dumps(payload or {}, ensure_ascii=False, default=str, sort_keys=True)
 
@@ -215,6 +219,8 @@ class ClientCreditManager:
             payment_status = "Partial"
         else:
             payment_status = "Unpaid"
+        source_ref_text = self._text(source_ref)
+        description_text = self._text(description)
 
         with self.db.get_db_connection() as conn:
             cursor = conn.cursor()
@@ -248,8 +254,8 @@ class ClientCreditManager:
                     self.LEGACY_SOURCE,
                     import_batch_id,
                     import_row_id,
-                    source_ref.strip() or None,
-                    description.strip() or "Credit client manuel",
+                    source_ref_text or None,
+                    description_text or "Credit client manuel",
                 ),
             )
             conn.commit()
@@ -495,6 +501,11 @@ class ClientCreditManager:
                 "paid_weight_g": str(balance["paid_weight"]),
                 "remaining_weight_g": str(balance["remaining_weight"]),
             })
+            client_name_text = self._text(client_name)
+            object_description_text = self._text(object_description)
+            observation_text = self._text(observation)
+            validation_status_text = self._text(validation_status) or "READY"
+            validation_message_text = self._text(validation_message)
             cursor.execute(
                 """
                 UPDATE LegacyClientCreditRows
@@ -509,16 +520,16 @@ class ClientCreditManager:
                 """,
                 (
                     client_id,
-                    client_name.strip(),
+                    client_name_text,
                     self._format_date(credit_date),
-                    object_description.strip() or None,
+                    object_description_text or None,
                     str(weight),
                     str(amount),
                     str(paid),
                     str(remaining),
-                    observation.strip() or None,
-                    validation_status,
-                    validation_message.strip() or None,
+                    observation_text or None,
+                    validation_status_text,
+                    validation_message_text or None,
                     self._json_payload(normalized),
                     row_id,
                 ),
