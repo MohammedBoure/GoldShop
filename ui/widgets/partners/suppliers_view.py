@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (
     QHeaderView, QPushButton, QLineEdit, QFormLayout, QGroupBox, QCheckBox,
     QMessageBox, QComboBox, QDoubleSpinBox, QTextEdit, QLabel, QAbstractItemView,
     QRadioButton, QButtonGroup, QDialog, QDialogButtonBox, QDateEdit, QFrame,
-    QSizePolicy
+    QSizePolicy, QScrollArea
 )
 from PySide6.QtCore import Qt, QDate, QSize
 from PySide6.QtGui import QColor, QFont
@@ -102,7 +102,8 @@ class SuppliersView(QWidget):
         table_layout.addWidget(self.table)
 
         form_container = QGroupBox("Fiche Fournisseur")
-        form_container.setFixedWidth(400)
+        form_container.setObjectName("supplierSidebarForm")
+        form_container.setMinimumWidth(390)
         form_layout = QVBoxLayout(form_container)
 
         form = QFormLayout()
@@ -231,8 +232,18 @@ class SuppliersView(QWidget):
             form_layout.addWidget(btn)
         form_layout.addStretch()
 
+        self.supplier_form_scroll = QScrollArea()
+        self.supplier_form_scroll.setObjectName("supplierSidebarScroll")
+        self.supplier_form_scroll.setWidgetResizable(True)
+        self.supplier_form_scroll.setFrameShape(QFrame.NoFrame)
+        self.supplier_form_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.supplier_form_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.supplier_form_scroll.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
+        self.supplier_form_scroll.setFixedWidth(420)
+        self.supplier_form_scroll.setWidget(form_container)
+
         layout.addLayout(table_layout, stretch=1)
-        layout.addWidget(form_container)
+        layout.addWidget(self.supplier_form_scroll)
 
         self.current_edit_id    = None
         self.current_supplier   = None

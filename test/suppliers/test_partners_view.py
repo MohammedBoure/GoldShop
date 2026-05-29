@@ -1,4 +1,5 @@
 import ast
+import os
 from pathlib import Path
 import sys
 import types
@@ -6,7 +7,11 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from PySide6.QtWidgets import QMessageBox
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QApplication, QMessageBox, QScrollArea
 from database.system_logger import active_user_id
 
 try:
@@ -79,6 +84,34 @@ class DeferredPartnerImportTests(unittest.TestCase):
     def test_clients_view_does_not_import_customer_detail_at_module_load(self):
         modules = self._top_level_import_modules("ui/widgets/partners/clients_tab.py")
         self.assertNotIn("ui.dialogs.customer_detail_dialog", modules)
+
+
+@unittest.skipIf(SuppliersView is None, "PySide6/qtawesome UI dependencies are not installed.")
+class SupplierViewLayoutTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_supplier_touch_sidebar_is_scrollable(self):
+        manager = SimpleNamespace()
+
+        with (
+            patch("ui.widgets.partners.suppliers_view.defer_initial_load"),
+            patch("ui.widgets.partners.suppliers_view.qta.icon", return_value=QIcon()),
+        ):
+            view = SuppliersView(manager)
+
+        try:
+            scroll = view.findChild(QScrollArea, "supplierSidebarScroll")
+
+            self.assertIsNotNone(scroll)
+            self.assertTrue(scroll.widgetResizable())
+            self.assertEqual(scroll.horizontalScrollBarPolicy(), Qt.ScrollBarAlwaysOff)
+            self.assertEqual(scroll.verticalScrollBarPolicy(), Qt.ScrollBarAsNeeded)
+            self.assertIsNotNone(scroll.widget())
+            self.assertEqual(scroll.widget().objectName(), "supplierSidebarForm")
+        finally:
+            view.deleteLater()
 
 
 @unittest.skipIf(SuppliersView is None, "PySide6/qtawesome UI dependencies are not installed.")
