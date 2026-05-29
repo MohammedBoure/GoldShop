@@ -41,7 +41,14 @@ class ClientCreditManager:
         identity = "{client}\x1f{date}\x1f{ref}\x1f{row}".format(
             client=row.get("client_id") or row.get("client_name") or row.get("Nom") or "",
             date=row.get("credit_date") or row.get("Dates") or "",
-            ref=row.get("source_ref") or row.get("legacy_source_ref") or row.get("NO") or "",
+            ref=(
+                row.get("source_ref")
+                or row.get("legacy_source_ref")
+                or row.get("NO")
+                or row.get("object_description")
+                or row.get("Objets")
+                or ""
+            ),
             row=row.get("row_number") or "",
         )
         return hashlib.sha256(identity.encode("utf-8")).hexdigest()
@@ -130,6 +137,40 @@ class ClientCreditManager:
             conn.commit()
             return int(cursor.lastrowid)
 
+    def get_or_create_manual_batch(self, user_id: Optional[int] = None) -> int:
+        """Return the reusable in-app batch used for manually managed client credits."""
+        with self.db.get_db_connection() as conn:
+            cursor = conn.cursor(dictionary=True)
+            checksum = "manual-client-credit"
+            cursor.execute(
+                """
+                SELECT id
+                FROM LegacyImportBatches
+                WHERE import_domain = 'CLIENT_CREDIT' AND source_checksum = %s
+                LIMIT 1
+                """,
+                (checksum,),
+            )
+            batch = cursor.fetchone()
+            if batch:
+                return int(self._row_value(batch, "id", 0))
+            cursor.execute(
+                """
+                INSERT INTO LegacyImportBatches
+                (
+                    source_file_name, source_checksum, import_domain,
+                    workbook_year, source_sheet_count, analyzed_by_user_id,
+                    status, total_rows, error_rows, scope_report_json
+                )
+                VALUES
+                ('Crédit client manuel', %s, 'CLIENT_CREDIT', NULL, 0, %s,
+                 'STAGED', 0, 0, JSON_OBJECT('source', 'in_app'))
+                """,
+                (checksum, user_id),
+            )
+            conn.commit()
+            return int(cursor.lastrowid)
+
     def stage_credit_rows(
         self,
         batch_id: int,
@@ -161,6 +202,10 @@ class ClientCreditManager:
 
     @classmethod
     def _insert_staged_credit_row(cls, cursor, batch_id: int, row: Dict[str, Any]) -> int:
+        row = dict(row)
+        if not row.get("row_identity") and not row.get("import_row_id") and not row.get("row_number"):
+            identity_seed = cls._json_payload(row) + "\x1f" + datetime.now().isoformat(timespec="microseconds")
+            row["row_identity"] = hashlib.sha256(identity_seed.encode("utf-8")).hexdigest()
         amount = cls._decimal(row.get("amount_da") or row.get("Prix"), "credit amount")
         paid = cls._decimal(row.get("paid_amount_da") or row.get("Vers"), "paid credit amount")
         remaining = row.get("remaining_amount_da")
@@ -239,20 +284,77 @@ class ClientCreditManager:
         *,
         client_id: Optional[int] = None,
         client_name: str = "",
+        credit_date=None,
+        object_description: str = "",
+        weight_g=None,
+        amount_da=None,
+        paid_amount_da=None,
+        remaining_amount_da=None,
+        observation: str = "",
         validation_status: str = "READY",
         validation_message: str = "",
     ) -> bool:
         with self.db.get_db_connection() as conn:
-            cursor = conn.cursor()
+            cursor = conn.cursor(dictionary=True)
+            cursor.execute(
+                """
+                SELECT validation_status, published_sale_id
+                FROM LegacyClientCreditRows
+                WHERE id = %s
+                LIMIT 1
+                """,
+                (row_id,),
+            )
+            stored = cursor.fetchone()
+            if not stored:
+                return False
+            if self._row_value(stored, "published_sale_id") or self._row_value(stored, "validation_status") == "PUBLISHED":
+                raise ValueError("Published client credit cannot be edited directly.")
+            amount = self._decimal(amount_da, "credit amount")
+            paid = self._decimal(paid_amount_da, "paid credit amount")
+            weight = self._decimal(weight_g, "credit weight")
+            if amount <= 0 and weight <= 0:
+                raise ValueError("Enter a DA amount or gold weight for the client credit.")
+            if paid > amount and amount > 0:
+                raise ValueError("paid credit amount cannot exceed credit amount.")
+            remaining = (
+                max(amount - paid, Decimal("0"))
+                if remaining_amount_da is None
+                else self._decimal(remaining_amount_da, "remaining credit amount")
+            )
             cursor.execute(
                 """
                 UPDATE LegacyClientCreditRows
                 SET client_id = %s, client_name = COALESCE(NULLIF(%s, ''), client_name),
+                    credit_date = %s, object_description = %s,
+                    weight_g = %s, amount_da = %s, paid_amount_da = %s,
+                    remaining_amount_da = %s, observation = %s,
                     validation_status = %s, validation_message = %s,
+                    normalized_values_json = %s,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE id = %s
                 """,
-                (client_id, client_name.strip(), validation_status, validation_message, row_id),
+                (
+                    client_id,
+                    client_name.strip(),
+                    self._format_date(credit_date),
+                    object_description.strip() or None,
+                    str(weight),
+                    str(amount),
+                    str(paid),
+                    str(remaining),
+                    observation.strip() or None,
+                    validation_status,
+                    validation_message.strip() or None,
+                    self._json_payload({
+                        "source": "in_app",
+                        "amount_da": str(amount),
+                        "paid_amount_da": str(paid),
+                        "remaining_amount_da": str(remaining),
+                        "weight_g": str(weight),
+                    }),
+                    row_id,
+                ),
             )
             conn.commit()
             return cursor.rowcount > 0

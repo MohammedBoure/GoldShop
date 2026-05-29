@@ -565,26 +565,57 @@ class CustomerMiniDialogsTests(QtWidgetTestCase):
         self.assertGreaterEqual(tab.btn_credit_manage.minimumHeight(), TOUCH_BUTTON_HEIGHT)
         self.assertEqual(tab.btn_credit_manage.property("permission_key"), "act_client_manage")
         self.assertIn("Gestion", tab.btn_credit_manage.text())
+        self.assertEqual(tab.tabs.tabText(1), "Crédit client")
+        self.assertEqual(tab.tbl_client_credit.columnCount(), 10)
 
-    def test_clients_tab_credit_management_opens_internal_dialog(self):
+    def test_clients_tab_credit_management_opens_credit_tab(self):
         manager = SimpleNamespace(
             clients=SimpleNamespace(get_clients_paginated=MagicMock(return_value=[])),
-            client_credits=MagicMock(),
+            client_credits=SimpleNamespace(list_staged_credit_rows=MagicMock(return_value=[])),
         )
         with patch("ui.widgets.partners.clients_tab.defer_initial_load"):
             tab = ClientsTab(manager)
         self.addCleanup(tab.close)
 
-        dialog = MagicMock()
-        dialog.exec.return_value = QDialog.Rejected
-        with patch(
-            "ui.widgets.partners.client_credit_dialog.ClientCreditManagementDialog",
-            return_value=dialog,
-        ) as dialog_type:
-            tab.open_credit_client_management()
+        tab.open_credit_client_management()
 
-        dialog_type.assert_called_once()
-        dialog.exec.assert_called_once_with()
+        self.assertIs(tab.tabs.currentWidget(), tab.credit_page)
+        manager.client_credits.list_staged_credit_rows.assert_called()
+
+    def test_clients_tab_credit_table_loads_rows_and_publish_requires_ready_state(self):
+        manager = SimpleNamespace(
+            clients=SimpleNamespace(get_clients_paginated=MagicMock(return_value=[])),
+            client_credits=SimpleNamespace(
+                list_staged_credit_rows=MagicMock(return_value=[{
+                    "id": 7,
+                    "client_id": 3,
+                    "client_name": "Aya",
+                    "credit_date": "2026-05-29",
+                    "object_description": "Bague",
+                    "weight_g": 2,
+                    "amount_da": 1000,
+                    "paid_amount_da": 100,
+                    "remaining_amount_da": 900,
+                    "validation_status": "NEEDS_REVIEW",
+                    "published_sale_id": None,
+                    "observation": "note",
+                }]),
+                publish_staged_credit_row=MagicMock(),
+            ),
+        )
+        with patch("ui.widgets.partners.clients_tab.defer_initial_load"):
+            tab = ClientsTab(manager)
+        self.addCleanup(tab.close)
+
+        tab.load_credit_client_data()
+        tab.tbl_client_credit.selectRow(0)
+        with patch("ui.widgets.partners.clients_tab.QMessageBox.warning") as warning:
+            tab.publish_selected_credit()
+
+        self.assertEqual(tab.tbl_client_credit.item(0, 0).text(), "Aya")
+        self.assertIn("Brouillon", tab.tbl_client_credit.item(0, 7).text())
+        manager.client_credits.publish_staged_credit_row.assert_not_called()
+        warning.assert_called_once()
 
     def test_deposit_selection_returns_checked_rows_and_total(self):
         first = {"id": 1, "payment_date": "2026-05-01", "remaining_amount": 25}

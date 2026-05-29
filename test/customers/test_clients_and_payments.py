@@ -127,6 +127,62 @@ class ClientManagerTests(unittest.TestCase):
         self.assertEqual(insert_params[15], "READY")
         self.assertEqual(conn.commits, 1)
 
+    def test_manual_credit_batch_is_created_for_in_app_management(self):
+        cursor = ScriptedCursor(responses=[None], lastrowid=12)
+        conn = FakeConnection(cursor)
+        manager = ClientCreditManager(FakeDB(conn))
+
+        batch_id = manager.get_or_create_manual_batch(user_id=9)
+
+        self.assertEqual(batch_id, 12)
+        statements = "\n".join(query for query, _params in cursor.executed)
+        self.assertIn("FROM LegacyImportBatches", statements)
+        self.assertIn("INSERT INTO LegacyImportBatches", statements)
+        insert_params = cursor.executed[1][1]
+        self.assertEqual(insert_params, ("manual-client-credit", 9))
+        self.assertEqual(conn.commits, 1)
+
+    def test_update_staged_client_credit_rejects_published_rows(self):
+        cursor = ScriptedCursor(responses=[{"validation_status": "PUBLISHED", "published_sale_id": 91}])
+        manager = ClientCreditManager(FakeDB(FakeConnection(cursor)))
+
+        with self.assertRaises(ValueError):
+            manager.update_staged_credit_row(
+                7,
+                client_id=8,
+                client_name="Aya",
+                amount_da=100,
+                weight_g=0,
+                paid_amount_da=0,
+            )
+
+    def test_update_staged_client_credit_updates_full_editable_payload(self):
+        cursor = ScriptedCursor(responses=[{"validation_status": "NEEDS_REVIEW", "published_sale_id": None}])
+        conn = FakeConnection(cursor)
+        manager = ClientCreditManager(FakeDB(conn))
+
+        self.assertTrue(manager.update_staged_credit_row(
+            7,
+            client_id=8,
+            client_name="Aya",
+            credit_date="2026-05-29",
+            object_description="Bague",
+            weight_g=2,
+            amount_da=1000,
+            paid_amount_da=250,
+            observation="note",
+            validation_status="READY",
+        ))
+
+        update_params = cursor.executed[1][1]
+        self.assertEqual(update_params[0], 8)
+        self.assertEqual(update_params[1], "Aya")
+        self.assertEqual(update_params[5], "1000")
+        self.assertEqual(update_params[6], "250")
+        self.assertEqual(update_params[7], "750")
+        self.assertEqual(update_params[9], "READY")
+        self.assertEqual(conn.commits, 1)
+
     def test_publish_staged_client_credit_creates_sale_payment_and_marks_rows(self):
         staged_row = {
             "id": 7,
