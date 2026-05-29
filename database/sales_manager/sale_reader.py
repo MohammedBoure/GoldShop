@@ -77,7 +77,8 @@ class SaleReader:
 
                 # 🟢 التعديل هنا: جلب المعرف (id) والوزن المكتسب (purchased_weight)
                 cursor.execute("""
-                    SELECT cp.id, cp.versement_operation_id, vo.operation_number,
+                    SELECT cp.id, cp.versement_operation_id,
+                           vo.operation_number, vo.manual_receipt_number,
                            cp.payment_date, cp.amount, cp.notes as note,
                            cp.purchased_weight as weight
                     FROM ClientPayments cp

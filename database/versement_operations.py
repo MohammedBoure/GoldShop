@@ -8,6 +8,7 @@ from typing import Optional
 LOGGER = logging.getLogger("JEWELLERY_SYS")
 
 VERSEMENT_OPERATION_PREFIX = "VRS"
+MAX_MANUAL_RECEIPT_NUMBER_LENGTH = 80
 
 
 def format_versement_operation_number(operation_id, operation_number: str = "") -> str:
@@ -19,6 +20,54 @@ def format_versement_operation_number(operation_id, operation_number: str = "") 
         return f"{VERSEMENT_OPERATION_PREFIX}-{int(operation_id):06d}"
     except (TypeError, ValueError):
         return ""
+
+
+def clean_manual_receipt_number(value) -> str:
+    """Normalize the optional user-facing number printed next to the VRS."""
+    text = str(value or "").replace("\r", " ").replace("\n", " ").strip()
+    if len(text) > MAX_MANUAL_RECEIPT_NUMBER_LENGTH:
+        text = text[:MAX_MANUAL_RECEIPT_NUMBER_LENGTH].strip()
+    return text
+
+
+def set_manual_receipt_number(cursor, operation_id, manual_receipt_number) -> bool:
+    try:
+        operation_id = int(operation_id or 0)
+    except (TypeError, ValueError):
+        return False
+    if operation_id <= 0:
+        return False
+
+    cleaned = clean_manual_receipt_number(manual_receipt_number)
+    cursor.execute(
+        """
+        UPDATE VersementOperations
+        SET manual_receipt_number = %s
+        WHERE id = %s
+        """,
+        (cleaned or None, operation_id),
+    )
+    return True
+
+
+def fetch_manual_receipt_number(cursor, operation_id) -> str:
+    try:
+        operation_id = int(operation_id or 0)
+    except (TypeError, ValueError):
+        return ""
+    if operation_id <= 0:
+        return ""
+
+    cursor.execute(
+        """
+        SELECT manual_receipt_number
+        FROM VersementOperations
+        WHERE id = %s
+        LIMIT 1
+        """,
+        (operation_id,),
+    )
+    return clean_manual_receipt_number(_first_value(cursor.fetchone(), "manual_receipt_number"))
 
 
 def ensure_versement_operation(

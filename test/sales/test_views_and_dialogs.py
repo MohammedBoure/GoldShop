@@ -1,6 +1,7 @@
 import datetime
 import os
 import sys
+import tempfile
 import types
 import unittest
 from types import SimpleNamespace
@@ -153,6 +154,47 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
 
         self.assertEqual(view.current_page, 3)
         view._fetch_sales_activity.assert_not_called()
+
+    def test_print_versement_receipt_prompts_and_saves_manual_number(self):
+        details = {
+            "id": 321,
+            "client_name": "Aya",
+            "final_amount": 20000,
+            "items": [{"sold_weight": 2.0, "weight": 2.0, "item_paid_weight": 0.5}],
+            "payments_history": [{
+                "id": 5,
+                "versement_operation_id": 8,
+                "operation_number": "VRS-000008",
+                "payment_date": datetime.datetime(2026, 5, 24, 8, 0),
+                "amount": 5000,
+                "weight": 0.5,
+            }],
+        }
+        client_payments = SimpleNamespace(update_versement_manual_receipt_number=MagicMock(return_value=True))
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.manager = SimpleNamespace(
+            sales=SimpleNamespace(get_sale_details=MagicMock(return_value=details)),
+            client_payments=client_payments,
+        )
+
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "ui.widgets.sales.sales.daily_sales_actions.QInputDialog.getText",
+            return_value=(" REF-77 ", True),
+        ), patch(
+            "ui.widgets.sales.sales.daily_sales_actions.PdfHelper.load_pdf_config",
+            return_value=({"invoice_path": directory}, {}),
+        ), patch(
+            "ui.widgets.sales.sales.daily_sales_actions.ReceiptGenerator.generate_product_versement_receipt",
+            return_value=os.path.join(directory, "receipt.pdf"),
+        ) as generate, patch(
+            "ui.widgets.sales.sales.daily_sales_actions.QDesktopServices.openUrl",
+        ):
+            DailySalesActions.print_versement_receipt(view, 321)
+
+        client_payments.update_versement_manual_receipt_number.assert_called_once_with(8, "REF-77")
+        data = generate.call_args.args[0]
+        self.assertEqual(data["manual_receipt_number"], "REF-77")
+        self.assertEqual(data["versements"][0]["manual_receipt_number"], "REF-77")
 
 
 class SaleDetailsDialogBehaviorTests(QtWidgetTestCase):

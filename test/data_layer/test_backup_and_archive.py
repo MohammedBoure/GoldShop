@@ -315,6 +315,7 @@ class LegacySchemaUpgradeTests(unittest.TestCase):
         statements = "\n".join(query for query, _params in cursor.executed)
         self.assertIn("CREATE TABLE IF NOT EXISTS VersementOperations", statements)
         self.assertIn("ALTER TABLE VersementOperations ADD COLUMN operation_number", statements)
+        self.assertIn("manual_receipt_number VARCHAR(80)", statements)
         self.assertIn("uq_versement_operation_source_payment", statements)
         self.assertIn("INSERT IGNORE INTO VersementOperations", statements)
         self.assertIn("SET cp.versement_operation_id = vo.id", statements)

@@ -116,6 +116,33 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertNotIn("Versement N", html)
         self.assertIn("Facture N&deg;: 00007", html)
 
+    def test_product_versement_shows_manual_number_next_to_vrs(self):
+        html, _output_path, _result = self._capture_html(
+            lambda directory: invoice_generator.ReceiptGenerator.generate_product_versement_receipt(
+                {
+                    "customer_name": "Aya",
+                    "sale_id": 7,
+                    "items": [],
+                    "total_price": 100,
+                    "total_weight": 0,
+                    "versements": [
+                        {
+                            "payment_date": "2026-05-24",
+                            "amount": 20,
+                            "weight": 0,
+                            "operation_number": "VRS-000004",
+                            "manual_receipt_number": "REF-77",
+                        }
+                    ],
+                },
+                os.path.join(directory, "receipt.pdf"),
+            )
+        )
+
+        self.assertIn("[DOC:VRS-000004 / REF-77]", html)
+        self.assertEqual(html.count("VRS-000004"), 1)
+        self.assertIn("Facture N&deg;: 00007", html)
+
     def test_free_versement_pdf_uses_free_operation_number(self):
         html, _output_path, _result = self._capture_html(
             lambda directory: invoice_generator.ReceiptGenerator.generate_global_versement_receipt(
@@ -154,6 +181,14 @@ class InvoicePdfIdentityTests(unittest.TestCase):
             "VRS-000005",
             invoice_generator._payment_operation_prefix(
                 {"operation_number": "VRS-000005"},
+                12,
+                "VRS-000004",
+            ),
+        )
+        self.assertIn(
+            "REF-5",
+            invoice_generator._payment_operation_prefix(
+                {"operation_number": "VRS-000005", "manual_receipt_number": "REF-5"},
                 12,
                 "VRS-000004",
             ),

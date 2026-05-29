@@ -4,7 +4,8 @@ import os
 import json
 import logging
 from PySide6.QtWidgets import (
-    QMessageBox, QTableWidgetItem, QWidget, QHBoxLayout, QPushButton, QDialog
+    QMessageBox, QTableWidgetItem, QWidget, QHBoxLayout, QPushButton, QDialog,
+    QInputDialog, QLineEdit
 )
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QFont, QColor, QDesktopServices
@@ -339,6 +340,65 @@ class DailySalesActions:
     def show_payment_history(self, sale_id: int):
         PaymentHistoryDialog(sale_id, self.manager, parent=self).exec()
 
+    @staticmethod
+    def _versement_rows_for_receipt(data: dict):
+        return data.get('versements') or data.get('payments_history') or []
+
+    @classmethod
+    def _primary_versement_operation_context(cls, data: dict):
+        operation_id = data.get('versement_operation_id')
+        manual_number = str(data.get('manual_receipt_number') or '').strip()
+        for payment in cls._versement_rows_for_receipt(data):
+            if not operation_id:
+                operation_id = payment.get('versement_operation_id')
+            if not manual_number:
+                manual_number = str(payment.get('manual_receipt_number') or '').strip()
+            if operation_id and manual_number:
+                break
+        try:
+            operation_id = int(operation_id or 0)
+        except (TypeError, ValueError):
+            operation_id = 0
+        return operation_id, manual_number
+
+    @classmethod
+    def _apply_manual_receipt_number_to_data(cls, data: dict, operation_id: int, manual_number: str) -> None:
+        data['manual_receipt_number'] = manual_number
+        for payment in cls._versement_rows_for_receipt(data):
+            try:
+                payment_operation_id = int(payment.get('versement_operation_id') or 0)
+            except (TypeError, ValueError):
+                payment_operation_id = 0
+            if payment_operation_id == operation_id:
+                payment['manual_receipt_number'] = manual_number
+
+    def _prompt_manual_receipt_number_for_pdf(self, data: dict) -> bool:
+        operation_id, current_number = self._primary_versement_operation_context(data)
+        if not operation_id:
+            return True
+
+        text, ok = QInputDialog.getText(
+            self,
+            "Numéro du versement",
+            "Numéro à afficher à côté du VRS (facultatif).\nLaissez vide pour ne rien afficher :",
+            QLineEdit.Normal,
+            current_number,
+        )
+        if not ok:
+            return False
+
+        manual_number = str(text or "").replace("\r", " ").replace("\n", " ").strip()[:80].strip()
+        client_payments = getattr(getattr(self, "manager", None), "client_payments", None)
+        if not client_payments or not hasattr(client_payments, "update_versement_manual_receipt_number"):
+            QMessageBox.warning(self, "Versement", "Impossible de sauvegarder le numéro du versement.")
+            return False
+        if not client_payments.update_versement_manual_receipt_number(operation_id, manual_number):
+            QMessageBox.warning(self, "Versement", "Le numéro du versement n'a pas pu être sauvegardé.")
+            return False
+
+        self._apply_manual_receipt_number_to_data(data, operation_id, manual_number)
+        return True
+
     def print_sale(self, sale_id: int, is_thermal: bool = False):
         details = self.manager.sales.get_sale_details(sale_id)
         if not details: return
@@ -446,6 +506,8 @@ class DailySalesActions:
             'total_price': float(details.get('final_amount') or 0), 'total_weight': real_total_weight,
             'versements': details.get('payments_history', []), 'exact_paid_weight': total_paid_weight
         }
+        if not self._prompt_manual_receipt_number_for_pdf(data):
+            return
 
         global_cfg, _ = PdfHelper.load_pdf_config()
         invoice_dir = global_cfg.get("invoice_path", "./factures")

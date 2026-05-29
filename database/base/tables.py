@@ -720,6 +720,7 @@ PAYMENT_TABLE_QUERIES = [
     """CREATE TABLE IF NOT EXISTS VersementOperations (
         id INT PRIMARY KEY AUTO_INCREMENT,
         operation_number VARCHAR(30) UNIQUE,
+        manual_receipt_number VARCHAR(80) NULL,
         client_id INT NOT NULL,
         sale_id INT NULL,
         source_payment_id INT NULL,
@@ -734,6 +735,7 @@ PAYMENT_TABLE_QUERIES = [
         INDEX idx_versement_operation_number (operation_number)
     );""",
     """ALTER TABLE VersementOperations ADD COLUMN operation_number VARCHAR(30) UNIQUE AFTER id;""",
+    """ALTER TABLE VersementOperations ADD COLUMN manual_receipt_number VARCHAR(80) NULL AFTER operation_number;""",
     """ALTER TABLE VersementOperations ADD COLUMN sale_id INT NULL AFTER client_id;""",
     """ALTER TABLE VersementOperations ADD COLUMN source_payment_id INT NULL AFTER sale_id;""",
     """ALTER TABLE VersementOperations ADD COLUMN operation_type ENUM('PRODUCT', 'FREE', 'GENERAL') DEFAULT 'GENERAL' AFTER source_payment_id;""",

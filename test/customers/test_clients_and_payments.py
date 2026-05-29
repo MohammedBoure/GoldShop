@@ -702,6 +702,24 @@ class ClientPaymentManagerTests(unittest.TestCase):
         rows = [{"versement_operation_id": 3, "operation_number": "OLD-3"}]
         self.assertEqual(ClientPaymentManager._normalize_operation_numbers(rows)[0]["operation_number"], "OLD-3")
 
+    def test_manual_receipt_number_is_saved_on_versement_operation(self):
+        cursor = ScriptedCursor()
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        self.assertTrue(manager.update_versement_manual_receipt_number(12, "  REF-77  "))
+
+        self.assertIn("manual_receipt_number", cursor.executed[0][0])
+        self.assertEqual(cursor.executed[0][1], ("REF-77", 12))
+        self.assertEqual(conn.commits, 1)
+
+    def test_manual_receipt_number_can_be_read_back(self):
+        cursor = ScriptedCursor(responses=[{"manual_receipt_number": "REF-77"}])
+        manager = ClientPaymentManager(FakeDB(FakeConnection(cursor)))
+
+        self.assertEqual(manager.get_versement_manual_receipt_number(12), "REF-77")
+        self.assertIn("SELECT manual_receipt_number", cursor.executed[0][0])
+
     def test_remaining_weight_distribution_updates_items_proportionally(self):
         cursor = ScriptedCursor(
             responses=[[

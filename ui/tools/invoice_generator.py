@@ -6,6 +6,7 @@ import re
 import io
 import base64
 import copy
+from html import escape
 from datetime import datetime
 from PySide6.QtGui import QTextDocument, QPageSize, QPageLayout, QDesktopServices, QImage, QColor
 from PySide6.QtCore import Qt, QMarginsF, QUrl, QByteArray, QBuffer
@@ -140,6 +141,7 @@ class PdfHelper:
 
         if doc_number.isdigit():
             doc_number = f"{int(doc_number):05d}"
+        visible_doc_number = escape(doc_number)
 
         mode = pdf_cfg.get("codes", {}).get("invoice_barcode_mode", "Code-Barres + Texte")
         barcode_b64 = PdfHelper.get_base64_barcode(doc_number, height=5)
@@ -147,11 +149,11 @@ class PdfHelper:
         if mode == "Code-Barres + Texte" and barcode_b64:
             return (
                 f"<div style='margin-top:8px;'><img src='{barcode_b64}' width='120' height='30'/>"
-                f"<br><span style='font-size:{int(f_norm*0.8)}px; font-weight:bold;'>{doc_number}</span></div>"
+                f"<br><span style='font-size:{int(f_norm*0.8)}px; font-weight:bold;'>{visible_doc_number}</span></div>"
             )
         if mode == "Code-Barres uniquement" and barcode_b64:
             return f"<div style='margin-top:8px;'><img src='{barcode_b64}' width='120' height='30'/></div>"
-        return f"<div style='margin-top:5px; font-size:{f_norm}px; font-weight:bold;'>N° {doc_number}</div>"
+        return f"<div style='margin-top:5px; font-size:{f_norm}px; font-weight:bold;'>N° {visible_doc_number}</div>"
 
 
 # ==========================================
@@ -370,13 +372,42 @@ def _versement_operation_number(data):
     return ""
 
 
+def _manual_receipt_number(data):
+    for key in ("manual_receipt_number", "manual_display_number", "manual_number"):
+        number = str(data.get(key) or "").strip()
+        if number:
+            return number
+    for payment in data.get('versements') or data.get('payments_history') or []:
+        for key in ("manual_receipt_number", "manual_display_number", "manual_number"):
+            number = str(payment.get(key) or "").strip()
+            if number:
+                return number
+    return ""
+
+
+def _combine_versement_number(operation_number, manual_receipt_number=""):
+    operation_number = str(operation_number or "").strip()
+    manual_receipt_number = str(manual_receipt_number or "").strip()
+    if operation_number and manual_receipt_number:
+        return f"{operation_number} / {manual_receipt_number}"
+    return operation_number or manual_receipt_number
+
+
+def _versement_receipt_display_number(data):
+    return _combine_versement_number(
+        _versement_operation_number(data),
+        _manual_receipt_number(data),
+    )
+
+
 def _payment_operation_prefix(payment, f_norm, document_operation_number=""):
     operation_number = str(payment.get('operation_number') or payment.get('versement_operation_number') or '').strip()
     if not operation_number or operation_number == str(document_operation_number or "").strip():
         return ""
+    display_number = escape(_combine_versement_number(operation_number, _manual_receipt_number(payment)))
     return (
         f"<span style='color:#0f8f83; font-size:{int(f_norm*0.9)}px; "
-        f"font-weight:bold;'>[{operation_number}]</span> "
+        f"font-weight:bold;'>[{display_number}]</span> "
     )
 
 
@@ -445,7 +476,7 @@ class ReceiptGenerator:
         qr_html = PdfHelper.build_qr_html(pdf_cfg)
 
         operation_number = _versement_operation_number(data)
-        receipt_number = operation_number or data.get('receipt_id') or data.get('sale_id')
+        receipt_number = _versement_receipt_display_number(data) or data.get('receipt_id') or data.get('sale_id')
         if not receipt_number and data.get('versements'):
             receipt_number = data['versements'][0].get('id', '')
         header_extras = PdfHelper.build_document_code_html(pdf_cfg, receipt_number, f_norm)
@@ -635,7 +666,7 @@ class ReceiptGenerator:
         if qr_html:
             rc_nif_txt = f"{rc_nif_txt}{qr_html}"
 
-        receipt_number = operation_number or sale_id
+        receipt_number = _versement_receipt_display_number(data) or sale_id
         header_extras = PdfHelper.build_document_code_html(pdf_cfg, receipt_number, f_norm)
         sale_reference_html = _sale_reference_html(sale_id, f_norm)
 

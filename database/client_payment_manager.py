@@ -10,8 +10,10 @@ from datetime import datetime
 from .system_logger import active_user_id, log_methods
 from .versement_operations import (
     attach_source_payment_to_operation,
+    fetch_manual_receipt_number,
     ensure_versement_operation,
     format_versement_operation_number,
+    set_manual_receipt_number,
 )
 
 @log_methods("ClientPaymentManager")
@@ -22,6 +24,27 @@ class ClientPaymentManager:
 
     def __init__(self, db_instance):
         self.db = db_instance
+
+    def update_versement_manual_receipt_number(self, versement_operation_id: int, manual_receipt_number: str) -> bool:
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                if not set_manual_receipt_number(cursor, versement_operation_id, manual_receipt_number):
+                    return False
+                conn.commit()
+                return True
+        except Exception as e:
+            logging.error(f"Error updating manual receipt number for versement {versement_operation_id}: {e}")
+            return False
+
+    def get_versement_manual_receipt_number(self, versement_operation_id: int) -> str:
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                return fetch_manual_receipt_number(cursor, versement_operation_id)
+        except Exception as e:
+            logging.error(f"Error reading manual receipt number for versement {versement_operation_id}: {e}")
+            return ""
 
     def add_payment(self, client_id: int, amount: float, payment_type: str = 'VERSEMENT_LIBRE', 
                     sale_id: Optional[int] = None, inventory_id: Optional[int] = None, 
@@ -353,7 +376,8 @@ class ClientPaymentManager:
                 
                 query_cp = """
                     SELECT cp.*, i.name as product_name,
-                           vo.operation_number, vo.id as versement_operation_id
+                           vo.operation_number, vo.manual_receipt_number,
+                           vo.id as versement_operation_id
                     FROM ClientPayments cp
                     LEFT JOIN Inventory i ON cp.inventory_id = i.id
                     LEFT JOIN VersementOperations vo ON cp.versement_operation_id = vo.id
@@ -390,6 +414,7 @@ class ClientPaymentManager:
                         'source_payment_id': None,
                         'versement_operation_id': None,
                         'operation_number': '',
+                        'manual_receipt_number': '',
                         'payment_type': 'VERSEMENT_LIBRE',
                         'payment_date': datetime.now(),
                         'product_name': 'Solde Portefeuille (Amanat)',
@@ -412,6 +437,7 @@ class ClientPaymentManager:
                         i.barcode,
                         s.id as sale_id,
                         vo.operation_number,
+                        vo.manual_receipt_number,
                         vo.id as versement_operation_id,
                         si.item_paid_weight as purchased_weight,
                         si.sold_price,
@@ -464,7 +490,8 @@ class ClientPaymentManager:
                 cursor = conn.cursor(dictionary=True)
                 query = """
                     SELECT 
-                        cp.id, cp.sale_id, cp.versement_operation_id, vo.operation_number,
+                        cp.id, cp.sale_id, cp.versement_operation_id,
+                        vo.operation_number, vo.manual_receipt_number,
                         cp.inventory_id, cp.amount, cp.payment_type, cp.notes,
                         cp.payment_date, cp.used_amount, cp.remaining_amount,
                         cp.metal_rate_at_payment, cp.purchased_weight,
@@ -482,6 +509,7 @@ class ClientPaymentManager:
                         NULL as sale_id, 
                         NULL as versement_operation_id,
                         '' as operation_number,
+                        '' as manual_receipt_number,
                         NULL as inventory_id,
                         cwt.amount, 
                         CASE 
@@ -510,6 +538,7 @@ class ClientPaymentManager:
                         s.id as sale_id,
                         NULL as versement_operation_id,
                         '' as operation_number,
+                        '' as manual_receipt_number,
                         NULL as inventory_id,
                         COALESCE(NULLIF(s.final_amount, 0), NULLIF(s.total_amount, 0), NULLIF(s.total_facon, 0), s.remaining_amount, 0) as amount,
                         CASE
@@ -547,7 +576,7 @@ class ClientPaymentManager:
                 cursor = conn.cursor(dictionary=True)
                 query = """
                     SELECT cp.*, c.name as client_name, i.name as product_name,
-                           vo.operation_number
+                           vo.operation_number, vo.manual_receipt_number
                     FROM ClientPayments cp
                     JOIN Clients c ON cp.client_id = c.id
                     LEFT JOIN Inventory i ON cp.inventory_id = i.id

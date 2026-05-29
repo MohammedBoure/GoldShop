@@ -156,6 +156,7 @@ class PrintHandler:
                 [{'id': abs(int(p.get('id', 0))) if p.get('id') else 'N/A',
                   'operation_number': p.get('operation_number', ''),
                   'versement_operation_id': p.get('versement_operation_id'),
+                  'manual_receipt_number': p.get('manual_receipt_number', ''),
                   'payment_date': p['payment_date'],
                   'amount': p['amount'],
                   'weight': p.get('purchased_weight', 0)}
@@ -370,6 +371,7 @@ class PrintHandler:
                 'id': pay_id,
                 'operation_number': p.get('operation_number', ''),
                 'versement_operation_id': p.get('versement_operation_id'),
+                'manual_receipt_number': p.get('manual_receipt_number', ''),
                 'payment_date': p['payment_date'],
                 'amount': amt,
                 'weight': pg
