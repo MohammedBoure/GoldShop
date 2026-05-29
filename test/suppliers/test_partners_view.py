@@ -110,6 +110,8 @@ class SupplierViewLayoutTests(unittest.TestCase):
             self.assertEqual(scroll.verticalScrollBarPolicy(), Qt.ScrollBarAsNeeded)
             self.assertIsNotNone(scroll.widget())
             self.assertEqual(scroll.widget().objectName(), "supplierSidebarForm")
+            self.assertEqual(view.tabs.tabText(1), "Crédit fournisseurs")
+            self.assertEqual(view.tbl_supplier_credit.columnCount(), 12)
         finally:
             view.deleteLater()
 
@@ -439,6 +441,96 @@ class SupplierEditingLogicTests(unittest.TestCase):
             SuppliersView.open_debt_report_dialog(view)
 
         dialog.exec.assert_called_once_with()
+
+    def test_supplier_credit_tab_loads_rows_and_filters(self):
+        manager = SimpleNamespace(
+            suppliers=MagicMock(),
+            supplier_credits=MagicMock(),
+        )
+        manager.suppliers.get_suppliers_with_current_balances.return_value = [
+            {"id": 12, "name": "Rachid"}
+        ]
+        manager.supplier_credits.list_supplier_credit_rows.return_value = [{
+            "id": 7,
+            "supplier_id": 12,
+            "supplier_name": "Rachid",
+            "supplier_account_id": 10,
+            "account_code": "LOCAL",
+            "operation_date": "2026-05-29",
+            "ledger_domain": "SUPPLIER",
+            "article_description": "Balance initiale",
+            "raw_weight": 3,
+            "input_purity": 750,
+            "accounted_weight": 3,
+            "labor_amount": 0,
+            "money_amount": 120,
+            "validation_status": "READY",
+            "published_operation_id": None,
+        }]
+        with (
+            patch("ui.widgets.partners.suppliers_view.defer_initial_load"),
+            patch("ui.widgets.partners.suppliers_view.qta.icon", return_value=QIcon()),
+        ):
+            view = SuppliersView(manager)
+        self.addCleanup(view.close)
+
+        view._reload_credit_supplier_filter()
+        view.combo_credit_supplier.setCurrentIndex(1)
+        view.inp_credit_account.setText("LOCAL")
+        view.load_supplier_credit_rows()
+
+        kwargs = manager.supplier_credits.list_supplier_credit_rows.call_args.kwargs
+        self.assertEqual(kwargs["supplier_id"], 12)
+        self.assertEqual(kwargs["account_code"], "LOCAL")
+        self.assertEqual(view.tbl_supplier_credit.item(0, 0).text(), "Rachid")
+        self.assertEqual(view.tbl_supplier_credit.item(0, 10).text(), "Prêt")
+        view.tbl_supplier_credit.selectRow(0)
+        self.assertTrue(view.btn_credit_publish.isEnabled())
+
+    def test_supplier_credit_publish_requires_ready_and_calls_service(self):
+        manager = SimpleNamespace(
+            suppliers=MagicMock(),
+            supplier_credits=MagicMock(),
+        )
+        manager.suppliers.get_suppliers_with_current_balances.return_value = []
+        manager.supplier_credits.list_supplier_credit_rows.return_value = [{
+            "id": 7,
+            "supplier_id": 12,
+            "supplier_name": "Rachid",
+            "account_code": "LOCAL",
+            "operation_date": "2026-05-29",
+            "ledger_domain": "SUPPLIER",
+            "article_description": "Balance initiale",
+            "raw_weight": 0,
+            "input_purity": 0,
+            "accounted_weight": 0,
+            "labor_amount": 0,
+            "money_amount": 120,
+            "validation_status": "READY",
+            "published_operation_id": None,
+        }]
+        manager.supplier_credits.publish_supplier_credit_row.return_value = (True, "ok", 88)
+        with (
+            patch("ui.widgets.partners.suppliers_view.defer_initial_load"),
+            patch("ui.widgets.partners.suppliers_view.qta.icon", return_value=QIcon()),
+        ):
+            view = SuppliersView(manager)
+        self.addCleanup(view.close)
+        view.load_data = MagicMock()
+        token = active_user_id.set(9)
+        try:
+            view.load_supplier_credit_rows()
+            view.tbl_supplier_credit.selectRow(0)
+            with (
+                patch("ui.widgets.partners.suppliers_view.QMessageBox.question", return_value=QMessageBox.Yes),
+                patch("ui.widgets.partners.suppliers_view.QMessageBox.information"),
+            ):
+                view.publish_selected_supplier_credit()
+        finally:
+            active_user_id.reset(token)
+
+        manager.supplier_credits.publish_supplier_credit_row.assert_called_once_with(7, user_id=9)
+        view.load_data.assert_called_once_with()
 
 
 if __name__ == "__main__":

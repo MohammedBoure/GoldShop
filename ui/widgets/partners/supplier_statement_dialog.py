@@ -158,6 +158,8 @@ class SupplierStatementDialog(QDialog):
             flags = []
             if record.get("is_imported"):
                 flags.append("IMPORT")
+            if record.get("source_kind") == "SUPPLIER_CREDIT":
+                flags.append("CRÉDIT FOURNISSEUR")
             if record.get("requires_review"):
                 flags.append("A REVOIR")
             if record.get("is_corrected"):
@@ -190,6 +192,8 @@ class SupplierStatementDialog(QDialog):
                     item.setBackground(QColor("#fff3cd"))
                 elif record.get("is_corrected"):
                     item.setBackground(QColor("#f8d7da"))
+                elif record.get("source_kind") == "SUPPLIER_CREDIT":
+                    item.setBackground(QColor("#eaf7ef"))
                 elif record.get("is_imported"):
                     item.setBackground(QColor("#d9edf7"))
                 self.table.setItem(row, column, item)

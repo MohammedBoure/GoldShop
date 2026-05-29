@@ -61,6 +61,22 @@ class SupplierCreditManagerTests(unittest.TestCase):
         self.assertIn("supplier_id = %s", query)
         self.assertEqual(params, (4, "READY", "SUPPLIER"))
 
+    def test_list_supplier_credit_rows_supports_account_and_date_filters(self):
+        cursor = ScriptedCursor(responses=[[]])
+        manager = SupplierCreditManager(FakeDB(FakeConnection(cursor)))
+
+        manager.list_supplier_credit_rows(
+            account_code="local",
+            start_date="2026-05-01",
+            end_date="2026-05-29",
+        )
+
+        query, params = cursor.executed[0]
+        self.assertIn("COALESCE(sa.code, lsc.account_code) = %s", query)
+        self.assertIn("lsc.operation_date >= %s", query)
+        self.assertIn("lsc.operation_date <= %s", query)
+        self.assertEqual(params, ("LOCAL", "2026-05-01", "2026-05-29"))
+
     def test_update_supplier_credit_row_rejects_published_rows(self):
         cursor = ScriptedCursor(responses=[{"validation_status": "PUBLISHED", "published_operation_id": 88}])
         manager = SupplierCreditManager(FakeDB(FakeConnection(cursor)))

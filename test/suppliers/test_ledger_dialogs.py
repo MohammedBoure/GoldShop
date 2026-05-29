@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton
 from database.system_logger import active_user_id
 from ui.widgets.partners.supplier_ledger_dialogs import (
     SupplierAccountsDialog,
+    SupplierCreditDialog,
     SupplierReceiptDialog,
 )
 
@@ -72,7 +73,8 @@ class SupplierLedgerDialogTests(unittest.TestCase):
 
         buttons = [
             button for button in dialog.findChildren(QPushButton)
-            if button.toolTip() == "Pave numerique"
+            if button.objectName() == "btn_supplier_touch_numpad"
+            or button.toolTip() in {"Pave numerique", "Pavé numérique"}
         ]
 
         self.assertGreaterEqual(len(buttons), 4)
@@ -200,6 +202,53 @@ class SupplierLedgerDialogTests(unittest.TestCase):
             active_user_id.reset(token)
 
         service.set_supplier_account_active.assert_called_once_with(2, 11, False, 9)
+
+    def test_supplier_credit_dialog_returns_clean_payload_for_existing_supplier(self):
+        manager = SimpleNamespace(
+            suppliers=SimpleNamespace(get_suppliers_with_current_balances=MagicMock(return_value=[
+                {"id": 2, "name": "Rachid"}
+            ])),
+            supplier_operations=SimpleNamespace(get_supplier_account_summary=MagicMock(return_value={
+                "accounts": ACCOUNTS,
+            })),
+        )
+        dialog = SupplierCreditDialog(manager, selected_supplier={"id": 2, "name": "Rachid"})
+        self.addCleanup(dialog.close)
+
+        dialog.combo_account.setCurrentIndex(1)
+        dialog.inp_article.setText("Balance initiale")
+        dialog.spin_raw_weight.setValue(3)
+        dialog.spin_input_purity.setValue(750)
+        dialog.spin_accounted_weight.setValue(3)
+        dialog.spin_money_amount.setValue(120)
+
+        payload = dialog.get_payload()
+
+        self.assertEqual(payload["supplier_id"], 2)
+        self.assertEqual(payload["supplier_name"], "Rachid")
+        self.assertEqual(payload["supplier_account_id"], 10)
+        self.assertEqual(payload["account_code"], "LOCAL")
+        self.assertEqual(payload["article_description"], "Balance initiale")
+        self.assertEqual(dialog._validation_error(payload), "")
+
+    def test_supplier_credit_dialog_rejects_invalid_payload(self):
+        manager = SimpleNamespace(
+            suppliers=SimpleNamespace(get_suppliers_with_current_balances=MagicMock(return_value=[])),
+            supplier_operations=SimpleNamespace(get_supplier_account_summary=MagicMock(return_value={"accounts": []})),
+        )
+        dialog = SupplierCreditDialog(manager)
+        self.addCleanup(dialog.close)
+
+        payload = dialog.get_payload()
+        self.assertIn("fournisseur", dialog._validation_error(payload).lower())
+
+        dialog.inp_supplier_name.setText("Nouveau")
+        payload = dialog.get_payload()
+        self.assertIn("compte", dialog._validation_error(payload).lower())
+
+        dialog.combo_account.setEditText("LOCAL")
+        payload = dialog.get_payload()
+        self.assertIn("poids", dialog._validation_error(payload).lower())
 
 
 if __name__ == "__main__":

@@ -534,3 +534,265 @@ class SupplierReceiptDialog(QDialog):
             "lines": [line["payload"] for line in self.lines],
             "requires_review": any(line["values"]["requires_review"] for line in self.lines),
         }
+
+
+class SupplierCreditDialog(QDialog):
+    """Create or edit an in-app supplier credit row."""
+
+    def __init__(self, manager, parent=None, *, credit=None, selected_supplier=None):
+        super().__init__(parent)
+        self.manager = manager
+        self.credit = credit or {}
+        self.selected_supplier = selected_supplier or {}
+        self.setWindowTitle("Crédit fournisseur")
+        self.resize(720, 620)
+        self._build_ui()
+        self._load_suppliers()
+        self._apply_values()
+
+    def _build_ui(self):
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+
+        self.combo_supplier = QComboBox()
+        self.combo_supplier.setEditable(True)
+        self.combo_supplier.setInsertPolicy(QComboBox.NoInsert)
+        self.inp_supplier_name = QLineEdit()
+        self.inp_supplier_name.setPlaceholderText("Nom fournisseur si nouveau")
+        self.combo_account = QComboBox()
+        self.combo_account.setEditable(True)
+        self.combo_account.setInsertPolicy(QComboBox.NoInsert)
+        self.combo_domain = QComboBox()
+        for domain in ("SUPPLIER", "MERCHANDISE", "SCRAP_GOLD", "TPE", "ASSET", "GENERAL", "UNKNOWN"):
+            self.combo_domain.addItem(domain, domain)
+        self.date_operation = QDateEdit(QDate.currentDate())
+        self.date_operation.setCalendarPopup(True)
+        self.inp_article = QLineEdit()
+        self.inp_article.setPlaceholderText("Article / balance initiale / observation courte")
+        self.spin_raw_weight = QDoubleSpinBox()
+        self.spin_raw_weight.setRange(0, 1_000_000)
+        self.spin_raw_weight.setDecimals(3)
+        self.spin_raw_weight.setSuffix(" g")
+        self.spin_input_purity = QDoubleSpinBox()
+        self.spin_input_purity.setRange(0, 999.99)
+        self.spin_input_purity.setDecimals(2)
+        self.spin_accounted_weight = QDoubleSpinBox()
+        self.spin_accounted_weight.setRange(0, 1_000_000)
+        self.spin_accounted_weight.setDecimals(3)
+        self.spin_accounted_weight.setSuffix(" g")
+        self.spin_labor_price = QDoubleSpinBox()
+        self.spin_labor_price.setRange(0, 1_000_000)
+        self.spin_labor_price.setDecimals(2)
+        self.spin_labor_price.setSuffix(" DA/g")
+        self.spin_labor_amount = QDoubleSpinBox()
+        self.spin_labor_amount.setRange(0, 1_000_000_000)
+        self.spin_labor_amount.setDecimals(2)
+        self.spin_labor_amount.setSuffix(" DA")
+        self.spin_money_amount = QDoubleSpinBox()
+        self.spin_money_amount.setRange(0, 1_000_000_000)
+        self.spin_money_amount.setDecimals(2)
+        self.spin_money_amount.setSuffix(" DA")
+        self.txt_observation = QTextEdit()
+        self.txt_observation.setMaximumHeight(80)
+
+        for input_widget in (
+            self.combo_supplier,
+            self.inp_supplier_name,
+            self.combo_account,
+            self.combo_domain,
+            self.date_operation,
+            self.inp_article,
+            self.spin_raw_weight,
+            self.spin_input_purity,
+            self.spin_accounted_weight,
+            self.spin_labor_price,
+            self.spin_labor_amount,
+            self.spin_money_amount,
+            self.txt_observation,
+        ):
+            apply_touch_input_defaults(input_widget)
+
+        self.combo_supplier.currentIndexChanged.connect(self._load_accounts_for_selected_supplier)
+        self.spin_raw_weight.valueChanged.connect(self._update_labor_amount)
+        self.spin_labor_price.valueChanged.connect(self._update_labor_amount)
+
+        form.addRow("Fournisseur existant :", self.combo_supplier)
+        form.addRow("Ou nouveau fournisseur :", self.inp_supplier_name)
+        form.addRow("Compte :", self.combo_account)
+        form.addRow("Domaine :", self.combo_domain)
+        form.addRow("Date :", self.date_operation)
+        form.addRow("Article :", self.inp_article)
+        form.addRow("Poids brut :", wrap_supplier_numpad(self, self.spin_raw_weight, "Poids brut"))
+        form.addRow("Titre entrée :", wrap_supplier_numpad(self, self.spin_input_purity, "Titre entrée"))
+        form.addRow("Poids compte :", wrap_supplier_numpad(self, self.spin_accounted_weight, "Poids compte"))
+        form.addRow("Façon / g :", wrap_supplier_numpad(self, self.spin_labor_price, "Façon"))
+        form.addRow("Façon montant :", wrap_supplier_numpad(self, self.spin_labor_amount, "Montant façon"))
+        form.addRow("Montant DA :", wrap_supplier_numpad(self, self.spin_money_amount, "Montant DA"))
+        form.addRow("Observation :", self.txt_observation)
+        layout.addLayout(form)
+
+        actions = QHBoxLayout()
+        self.btn_cancel = QPushButton("Annuler")
+        self.btn_save = QPushButton("Enregistrer")
+        self.btn_cancel.clicked.connect(self.reject)
+        self.btn_save.clicked.connect(self.validate_and_accept)
+        apply_touch_button_defaults(self.btn_cancel)
+        apply_touch_button_defaults(self.btn_save, primary=True)
+        actions.addStretch()
+        actions.addWidget(self.btn_cancel)
+        actions.addWidget(self.btn_save)
+        layout.addLayout(actions)
+
+    def _load_suppliers(self):
+        self.combo_supplier.clear()
+        self.combo_supplier.addItem("Nouveau fournisseur / non lié", None)
+        try:
+            suppliers = self.manager.suppliers.get_suppliers_with_current_balances()
+        except Exception:
+            try:
+                suppliers = self.manager.suppliers.get_all_suppliers()
+            except Exception:
+                suppliers = []
+        for supplier in suppliers or []:
+            self.combo_supplier.addItem(supplier.get("name") or "", supplier)
+
+    def _selected_supplier(self):
+        data = self.combo_supplier.currentData()
+        if data:
+            return data
+        text = self.combo_supplier.currentText().strip().casefold()
+        for index in range(self.combo_supplier.count()):
+            if self.combo_supplier.itemText(index).strip().casefold() == text:
+                return self.combo_supplier.itemData(index) or {}
+        return {}
+
+    def _load_accounts_for_selected_supplier(self):
+        current = self.combo_account.currentText().strip().upper()
+        self.combo_account.clear()
+        self.combo_account.addItem("Compte manuel", None)
+        supplier = self._selected_supplier()
+        supplier_id = supplier.get("id")
+        if supplier_id:
+            try:
+                summary = self.manager.supplier_operations.get_supplier_account_summary(supplier_id)
+            except Exception:
+                summary = {}
+            for account in summary.get("accounts") or []:
+                account_id = account.get("supplier_account_id")
+                if account_id:
+                    self.combo_account.addItem(
+                        f"{account.get('account_code')} - {account.get('account_name') or ''}",
+                        account,
+                    )
+        if current:
+            index = self.combo_account.findText(current, Qt.MatchStartsWith)
+            if index >= 0:
+                self.combo_account.setCurrentIndex(index)
+
+    def _set_supplier_id(self, supplier_id):
+        if not supplier_id:
+            return
+        for index in range(self.combo_supplier.count()):
+            data = self.combo_supplier.itemData(index) or {}
+            if int(data.get("id") or 0) == int(supplier_id):
+                self.combo_supplier.setCurrentIndex(index)
+                return
+
+    def _set_account_id_or_code(self, account_id, account_code):
+        for index in range(self.combo_account.count()):
+            data = self.combo_account.itemData(index) or {}
+            if account_id and int(data.get("supplier_account_id") or 0) == int(account_id):
+                self.combo_account.setCurrentIndex(index)
+                return
+            if account_code and str(data.get("account_code") or "").upper() == str(account_code).upper():
+                self.combo_account.setCurrentIndex(index)
+                return
+        if account_code:
+            self.combo_account.setEditText(str(account_code).upper())
+
+    def _apply_values(self):
+        supplier_id = self.credit.get("supplier_id") or self.selected_supplier.get("id")
+        self._set_supplier_id(supplier_id)
+        supplier_name = (
+            self.credit.get("supplier_name")
+            or self.selected_supplier.get("name")
+            or ""
+        )
+        self.inp_supplier_name.setText(str(supplier_name or ""))
+        self._load_accounts_for_selected_supplier()
+        self._set_account_id_or_code(self.credit.get("supplier_account_id"), self.credit.get("account_code"))
+        domain_index = self.combo_domain.findData(self.credit.get("ledger_domain") or "SUPPLIER")
+        if domain_index >= 0:
+            self.combo_domain.setCurrentIndex(domain_index)
+        raw_date = str(self.credit.get("operation_date") or "")[:10]
+        if raw_date:
+            parsed = QDate.fromString(raw_date, "yyyy-MM-dd")
+            if parsed.isValid():
+                self.date_operation.setDate(parsed)
+        self.inp_article.setText(str(self.credit.get("article_description") or ""))
+        self.spin_raw_weight.setValue(float(self.credit.get("raw_weight") or 0))
+        self.spin_input_purity.setValue(float(self.credit.get("input_purity") or 0))
+        self.spin_accounted_weight.setValue(float(self.credit.get("accounted_weight") or 0))
+        self.spin_labor_price.setValue(float(self.credit.get("labor_price_per_gram") or 0))
+        self.spin_labor_amount.setValue(float(self.credit.get("labor_amount") or 0))
+        self.spin_money_amount.setValue(float(self.credit.get("money_amount") or 0))
+        self.txt_observation.setPlainText(str(self.credit.get("observation") or ""))
+
+    def _update_labor_amount(self):
+        if self.spin_labor_amount.value() <= 0:
+            self.spin_labor_amount.setValue(self.spin_raw_weight.value() * self.spin_labor_price.value())
+
+    def _selected_account(self):
+        data = self.combo_account.currentData()
+        if data:
+            return data
+        return {}
+
+    def _manual_account_code(self):
+        account = self._selected_account()
+        if account:
+            return account.get("account_code")
+        text = self.combo_account.currentText().strip()
+        if " - " in text:
+            text = text.split(" - ", 1)[0]
+        return "" if text.lower().startswith("compte manuel") else text.upper()
+
+    def get_payload(self):
+        supplier = self._selected_supplier()
+        account = self._selected_account()
+        return {
+            "supplier_id": supplier.get("id"),
+            "supplier_name": self.inp_supplier_name.text().strip() or supplier.get("name") or "",
+            "supplier_account_id": account.get("supplier_account_id"),
+            "account_code": self._manual_account_code(),
+            "operation_date": self.date_operation.date().toPython(),
+            "ledger_domain": self.combo_domain.currentData(),
+            "article_description": self.inp_article.text().strip(),
+            "raw_weight": self.spin_raw_weight.value(),
+            "input_purity": self.spin_input_purity.value(),
+            "accounted_weight": self.spin_accounted_weight.value(),
+            "labor_price_per_gram": self.spin_labor_price.value(),
+            "labor_amount": self.spin_labor_amount.value(),
+            "money_amount": self.spin_money_amount.value(),
+            "observation": self.txt_observation.toPlainText().strip(),
+        }
+
+    def _validation_error(self, payload):
+        if not payload["supplier_id"] and not payload["supplier_name"]:
+            return "Choisissez un fournisseur ou saisissez un nouveau nom."
+        if not payload["supplier_account_id"] and not payload["account_code"]:
+            return "Choisissez un compte ou saisissez un code compte."
+        has_weight = payload["raw_weight"] > 0 or payload["accounted_weight"] > 0
+        has_money = payload["money_amount"] > 0 or payload["labor_amount"] > 0
+        if not has_weight and not has_money:
+            return "Saisissez un poids ou un montant."
+        if payload["raw_weight"] > 0 and payload["input_purity"] <= 0 and payload["accounted_weight"] <= 0:
+            return "Le titre est requis avec un poids brut sans poids compte."
+        return ""
+
+    def validate_and_accept(self):
+        error = self._validation_error(self.get_payload())
+        if error:
+            QMessageBox.warning(self, "Crédit fournisseur", error)
+            return
+        self.accept()

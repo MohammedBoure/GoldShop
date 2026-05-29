@@ -109,6 +109,22 @@ class SupplierStatementDialogTests(unittest.TestCase):
         self.assertEqual(dialog.btn_export.property("permission_key"), "supplier_statement_export")
         self.assertGreaterEqual(dialog.table.verticalHeader().defaultSectionSize(), 42)
 
+    def test_statement_dialog_marks_supplier_credit_operations(self):
+        manager = self.make_manager()
+        statement = sample_statement()
+        statement["rows"][0].update({
+            "source_kind": "SUPPLIER_CREDIT",
+            "requires_review": False,
+            "is_imported": False,
+        })
+        manager.supplier_statements.get_supplier_statement.return_value = statement
+
+        dialog = SupplierStatementDialog(manager, 2, "Supplier Anonymous")
+        self.addCleanup(dialog.close)
+
+        self.assertEqual(dialog.table.item(0, 4).text(), "CRÉDIT FOURNISSEUR")
+        self.assertEqual(dialog.table.item(0, 3).text(), "SUPPLIER_CREDIT")
+
     def test_statement_dialog_exports_current_report(self):
         manager = self.make_manager()
         dialog = SupplierStatementDialog(manager, 2, "Supplier Anonymous")

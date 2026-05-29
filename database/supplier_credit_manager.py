@@ -246,30 +246,46 @@ class SupplierCreditManager:
         self,
         *,
         supplier_id: Optional[int] = None,
+        account_code: Optional[str] = None,
         status: Optional[str] = None,
         ledger_domain: Optional[str] = None,
+        start_date=None,
+        end_date=None,
         limit: int = 500,
     ):
-        clauses = ["sheet_classification = 'SUPPLIER_CREDIT'"]
+        clauses = ["lsc.sheet_classification = 'SUPPLIER_CREDIT'"]
         params = []
         if supplier_id is not None:
-            clauses.append("supplier_id = %s")
+            clauses.append("lsc.supplier_id = %s")
             params.append(int(supplier_id))
+        if account_code:
+            clauses.append("COALESCE(sa.code, lsc.account_code) = %s")
+            params.append(str(account_code).strip().upper())
         if status:
-            clauses.append("validation_status = %s")
+            clauses.append("lsc.validation_status = %s")
             params.append(self._status(status))
         if ledger_domain:
-            clauses.append("ledger_domain = %s")
+            clauses.append("lsc.ledger_domain = %s")
             params.append(self._ledger_domain(ledger_domain))
+        if start_date:
+            clauses.append("lsc.operation_date >= %s")
+            params.append(self._format_date(start_date))
+        if end_date:
+            clauses.append("lsc.operation_date <= %s")
+            params.append(self._format_date(end_date))
         limit = max(1, min(int(limit or 500), 2000))
         with self.db.get_db_connection() as conn:
             cursor = conn.cursor(dictionary=True)
             cursor.execute(
                 f"""
-                SELECT *
-                FROM LegacySupplierCreditRows
+                SELECT lsc.*,
+                       COALESCE(s.name, lsc.supplier_name) AS supplier_name,
+                       COALESCE(sa.code, lsc.account_code) AS account_code
+                FROM LegacySupplierCreditRows lsc
+                LEFT JOIN Suppliers s ON s.id = lsc.supplier_id
+                LEFT JOIN SupplierAccounts sa ON sa.id = lsc.supplier_account_id
                 WHERE {' AND '.join(clauses)}
-                ORDER BY operation_date DESC, id DESC
+                ORDER BY lsc.operation_date DESC, lsc.id DESC
                 LIMIT {limit}
                 """,
                 tuple(params),
