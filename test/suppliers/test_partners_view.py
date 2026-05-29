@@ -112,6 +112,9 @@ class SupplierViewLayoutTests(unittest.TestCase):
             self.assertEqual(scroll.widget().objectName(), "supplierSidebarForm")
             self.assertEqual(view.tabs.tabText(1), "Crédit fournisseurs")
             self.assertEqual(view.tbl_supplier_credit.columnCount(), 12)
+            self.assertEqual(view.btn_credit_new.property("permission_key"), "supplier_credit_create")
+            self.assertEqual(view.btn_credit_edit.property("permission_key"), "supplier_credit_update")
+            self.assertEqual(view.btn_credit_publish.property("permission_key"), "supplier_credit_publish")
         finally:
             view.deleteLater()
 

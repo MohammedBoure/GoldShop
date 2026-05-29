@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, date, time
 import logging
 from faker import Faker
 from database.base import Database
+from permissions_catalog import ALL_PERMISSION_KEYS
 
 logging.basicConfig(level=logging.INFO, format='%(message)s')
 logger = logging.getLogger("DataSeeder")
@@ -98,7 +99,7 @@ class DataSeeder:
         logger.info("👥 Creating Admin and Partners...")
         
         # الصلاحيات الشاملة
-        all_perms = ["nav_dashboard", "nav_inventory", "nav_pos", "nav_partners", "nav_finance", "finance_view", "tab_clients", "tab_suppliers"]
+        all_perms = list(ALL_PERMISSION_KEYS)
         
         # 1. Admin
         admin_pwd = hashlib.sha256("admin123".encode()).hexdigest()

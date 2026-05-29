@@ -9,6 +9,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 
+from database.system_logger import active_user_id
 from ui.deferred_loading import defer_initial_load
 from ui.widgets.partners.client_credit_dialog import ClientCreditEditorDialog
 from ui.touch_design import (
@@ -76,7 +77,7 @@ class ClientsTab(QWidget):
 
         self.btn_credit_manage = QPushButton(" Gestion Credit Client")
         self.btn_credit_manage.setIcon(qta.icon("fa5s.hand-holding-usd", color="#8e44ad"))
-        self.btn_credit_manage.setProperty("permission_key", "act_client_manage")
+        self.btn_credit_manage.setProperty("permission_key", "client_credit_create")
         self.btn_credit_manage.setProperty("permission_label", "Gerer credit client")
         apply_touch_button_defaults(self.btn_credit_manage)
         self.btn_credit_manage.clicked.connect(self.open_credit_client_management)
@@ -194,6 +195,10 @@ class ClientsTab(QWidget):
         self.btn_credit_view_client = QPushButton("Voir client")
         self.btn_credit_view_payments = QPushButton("Voir versements")
         self.btn_credit_refresh = QPushButton("Actualiser")
+        self.btn_credit_new.setProperty("permission_key", "client_credit_create")
+        self.btn_credit_edit.setProperty("permission_key", "client_credit_update")
+        self.btn_credit_ready.setProperty("permission_key", "client_credit_update")
+        self.btn_credit_publish.setProperty("permission_key", "client_credit_publish")
         for button, icon_name, color in (
             (self.btn_credit_new, "fa5s.plus", "#27ae60"),
             (self.btn_credit_edit, "fa5s.edit", "#546e7a"),
@@ -403,12 +408,16 @@ class ClientsTab(QWidget):
             getattr(self, "btn_credit_view_payments", None),
         ):
             if button is not None:
-                button.setEnabled(has_credit)
+                button.setEnabled(has_credit and self._permission_allows(button))
         if has_credit:
-            self.btn_credit_edit.setEnabled(not is_published)
-            self.btn_credit_ready.setEnabled(not is_published)
-            self.btn_credit_publish.setEnabled(not is_published)
+            self.btn_credit_edit.setEnabled(not is_published and self._permission_allows(self.btn_credit_edit))
+            self.btn_credit_ready.setEnabled(not is_published and self._permission_allows(self.btn_credit_ready))
+            self.btn_credit_publish.setEnabled(not is_published and self._permission_allows(self.btn_credit_publish))
             self.btn_credit_view_payments.setEnabled(is_published)
+
+    @staticmethod
+    def _permission_allows(button):
+        return not bool(button.property("_auto_permission_denied_state"))
 
     def _selected_client_from_table(self):
         row = self.table.currentRow()
@@ -434,13 +443,15 @@ class ClientsTab(QWidget):
                 observation=payload.get("observation", ""),
                 validation_status=status,
                 validation_message="Crédit client mis à jour depuis le programme.",
+                user_id=active_user_id.get(),
             )
         else:
-            batch_id = service.get_or_create_manual_batch()
+            user_id = active_user_id.get()
+            batch_id = service.get_or_create_manual_batch(user_id=user_id)
             payload = dict(payload)
             payload["validation_status"] = status
             payload["validation_message"] = "Crédit client créé depuis le programme."
-            service.stage_credit_rows(batch_id, [payload])
+            service.stage_credit_rows(batch_id, [payload], user_id=user_id)
         self.load_credit_client_data()
 
     def new_client_credit(self):
@@ -517,7 +528,7 @@ class ClientsTab(QWidget):
         if service is None:
             return
         try:
-            service.publish_staged_credit_row(credit["id"])
+            service.publish_staged_credit_row(credit["id"], user_id=active_user_id.get())
         except Exception as exc:
             QMessageBox.critical(self, "Crédit client", str(exc))
             return

@@ -333,6 +333,10 @@ class SuppliersView(QWidget):
         self.btn_credit_view_supplier = QPushButton("Voir fournisseur")
         self.btn_credit_view_operation = QPushButton("Voir opération")
         self.btn_credit_refresh = QPushButton("Actualiser")
+        self.btn_credit_new.setProperty("permission_key", "supplier_credit_create")
+        self.btn_credit_edit.setProperty("permission_key", "supplier_credit_update")
+        self.btn_credit_ready.setProperty("permission_key", "supplier_credit_update")
+        self.btn_credit_publish.setProperty("permission_key", "supplier_credit_publish")
         for button, primary in (
             (self.btn_credit_new, True),
             (self.btn_credit_edit, False),
@@ -571,12 +575,16 @@ class SuppliersView(QWidget):
             getattr(self, "btn_credit_view_operation", None),
         ):
             if button is not None:
-                button.setEnabled(has_credit)
+                button.setEnabled(has_credit and self._permission_allows(button))
         if has_credit:
-            self.btn_credit_edit.setEnabled(not is_published)
-            self.btn_credit_ready.setEnabled(not is_published)
-            self.btn_credit_publish.setEnabled(not is_published)
+            self.btn_credit_edit.setEnabled(not is_published and self._permission_allows(self.btn_credit_edit))
+            self.btn_credit_ready.setEnabled(not is_published and self._permission_allows(self.btn_credit_ready))
+            self.btn_credit_publish.setEnabled(not is_published and self._permission_allows(self.btn_credit_publish))
             self.btn_credit_view_operation.setEnabled(is_published)
+
+    @staticmethod
+    def _permission_allows(button):
+        return not bool(button.property("_auto_permission_denied_state"))
 
     def _selected_supplier_from_table(self):
         row = self.table.currentRow()

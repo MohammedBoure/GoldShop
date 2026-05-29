@@ -93,6 +93,9 @@ class PermissionCatalogTests(unittest.TestCase):
         self.assertIn("act_sup_legacy_publish", keys)
         self.assertIn("act_sup_legacy_override", keys)
         for key in (
+            "client_credit_create",
+            "client_credit_update",
+            "client_credit_publish",
             "supplier_operation_create",
             "supplier_payment_post",
             "supplier_statement_view",
@@ -101,6 +104,10 @@ class PermissionCatalogTests(unittest.TestCase):
             "supplier_import_publish",
             "supplier_reconciliation_override",
             "supplier_operation_reverse",
+            "supplier_credit_create",
+            "supplier_credit_update",
+            "supplier_credit_publish",
+            "legacy_credit_reverse",
         ):
             self.assertIn(key, keys)
 
@@ -120,6 +127,20 @@ class PermissionCatalogTests(unittest.TestCase):
         self.assertIn("tab_suppliers", expanded)
         self.assertIn("act_sup_manage", expanded)
         self.assertLess(expanded.index("nav_partners"), expanded.index("act_sup_manage"))
+
+    def test_admin_profile_resolves_legacy_credit_permissions(self):
+        profile = permission_profiles.get_permission_profile("admin_full")
+        permissions = permission_profiles.resolve_profile_permissions(profile)
+        for key in (
+            "client_credit_create",
+            "client_credit_update",
+            "client_credit_publish",
+            "supplier_credit_create",
+            "supplier_credit_update",
+            "supplier_credit_publish",
+            "legacy_credit_reverse",
+        ):
+            self.assertIn(key, permissions)
 
     def test_runtime_permission_is_attached_to_its_static_parent(self):
         self.registry.write_text(

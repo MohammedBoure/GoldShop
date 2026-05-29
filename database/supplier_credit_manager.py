@@ -10,7 +10,9 @@ from typing import Any, Dict, Optional
 
 from .supplier_operation_manager import SupplierOperationManager
 from .supplier_security import (
-    SUPPLIER_OPERATION_CREATE,
+    SUPPLIER_CREDIT_CREATE,
+    SUPPLIER_CREDIT_PUBLISH,
+    SUPPLIER_CREDIT_UPDATE,
     insert_supplier_audit,
     require_supplier_permission,
 )
@@ -159,45 +161,48 @@ class SupplierCreditManager:
     def get_or_create_manual_batch(self, user_id: Optional[int] = None) -> int:
         with self.db.get_db_connection() as conn:
             cursor = conn.cursor(dictionary=True)
-            cursor.execute(
-                """
-                SELECT id
-                FROM LegacyImportBatches
-                WHERE import_domain = 'SUPPLIER_CREDIT' AND source_checksum = %s
-                LIMIT 1
-                """,
-                (self.MANUAL_CHECKSUM,),
-            )
-            batch = cursor.fetchone()
-            if batch:
-                return int(self._row_value(batch, "id", 0))
-            cursor.execute(
-                """
-                INSERT INTO LegacyImportBatches
-                (
-                    source_file_name, source_checksum, import_domain,
-                    workbook_year, source_sheet_count, analyzed_by_user_id,
-                    status, total_rows, error_rows, scope_report_json
-                )
-                VALUES
-                ('Crédit fournisseur manuel', %s, 'SUPPLIER_CREDIT', NULL, 0, %s,
-                 'STAGED', 0, 0, JSON_OBJECT('source', 'in_app'))
-                """,
-                (self.MANUAL_CHECKSUM, user_id),
-            )
+            batch_id = self._get_or_create_manual_batch(cursor, user_id)
             conn.commit()
-            return int(cursor.lastrowid)
+            return batch_id
+
+    def _get_or_create_manual_batch(self, cursor, user_id: Optional[int] = None) -> int:
+        cursor.execute(
+            """
+            SELECT id
+            FROM LegacyImportBatches
+            WHERE import_domain = 'SUPPLIER_CREDIT' AND source_checksum = %s
+            LIMIT 1
+            """,
+            (self.MANUAL_CHECKSUM,),
+        )
+        batch = cursor.fetchone()
+        if batch:
+            return int(self._row_value(batch, "id", 0))
+        cursor.execute(
+            """
+            INSERT INTO LegacyImportBatches
+            (
+                source_file_name, source_checksum, import_domain,
+                workbook_year, source_sheet_count, analyzed_by_user_id,
+                status, total_rows, error_rows, scope_report_json
+            )
+            VALUES
+            ('Crédit fournisseur manuel', %s, 'SUPPLIER_CREDIT', NULL, 0, %s,
+             'STAGED', 0, 0, JSON_OBJECT('source', 'in_app'))
+            """,
+            (self.MANUAL_CHECKSUM, user_id),
+        )
+        return int(cursor.lastrowid)
 
     def create_supplier_credit_row(self, user_id: Optional[int] = None, **data) -> int:
         payload = self._normalize_payload(data, status=data.get("validation_status", "NEEDS_REVIEW"))
-        batch_id = int(data.get("batch_id") or self.get_or_create_manual_batch(user_id))
         identity = self._row_identity(payload)
         raw_json = self._json_payload({"source": "in_app", **data})
         normalized_json = self._json_payload({k: str(v) if isinstance(v, Decimal) else v for k, v in payload.items()})
         with self.db.get_db_connection() as conn:
             cursor = conn.cursor(dictionary=True)
-            if user_id:
-                require_supplier_permission(cursor, user_id, SUPPLIER_OPERATION_CREATE)
+            require_supplier_permission(cursor, user_id, SUPPLIER_CREDIT_CREATE)
+            batch_id = int(data.get("batch_id") or self._get_or_create_manual_batch(cursor, user_id))
             cursor.execute(
                 """
                 INSERT INTO LegacySupplierCreditRows
@@ -305,8 +310,7 @@ class SupplierCreditManager:
         normalized_json = self._json_payload({k: str(v) if isinstance(v, Decimal) else v for k, v in payload.items()})
         with self.db.get_db_connection() as conn:
             cursor = conn.cursor(dictionary=True)
-            if user_id:
-                require_supplier_permission(cursor, user_id, SUPPLIER_OPERATION_CREATE)
+            require_supplier_permission(cursor, user_id, SUPPLIER_CREDIT_UPDATE)
             cursor.execute(
                 """
                 SELECT validation_status, published_operation_id
@@ -367,8 +371,7 @@ class SupplierCreditManager:
     def mark_supplier_credit_ready(self, row_id: int, user_id: Optional[int] = None) -> bool:
         with self.db.get_db_connection() as conn:
             cursor = conn.cursor(dictionary=True)
-            if user_id:
-                require_supplier_permission(cursor, user_id, SUPPLIER_OPERATION_CREATE)
+            require_supplier_permission(cursor, user_id, SUPPLIER_CREDIT_UPDATE)
             cursor.execute(
                 """
                 UPDATE LegacySupplierCreditRows
@@ -498,7 +501,7 @@ class SupplierCreditManager:
             conn = self.db.get_raw_connection()
             conn.start_transaction()
             cursor = conn.cursor(dictionary=True)
-            require_supplier_permission(cursor, user_id, SUPPLIER_OPERATION_CREATE)
+            require_supplier_permission(cursor, user_id, SUPPLIER_CREDIT_PUBLISH)
             cursor.execute(
                 """
                 SELECT *

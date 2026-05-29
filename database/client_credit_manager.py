@@ -9,6 +9,13 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional
 
+from .credit_security import (
+    CLIENT_CREDIT_CREATE,
+    CLIENT_CREDIT_PUBLISH,
+    CLIENT_CREDIT_UPDATE,
+    require_credit_permission,
+)
+
 
 class ClientCreditManager:
     LEGACY_SOURCE = "LEGACY_CLIENT_CREDIT"
@@ -76,6 +83,7 @@ class ClientCreditManager:
         description: str = "",
         import_batch_id: Optional[int] = None,
         import_row_id: Optional[int] = None,
+        user_id: Optional[int] = None,
     ) -> int:
         amount = self._decimal(amount_da, "credit amount")
         weight = self._decimal(weight_g, "credit weight")
@@ -101,6 +109,7 @@ class ClientCreditManager:
 
         with self.db.get_db_connection() as conn:
             cursor = conn.cursor()
+            require_credit_permission(cursor, user_id, CLIENT_CREDIT_CREATE)
             cursor.execute(
                 """
                 INSERT INTO Sales
@@ -177,6 +186,7 @@ class ClientCreditManager:
         rows: List[Dict[str, Any]],
         *,
         replace: bool = False,
+        user_id: Optional[int] = None,
     ) -> int:
         """Store reviewed client credit rows before publishing them to Sales."""
         conn = None
@@ -184,6 +194,7 @@ class ClientCreditManager:
             conn = self.db.get_raw_connection()
             conn.start_transaction()
             cursor = conn.cursor()
+            require_credit_permission(cursor, user_id, CLIENT_CREDIT_CREATE)
             if replace:
                 cursor.execute("DELETE FROM LegacyClientCreditRows WHERE batch_id = %s", (batch_id,))
             count = 0
@@ -293,9 +304,11 @@ class ClientCreditManager:
         observation: str = "",
         validation_status: str = "READY",
         validation_message: str = "",
+        user_id: Optional[int] = None,
     ) -> bool:
         with self.db.get_db_connection() as conn:
             cursor = conn.cursor(dictionary=True)
+            require_credit_permission(cursor, user_id, CLIENT_CREDIT_UPDATE)
             cursor.execute(
                 """
                 SELECT validation_status, published_sale_id
@@ -365,6 +378,7 @@ class ClientCreditManager:
             conn = self.db.get_raw_connection()
             conn.start_transaction()
             cursor = conn.cursor(dictionary=True)
+            require_credit_permission(cursor, user_id, CLIENT_CREDIT_PUBLISH)
             cursor.execute(
                 """
                 SELECT *

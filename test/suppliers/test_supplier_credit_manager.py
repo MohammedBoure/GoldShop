@@ -6,6 +6,7 @@ from test.support import FakeConnection, FakeDB, ScriptedCursor
 
 
 ADMIN = {"id": 9, "role": "Admin", "is_active": True, "permissions": "[]"}
+LIMITED_USER = {"id": 4, "role": "Sales", "is_active": True, "permissions": "[]"}
 
 
 class SupplierCreditManagerTests(unittest.TestCase):
@@ -15,11 +16,8 @@ class SupplierCreditManagerTests(unittest.TestCase):
         self.assertIsInstance(managers.supplier_credits, SupplierCreditManager)
 
     def test_create_supplier_credit_row_uses_manual_batch_without_excel(self):
-        batch_cursor = ScriptedCursor(responses=[None], lastrowid=12)
-        row_cursor = ScriptedCursor(lastrowid=34)
-        manager = SupplierCreditManager(
-            FakeDB(FakeConnection(batch_cursor), FakeConnection(row_cursor))
-        )
+        cursor = ScriptedCursor(responses=[ADMIN, None], lastrowid=34)
+        manager = SupplierCreditManager(FakeDB(FakeConnection(cursor)))
 
         row_id = manager.create_supplier_credit_row(
             supplier_name="Atelier Nord",
@@ -34,16 +32,17 @@ class SupplierCreditManagerTests(unittest.TestCase):
             labor_amount=30,
             money_amount=150,
             observation="note interne",
+            user_id=9,
         )
 
         self.assertEqual(row_id, 34)
-        batch_sql = "\n".join(query for query, _params in batch_cursor.executed)
+        batch_sql = "\n".join(query for query, _params in cursor.executed)
         self.assertIn("LegacyImportBatches", batch_sql)
         self.assertIn("Crédit fournisseur manuel", batch_sql)
-        row_sql, row_params = row_cursor.executed[0]
+        row_sql, row_params = cursor.executed[3]
         self.assertIn("INSERT INTO LegacySupplierCreditRows", row_sql)
         self.assertIn("SUPPLIER_CREDIT", row_sql)
-        self.assertEqual(row_params[0], 12)
+        self.assertEqual(row_params[0], 34)
         self.assertEqual(row_params[1], "SUPPLIER")
         self.assertEqual(row_params[6], "LOCAL")
         self.assertEqual(row_params[13], "30.00")
@@ -78,7 +77,7 @@ class SupplierCreditManagerTests(unittest.TestCase):
         self.assertEqual(params, ("LOCAL", "2026-05-01", "2026-05-29"))
 
     def test_update_supplier_credit_row_rejects_published_rows(self):
-        cursor = ScriptedCursor(responses=[{"validation_status": "PUBLISHED", "published_operation_id": 88}])
+        cursor = ScriptedCursor(responses=[ADMIN, {"validation_status": "PUBLISHED", "published_operation_id": 88}])
         manager = SupplierCreditManager(FakeDB(FakeConnection(cursor)))
 
         with self.assertRaises(ValueError):
@@ -95,16 +94,17 @@ class SupplierCreditManagerTests(unittest.TestCase):
                 labor_price_per_gram=0,
                 labor_amount=0,
                 money_amount=100,
+                user_id=9,
             )
 
     def test_mark_supplier_credit_ready_updates_unpublished_row(self):
-        cursor = ScriptedCursor(rowcount=1)
+        cursor = ScriptedCursor(responses=[ADMIN], rowcount=1)
         conn = FakeConnection(cursor)
         manager = SupplierCreditManager(FakeDB(conn))
 
-        self.assertTrue(manager.mark_supplier_credit_ready(7))
+        self.assertTrue(manager.mark_supplier_credit_ready(7, user_id=9))
 
-        query, params = cursor.executed[0]
+        query, params = cursor.executed[1]
         self.assertIn("validation_status = 'READY'", query)
         self.assertEqual(params, (7,))
         self.assertEqual(conn.commits, 1)
@@ -170,6 +170,16 @@ class SupplierCreditManagerTests(unittest.TestCase):
         self.assertEqual(operation_params[6], "SUPPLIER_CREDIT")
         self.assertEqual(operation_params[7], 12)
         self.assertEqual(conn.commits, 1)
+
+    def test_publish_supplier_credit_requires_publish_permission(self):
+        cursor = ScriptedCursor(responses=[LIMITED_USER])
+        manager = SupplierCreditManager(FakeDB(FakeConnection(cursor)))
+
+        success, message, operation_id = manager.publish_supplier_credit_row(7, user_id=4)
+
+        self.assertFalse(success)
+        self.assertIsNone(operation_id)
+        self.assertIn("supplier_credit_publish", message)
 
 
 if __name__ == "__main__":
