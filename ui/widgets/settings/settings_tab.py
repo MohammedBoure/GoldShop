@@ -58,6 +58,7 @@ class SettingsTab(QWidget):
             "theme": "Standard (Gold)",
             "zoom_level": 100,
             "animations": True,
+            "auto_virtual_keyboard_enabled": False,
             "ui_customization": copy.deepcopy(DEFAULT_UI_CUSTOMIZATION),
             "default_gold_purity": 730.0,   
             "default_silver_purity": 925.0, 
@@ -551,6 +552,17 @@ class SettingsTab(QWidget):
         h.addWidget(btn_test)
         layout.addWidget(grp)
 
+        grp_keyboard = QGroupBox("Clavier virtuel")
+        keyboard_layout = QVBoxLayout(grp_keyboard)
+        self.chk_auto_virtual_keyboard = QCheckBox(
+            "Ouvrir automatiquement le clavier lors du focus sur un champ de saisie"
+        )
+        self.chk_auto_virtual_keyboard.setChecked(
+            bool(self.config.get("auto_virtual_keyboard_enabled", False))
+        )
+        keyboard_layout.addWidget(self.chk_auto_virtual_keyboard)
+        layout.addWidget(grp_keyboard)
+
         grp_permissions = QGroupBox("Permissions automatiques")
         permissions_layout = QVBoxLayout(grp_permissions)
         self.btn_refresh_auto_permissions = QPushButton("Actualiser les permissions des tableaux")
@@ -773,6 +785,8 @@ class SettingsTab(QWidget):
 
         if hasattr(self, "spin_zoom"):
             self.config["zoom_level"] = self.spin_zoom.value()
+        if hasattr(self, "chk_auto_virtual_keyboard"):
+            self.config["auto_virtual_keyboard_enabled"] = self.chk_auto_virtual_keyboard.isChecked()
 
         # حفظ قائمة المسارات الجديدة
         if hasattr(self, "list_backup_paths"):
@@ -813,6 +827,12 @@ class SettingsTab(QWidget):
                 main_window.setup_auto_backup_timer()
             if hasattr(main_window, 'setup_duckdns_timer'):
                 main_window.setup_duckdns_timer()
+            try:
+                from ui.tools.virtual_keyboard import configure_auto_virtual_keyboard
+
+                configure_auto_virtual_keyboard(self.config.get("auto_virtual_keyboard_enabled", False))
+            except Exception:
+                pass
 
             if show_success:
                 QMessageBox.information(self, "Succès", "Les paramètres ont été enregistrés avec succès.")

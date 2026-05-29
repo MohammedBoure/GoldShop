@@ -15,6 +15,7 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - [V
 
 class KeyboardFocusTracker:
     last_input_widget = None
+    auto_open_enabled = False
 
     @classmethod
     def track_focus(cls, old, new):
@@ -42,7 +43,10 @@ class KeyboardFocusTracker:
         if is_valid_target:
             try:
                 kb = VirtualKeyboardDialog._instance
-                if kb: kb.set_active_parent(cls.last_input_widget.window())
+                if kb:
+                    kb.set_active_parent(cls.last_input_widget.window())
+                if cls.auto_open_enabled:
+                    cls.open_for_target(cls.last_input_widget)
             except RuntimeError: pass
 
     @classmethod
@@ -51,6 +55,34 @@ class KeyboardFocusTracker:
         if app and not hasattr(app, '_kb_tracker_installed'):
             app.focusChanged.connect(cls.track_focus)
             app._kb_tracker_installed = True
+
+    @classmethod
+    def configure_auto_open(cls, enabled: bool):
+        cls.auto_open_enabled = bool(enabled)
+        cls.install()
+
+    @classmethod
+    def open_for_target(cls, target):
+        if not target or target.property("is_vkb"):
+            return
+        try:
+            if not target.isEnabled():
+                return
+            if hasattr(target, "isReadOnly") and target.isReadOnly():
+                return
+            keyboard = VirtualKeyboardDialog._instance
+            if keyboard is None:
+                keyboard = VirtualKeyboardDialog(target.window())
+            else:
+                keyboard.set_active_parent(target.window())
+            keyboard.show()
+            keyboard.raise_()
+        except RuntimeError:
+            cls.last_input_widget = None
+
+
+def configure_auto_virtual_keyboard(enabled: bool):
+    KeyboardFocusTracker.configure_auto_open(enabled)
 
 class VirtualKeyboardDialog(QDialog):
     _instance = None 

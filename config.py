@@ -57,6 +57,7 @@ DEFAULT_PRINT_SETTINGS = {
 DEFAULT_CONFIG = {
     "languages": {},
     "print_settings": DEFAULT_PRINT_SETTINGS,
+    "auto_virtual_keyboard_enabled": False,
 }
 
 

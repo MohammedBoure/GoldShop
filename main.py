@@ -13,6 +13,8 @@ from PySide6.QtCore import QThread, QTimer
 from ui.login_dialog import LoginDialog 
 from ui.tools.focus_filter import GlobalFocusSelectFilter
 from ui.tools.touch_scroll_filter import GlobalTouchScrollFilter
+from ui.tools.virtual_keyboard import configure_auto_virtual_keyboard
+from config import load_full_config
 
 logging.basicConfig(
     level=logging.INFO,
@@ -48,6 +50,9 @@ def main():
     qt_app.touch_scroll_filter = touch_scroll_filter
 
     qt_app.setStyle("Fusion")
+    configure_auto_virtual_keyboard(
+        bool(load_full_config().get("auto_virtual_keyboard_enabled", False))
+    )
 
     try:
         db = Database()

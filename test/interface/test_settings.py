@@ -147,6 +147,7 @@ class SettingsTabLogicTests(unittest.TestCase):
             ),
             web_access_settings=MagicMock(),
             spin_zoom=value_widget(120),
+            chk_auto_virtual_keyboard=checked_widget(True),
             list_backup_paths=ListStore(["backup-a", "backup-b"]),
             chk_auto_backup=checked_widget(True),
             spin_interval=value_widget(15.5),
@@ -167,6 +168,7 @@ class SettingsTabLogicTests(unittest.TestCase):
         self.assertEqual(view.config["shop_name"], "Gold Corner")
         self.assertEqual(view.config["default_gold_purity"], 750.0)
         self.assertEqual(view.config["duckdns"]["domain"], "shop")
+        self.assertTrue(view.config["auto_virtual_keyboard_enabled"])
         self.assertEqual(view.config["backup_paths"], ["backup-a", "backup-b"])
         self.assertEqual(view.config["auto_backup_interval"], 15.5)
         view.web_access_settings.update_config.assert_called_once_with(view.config)

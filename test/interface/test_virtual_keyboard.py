@@ -1,7 +1,10 @@
 import sys
 import types
 import unittest
+import os
 from unittest.mock import MagicMock, patch
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 try:
     import qtawesome  # noqa: F401
@@ -10,7 +13,9 @@ except ModuleNotFoundError:
     qtawesome.icon = lambda *_args, **_kwargs: None
     sys.modules["qtawesome"] = qtawesome
 
-from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+from PySide6.QtWidgets import QApplication, QLineEdit
+
+from ui.tools.virtual_keyboard import KeyboardFocusTracker, VirtualKeyboardDialog
 
 
 class KeyboardHarness:
@@ -37,6 +42,10 @@ class KeyboardHarness:
 
 
 class VirtualKeyboardLogicTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
     def test_toggle_buffered_mode_displays_editor_and_validate_button(self):
         keyboard = KeyboardHarness()
         keyboard.btn_mode.isChecked.return_value = False
@@ -105,6 +114,20 @@ class VirtualKeyboardLogicTests(unittest.TestCase):
 
         keyboard.display.cursorBackward.assert_called_once_with(False)
         keyboard.display.cursorForward.assert_called_once_with(False)
+
+    def test_auto_open_tracker_opens_keyboard_for_text_focus_when_enabled(self):
+        field = QLineEdit()
+        self.addCleanup(field.deleteLater)
+        KeyboardFocusTracker.auto_open_enabled = True
+
+        try:
+            with patch.object(KeyboardFocusTracker, "open_for_target") as open_for_target:
+                KeyboardFocusTracker.track_focus(None, field)
+        finally:
+            KeyboardFocusTracker.auto_open_enabled = False
+
+        self.assertIs(KeyboardFocusTracker.last_input_widget, field)
+        open_for_target.assert_called_once_with(field)
 
 
 if __name__ == "__main__":
