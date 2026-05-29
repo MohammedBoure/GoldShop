@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QDateTime
+from PySide6.QtCore import QDateTime, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QDialog
 
@@ -23,7 +23,7 @@ from ui.widgets.sales.sales.daily_sales_actions import DailySalesActions
 from ui.widgets.sales.sales.daily_sales_dialog import DailySalesDialog
 from ui.widgets.sales.sales.daily_sales_ui import DailySalesUI, SalesPeriodDialog
 from ui.widgets.sales.sales.invoice_dialogs import AddNoteDialog, InvoiceItemsDialog
-from ui.widgets.sales.sales.payment_history_dialog import PaymentHistoryDialog
+from ui.widgets.sales.sales.payment_history_dialog import PaymentHistoryDialog, VersementEntryDialog
 from ui.widgets.sales.sales.sale_details_dialog import SaleDetailsDialog
 
 
@@ -323,8 +323,50 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.addCleanup(dialog.close)
 
         self.assertTrue(dialog.btn_add_versement.isEnabled())
+        self.assertTrue(dialog.windowState() & Qt.WindowMaximized)
         self.assertIn("Reste", dialog.lbl_remaining.text())
         self.assertEqual(dialog.items_table.rowCount(), 1)
+
+    def test_versement_entry_dialog_is_fullscreen_and_has_numeric_keypads(self):
+        details = {
+            "id": 321,
+            "client_id": 8,
+            "final_amount": 20000,
+            "paid_amount": 5000,
+            "remaining_weight": 1.5,
+            "total_weight": 2.0,
+            "payment_status": "Partial",
+        }
+
+        dialog = VersementEntryDialog(details, SimpleNamespace())
+        self.addCleanup(dialog.close)
+
+        self.assertTrue(dialog.windowState() & Qt.WindowMaximized)
+        self.assertTrue(dialog.btn_amount_numpad.isEnabled())
+        self.assertTrue(dialog.btn_rate_numpad.isEnabled())
+        self.assertTrue(dialog.btn_purity_numpad.isEnabled())
+
+    def test_numeric_keypad_updates_spin_value(self):
+        details = {
+            "id": 321,
+            "client_id": 8,
+            "final_amount": 20000,
+            "paid_amount": 5000,
+            "remaining_weight": 1.5,
+            "total_weight": 2.0,
+            "payment_status": "Partial",
+        }
+        dialog = VersementEntryDialog(details, SimpleNamespace())
+        self.addCleanup(dialog.close)
+
+        with patch("ui.widgets.sales.sales.payment_history_dialog.VirtualNumpad") as numpad:
+            pad = numpad.return_value
+            pad.exec.return_value = QDialog.Accepted
+            pad.get_value.return_value = "12345.50"
+
+            dialog._open_spin_numpad(dialog.spin_amount, "Saisir le montant")
+
+        self.assertEqual(dialog.spin_amount.value(), 12345.50)
 
     def test_add_sale_versement_uses_rate_and_refreshes_history(self):
         details = {

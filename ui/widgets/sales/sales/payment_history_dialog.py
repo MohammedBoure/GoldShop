@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QApplication,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -20,6 +21,7 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
+    QWidget,
 )
 import qtawesome as qta
 
@@ -29,6 +31,7 @@ from ui.touch_design import (
     apply_touch_input_defaults,
     apply_touch_table_defaults,
 )
+from ui.tools.virtual_numpad import VirtualNumpad
 
 
 class VersementEntryDialog(QDialog):
@@ -47,10 +50,11 @@ class VersementEntryDialog(QDialog):
         self._currencies = self._load_currencies()
 
         self.setWindowTitle("Ajouter versement")
-        self.setMinimumSize(560, 440)
+        self.setMinimumSize(760, 560)
         self._build_ui()
         self._connect_signals()
         self._sync_mode()
+        self._maximize_to_screen()
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
@@ -83,7 +87,8 @@ class VersementEntryDialog(QDialog):
         self.spin_amount.setDecimals(2)
         self.spin_amount.setSuffix(" DA")
         self.spin_amount.setValue(self._default_amount())
-        form.addRow("Montant:", self.spin_amount)
+        amount_row, self.btn_amount_numpad = self._spin_with_numpad(self.spin_amount, "Saisir le montant")
+        form.addRow("Montant:", amount_row)
 
         self.spin_rate = QDoubleSpinBox()
         apply_touch_input_defaults(self.spin_rate)
@@ -91,7 +96,8 @@ class VersementEntryDialog(QDialog):
         self.spin_rate.setDecimals(2)
         self.spin_rate.setSuffix(" DA/g")
         self.spin_rate.setValue(self._default_gold_rate())
-        form.addRow("Prix actuel/g:", self.spin_rate)
+        rate_row, self.btn_rate_numpad = self._spin_with_numpad(self.spin_rate, "Saisir le prix actuel/g")
+        form.addRow("Prix actuel/g:", rate_row)
 
         self.chk_track_weight = QCheckBox("Calculer le poids pour ce versement libre")
         form.addRow("", self.chk_track_weight)
@@ -102,7 +108,8 @@ class VersementEntryDialog(QDialog):
         self.spin_purity.setDecimals(2)
         self.spin_purity.setSuffix(" ‰")
         self.spin_purity.setValue(750)
-        form.addRow("Titre:", self.spin_purity)
+        purity_row, self.btn_purity_numpad = self._spin_with_numpad(self.spin_purity, "Saisir le titre")
+        form.addRow("Titre:", purity_row)
 
         self.chk_caisse = QCheckBox("Répercuter sur caisse / coffre")
         self.chk_caisse.setChecked(bool(self._locations))
@@ -142,6 +149,45 @@ class VersementEntryDialog(QDialog):
         buttons.addWidget(self.btn_cancel)
         buttons.addWidget(self.btn_confirm)
         layout.addLayout(buttons)
+
+    def _spin_with_numpad(self, spin: QDoubleSpinBox, title: str):
+        container = QWidget()
+        row = QHBoxLayout(container)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+
+        button = QPushButton("123")
+        button.setToolTip("Pavé numérique")
+        button.setIcon(qta.icon("fa5s.calculator"))
+        apply_touch_button_defaults(button)
+        button.clicked.connect(lambda: self._open_spin_numpad(spin, title))
+
+        row.addWidget(spin, 1)
+        row.addWidget(button)
+        return container, button
+
+    def _open_spin_numpad(self, spin: QDoubleSpinBox, title: str):
+        pad = VirtualNumpad(
+            title,
+            allow_decimal=spin.decimals() > 0,
+            initial_value=spin.value(),
+            parent=self,
+        )
+        if pad.exec() != QDialog.Accepted:
+            return
+        value = pad.get_value()
+        if value == "":
+            return
+        try:
+            spin.setValue(float(str(value).replace(",", ".")))
+        except (TypeError, ValueError):
+            QMessageBox.warning(self, "Valeur invalide", "La valeur saisie n'est pas numérique.")
+
+    def _maximize_to_screen(self):
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is not None:
+            self.resize(screen.availableGeometry().size())
+        self.setWindowState(self.windowState() | Qt.WindowMaximized)
 
     def _connect_signals(self):
         self.combo_mode.currentIndexChanged.connect(self._sync_mode)
@@ -356,6 +402,7 @@ class PaymentHistoryDialog(QDialog):
         self.setMinimumSize(760, 560)
         self._build_ui()
         self.refresh_data()
+        self._maximize_to_screen()
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
@@ -452,6 +499,12 @@ class PaymentHistoryDialog(QDialog):
         btn_layout.addStretch()
         btn_layout.addWidget(self.btn_close)
         layout.addLayout(btn_layout)
+
+    def _maximize_to_screen(self):
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is not None:
+            self.resize(screen.availableGeometry().size())
+        self.setWindowState(self.windowState() | Qt.WindowMaximized)
 
     def refresh_data(self):
         self.sale_details = self._load_details()
