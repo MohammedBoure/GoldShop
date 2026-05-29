@@ -562,6 +562,13 @@ class SupplierCreditDialog(QDialog):
         self.combo_account = QComboBox()
         self.combo_account.setEditable(True)
         self.combo_account.setInsertPolicy(QComboBox.NoInsert)
+        self.combo_operation_type = QComboBox()
+        for label, operation_type in (
+            ("Balance initiale", "OPENING_BALANCE"),
+            ("Réception / achat", "GOODS_RECEIPT"),
+            ("Façon", "LABOR_CHARGE"),
+        ):
+            self.combo_operation_type.addItem(label, operation_type)
         self.combo_domain = QComboBox()
         for domain in ("SUPPLIER", "MERCHANDISE", "SCRAP_GOLD", "TPE", "ASSET", "GENERAL", "UNKNOWN"):
             self.combo_domain.addItem(domain, domain)
@@ -599,6 +606,7 @@ class SupplierCreditDialog(QDialog):
             self.combo_supplier,
             self.inp_supplier_name,
             self.combo_account,
+            self.combo_operation_type,
             self.combo_domain,
             self.date_operation,
             self.inp_article,
@@ -613,12 +621,15 @@ class SupplierCreditDialog(QDialog):
             apply_touch_input_defaults(input_widget)
 
         self.combo_supplier.currentIndexChanged.connect(self._load_accounts_for_selected_supplier)
-        self.spin_raw_weight.valueChanged.connect(self._update_labor_amount)
-        self.spin_labor_price.valueChanged.connect(self._update_labor_amount)
+        self.combo_account.currentIndexChanged.connect(self._update_calculations)
+        self.spin_raw_weight.valueChanged.connect(self._update_calculations)
+        self.spin_input_purity.valueChanged.connect(self._update_calculations)
+        self.spin_labor_price.valueChanged.connect(self._update_calculations)
 
         form.addRow("Fournisseur existant :", self.combo_supplier)
         form.addRow("Ou nouveau fournisseur :", self.inp_supplier_name)
         form.addRow("Compte :", self.combo_account)
+        form.addRow("Type opération :", self.combo_operation_type)
         form.addRow("Domaine :", self.combo_domain)
         form.addRow("Date :", self.date_operation)
         form.addRow("Article :", self.inp_article)
@@ -721,6 +732,9 @@ class SupplierCreditDialog(QDialog):
         self.inp_supplier_name.setText(str(supplier_name or ""))
         self._load_accounts_for_selected_supplier()
         self._set_account_id_or_code(self.credit.get("supplier_account_id"), self.credit.get("account_code"))
+        operation_index = self.combo_operation_type.findData(self.credit.get("operation_type") or "OPENING_BALANCE")
+        if operation_index >= 0:
+            self.combo_operation_type.setCurrentIndex(operation_index)
         domain_index = self.combo_domain.findData(self.credit.get("ledger_domain") or "SUPPLIER")
         if domain_index >= 0:
             self.combo_domain.setCurrentIndex(domain_index)
@@ -737,10 +751,27 @@ class SupplierCreditDialog(QDialog):
         self.spin_labor_amount.setValue(float(self.credit.get("labor_amount") or 0))
         self.spin_money_amount.setValue(float(self.credit.get("money_amount") or 0))
         self.txt_observation.setPlainText(str(self.credit.get("observation") or ""))
+        self._update_calculations()
 
-    def _update_labor_amount(self):
-        if self.spin_labor_amount.value() <= 0:
-            self.spin_labor_amount.setValue(self.spin_raw_weight.value() * self.spin_labor_price.value())
+    def _reference_purity(self):
+        account = self._selected_account()
+        try:
+            return float(account.get("reference_purity") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _update_calculations(self):
+        raw_weight = self.spin_raw_weight.value()
+        input_purity = self.spin_input_purity.value()
+        reference_purity = self._reference_purity()
+        if raw_weight > 0 and input_purity > 0 and reference_purity > 0:
+            self.spin_accounted_weight.blockSignals(True)
+            self.spin_accounted_weight.setValue(round(raw_weight * input_purity / reference_purity, 3))
+            self.spin_accounted_weight.blockSignals(False)
+        labor_amount = raw_weight * self.spin_labor_price.value()
+        self.spin_labor_amount.blockSignals(True)
+        self.spin_labor_amount.setValue(round(labor_amount, 2))
+        self.spin_labor_amount.blockSignals(False)
 
     def _selected_account(self):
         data = self.combo_account.currentData()
@@ -766,6 +797,7 @@ class SupplierCreditDialog(QDialog):
             "supplier_account_id": account.get("supplier_account_id"),
             "account_code": self._manual_account_code(),
             "operation_date": self.date_operation.date().toPython(),
+            "operation_type": self.combo_operation_type.currentData(),
             "ledger_domain": self.combo_domain.currentData(),
             "article_description": self.inp_article.text().strip(),
             "raw_weight": self.spin_raw_weight.value(),
@@ -782,8 +814,14 @@ class SupplierCreditDialog(QDialog):
             return "Choisissez un fournisseur ou saisissez un nouveau nom."
         if not payload["supplier_account_id"] and not payload["account_code"]:
             return "Choisissez un compte ou saisissez un code compte."
+        if not payload["operation_type"]:
+            return "Choisissez un type d'opération."
         has_weight = payload["raw_weight"] > 0 or payload["accounted_weight"] > 0
         has_money = payload["money_amount"] > 0 or payload["labor_amount"] > 0
+        if payload["operation_type"] == "LABOR_CHARGE" and not has_money:
+            return "Saisissez un montant de façon pour cette opération."
+        if payload["operation_type"] in {"OPENING_BALANCE", "GOODS_RECEIPT"} and not (has_weight or has_money):
+            return "Saisissez un poids ou un montant."
         if not has_weight and not has_money:
             return "Saisissez un poids ou un montant."
         if payload["raw_weight"] > 0 and payload["input_purity"] <= 0 and payload["accounted_weight"] <= 0:

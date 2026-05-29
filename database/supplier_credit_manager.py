@@ -22,6 +22,7 @@ class SupplierCreditManager:
     SOURCE_KIND = "SUPPLIER_CREDIT"
     MANUAL_CHECKSUM = "manual-supplier-credit"
     VALID_STATUSES = {"NEEDS_REVIEW", "READY", "PUBLISHED", "INVALID"}
+    VALID_OPERATION_TYPES = {"OPENING_BALANCE", "GOODS_RECEIPT", "LABOR_CHARGE"}
     VALID_LEDGER_DOMAINS = {
         "SUPPLIER",
         "TPE",
@@ -91,6 +92,11 @@ class SupplierCreditManager:
         return status if status in cls.VALID_STATUSES else "NEEDS_REVIEW"
 
     @classmethod
+    def _operation_type(cls, value) -> str:
+        operation_type = str(value or "OPENING_BALANCE").strip().upper()
+        return operation_type if operation_type in cls.VALID_OPERATION_TYPES else "OPENING_BALANCE"
+
+    @classmethod
     def _normalize_payload(cls, data: Dict[str, Any], *, status: str = "NEEDS_REVIEW") -> Dict[str, Any]:
         payload = dict(data or {})
         supplier_id = payload.get("supplier_id")
@@ -123,6 +129,7 @@ class SupplierCreditManager:
             "supplier_name": supplier_name or None,
             "account_code": account_code or None,
             "operation_date": cls._format_date(payload.get("operation_date")),
+            "operation_type": cls._operation_type(payload.get("operation_type")),
             "ledger_domain": cls._ledger_domain(payload.get("ledger_domain")),
             "article_description": str(payload.get("article_description") or "").strip() or None,
             "raw_weight": raw_weight,
@@ -280,7 +287,8 @@ class SupplierCreditManager:
                 f"""
                 SELECT lsc.*,
                        COALESCE(s.name, lsc.supplier_name) AS supplier_name,
-                       COALESCE(sa.code, lsc.account_code) AS account_code
+                       COALESCE(sa.code, lsc.account_code) AS account_code,
+                       JSON_UNQUOTE(JSON_EXTRACT(lsc.normalized_values_json, '$.operation_type')) AS operation_type
                 FROM LegacySupplierCreditRows lsc
                 LEFT JOIN Suppliers s ON s.id = lsc.supplier_id
                 LEFT JOIN SupplierAccounts sa ON sa.id = lsc.supplier_account_id

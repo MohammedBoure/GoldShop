@@ -219,7 +219,7 @@ class SupplierLedgerDialogTests(unittest.TestCase):
         dialog.inp_article.setText("Balance initiale")
         dialog.spin_raw_weight.setValue(3)
         dialog.spin_input_purity.setValue(750)
-        dialog.spin_accounted_weight.setValue(3)
+        dialog.spin_labor_price.setValue(8)
         dialog.spin_money_amount.setValue(120)
 
         payload = dialog.get_payload()
@@ -228,8 +228,34 @@ class SupplierLedgerDialogTests(unittest.TestCase):
         self.assertEqual(payload["supplier_name"], "Rachid")
         self.assertEqual(payload["supplier_account_id"], 10)
         self.assertEqual(payload["account_code"], "LOCAL")
+        self.assertEqual(payload["operation_type"], "OPENING_BALANCE")
         self.assertEqual(payload["article_description"], "Balance initiale")
+        self.assertEqual(payload["accounted_weight"], 3)
+        self.assertEqual(payload["labor_amount"], 24)
         self.assertEqual(dialog._validation_error(payload), "")
+
+    def test_supplier_credit_dialog_calculates_accounted_weight_from_reference_purity(self):
+        manager = SimpleNamespace(
+            suppliers=SimpleNamespace(get_suppliers_with_current_balances=MagicMock(return_value=[
+                {"id": 2, "name": "Rachid"}
+            ])),
+            supplier_operations=SimpleNamespace(get_supplier_account_summary=MagicMock(return_value={
+                "accounts": ACCOUNTS,
+            })),
+        )
+        dialog = SupplierCreditDialog(manager, selected_supplier={"id": 2, "name": "Rachid"})
+        self.addCleanup(dialog.close)
+
+        dialog.combo_account.setCurrentIndex(2)
+        dialog.spin_raw_weight.setValue(10)
+        dialog.spin_input_purity.setValue(875)
+        dialog.spin_labor_price.setValue(6)
+
+        payload = dialog.get_payload()
+
+        self.assertEqual(payload["supplier_account_id"], 11)
+        self.assertEqual(payload["accounted_weight"], 11.667)
+        self.assertEqual(payload["labor_amount"], 60)
 
     def test_supplier_credit_dialog_rejects_invalid_payload(self):
         manager = SimpleNamespace(
@@ -249,6 +275,10 @@ class SupplierLedgerDialogTests(unittest.TestCase):
         dialog.combo_account.setEditText("LOCAL")
         payload = dialog.get_payload()
         self.assertIn("poids", dialog._validation_error(payload).lower())
+
+        dialog.combo_operation_type.setCurrentIndex(dialog.combo_operation_type.findData("LABOR_CHARGE"))
+        payload = dialog.get_payload()
+        self.assertIn("façon", dialog._validation_error(payload).lower())
 
 
 if __name__ == "__main__":
