@@ -22,9 +22,10 @@ from ui.dialogs.quick_add_product import QuickAddProductDialog
 from ui.widgets.inventory.touch_product_entry import build_product_entry_summary
 
 
-def combo(data=None):
+def combo(data=None, text=""):
     widget = MagicMock()
     widget.currentData.return_value = data
+    widget.currentText.return_value = text
     widget.findData.return_value = -1
     return widget
 
@@ -215,6 +216,11 @@ class QuickAddHarness:
     save_and_sell = QuickAddProductDialog.save_and_sell
     _receipt_posting_data = QuickAddProductDialog._receipt_posting_data
     _refresh_supplier_accounts = QuickAddProductDialog._refresh_supplier_accounts
+    _selected_display_style = staticmethod(QuickAddProductDialog._selected_display_style)
+    _combo_text = staticmethod(QuickAddProductDialog._combo_text)
+    _line_text = staticmethod(QuickAddProductDialog._line_text)
+    _product_name_summary = QuickAddProductDialog._product_name_summary
+    _refresh_product_name_display = QuickAddProductDialog._refresh_product_name_display
 
     def __init__(self):
         self.manager = SimpleNamespace(
@@ -233,9 +239,9 @@ class QuickAddHarness:
         self.inp_name_display = MagicMock()
         self.inp_category_display = MagicMock()
         self.combo_item_type = combo("WEIGHT")
-        self.combo_metal = combo(2)
+        self.combo_metal = combo(2, "Or 18K (750)")
         self.combo_location = combo(3)
-        self.combo_supplier = combo(4)
+        self.combo_supplier = combo(4, "Atelier")
         self.combo_receipt_mode = combo("INVENTORY_ONLY")
         self.combo_supplier_account = combo(None)
         self.combo_margin_type = combo("PERCENTAGE")
@@ -274,6 +280,30 @@ class QuickAddProductTests(unittest.TestCase):
         dialog.combo_metal.addItem.assert_called_once_with("Gold (750)", 2)
         dialog.combo_location.addItem.assert_called_once_with("Window", 3)
         dialog.combo_supplier.addItem.assert_called_once_with("Atelier", 4)
+
+    def test_quick_add_product_name_display_includes_full_context(self):
+        dialog = QuickAddHarness()
+        dialog.inp_category_display.text.return_value = "Bracelets"
+
+        summary = dialog._product_name_summary()
+
+        self.assertIn("Bracelet", summary)
+        self.assertIn("Catégorie: Bracelets", summary)
+        self.assertIn("Métal/Titre: Or 18K (750)", summary)
+        self.assertIn("Fournisseur: Atelier", summary)
+
+    def test_quick_add_refreshes_display_with_full_product_context(self):
+        dialog = QuickAddHarness()
+        dialog.inp_category_display.text.return_value = "Bracelets"
+
+        dialog._refresh_product_name_display()
+
+        text = dialog.inp_name_display.setText.call_args.args[0]
+        self.assertIn("Bracelet", text)
+        self.assertIn("Bracelets", text)
+        self.assertIn("Or 18K", text)
+        self.assertIn("Atelier", text)
+        dialog.inp_name_display.setToolTip.assert_called_once_with(text)
 
     def test_save_and_load_last_state_round_trip(self):
         dialog = QuickAddHarness()

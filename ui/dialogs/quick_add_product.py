@@ -40,8 +40,8 @@ class QuickAddProductDialog(QDialog):
         self.selected_category_id = None
 
         self.setWindowTitle("Ajout Rapide & Vente")
-        self.setMinimumSize(1000, 640)
-        self.resize(1100, 700)
+        self.setMinimumSize(720, 480)
+        self.resize(960, 580)
         self.setStyleSheet("QDialog { background-color: #f4f7fa; }")
 
         self.init_ui()
@@ -50,12 +50,17 @@ class QuickAddProductDialog(QDialog):
         self.load_last_state()
         self.toggle_type_fields()
 
-    # إجبار النافذة على التموضع في أعلى الشاشة تماماً لترك مساحة للكيبورد
     def showEvent(self, event):
         super().showEvent(event)
-        screen_geom = QApplication.primaryScreen().availableGeometry()
-        x = (screen_geom.width() - self.width()) // 2
-        y = 0
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is None:
+            return
+        screen_geom = screen.availableGeometry()
+        width = min(980, max(720, screen_geom.width() - 40))
+        height = min(620, max(480, screen_geom.height() - 320))
+        self.resize(width, height)
+        x = screen_geom.x() + (screen_geom.width() - self.width()) // 2
+        y = screen_geom.y()
         self.move(x, y)
 
     def show_virtual_keyboard(self):
@@ -263,6 +268,8 @@ class QuickAddProductDialog(QDialog):
         self.combo_margin_type.currentIndexChanged.connect(self.calculate_totals)
         self.combo_supplier.currentIndexChanged.connect(self._refresh_supplier_accounts)
         self.combo_receipt_mode.currentIndexChanged.connect(self._refresh_supplier_accounts)
+        self.combo_metal.currentIndexChanged.connect(self._refresh_product_name_display)
+        self.combo_supplier.currentIndexChanged.connect(self._refresh_product_name_display)
 
         # Grid
         grid.addLayout(create_vbox("Code-barres:", bc_widget), 0, 0)
@@ -314,6 +321,7 @@ class QuickAddProductDialog(QDialog):
         btn_cancel.clicked.connect(self.reject)
 
         btn_kb = QPushButton(" ⌨️ Clavier")
+        self.btn_keyboard = btn_kb
         btn_kb.setFixedHeight(55)
         btn_kb.setStyleSheet("background-color: #34495e; color: white; font-weight: bold; font-size: 16px; border-radius: 8px;")
         btn_kb.clicked.connect(self.show_virtual_keyboard)
@@ -340,8 +348,7 @@ class QuickAddProductDialog(QDialog):
             selected_name = dlg.get_selected_name()
             if selected_name:
                 self.selected_item_name = selected_name
-                self.inp_name_display.setText(self.selected_item_name)
-                self.inp_name_display.setStyleSheet("font-size: 16px; font-weight: bold; padding: 5px 10px; border: 2px solid #27ae60; border-radius: 8px; background-color: #eafaf1; color: #2c3e50;")
+                self._refresh_product_name_display()
 
     def open_category_selector(self):
         dlg = CategorySelectionDialog(self.manager, self)
@@ -351,6 +358,57 @@ class QuickAddProductDialog(QDialog):
                 self.selected_category_id = selected_item.data(Qt.UserRole)
                 self.inp_category_display.setText(selected_item.text())
                 self.inp_category_display.setStyleSheet("font-size: 16px; font-weight: bold; padding: 5px 10px; border: 2px solid #27ae60; border-radius: 8px; background-color: #eafaf1; color: #2c3e50;")
+                self._refresh_product_name_display()
+
+    @staticmethod
+    def _selected_display_style():
+        return (
+            "font-size: 16px; font-weight: bold; padding: 5px 10px; "
+            "border: 2px solid #27ae60; border-radius: 8px; "
+            "background-color: #eafaf1; color: #2c3e50;"
+        )
+
+    @staticmethod
+    def _combo_text(combo):
+        try:
+            text = combo.currentText()
+        except Exception:
+            return ""
+        return text.strip() if isinstance(text, str) else ""
+
+    @staticmethod
+    def _line_text(line_edit):
+        try:
+            text = line_edit.text()
+        except Exception:
+            return ""
+        return text.strip() if isinstance(text, str) else ""
+
+    def _product_name_summary(self):
+        name = str(self.selected_item_name or "").strip()
+        if not name:
+            return ""
+
+        parts = [name]
+        category = self._line_text(self.inp_category_display)
+        metal = self._combo_text(self.combo_metal)
+        supplier = self._combo_text(self.combo_supplier)
+
+        if category:
+            parts.append(f"Catégorie: {category}")
+        if metal:
+            parts.append(f"Métal/Titre: {metal}")
+        if supplier:
+            parts.append(f"Fournisseur: {supplier}")
+        return " | ".join(parts)
+
+    def _refresh_product_name_display(self, *_):
+        summary = self._product_name_summary()
+        if not summary:
+            return
+        self.inp_name_display.setText(summary)
+        self.inp_name_display.setToolTip(summary)
+        self.inp_name_display.setStyleSheet(self._selected_display_style())
 
     def generate_barcode(self):
         now = datetime.datetime.now()
@@ -372,6 +430,7 @@ class QuickAddProductDialog(QDialog):
             for s in self.manager.suppliers.get_all_suppliers():
                 self.combo_supplier.addItem(s['name'], s['id'])
             self._refresh_supplier_accounts()
+            self._refresh_product_name_display()
         except Exception as e:
             print(f"Error loading combos: {e}")
 
@@ -433,8 +492,6 @@ class QuickAddProductDialog(QDialog):
             saved_name = state.get("name", "")
             if saved_name:
                 self.selected_item_name = saved_name
-                self.inp_name_display.setText(saved_name)
-                self.inp_name_display.setStyleSheet("font-size: 16px; font-weight: bold; padding: 5px 10px; border: 2px solid #27ae60; border-radius: 8px; background-color: #eafaf1; color: #2c3e50;")
 
             # 2. استعادة الفئة والبحث عن اسمها لعرضه
             saved_cat_id = state.get("category_id")
@@ -470,6 +527,8 @@ class QuickAddProductDialog(QDialog):
 
             idx_margin = self.combo_margin_type.findData(state.get("margin_type"))
             if idx_margin >= 0: self.combo_margin_type.setCurrentIndex(idx_margin)
+
+            self._refresh_product_name_display()
 
         except Exception as e:
             print(f"Error loading state: {e}")
