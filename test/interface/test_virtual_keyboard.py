@@ -13,7 +13,7 @@ except ModuleNotFoundError:
     qtawesome.icon = lambda *_args, **_kwargs: None
     sys.modules["qtawesome"] = qtawesome
 
-from PySide6.QtWidgets import QApplication, QLineEdit
+from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QSpinBox
 
 from ui.tools.virtual_keyboard import KeyboardFocusTracker, VirtualKeyboardDialog
 
@@ -118,16 +118,54 @@ class VirtualKeyboardLogicTests(unittest.TestCase):
     def test_auto_open_tracker_opens_keyboard_for_text_focus_when_enabled(self):
         field = QLineEdit()
         self.addCleanup(field.deleteLater)
-        KeyboardFocusTracker.auto_open_enabled = True
+        KeyboardFocusTracker.configure_auto_open(True)
 
         try:
             with patch.object(KeyboardFocusTracker, "open_for_target") as open_for_target:
                 KeyboardFocusTracker.track_focus(None, field)
         finally:
-            KeyboardFocusTracker.auto_open_enabled = False
+            KeyboardFocusTracker.configure_auto_open(False)
 
         self.assertIs(KeyboardFocusTracker.last_input_widget, field)
         open_for_target.assert_called_once_with(field)
+
+    def test_auto_open_ignores_combo_boxes_unless_enabled(self):
+        combo = QComboBox()
+        combo.addItem("Normal")
+        self.addCleanup(combo.deleteLater)
+        KeyboardFocusTracker.configure_auto_open(True, {"combo_box": False})
+
+        try:
+            with patch.object(KeyboardFocusTracker, "open_for_target") as open_for_target:
+                KeyboardFocusTracker.track_focus(None, combo)
+        finally:
+            KeyboardFocusTracker.configure_auto_open(False)
+
+        open_for_target.assert_not_called()
+
+        KeyboardFocusTracker.configure_auto_open(True, {"combo_box": True})
+        try:
+            with patch.object(KeyboardFocusTracker, "open_for_target") as open_for_target:
+                KeyboardFocusTracker.track_focus(None, combo)
+        finally:
+            KeyboardFocusTracker.configure_auto_open(False)
+
+        open_for_target.assert_called_once_with(combo)
+
+    def test_auto_open_spin_box_follows_numeric_field_setting(self):
+        spin = QSpinBox()
+        self.addCleanup(spin.deleteLater)
+        editor = spin.lineEdit()
+        KeyboardFocusTracker.configure_auto_open(True, {"spin_box": True})
+
+        try:
+            with patch.object(KeyboardFocusTracker, "open_for_target") as open_for_target:
+                KeyboardFocusTracker.track_focus(None, editor)
+        finally:
+            KeyboardFocusTracker.configure_auto_open(False)
+
+        self.assertIs(KeyboardFocusTracker.last_input_widget, editor)
+        open_for_target.assert_called_once_with(editor)
 
 
 if __name__ == "__main__":

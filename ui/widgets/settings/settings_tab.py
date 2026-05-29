@@ -64,6 +64,13 @@ class SettingsTab(QWidget):
             "zoom_level": 100,
             "animations": True,
             "auto_virtual_keyboard_enabled": False,
+            "auto_virtual_keyboard_targets": {
+                "line_edit": True,
+                "text_edit": True,
+                "spin_box": False,
+                "editable_combo": False,
+                "combo_box": False,
+            },
             "ui_customization": copy.deepcopy(DEFAULT_UI_CUSTOMIZATION),
             "default_gold_purity": 730.0,   
             "default_silver_purity": 925.0, 
@@ -580,6 +587,26 @@ class SettingsTab(QWidget):
             bool(self.config.get("auto_virtual_keyboard_enabled", False))
         )
         keyboard_layout.addWidget(self.chk_auto_virtual_keyboard)
+        keyboard_layout.addWidget(QLabel("Champs concernes:"))
+        keyboard_targets = self.config.get("auto_virtual_keyboard_targets") or {}
+        self.chk_vkb_line_edit = QCheckBox("Champs texte simples")
+        self.chk_vkb_text_edit = QCheckBox("Zones de texte")
+        self.chk_vkb_spin_box = QCheckBox("Champs numeriques")
+        self.chk_vkb_editable_combo = QCheckBox("Listes deroulantes editables")
+        self.chk_vkb_combo_box = QCheckBox("Listes deroulantes simples")
+        self.chk_vkb_line_edit.setChecked(bool(keyboard_targets.get("line_edit", True)))
+        self.chk_vkb_text_edit.setChecked(bool(keyboard_targets.get("text_edit", True)))
+        self.chk_vkb_spin_box.setChecked(bool(keyboard_targets.get("spin_box", False)))
+        self.chk_vkb_editable_combo.setChecked(bool(keyboard_targets.get("editable_combo", False)))
+        self.chk_vkb_combo_box.setChecked(bool(keyboard_targets.get("combo_box", False)))
+        for checkbox in (
+            self.chk_vkb_line_edit,
+            self.chk_vkb_text_edit,
+            self.chk_vkb_spin_box,
+            self.chk_vkb_editable_combo,
+            self.chk_vkb_combo_box,
+        ):
+            keyboard_layout.addWidget(checkbox)
         layout.addWidget(grp_keyboard)
 
         grp_permissions = QGroupBox("Permissions automatiques")
@@ -809,6 +836,13 @@ class SettingsTab(QWidget):
             ui_config["active_theme"] = self.combo_app_theme.currentData() or DEFAULT_THEME_NAME
         if hasattr(self, "chk_auto_virtual_keyboard"):
             self.config["auto_virtual_keyboard_enabled"] = self.chk_auto_virtual_keyboard.isChecked()
+            self.config["auto_virtual_keyboard_targets"] = {
+                "line_edit": self.chk_vkb_line_edit.isChecked(),
+                "text_edit": self.chk_vkb_text_edit.isChecked(),
+                "spin_box": self.chk_vkb_spin_box.isChecked(),
+                "editable_combo": self.chk_vkb_editable_combo.isChecked(),
+                "combo_box": self.chk_vkb_combo_box.isChecked(),
+            }
 
         # حفظ قائمة المسارات الجديدة
         if hasattr(self, "list_backup_paths"):
@@ -852,7 +886,10 @@ class SettingsTab(QWidget):
             try:
                 from ui.tools.virtual_keyboard import configure_auto_virtual_keyboard
 
-                configure_auto_virtual_keyboard(self.config.get("auto_virtual_keyboard_enabled", False))
+                configure_auto_virtual_keyboard(
+                    self.config.get("auto_virtual_keyboard_enabled", False),
+                    self.config.get("auto_virtual_keyboard_targets"),
+                )
             except Exception:
                 pass
 

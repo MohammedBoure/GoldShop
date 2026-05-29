@@ -50,8 +50,10 @@ def main():
     qt_app.touch_scroll_filter = touch_scroll_filter
 
     qt_app.setStyle("Fusion")
+    app_config = load_full_config()
     configure_auto_virtual_keyboard(
-        bool(load_full_config().get("auto_virtual_keyboard_enabled", False))
+        bool(app_config.get("auto_virtual_keyboard_enabled", False)),
+        app_config.get("auto_virtual_keyboard_targets"),
     )
 
     try:

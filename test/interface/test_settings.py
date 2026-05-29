@@ -151,6 +151,11 @@ class SettingsTabLogicTests(unittest.TestCase):
             spin_zoom=value_widget(120),
             combo_app_theme=combo_widget(data=DARK_THEME_NAME),
             chk_auto_virtual_keyboard=checked_widget(True),
+            chk_vkb_line_edit=checked_widget(True),
+            chk_vkb_text_edit=checked_widget(False),
+            chk_vkb_spin_box=checked_widget(True),
+            chk_vkb_editable_combo=checked_widget(False),
+            chk_vkb_combo_box=checked_widget(False),
             list_backup_paths=ListStore(["backup-a", "backup-b"]),
             chk_auto_backup=checked_widget(True),
             spin_interval=value_widget(15.5),
@@ -173,6 +178,16 @@ class SettingsTabLogicTests(unittest.TestCase):
         self.assertEqual(view.config["duckdns"]["domain"], "shop")
         self.assertEqual(view.config["ui_customization"]["active_theme"], DARK_THEME_NAME)
         self.assertTrue(view.config["auto_virtual_keyboard_enabled"])
+        self.assertEqual(
+            view.config["auto_virtual_keyboard_targets"],
+            {
+                "line_edit": True,
+                "text_edit": False,
+                "spin_box": True,
+                "editable_combo": False,
+                "combo_box": False,
+            },
+        )
         self.assertEqual(view.config["backup_paths"], ["backup-a", "backup-b"])
         self.assertEqual(view.config["auto_backup_interval"], 15.5)
         view.web_access_settings.update_config.assert_called_once_with(view.config)

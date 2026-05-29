@@ -5,7 +5,7 @@ import pyautogui
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, 
     QPushButton, QLineEdit, QSizePolicy, QApplication,
-    QTextEdit, QAbstractSpinBox, QWidget, QComboBox
+    QTextEdit, QPlainTextEdit, QAbstractSpinBox, QWidget, QComboBox
 )
 from PySide6.QtCore import Qt, QTimer, QEvent
 from PySide6.QtGui import QKeyEvent
@@ -14,33 +14,70 @@ import qtawesome as qta
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - [V-KEYBOARD] - %(message)s')
 
 class KeyboardFocusTracker:
+    DEFAULT_TARGETS = {
+        "line_edit": True,
+        "text_edit": True,
+        "spin_box": False,
+        "editable_combo": False,
+        "combo_box": False,
+    }
     last_input_widget = None
     auto_open_enabled = False
+    target_types = dict(DEFAULT_TARGETS)
+
+    @classmethod
+    def configure_targets(cls, targets=None):
+        merged = dict(cls.DEFAULT_TARGETS)
+        if isinstance(targets, dict):
+            for key in merged:
+                if key in targets:
+                    merged[key] = bool(targets[key])
+        cls.target_types = merged
+
+    @classmethod
+    def _find_parent(cls, widget, widget_type):
+        current = widget
+        while current is not None:
+            try:
+                if isinstance(current, widget_type):
+                    return current
+                current = current.parentWidget()
+            except RuntimeError:
+                return None
+        return None
+
+    @classmethod
+    def _target_for_widget(cls, widget):
+        if widget is None:
+            return None
+        spin_parent = cls._find_parent(widget.parentWidget(), QAbstractSpinBox)
+        if spin_parent is not None:
+            return widget if cls.target_types.get("spin_box", False) else None
+
+        combo_parent = cls._find_parent(widget, QComboBox)
+        if combo_parent is not None:
+            if combo_parent.isEditable():
+                return combo_parent.lineEdit() if cls.target_types.get("editable_combo", False) else None
+            return combo_parent if cls.target_types.get("combo_box", False) else None
+
+        if isinstance(widget, QLineEdit):
+            return widget if cls.target_types.get("line_edit", True) else None
+        if isinstance(widget, (QTextEdit, QPlainTextEdit)):
+            return widget if cls.target_types.get("text_edit", True) else None
+        return None
 
     @classmethod
     def track_focus(cls, old, new):
         if new is None or new.property("is_vkb"):
             return
-            
-        is_valid_target = False
+
+        target = None
         try:
-            if new.parentWidget() and isinstance(new.parentWidget(), QAbstractSpinBox):
-                cls.last_input_widget = new
-                is_valid_target = True
-        except RuntimeError: pass
-            
-        try:
-            if not is_valid_target:
-                if isinstance(new, QComboBox):
-                    if new.isEditable(): cls.last_input_widget = new.lineEdit()
-                    else: cls.last_input_widget = new
-                    is_valid_target = True
-                elif isinstance(new, (QLineEdit, QTextEdit, QAbstractSpinBox)):
-                    cls.last_input_widget = new
-                    is_valid_target = True
+            target = cls._target_for_widget(new)
         except RuntimeError: pass
 
-        if is_valid_target:
+        if target is not None:
+            cls.last_input_widget = target
             try:
                 kb = VirtualKeyboardDialog._instance
                 if kb:
@@ -57,8 +94,9 @@ class KeyboardFocusTracker:
             app._kb_tracker_installed = True
 
     @classmethod
-    def configure_auto_open(cls, enabled: bool):
+    def configure_auto_open(cls, enabled: bool, targets=None):
         cls.auto_open_enabled = bool(enabled)
+        cls.configure_targets(targets)
         cls.install()
 
     @classmethod
@@ -81,8 +119,8 @@ class KeyboardFocusTracker:
             cls.last_input_widget = None
 
 
-def configure_auto_virtual_keyboard(enabled: bool):
-    KeyboardFocusTracker.configure_auto_open(enabled)
+def configure_auto_virtual_keyboard(enabled: bool, targets=None):
+    KeyboardFocusTracker.configure_auto_open(enabled, targets)
 
 class VirtualKeyboardDialog(QDialog):
     _instance = None 

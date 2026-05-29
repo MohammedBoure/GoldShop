@@ -58,6 +58,13 @@ DEFAULT_CONFIG = {
     "languages": {},
     "print_settings": DEFAULT_PRINT_SETTINGS,
     "auto_virtual_keyboard_enabled": False,
+    "auto_virtual_keyboard_targets": {
+        "line_edit": True,
+        "text_edit": True,
+        "spin_box": False,
+        "editable_combo": False,
+        "combo_box": False,
+    },
 }
 
 
