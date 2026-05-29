@@ -588,6 +588,34 @@ class CustomerMiniDialogsTests(QtWidgetTestCase):
         self.assertEqual(payload["weight_g"], 2.5)
         self.assertEqual(dialog._validate_payload(payload), "")
 
+    def test_client_credit_editor_can_link_credit_to_inventory_item(self):
+        manager = SimpleNamespace(
+            clients=SimpleNamespace(get_clients_paginated=MagicMock(return_value=[
+                {"id": 5, "name": "Aya"}
+            ])),
+            inventory=SimpleNamespace(get_inventory_items=MagicMock(return_value=[{
+                "id": 44,
+                "barcode": "BC44",
+                "name": "Bague stock",
+                "item_type": "WEIGHT",
+                "remaining_weight": 1.75,
+                "remaining_quantity": 1,
+                "selling_price": 1250,
+            }]))
+        )
+        dialog = ClientCreditEditorDialog(manager, selected_client={"id": 5, "name": "Aya"})
+        self.addCleanup(dialog.close)
+
+        dialog.combo_inventory.setCurrentIndex(1)
+        payload = dialog.get_payload()
+
+        self.assertEqual(payload["inventory_id"], 44)
+        self.assertEqual(payload["object_description"], "Bague stock")
+        self.assertEqual(payload["weight_g"], 1.75)
+        self.assertEqual(payload["amount_da"], 1250)
+        self.assertIn("BC44", payload["inventory_label"])
+        self.assertEqual(dialog._validate_payload(payload), "")
+
     def test_client_credit_editor_rejects_invalid_values(self):
         manager = SimpleNamespace(
             clients=SimpleNamespace(get_clients_paginated=MagicMock(return_value=[]))

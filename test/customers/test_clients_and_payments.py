@@ -228,6 +228,63 @@ class ClientManagerTests(unittest.TestCase):
         self.assertEqual(sale_params[11], 44)
         self.assertEqual(conn.commits, 1)
 
+    def test_publish_staged_client_credit_with_inventory_sells_real_stock_item(self):
+        staged_row = {
+            "id": 7,
+            "batch_id": 12,
+            "import_row_id": None,
+            "client_id": 8,
+            "client_name": "Client Review",
+            "credit_date": "2026-05-01",
+            "object_description": "Bague stock",
+            "weight_g": "1.500",
+            "amount_da": "1200.00",
+            "paid_amount_da": "0.00",
+            "remaining_amount_da": "1200.00",
+            "row_identity": "row-ref",
+            "validation_status": "READY",
+            "published_sale_id": None,
+            "normalized_values_json": json.dumps({
+                "inventory_id": 44,
+                "inventory_label": "BC44 - Bague stock",
+                "inventory_item_type": "WEIGHT",
+            }),
+        }
+        inventory = {
+            "id": 44,
+            "name": "Bague stock",
+            "status": "Available",
+            "item_type": "WEIGHT",
+            "remaining_weight": "1.500",
+            "remaining_quantity": 1,
+            "metal_cost_per_gram": "300",
+            "labor_cost_per_gram": "20",
+            "selling_price": "1200.00",
+            "reserved_for_client_id": None,
+        }
+        cursor = ScriptedCursor(responses=[ADMIN, staged_row, inventory], lastrowid=91)
+        conn = FakeConnection(cursor)
+        manager = ClientCreditManager(FakeDB(conn))
+
+        sale_id = manager.publish_staged_credit_row(7, user_id=9)
+
+        self.assertEqual(sale_id, 91)
+        statements = "\n".join(query for query, _params in cursor.executed)
+        self.assertIn("INSERT INTO SaleItems", statements)
+        self.assertIn("UPDATE Inventory", statements)
+        self.assertIn("INSERT INTO ProductHistory", statements)
+        sale_item_params = next(
+            params for query, params in cursor.executed if "INSERT INTO SaleItems" in query
+        )
+        self.assertEqual(sale_item_params[1], 44)
+        self.assertEqual(sale_item_params[3], "1.500")
+        inventory_params = next(
+            params for query, params in cursor.executed if "UPDATE Inventory" in query
+        )
+        self.assertEqual(inventory_params[0], "0")
+        self.assertEqual(inventory_params[2], "Sold")
+        self.assertEqual(conn.commits, 1)
+
     def test_publish_staged_client_credit_requires_publish_permission(self):
         cursor = ScriptedCursor(responses=[LIMITED_USER])
         manager = ClientCreditManager(FakeDB(FakeConnection(cursor)))

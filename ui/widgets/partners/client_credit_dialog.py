@@ -37,6 +37,7 @@ class ClientCreditEditorDialog(QDialog):
         self.resize(560, 520)
         self._build_ui()
         self._load_clients()
+        self._load_inventory_items()
         self._apply_values()
 
     def _build_ui(self):
@@ -58,6 +59,14 @@ class ClientCreditEditorDialog(QDialog):
         self.date_credit.setCalendarPopup(True)
         self.inp_object = QLineEdit()
         self.inp_object.setPlaceholderText("Objet / description")
+        self.combo_inventory = QComboBox()
+        self.combo_inventory.setEditable(True)
+        self.combo_inventory.setInsertPolicy(QComboBox.NoInsert)
+        self.combo_inventory.lineEdit().setPlaceholderText("Rechercher une pièce du stock")
+        inventory_completer = self.combo_inventory.completer()
+        if inventory_completer is not None:
+            inventory_completer.setCompletionMode(QCompleter.PopupCompletion)
+            inventory_completer.setFilterMode(Qt.MatchContains)
 
         self.spin_weight = QDoubleSpinBox()
         self.spin_weight.setRange(0, 1_000_000)
@@ -87,6 +96,7 @@ class ClientCreditEditorDialog(QDialog):
             self.combo_client,
             self.inp_client_name,
             self.date_credit,
+            self.combo_inventory,
             self.inp_object,
             self.spin_weight,
             self.spin_amount,
@@ -98,10 +108,12 @@ class ClientCreditEditorDialog(QDialog):
 
         self.spin_amount.valueChanged.connect(self._update_remaining)
         self.spin_paid.valueChanged.connect(self._update_remaining)
+        self.combo_inventory.currentIndexChanged.connect(self._on_inventory_changed)
 
         form.addRow("Client existant:", self.combo_client)
         form.addRow("Ou nouveau client:", self.inp_client_name)
         form.addRow("Date:", self.date_credit)
+        form.addRow("Article du stock:", self.combo_inventory)
         form.addRow("Objet:", self.inp_object)
         form.addRow("Poids:", self.spin_weight)
         form.addRow("Montant:", self.spin_amount)
@@ -129,6 +141,26 @@ class ClientCreditEditorDialog(QDialog):
             name = client.get("name") or client.get("client_name") or ""
             self.combo_client.addItem(name, client)
 
+    def _load_inventory_items(self):
+        self.combo_inventory.clear()
+        self.combo_inventory.addItem("Aucun article du stock", None)
+        inventory_service = getattr(self.manager, "inventory", None)
+        if inventory_service is None:
+            return
+        try:
+            if hasattr(inventory_service, "get_inventory_items"):
+                items = inventory_service.get_inventory_items(status="Available")
+            elif hasattr(inventory_service, "get_inventory_paginated"):
+                items, _total, _weight = inventory_service.get_inventory_paginated(
+                    500, 0, status="SELLABLE"
+                )
+            else:
+                items = []
+        except Exception:
+            items = []
+        for item in items or []:
+            self.combo_inventory.addItem(self._inventory_label(item), item)
+
     def _find_client_by_id(self, client_id):
         if not client_id:
             return -1
@@ -153,6 +185,43 @@ class ClientCreditEditorDialog(QDialog):
             return data
         return self._find_client_by_text(self.combo_client.currentText())
 
+    @staticmethod
+    def _inventory_label(item):
+        if not item:
+            return ""
+        barcode = item.get("barcode") or f"#{item.get('id')}"
+        name = item.get("name") or item.get("item_name") or "Article"
+        item_type = str(item.get("item_type") or "WEIGHT").upper()
+        if item_type == "WEIGHT":
+            stock = f"{float(item.get('remaining_weight') or item.get('weight') or 0):,.3f} g"
+        else:
+            stock = f"Qté {int(item.get('remaining_quantity') or item.get('quantity') or 0)}"
+        price = float(item.get("selling_price") or 0)
+        return f"{barcode} - {name} - {stock} - {price:,.2f} DA"
+
+    def _find_inventory_by_id(self, inventory_id):
+        if not inventory_id:
+            return -1
+        for index in range(self.combo_inventory.count()):
+            data = self.combo_inventory.itemData(index) or {}
+            if int(data.get("id") or 0) == int(inventory_id):
+                return index
+        return -1
+
+    def _selected_inventory(self):
+        return self.combo_inventory.currentData() or None
+
+    def _on_inventory_changed(self):
+        item = self._selected_inventory()
+        if not item:
+            return
+        if not self.inp_object.text().strip():
+            self.inp_object.setText(item.get("name") or item.get("item_name") or "")
+        if self.spin_amount.value() <= 0:
+            self.spin_amount.setValue(float(item.get("selling_price") or 0))
+        if self.spin_weight.value() <= 0 and str(item.get("item_type") or "").upper() == "WEIGHT":
+            self.spin_weight.setValue(float(item.get("remaining_weight") or item.get("weight") or 0))
+
     def _apply_values(self):
         client_id = self.credit.get("client_id") or self.selected_client.get("id")
         index = self._find_client_by_id(client_id)
@@ -172,6 +241,24 @@ class ClientCreditEditorDialog(QDialog):
             if parsed.isValid():
                 self.date_credit.setDate(parsed)
         self.inp_object.setText(str(self.credit.get("object_description") or ""))
+        inventory_index = self._find_inventory_by_id(self.credit.get("inventory_id"))
+        if inventory_index < 0 and self.credit.get("inventory_id"):
+            preserved_item = {
+                "id": self.credit.get("inventory_id"),
+                "barcode": self.credit.get("inventory_barcode"),
+                "name": self.credit.get("object_description") or self.credit.get("inventory_label") or "Article du stock",
+                "item_type": self.credit.get("inventory_item_type") or "WEIGHT",
+                "remaining_weight": self.credit.get("weight_g") or 0,
+                "remaining_quantity": 1,
+                "selling_price": self.credit.get("amount_da") or 0,
+            }
+            self.combo_inventory.addItem(
+                self.credit.get("inventory_label") or self._inventory_label(preserved_item),
+                preserved_item,
+            )
+            inventory_index = self.combo_inventory.count() - 1
+        if inventory_index >= 0:
+            self.combo_inventory.setCurrentIndex(inventory_index)
         self.spin_weight.setValue(float(self.credit.get("weight_g") or 0))
         self.spin_amount.setValue(float(self.credit.get("amount_da") or 0))
         self.spin_paid.setValue(float(self.credit.get("paid_amount_da") or 0))
@@ -186,6 +273,8 @@ class ClientCreditEditorDialog(QDialog):
             return "Choisissez un client ou saisissez un nouveau nom."
         if payload["amount_da"] <= 0 and payload["weight_g"] <= 0:
             return "Saisissez un montant ou un poids."
+        if payload.get("inventory_id") and not payload["object_description"]:
+            return "L'article du stock doit avoir une description."
         if payload["paid_amount_da"] > payload["amount_da"] and payload["amount_da"] > 0:
             return "Le montant versé ne peut pas dépasser le montant du crédit."
         if payload["remaining_amount_da"] < 0:
@@ -201,6 +290,7 @@ class ClientCreditEditorDialog(QDialog):
 
     def get_payload(self):
         selected_client = self._selected_client() or {}
+        selected_inventory = self._selected_inventory() or {}
         client_name = self.inp_client_name.text().strip() or selected_client.get("name") or ""
         remaining = max(0.0, self.spin_amount.value() - self.spin_paid.value())
         return {
@@ -208,6 +298,10 @@ class ClientCreditEditorDialog(QDialog):
             "client_name": client_name,
             "credit_date": self.date_credit.date().toPython(),
             "object_description": self.inp_object.text().strip(),
+            "inventory_id": selected_inventory.get("id"),
+            "inventory_label": self._inventory_label(selected_inventory),
+            "inventory_barcode": selected_inventory.get("barcode"),
+            "inventory_item_type": selected_inventory.get("item_type"),
             "weight_g": self.spin_weight.value(),
             "amount_da": self.spin_amount.value(),
             "paid_amount_da": self.spin_paid.value(),

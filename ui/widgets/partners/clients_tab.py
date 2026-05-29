@@ -368,10 +368,13 @@ class ClientsTab(QWidget):
         for credit in rows:
             row = self.tbl_client_credit.rowCount()
             self.tbl_client_credit.insertRow(row)
+            object_text = credit.get("object_description") or ""
+            if credit.get("inventory_id"):
+                object_text = credit.get("inventory_label") or object_text or f"Stock #{credit.get('inventory_id')}"
             values = [
                 credit.get("client_name") or "",
                 str(credit.get("credit_date") or "")[:10],
-                credit.get("object_description") or "",
+                object_text,
                 f"{float(credit.get('weight_g') or 0):,.3f}",
                 f"{float(credit.get('amount_da') or 0):,.2f}",
                 f"{float(credit.get('paid_amount_da') or 0):,.2f}",
@@ -447,6 +450,10 @@ class ClientsTab(QWidget):
                 observation=payload.get("observation", ""),
                 validation_status=status,
                 validation_message="Crédit client mis à jour depuis le programme.",
+                inventory_id=payload.get("inventory_id"),
+                inventory_label=payload.get("inventory_label", ""),
+                inventory_barcode=payload.get("inventory_barcode", ""),
+                inventory_item_type=payload.get("inventory_item_type", ""),
                 user_id=active_user_id.get(),
             )
         else:
@@ -506,6 +513,10 @@ class ClientsTab(QWidget):
             "client_name": credit.get("client_name"),
             "credit_date": credit.get("credit_date"),
             "object_description": credit.get("object_description"),
+            "inventory_id": credit.get("inventory_id"),
+            "inventory_label": credit.get("inventory_label"),
+            "inventory_barcode": credit.get("inventory_barcode"),
+            "inventory_item_type": credit.get("inventory_item_type"),
             "weight_g": credit.get("weight_g"),
             "amount_da": credit.get("amount_da"),
             "paid_amount_da": credit.get("paid_amount_da"),

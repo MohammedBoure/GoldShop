@@ -44,6 +44,40 @@ class ClientCreditManager:
         return json.dumps(payload or {}, ensure_ascii=False, default=str, sort_keys=True)
 
     @staticmethod
+    def _json_object(payload: Any) -> Dict[str, Any]:
+        if isinstance(payload, dict):
+            return dict(payload)
+        if not payload:
+            return {}
+        try:
+            parsed = json.loads(payload)
+        except (TypeError, ValueError):
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+
+    @classmethod
+    def _normalized_payload(cls, row: Dict[str, Any], existing: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        payload = dict(existing or cls._json_object(row.get("normalized_values")) or {})
+        for key in ("inventory_id", "inventory_label", "inventory_barcode", "inventory_item_type"):
+            if key in row:
+                value = row.get(key)
+                if key == "inventory_id" and value in (None, "", 0, "0"):
+                    payload.pop(key, None)
+                elif value not in (None, ""):
+                    payload[key] = value
+        return payload
+
+    @classmethod
+    def _with_normalized_values(cls, row: Dict[str, Any]) -> Dict[str, Any]:
+        data = dict(row or {})
+        normalized = cls._json_object(data.get("normalized_values_json"))
+        data["normalized_values"] = normalized
+        for key in ("inventory_id", "inventory_label", "inventory_barcode", "inventory_item_type"):
+            if key in normalized and key not in data:
+                data[key] = normalized.get(key)
+        return data
+
+    @staticmethod
     def _row_identity(row: Dict[str, Any]) -> str:
         identity = "{client}\x1f{date}\x1f{ref}\x1f{row}".format(
             client=row.get("client_id") or row.get("client_name") or row.get("Nom") or "",
@@ -252,7 +286,7 @@ class ClientCreditManager:
                 str(remaining),
                 row.get("observation") or row.get("Observation"),
                 cls._json_payload(row.get("raw_values") or row),
-                cls._json_payload(row.get("normalized_values") or {}),
+                cls._json_payload(cls._normalized_payload(row)),
                 row.get("validation_status") or "NEEDS_REVIEW",
                 row.get("validation_message"),
             ),
@@ -287,7 +321,7 @@ class ClientCreditManager:
                 """,
                 tuple(params),
             )
-            return cursor.fetchall()
+            return [self._with_normalized_values(row) for row in cursor.fetchall()]
 
     def update_staged_credit_row(
         self,
@@ -304,6 +338,10 @@ class ClientCreditManager:
         observation: str = "",
         validation_status: str = "READY",
         validation_message: str = "",
+        inventory_id: Optional[int] = None,
+        inventory_label: str = "",
+        inventory_barcode: str = "",
+        inventory_item_type: str = "",
         user_id: Optional[int] = None,
     ) -> bool:
         with self.db.get_db_connection() as conn:
@@ -311,7 +349,7 @@ class ClientCreditManager:
             require_credit_permission(cursor, user_id, CLIENT_CREDIT_UPDATE)
             cursor.execute(
                 """
-                SELECT validation_status, published_sale_id
+                SELECT validation_status, published_sale_id, normalized_values_json
                 FROM LegacyClientCreditRows
                 WHERE id = %s
                 LIMIT 1
@@ -335,6 +373,19 @@ class ClientCreditManager:
                 if remaining_amount_da is None
                 else self._decimal(remaining_amount_da, "remaining credit amount")
             )
+            normalized = self._normalized_payload({
+                "inventory_id": inventory_id,
+                "inventory_label": inventory_label,
+                "inventory_barcode": inventory_barcode,
+                "inventory_item_type": inventory_item_type,
+            }, existing=self._json_object(self._row_value(stored, "normalized_values_json")))
+            normalized.update({
+                "source": "in_app",
+                "amount_da": str(amount),
+                "paid_amount_da": str(paid),
+                "remaining_amount_da": str(remaining),
+                "weight_g": str(weight),
+            })
             cursor.execute(
                 """
                 UPDATE LegacyClientCreditRows
@@ -359,13 +410,7 @@ class ClientCreditManager:
                     observation.strip() or None,
                     validation_status,
                     validation_message.strip() or None,
-                    self._json_payload({
-                        "source": "in_app",
-                        "amount_da": str(amount),
-                        "paid_amount_da": str(paid),
-                        "remaining_amount_da": str(remaining),
-                        "weight_g": str(weight),
-                    }),
+                    self._json_payload(normalized),
                     row_id,
                 ),
             )
@@ -392,6 +437,7 @@ class ClientCreditManager:
             row = cursor.fetchone()
             if not row:
                 raise ValueError("Client credit row was not found.")
+            row = self._with_normalized_values(row)
             if self._row_value(row, "published_sale_id"):
                 conn.commit()
                 return int(self._row_value(row, "published_sale_id"))
@@ -399,13 +445,27 @@ class ClientCreditManager:
                 raise ValueError("Only reviewed client credit rows can be published.")
 
             client_id = self._resolve_client(cursor, row)
+            inventory = self._lock_inventory_for_credit(cursor, row, client_id)
             amount = self._decimal(self._row_value(row, "amount_da"), "credit amount")
             paid = self._decimal(self._row_value(row, "paid_amount_da"), "paid credit amount")
             remaining = self._decimal(self._row_value(row, "remaining_amount_da"), "remaining credit amount")
             if amount <= 0 and remaining > 0:
                 amount = paid + remaining
             weight = self._decimal(self._row_value(row, "weight_g"), "credit weight")
+            if inventory and amount <= 0:
+                amount = self._decimal(inventory.get("selling_price"), "inventory selling price")
+            if inventory and weight <= 0 and str(inventory.get("item_type") or "").upper() == "WEIGHT":
+                weight = self._decimal(
+                    inventory.get("remaining_weight") or inventory.get("weight"),
+                    "inventory remaining weight",
+                )
             status = "Paid" if amount > 0 and paid >= amount and weight <= 0 else "Partial" if paid > 0 else "Unpaid"
+            description = (
+                self._row_value(row, "object_description")
+                or (inventory.get("name") if inventory else None)
+                or self._row_value(row, "observation")
+                or "Crédit client"
+            )
             cursor.execute(
                 """
                 INSERT INTO Sales
@@ -432,12 +492,20 @@ class ClientCreditManager:
                     self._row_value(row, "batch_id"),
                     self._row_value(row, "import_row_id"),
                     self._row_value(row, "row_identity"),
-                    self._row_value(row, "object_description")
-                    or self._row_value(row, "observation")
-                    or "Credit client ancien",
+                    description,
                 ),
             )
             sale_id = int(cursor.lastrowid)
+            if inventory:
+                self._insert_inventory_sale_item(
+                    cursor,
+                    sale_id=sale_id,
+                    client_id=client_id,
+                    inventory=inventory,
+                    sold_amount=amount,
+                    sold_weight=weight,
+                    user_id=user_id,
+                )
             payment_id = None
             if paid > 0:
                 cursor.execute(
@@ -500,6 +568,130 @@ class ClientCreditManager:
             return int(self._row_value(stored, "id", 0))
         cursor.execute("INSERT INTO Clients (name) VALUES (%s)", (client_name,))
         return int(cursor.lastrowid)
+
+    def _lock_inventory_for_credit(self, cursor, row, client_id: int) -> Optional[Dict[str, Any]]:
+        inventory_id = self._row_value(row, "inventory_id")
+        if not inventory_id:
+            return None
+        cursor.execute(
+            """
+            SELECT *
+            FROM Inventory
+            WHERE id = %s
+            FOR UPDATE
+            """,
+            (int(inventory_id),),
+        )
+        inventory = cursor.fetchone()
+        if not inventory:
+            raise ValueError("Article de stock introuvable pour ce Crédit client.")
+        inventory = dict(inventory)
+        status = str(inventory.get("status") or "").strip()
+        reserved_for = inventory.get("reserved_for_client_id")
+        if status not in {"Available", "Partially_Sold", "Reserved"}:
+            raise ValueError("Cet article n'est plus disponible en stock.")
+        if status == "Reserved" and reserved_for not in (None, client_id):
+            raise ValueError("Cet article est réservé à un autre client.")
+        item_type = str(inventory.get("item_type") or "WEIGHT").upper()
+        remaining_weight = self._decimal(inventory.get("remaining_weight"), "inventory remaining weight")
+        remaining_quantity = int(inventory.get("remaining_quantity") or 0)
+        if item_type == "WEIGHT" and remaining_weight <= 0:
+            raise ValueError("Cet article n'a plus de poids disponible.")
+        if item_type != "WEIGHT" and remaining_quantity <= 0:
+            raise ValueError("Cet article n'a plus de quantité disponible.")
+        return inventory
+
+    def _insert_inventory_sale_item(
+        self,
+        cursor,
+        *,
+        sale_id: int,
+        client_id: int,
+        inventory: Dict[str, Any],
+        sold_amount: Decimal,
+        sold_weight: Decimal,
+        user_id: Optional[int],
+    ) -> None:
+        inventory_id = int(inventory["id"])
+        item_type = str(inventory.get("item_type") or "WEIGHT").upper()
+        remaining_weight = self._decimal(inventory.get("remaining_weight"), "inventory remaining weight")
+        remaining_quantity = int(inventory.get("remaining_quantity") or 0)
+        sold_weight = max(Decimal("0"), sold_weight)
+        if item_type == "WEIGHT":
+            if sold_weight <= 0:
+                sold_weight = remaining_weight
+            sold_weight = min(sold_weight, remaining_weight)
+            new_remaining_weight = max(Decimal("0"), remaining_weight - sold_weight)
+            new_remaining_quantity = 0 if new_remaining_weight <= Decimal("0.005") else max(1, remaining_quantity)
+            new_status = "Sold" if new_remaining_weight <= Decimal("0.005") else "Partially_Sold"
+        else:
+            sold_weight = Decimal("0")
+            new_remaining_weight = remaining_weight
+            new_remaining_quantity = max(0, remaining_quantity - 1)
+            new_status = "Sold" if new_remaining_quantity <= 0 else "Partially_Sold"
+
+        metal_rate = self._decimal(inventory.get("metal_cost_per_gram"), "inventory metal cost")
+        labor_rate = self._decimal(inventory.get("labor_cost_per_gram"), "inventory labor cost")
+        if item_type == "WEIGHT":
+            cost_price = (metal_rate + labor_rate) * sold_weight
+        else:
+            total_cost = self._decimal(inventory.get("total_cost") or inventory.get("initial_cost"), "inventory total cost")
+            quantity = max(1, int(inventory.get("quantity") or 1))
+            cost_price = total_cost / Decimal(quantity)
+
+        cursor.execute(
+            """
+            INSERT INTO SaleItems
+            (sale_id, inventory_id, sold_price, sold_weight, cost_price, metal_rate_at_sale, item_paid_weight, is_delivered, delivery_date)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, TRUE, NOW())
+            """,
+            (
+                sale_id,
+                inventory_id,
+                str(sold_amount),
+                str(sold_weight),
+                str(cost_price),
+                str(metal_rate),
+                str(sold_weight),
+            ),
+        )
+        cursor.execute(
+            """
+            UPDATE Inventory
+            SET remaining_weight = %s,
+                remaining_quantity = %s,
+                status = %s,
+                sold_at = IF(%s = 'Sold', COALESCE(sold_at, NOW()), sold_at),
+                sold_price = IF(%s = 'Sold', %s, sold_price),
+                reserved_for_client_id = IF(%s = 'Sold', NULL, COALESCE(reserved_for_client_id, %s))
+            WHERE id = %s
+            """,
+            (
+                str(new_remaining_weight),
+                new_remaining_quantity,
+                new_status,
+                new_status,
+                new_status,
+                str(sold_amount),
+                new_status,
+                client_id,
+                inventory_id,
+            ),
+        )
+        cursor.execute(
+            """
+            INSERT INTO ProductHistory
+            (inventory_id, user_id, action_type, old_value, new_value, notes, action_date)
+            VALUES (%s, %s, 'CLIENT_CREDIT', %s, %s, %s, NOW())
+            """,
+            (
+                inventory_id,
+                user_id,
+                inventory.get("status") or "Available",
+                new_status,
+                f"Crédit client publié comme vente #{sale_id}",
+            ),
+        )
 
     def list_credits(self, client_id: Optional[int] = None, limit: int = 100) -> List[Dict[str, Any]]:
         try:
