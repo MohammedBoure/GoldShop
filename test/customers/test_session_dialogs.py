@@ -562,22 +562,29 @@ class CustomerMiniDialogsTests(QtWidgetTestCase):
         self.assertGreaterEqual(tab.table.verticalHeader().defaultSectionSize(), TOUCH_TABLE_ROW_HEIGHT)
         self.assertGreaterEqual(tab.btn_search_keyboard.minimumHeight(), TOUCH_BUTTON_HEIGHT)
         self.assertGreaterEqual(tab.btn_form_keyboard.minimumHeight(), TOUCH_BUTTON_HEIGHT)
-        self.assertGreaterEqual(tab.btn_credit_import.minimumHeight(), TOUCH_BUTTON_HEIGHT)
-        self.assertEqual(tab.btn_credit_import.property("permission_key"), "act_client_manage")
+        self.assertGreaterEqual(tab.btn_credit_manage.minimumHeight(), TOUCH_BUTTON_HEIGHT)
+        self.assertEqual(tab.btn_credit_manage.property("permission_key"), "act_client_manage")
+        self.assertIn("Gestion", tab.btn_credit_manage.text())
 
-    def test_clients_tab_credit_import_entrypoint_is_safe_until_dialog_exists(self):
+    def test_clients_tab_credit_management_opens_internal_dialog(self):
         manager = SimpleNamespace(
-            clients=SimpleNamespace(get_clients_paginated=MagicMock(return_value=[]))
+            clients=SimpleNamespace(get_clients_paginated=MagicMock(return_value=[])),
+            client_credits=MagicMock(),
         )
         with patch("ui.widgets.partners.clients_tab.defer_initial_load"):
             tab = ClientsTab(manager)
         self.addCleanup(tab.close)
 
-        with patch("ui.widgets.partners.clients_tab.QMessageBox.information") as information:
-            tab.open_credit_client_import_dialog()
+        dialog = MagicMock()
+        dialog.exec.return_value = QDialog.Rejected
+        with patch(
+            "ui.widgets.partners.client_credit_dialog.ClientCreditManagementDialog",
+            return_value=dialog,
+        ) as dialog_type:
+            tab.open_credit_client_management()
 
-        information.assert_called_once()
-        self.assertIn("Credit Client 2026.xls", information.call_args.args[2])
+        dialog_type.assert_called_once()
+        dialog.exec.assert_called_once_with()
 
     def test_deposit_selection_returns_checked_rows_and_total(self):
         first = {"id": 1, "payment_date": "2026-05-01", "remaining_amount": 25}

@@ -157,6 +157,11 @@ class LabDataManagerTests(unittest.TestCase):
         with self.assertRaises(AttributeError):
             _value = LabDataManager(object()).not_a_manager
 
+    def test_client_credit_manager_is_available_from_central_facade(self):
+        manager = LabDataManager(object())
+
+        self.assertEqual(manager.client_credits.__class__.__name__, "ClientCreditManager")
+
 
 if __name__ == "__main__":
     unittest.main()

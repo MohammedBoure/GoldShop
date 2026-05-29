@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from database.client_manager import ClientManager
+from database.client_credit_manager import ClientCreditManager
 from database.client_payment_manager import ClientPaymentManager
 from database.customer_manager import CustomerManager
 from database.system_logger import active_user_id
@@ -59,6 +60,36 @@ class ClientManagerTests(unittest.TestCase):
         self.assertTrue(manager.set_initial_balances(8, assets))
         self.assertEqual(cursor.executed[1][1], (8, 1, None, 100))
         self.assertEqual(cursor.executed[2][1], (8, None, 4, 2.5))
+
+    def test_manual_client_credit_is_recorded_as_legacy_credit_sale(self):
+        cursor = ScriptedCursor(lastrowid=91)
+        conn = FakeConnection(cursor)
+        manager = ClientCreditManager(FakeDB(conn))
+
+        sale_id = manager.create_credit(
+            8,
+            amount_da=1500,
+            weight_g=2.25,
+            credit_date="2026-05-29 00:00:00",
+            source_ref="MAN-1",
+            description="Credit manuel",
+        )
+
+        self.assertEqual(sale_id, 91)
+        query, params = cursor.executed[0]
+        self.assertIn("INSERT INTO Sales", query)
+        self.assertIn("source_type", query)
+        self.assertEqual(params[0], 8)
+        self.assertEqual(params[2], "2.25")
+        self.assertEqual(params[3], "1500")
+        self.assertEqual(params[7], "LEGACY_CLIENT_CREDIT")
+        self.assertEqual(conn.commits, 1)
+
+    def test_manual_client_credit_requires_amount_or_weight(self):
+        manager = ClientCreditManager(FakeDB())
+
+        with self.assertRaises(ValueError):
+            manager.create_credit(8)
 
     def test_nonpositive_payment_is_rejected_before_database_access(self):
         manager = ClientManager(FakeDB())
