@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import qInstallMessageHandler
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QIcon, QPalette
 
 try:
     import qtawesome  # noqa: F401
@@ -41,8 +41,15 @@ from ui.widgets.settings.system_logs_tab import SystemLogsTab
 from ui.widgets.settings.thermal_printer_tab import ThermalPrinterTab
 from ui.widgets.settings.users_view import UsersManagementView
 from ui.widgets.settings.web_access_settings import WebAccessSettingsGroup
-from ui.ui_customization import DARK_THEME_NAME, build_application_stylesheet, ensure_ui_customization
-from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QLineEdit, QPushButton, QSpinBox
+from ui.ui_customization import (
+    DARK_THEME_NAME,
+    adapt_inline_stylesheet_for_theme,
+    build_application_palette,
+    build_application_stylesheet,
+    ensure_ui_customization,
+    sync_application_inline_styles,
+)
+from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QLineEdit, QPushButton, QSpinBox, QWidget
 
 
 def text_widget(value=""):
@@ -214,15 +221,65 @@ class SettingsTabLogicTests(unittest.TestCase):
         self.assertIn("QMenu", stylesheet)
         self.assertIn("QCalendarWidget", stylesheet)
         self.assertIn("QScrollBar:vertical", stylesheet)
+        self.assertIn("QAbstractItemView", stylesheet)
+        self.assertIn("QTabWidget::pane", stylesheet)
+        self.assertIn("QToolTip", stylesheet)
         self.assertIn("#111820", stylesheet)
         self.assertNotIn(">", stylesheet)
+
+    def test_dark_application_palette_uses_dark_base_colors(self):
+        config = {"ui_customization": {"active_theme": DARK_THEME_NAME}}
+        ui_config = ensure_ui_customization(config)
+        palette = build_application_palette(ui_config)
+
+        self.assertEqual(palette.color(QPalette.Window).name(), "#111820")
+        self.assertEqual(palette.color(QPalette.Base).name(), "#17222c")
+        self.assertEqual(palette.color(QPalette.Text).name(), "#eef4f8")
+
+    def test_dark_theme_adapts_hardcoded_light_inline_stylesheets(self):
+        config = {"ui_customization": {"active_theme": DARK_THEME_NAME}}
+        ui_config = ensure_ui_customization(config)
+        stylesheet = (
+            "QFrame { background-color: white; border: 1px solid #dcdde1; }"
+            "QLineEdit { background: #ffffff; color: #2c3e50; }"
+            "QTableWidget { background-color: #f8f9fa; }"
+        )
+
+        adapted = adapt_inline_stylesheet_for_theme(stylesheet, ui_config)
+
+        self.assertIn("background-color: #17222c", adapted)
+        self.assertIn("background: #17222c", adapted)
+        self.assertIn("background-color: #22303d", adapted)
+        self.assertIn("color: #eef4f8", adapted)
+        self.assertNotIn("background-color: white", adapted)
+        self.assertNotIn("#ffffff", adapted)
+
+    def test_dark_theme_syncs_and_restores_existing_inline_styles(self):
+        dark_config = ensure_ui_customization({"ui_customization": {"active_theme": DARK_THEME_NAME}})
+        light_config = ensure_ui_customization({})
+        widget = QWidget()
+        widget.setStyleSheet("QWidget { background-color: white; color: #2c3e50; border: 1px solid #dcdde1; }")
+
+        try:
+            sync_application_inline_styles(self.app, dark_config)
+            widget.show()
+            self.app.processEvents()
+            self.assertIn("#17222c", widget.styleSheet())
+            self.assertIn("#eef4f8", widget.styleSheet())
+
+            sync_application_inline_styles(self.app, light_config)
+            self.assertIn("background-color: white", widget.styleSheet())
+            self.assertIn("color: #2c3e50", widget.styleSheet())
+        finally:
+            widget.deleteLater()
+            sync_application_inline_styles(self.app, light_config)
 
     def test_application_theme_stylesheet_parses_for_common_inputs(self):
         config = {"ui_customization": {"active_theme": DARK_THEME_NAME}}
         stylesheet = build_application_stylesheet(ensure_ui_customization(config))
         messages = []
         previous_handler = qInstallMessageHandler(lambda _mode, _context, message: messages.append(message))
-        widgets = [QLineEdit(), QComboBox(), QDoubleSpinBox(), QSpinBox()]
+        widgets = [QLineEdit(), QComboBox(), QDoubleSpinBox(), QSpinBox(), QWidget()]
 
         try:
             self.app.setStyleSheet(stylesheet)

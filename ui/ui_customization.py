@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import copy
+import re
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QTableWidget, QTreeWidget
+from PySide6.QtCore import QEvent, QObject, Qt
+from PySide6.QtGui import QColor, QPalette
+from PySide6.QtWidgets import QTableWidget, QTreeWidget, QWidget
 
 
 DEFAULT_THEME_NAME = "ERP Clair"
@@ -15,6 +17,9 @@ _CONTROL_BASE_PROP = "_ui_customization_base_state"
 _CONTROL_APPLIED_PROP = "_ui_customization_applied"
 _COLUMN_BASE_PROP = "_ui_customization_column_base_state"
 _COLUMN_APPLIED_PROP = "_ui_customization_column_applied"
+_INLINE_THEME_ORIGINAL_PROP = "_ui_customization_inline_theme_original"
+_INLINE_THEME_APPLIED_PROP = "_ui_customization_inline_theme_applied"
+_INLINE_THEME_FILTER_ATTR = "_ui_customization_inline_theme_filter"
 
 DEFAULT_SIDEBAR_ITEMS = [
     {"page_id": 0, "key": "nav_dashboard", "label": "Tableau de Bord", "icon": "fa5s.chart-line"},
@@ -340,6 +345,50 @@ def active_theme(ui_config):
     themes = ui_config.get("themes") or {}
     name = ui_config.get("active_theme") or DEFAULT_THEME_NAME
     return normalize_theme(themes.get(name) or themes.get(DEFAULT_THEME_NAME) or {})
+
+
+def is_dark_theme(ui_config):
+    palette = active_theme(ui_config).get("palette", {})
+    return _color_luminance(palette.get("background", "#ffffff")) < 0.45
+
+
+def build_application_palette(ui_config):
+    palette = active_theme(ui_config).get("palette", {})
+    qt_palette = QPalette()
+    background = QColor(palette.get("background", "#f5f7f9"))
+    surface = QColor(palette.get("surface", "#ffffff"))
+    surface_alt = QColor(palette.get("surface_alt", "#eef3f7"))
+    text = QColor(palette.get("text", "#1f2933"))
+    muted = QColor(palette.get("muted", "#6b7280"))
+    border = QColor(palette.get("border", "#d9e1e8"))
+    primary = QColor(palette.get("primary", "#007572"))
+    selection = QColor(palette.get("selection", "#dff2f1"))
+
+    qt_palette.setColor(QPalette.Window, background)
+    qt_palette.setColor(QPalette.WindowText, text)
+    qt_palette.setColor(QPalette.Base, surface)
+    qt_palette.setColor(QPalette.AlternateBase, surface_alt)
+    qt_palette.setColor(QPalette.ToolTipBase, surface_alt)
+    qt_palette.setColor(QPalette.ToolTipText, text)
+    qt_palette.setColor(QPalette.Text, text)
+    qt_palette.setColor(QPalette.Button, surface)
+    qt_palette.setColor(QPalette.ButtonText, text)
+    qt_palette.setColor(QPalette.BrightText, QColor("#ffffff"))
+    qt_palette.setColor(QPalette.Highlight, selection)
+    qt_palette.setColor(QPalette.HighlightedText, text)
+    qt_palette.setColor(QPalette.PlaceholderText, muted)
+    qt_palette.setColor(QPalette.Mid, border)
+
+    for group in (QPalette.Disabled, QPalette.Inactive):
+        qt_palette.setColor(group, QPalette.WindowText, muted)
+        qt_palette.setColor(group, QPalette.Text, muted)
+        qt_palette.setColor(group, QPalette.ButtonText, muted)
+        qt_palette.setColor(group, QPalette.Base, surface_alt)
+        qt_palette.setColor(group, QPalette.Button, surface_alt)
+        qt_palette.setColor(group, QPalette.Highlight, primary)
+        qt_palette.setColor(group, QPalette.HighlightedText, text)
+
+    return qt_palette
 
 
 def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True):
@@ -940,6 +989,171 @@ def _header_label(table, column):
         value = model.headerData(column, Qt.Horizontal)
         return "" if value is None else str(value)
     return ""
+
+
+def adapt_inline_stylesheet_for_theme(stylesheet, ui_config):
+    stylesheet = str(stylesheet or "")
+    if not stylesheet or not is_dark_theme(ui_config):
+        return stylesheet
+
+    palette = active_theme(ui_config).get("palette", {})
+    replacements = {
+        "white": palette.get("surface", "#17222c"),
+        "#fff": palette.get("surface", "#17222c"),
+        "#ffffff": palette.get("surface", "#17222c"),
+        "#fafafa": palette.get("surface_alt", "#22303d"),
+        "#fdf2e9": palette.get("surface_alt", "#22303d"),
+        "#fdedec": palette.get("surface_alt", "#22303d"),
+        "#fef9e7": palette.get("surface_alt", "#22303d"),
+        "#f8fbff": palette.get("surface_alt", "#22303d"),
+        "#f8f9fa": palette.get("surface_alt", "#22303d"),
+        "#f5f5f5": palette.get("surface_alt", "#22303d"),
+        "#f5f7f9": palette.get("background", "#111820"),
+        "#f1f2f6": palette.get("surface_alt", "#22303d"),
+        "#ecf0f1": palette.get("surface_alt", "#22303d"),
+        "#ebf5fb": palette.get("surface_alt", "#22303d"),
+        "#ebdef0": palette.get("surface_alt", "#22303d"),
+        "#eafaf1": palette.get("surface_alt", "#22303d"),
+        "#e8f8f5": palette.get("surface_alt", "#22303d"),
+        "#e8f6f3": palette.get("surface_alt", "#22303d"),
+        "#eef2f5": palette.get("surface_alt", "#22303d"),
+        "#fffaf0": palette.get("surface_alt", "#22303d"),
+        "#fff8e1": palette.get("surface_alt", "#22303d"),
+        "#fff3e0": palette.get("surface_alt", "#22303d"),
+    }
+    border = palette.get("border", "#354655")
+    text = palette.get("text", "#eef4f8")
+
+    def replace_background(match):
+        value = match.group("value").lower()
+        return f"{match.group('prop')}: {replacements.get(value, value)}"
+
+    background_values = "|".join(re.escape(value) for value in sorted(replacements, key=len, reverse=True))
+    stylesheet = re.sub(
+        rf"(?P<prop>\bbackground(?:-color)?)\s*:\s*(?P<value>{background_values})\b",
+        replace_background,
+        stylesheet,
+        flags=re.IGNORECASE,
+    )
+
+    stylesheet = re.sub(
+        r"(?P<prefix>(?:^|[;{]\s*))(?P<prop>color)\s*:\s*(?P<value>black|#000000|#000|#2c3e50|#34495e)\b",
+        lambda match: f"{match.group('prefix')}{match.group('prop')}: {text}",
+        stylesheet,
+        flags=re.IGNORECASE,
+    )
+
+    for light_border in (
+        "#bdc3c7",
+        "#ced4da",
+        "#d9e1e8",
+        "#dcdde1",
+        "#dee2e6",
+        "#e0e0e0",
+        "#e0e6ed",
+        "#eeeeee",
+        "#eee",
+        "#dddddd",
+        "#ddd",
+        "#f0f0f0",
+    ):
+        stylesheet = re.sub(re.escape(light_border), border, stylesheet, flags=re.IGNORECASE)
+
+    return stylesheet
+
+
+def sync_application_inline_styles(app, ui_config):
+    if app is None:
+        return
+    style_filter = getattr(app, _INLINE_THEME_FILTER_ATTR, None)
+    if style_filter is None:
+        style_filter = _InlineThemeEventFilter(app)
+        setattr(app, _INLINE_THEME_FILTER_ATTR, style_filter)
+        app.installEventFilter(style_filter)
+    style_filter.set_ui_config(ui_config)
+    for widget in list(app.allWidgets()):
+        _sync_widget_inline_styles(widget, ui_config)
+
+
+class _InlineThemeEventFilter(QObject):
+    def __init__(self, app):
+        super().__init__(app)
+        self._ui_config = {}
+
+    def set_ui_config(self, ui_config):
+        self._ui_config = ui_config or {}
+
+    def eventFilter(self, obj, event):
+        event_type = event.type()
+        if event_type in (QEvent.Show, QEvent.Polish):
+            _sync_widget_inline_styles(obj, self._ui_config)
+        elif event_type == QEvent.ChildAdded:
+            child = event.child()
+            _sync_widget_inline_styles(child, self._ui_config)
+        return False
+
+
+def _sync_widget_inline_styles(widget, ui_config):
+    if not isinstance(widget, QWidget):
+        return
+    widgets = [widget]
+    try:
+        widgets.extend(widget.findChildren(QWidget))
+    except RuntimeError:
+        return
+    for current in widgets:
+        _apply_inline_stylesheet_theme(current, ui_config)
+
+
+def _apply_inline_stylesheet_theme(widget, ui_config):
+    if not hasattr(widget, "styleSheet") or not hasattr(widget, "setStyleSheet"):
+        return
+    try:
+        current = str(widget.styleSheet() or "")
+        applied = bool(widget.property(_INLINE_THEME_APPLIED_PROP))
+        original = widget.property(_INLINE_THEME_ORIGINAL_PROP)
+        dark = is_dark_theme(ui_config)
+
+        if not dark:
+            if applied:
+                widget.setStyleSheet(str(original or ""))
+                widget.setProperty(_INLINE_THEME_ORIGINAL_PROP, None)
+                widget.setProperty(_INLINE_THEME_APPLIED_PROP, False)
+            return
+
+        if not current and not applied:
+            return
+
+        source = str(original or "")
+        if applied:
+            expected = adapt_inline_stylesheet_for_theme(source, ui_config)
+            if current != expected:
+                source = current
+        else:
+            source = current
+
+        adapted = adapt_inline_stylesheet_for_theme(source, ui_config)
+        if adapted == source:
+            return
+        widget.setProperty(_INLINE_THEME_ORIGINAL_PROP, source)
+        widget.setProperty(_INLINE_THEME_APPLIED_PROP, True)
+        if current != adapted:
+            widget.setStyleSheet(adapted)
+    except RuntimeError:
+        return
+
+
+def _color_luminance(value):
+    color = QColor(str(value or "#ffffff"))
+    if not color.isValid():
+        return 1.0
+    channels = []
+    for component in (color.redF(), color.greenF(), color.blueF()):
+        if component <= 0.03928:
+            channels.append(component / 12.92)
+        else:
+            channels.append(((component + 0.055) / 1.055) ** 2.4)
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
 
 
 def _px(value, scale):

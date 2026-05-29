@@ -23,10 +23,12 @@ from PySide6.QtWidgets import (
 from ui.ui_customization import (
     DEFAULT_SIDEBAR_ITEMS,
     active_theme,
+    build_application_palette,
     build_application_stylesheet,
     ensure_ui_customization,
     is_layout_hidden,
     layout_structure,
+    sync_application_inline_styles,
 )
 
 
@@ -96,8 +98,12 @@ class MainWindowAppearanceMixin:
             custom = build_application_stylesheet(self.get_ui_customization_config(), self.zoom_scale)
             stylesheet = f"{scaled}\n{custom}"
             app = QApplication.instance()
-            if app is not None and app.styleSheet() != stylesheet:
-                app.setStyleSheet(stylesheet)
+            if app is not None:
+                ui_config = self.get_ui_customization_config()
+                app.setPalette(build_application_palette(ui_config))
+                if app.styleSheet() != stylesheet:
+                    app.setStyleSheet(stylesheet)
+                sync_application_inline_styles(app, ui_config)
         except Exception:
             pass
 
