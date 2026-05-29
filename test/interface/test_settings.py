@@ -34,6 +34,7 @@ except ModuleNotFoundError:
     sys.modules["barcode.writer"] = barcode_writer
 
 from ui.widgets.settings.interface_customization_tab import InterfaceCustomizationTab
+from ui.widgets.settings.interface_customization_qss import InterfaceCustomizationQssMixin
 from ui.widgets.settings.label_printer_tab import LabelPrinterSettingsTab
 from ui.widgets.settings.pdf_printer_tab import PdfPrinterTab
 from ui.widgets.settings.settings_tab import SettingsTab
@@ -224,8 +225,42 @@ class SettingsTabLogicTests(unittest.TestCase):
         self.assertIn("QAbstractItemView", stylesheet)
         self.assertIn("QTabWidget::pane", stylesheet)
         self.assertIn("QToolTip", stylesheet)
+        self.assertIn('QPushButton[permission_key="client_credit_publish"]', stylesheet)
+        self.assertIn('QPushButton[permission_key="supplier_credit_publish"]', stylesheet)
+        self.assertIn('QLabel[ui_element_type="display_field"]', stylesheet)
+        self.assertIn("QGroupBox#supplierSidebarForm", stylesheet)
         self.assertIn("#111820", stylesheet)
         self.assertNotIn(">", stylesheet)
+
+    def test_qss_reference_uses_valid_professional_rules_for_discovered_keys(self):
+        builder = InterfaceCustomizationQssMixin()
+        builder.ui_config = ensure_ui_customization({})
+        builder._read_base_qss = lambda: "QPushButton { color: #24313f; }"
+        builder._collect_source_qss_targets = lambda: {
+            "object_names": {"btn_login": {"ui/login_dialog.py"}},
+            "properties": {
+                "permission_key": {"client_credit_publish"},
+                "ui_element_type": {"display_field"},
+            },
+        }
+        builder._collect_registry_qss_targets = lambda: {
+            "classes": ["QPushButton", "QTableWidget"],
+            "element_types": ["button", "display_field"],
+            "selectors": [
+                builder._format_reference_rule(
+                    'QPushButton[permission_key="client_credit_publish"]',
+                    "Publier credit client",
+                )
+            ],
+        }
+
+        reference = builder._build_qss_reference_text()
+
+        self.assertNotIn("{ ... }", reference)
+        self.assertIn('QPushButton[permission_key="client_credit_publish"] {', reference)
+        self.assertIn("background-color: #0f766e", reference)
+        self.assertIn('#btn_login {', reference)
+        self.assertIn('*[ui_element_type="display_field"] {', reference)
 
     def test_dark_application_palette_uses_dark_base_colors(self):
         config = {"ui_customization": {"active_theme": DARK_THEME_NAME}}

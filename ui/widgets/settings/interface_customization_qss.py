@@ -372,37 +372,38 @@ class InterfaceCustomizationQssMixin:
             "/* Reference QSS GoldShop",
             "   Ce texte liste les selecteurs et proprietes que l'utilisateur peut copier dans le QSS personnalise.",
             "   Le style visuel doit rester ici; la structure fonctionnelle reste dans l'onglet Structure.",
+            "   Toutes les regles ci-dessous sont valides et peuvent servir de base professionnelle.",
             "*/",
             "",
-            "/* 1) Exemples rapides */",
-            'QPushButton[primary="true"] { background: #0f766e; color: white; }',
-            'QPushButton[class="nav_button"]:checked { background: #e8f7f4; }',
-            "QWidget#sidebar_container { background: #ffffff; }",
-            'QLabel[ui_element_type="display_field"] { font-weight: 700; }',
-            '/* Exemple element precis: *[permission_key="COLLER_CLE_ICI"] { color: #b42318; } */',
+            "/* 1) Base professionnelle rapide */",
+            self._format_reference_rule('QPushButton[primary="true"]', "Bouton principal"),
+            self._format_reference_rule('QPushButton[class="nav_button"]:checked', "Navigation active"),
+            self._format_reference_rule("QWidget#sidebar_container", "Surface laterale"),
+            self._format_reference_rule('QLabel[ui_element_type="display_field"]', "Valeur ou indicateur"),
+            self._format_reference_rule('*[permission_key="COLLER_CLE_ICI"]', "Element precis a cibler"),
             "",
             "/* 2) Selecteurs deja presents dans ui/styles.qss + theme genere */",
         ]
-        lines.extend(f"{selector} {{ ... }}" for selector in selectors)
+        lines.extend(self._format_reference_rule(selector) for selector in selectors)
         lines.extend(["", "/* 3) objectName disponibles (#objectName) trouves dans le code */"])
         if source_targets["object_names"]:
             for name, paths in sorted(source_targets["object_names"].items()):
-                lines.append(f"#{name} {{ ... }}    /* {', '.join(sorted(paths)[:3])} */")
+                lines.append(self._format_reference_rule(f"#{name}", ", ".join(sorted(paths)[:3])))
         else:
             lines.append("/* Aucun objectName trouve. */")
         lines.extend(["", "/* 4) Proprietes dynamiques utilisables avec [propriete=\"valeur\"] */"])
         for prop, values in sorted(source_targets["properties"].items()):
             for value in sorted(values):
                 if value == "<dynamic>":
-                    lines.append(f'*[{prop}="..."] {{ ... }}')
+                    lines.append(self._format_reference_rule(f'*[{prop}="VALEUR"]', "Remplacer VALEUR"))
                 else:
-                    lines.append(f'*[{prop}="{value}"] {{ ... }}')
+                    lines.append(self._format_reference_rule(f'*[{prop}="{value}"]'))
         lines.extend(["", "/* 5) Types Qt utiles pour cibler largement */"])
         for qt_class in registry_targets["classes"]:
-            lines.append(f"{qt_class} {{ ... }}")
+            lines.append(self._format_reference_rule(qt_class))
         lines.extend(["", "/* 6) Types d'elements auto-detectes */"])
         for element_type in registry_targets["element_types"]:
-            lines.append(f'*[ui_element_type="{element_type}"] {{ ... }}')
+            lines.append(self._format_reference_rule(f'*[ui_element_type="{element_type}"]'))
         lines.extend(["", "/* 7) Elements precis auto-detectes via permission_key / ui_element_key */"])
         if registry_targets["selectors"]:
             lines.extend(registry_targets["selectors"])
@@ -413,6 +414,215 @@ class InterfaceCustomizationQssMixin:
         lines.append("/* Si un selecteur ne reagit pas, ouvrez d'abord la page concernee pour que ses widgets existent. */")
         lines.append("/* Les valeurs permission_key sont longues mais tres precises; copiez-les depuis cette reference ou l'onglet Structure. */")
         return "\n".join(lines)
+
+    def _format_reference_rule(self, selector, comment=""):
+        selector = " ".join(str(selector or "").strip().split())
+        if not selector:
+            return ""
+        declarations = self._reference_declarations_for_selector(selector)
+        comment = str(comment or "").replace("*/", "").strip()
+        lines = [f"{selector} {{"]
+        if comment:
+            lines.append(f"    /* {comment} */")
+        lines.extend(f"    {line}" for line in declarations)
+        lines.append("}")
+        return "\n".join(lines)
+
+    def _reference_declarations_for_selector(self, selector):
+        key = selector.casefold()
+        if "::down-arrow" in key:
+            return [
+                "image: none;",
+                "width: 0px;",
+                "height: 0px;",
+                "border-left: 5px solid transparent;",
+                "border-right: 5px solid transparent;",
+                "border-top: 6px solid #64748b;",
+            ]
+        if "::drop-down" in key or "::up-button" in key or "::down-button" in key:
+            return [
+                "background-color: #eef3f7;",
+                "border: none;",
+                "border-left: 1px solid #d9e1e8;",
+                "width: 26px;",
+            ]
+        if "qscrollbar::handle" in key:
+            return [
+                "background-color: #94a3b8;",
+                "border-radius: 5px;",
+                "min-height: 26px;",
+                "min-width: 26px;",
+            ]
+        if "qscrollbar::add-line" in key or "qscrollbar::sub-line" in key:
+            return ["height: 0px;", "width: 0px;"]
+        if "qscrollbar" in key:
+            return [
+                "background-color: #eef3f7;",
+                "border: none;",
+                "border-radius: 5px;",
+                "width: 10px;",
+                "height: 10px;",
+            ]
+        if "::indicator:checked" in key:
+            return [
+                "background-color: #0f766e;",
+                "border: 1px solid #0f766e;",
+            ]
+        if "::indicator" in key:
+            return [
+                "background-color: #ffffff;",
+                "border: 1px solid #cbd5df;",
+                "border-radius: 4px;",
+                "height: 16px;",
+                "width: 16px;",
+            ]
+        if "qslider::groove" in key:
+            return [
+                "background-color: #d9e1e8;",
+                "border-radius: 3px;",
+                "height: 6px;",
+            ]
+        if "qslider::handle" in key:
+            return [
+                "background-color: #0f766e;",
+                "border: 2px solid #ffffff;",
+                "border-radius: 8px;",
+                "margin: -5px 0px;",
+                "width: 16px;",
+            ]
+        if "qprogressbar::chunk" in key:
+            return ["background-color: #0f766e;", "border-radius: 5px;"]
+        if "qmenu::separator" in key:
+            return ["background-color: #d9e1e8;", "height: 1px;", "margin: 5px 8px;"]
+        if "::item:selected" in key or ":checked" in key or ":selected" in key:
+            return [
+                "background-color: #dff2f1;",
+                "color: #0f3f3b;",
+                "border-color: #0f766e;",
+            ]
+        if ":hover" in key:
+            return [
+                "background-color: #f8fafc;",
+                "border-color: #0f766e;",
+                "color: #1f2933;",
+            ]
+        if ":focus" in key:
+            return [
+                "background-color: #ffffff;",
+                "border: 2px solid #0f766e;",
+                "color: #1f2933;",
+            ]
+        if ":disabled" in key:
+            return [
+                "background-color: #eef3f7;",
+                "border-color: #d9e1e8;",
+                "color: #94a3b8;",
+            ]
+        if "danger" in key or "reverse" in key or "delete" in key or "supprimer" in key:
+            return [
+                "background-color: #fff5f3;",
+                "border: 1px solid #e66f61;",
+                "border-radius: 6px;",
+                "color: #b42318;",
+                "font-weight: 800;",
+                "padding: 6px 14px;",
+            ]
+        if "primary" in key or "publish" in key or "payment_post" in key or "operation_create" in key:
+            return [
+                "background-color: #0f766e;",
+                "border: 1px solid #0b5f59;",
+                "border-radius: 6px;",
+                "color: #ffffff;",
+                "font-weight: 800;",
+                "padding: 6px 14px;",
+            ]
+        if "nav_button" in key or "navigation" in key:
+            return [
+                "background-color: transparent;",
+                "border: none;",
+                "border-left: 4px solid transparent;",
+                "border-radius: 0px;",
+                "color: #526170;",
+                "font-weight: 750;",
+                "padding: 9px 14px;",
+                "text-align: left;",
+            ]
+        if "qpushbutton" in key or "ui_action_zone" in key or "permission_key" in key:
+            return [
+                "background-color: #ffffff;",
+                "border: 1px solid #cbd5df;",
+                "border-radius: 6px;",
+                "color: #1f2933;",
+                "font-weight: 700;",
+                "padding: 6px 14px;",
+            ]
+        if "qlineedit" in key or "qcombobox" in key or "qspinbox" in key or "qdateedit" in key or "qtimeedit" in key or "qtextedit" in key:
+            return [
+                "background-color: #ffffff;",
+                "border: 1px solid #cbd5df;",
+                "border-radius: 6px;",
+                "color: #1f2933;",
+                "min-height: 30px;",
+                "padding: 6px 8px;",
+                "selection-background-color: #dff2f1;",
+                "selection-color: #0f3f3b;",
+            ]
+        if "qtable" in key or "qtreewidget" in key or "qlistwidget" in key or "qabstractitemview" in key:
+            return [
+                "background-color: #ffffff;",
+                "alternate-background-color: #f8fafc;",
+                "border: 1px solid #d9e1e8;",
+                "border-radius: 7px;",
+                "color: #1f2933;",
+                "gridline-color: #eef2f6;",
+                "selection-background-color: #dff2f1;",
+                "selection-color: #0f3f3b;",
+            ]
+        if "qheaderview" in key or "qtablecornerbutton" in key:
+            return [
+                "background-color: #eef3f7;",
+                "border: none;",
+                "border-bottom: 2px solid #0f766e;",
+                "color: #334155;",
+                "font-weight: 800;",
+                "padding: 8px 6px;",
+            ]
+        if "qlabel" in key or "display_field" in key or "countpill" in key or "pagetitle" in key or "sectiontitle" in key:
+            return [
+                "background-color: transparent;",
+                "color: #1f2933;",
+                "font-weight: 800;",
+                "padding: 2px 4px;",
+            ]
+        if "qgroupbox" in key or "qframe" in key or "data_container" in key or "sidebar_container" in key or "panel" in key or "card" in key:
+            return [
+                "background-color: #ffffff;",
+                "border: 1px solid #d9e1e8;",
+                "border-radius: 8px;",
+                "color: #1f2933;",
+                "padding: 8px;",
+            ]
+        if "qmenu" in key:
+            return [
+                "background-color: #ffffff;",
+                "border: 1px solid #cbd5df;",
+                "border-radius: 7px;",
+                "color: #1f2933;",
+                "padding: 5px;",
+            ]
+        if "qtooltip" in key:
+            return [
+                "background-color: #1f2933;",
+                "border: 1px solid #334155;",
+                "border-radius: 5px;",
+                "color: #ffffff;",
+                "padding: 6px 8px;",
+            ]
+        return [
+            "background-color: #f5f7f9;",
+            "color: #1f2933;",
+            "border-color: #d9e1e8;",
+        ]
 
     def _extract_qss_selectors(self, qss_text):
         clean = re.sub(r"/\*.*?\*/", "", qss_text or "", flags=re.S)
@@ -496,11 +706,11 @@ class InterfaceCustomizationQssMixin:
             label = str(record.get("label") or "").replace("*/", "")
             parent = str(record.get("parent_label") or record.get("parent_key") or "").replace("*/", "")
             selector = f'{widget_class or "*"}[permission_key="{key}"]'
-            selectors.append(f"{selector} {{ ... }}    /* {label} | {parent} */")
-            selectors.append(f'*[ui_element_key="{key}"] {{ ... }}')
+            selectors.append(self._format_reference_rule(selector, f"{label} | {parent}"))
+            selectors.append(self._format_reference_rule(f'*[ui_element_key="{key}"]', f"{label} | {parent}"))
             object_name = str(record.get("object_name") or "").strip()
             if object_name:
-                selectors.append(f"{widget_class or '*'}#{object_name} {{ ... }}")
+                selectors.append(self._format_reference_rule(f"{widget_class or '*'}#{object_name}", f"{label} | {parent}"))
         return {
             "classes": sorted(classes),
             "element_types": sorted(element_types),

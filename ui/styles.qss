@@ -589,6 +589,132 @@ QScrollArea#sidebar_scroll QScrollBar::handle:vertical:hover {
     background: #aebdca;
 }
 
+/* Dynamic customization hooks */
+QPushButton[primary="true"],
+QPushButton[ui_action_zone="primary"],
+QPushButton[permission_key="client_credit_publish"],
+QPushButton[permission_key="supplier_credit_publish"],
+QPushButton[permission_key="supplier_import_publish"],
+QPushButton[permission_key="supplier_payment_post"],
+QPushButton[permission_key="supplier_operation_create"] {
+    background-color: #0f8f83;
+    border-color: #0b776d;
+    color: #ffffff;
+    font-weight: 800;
+}
+
+QPushButton[primary="true"]:hover,
+QPushButton[ui_action_zone="primary"]:hover,
+QPushButton[permission_key="client_credit_publish"]:hover,
+QPushButton[permission_key="supplier_credit_publish"]:hover,
+QPushButton[permission_key="supplier_import_publish"]:hover,
+QPushButton[permission_key="supplier_payment_post"]:hover,
+QPushButton[permission_key="supplier_operation_create"]:hover {
+    background-color: #0a7c72;
+    border-color: #075f58;
+}
+
+QPushButton[ui_action_zone="secondary"],
+QPushButton[permission_key="client_credit_create"],
+QPushButton[permission_key="client_credit_update"],
+QPushButton[permission_key="supplier_credit_create"],
+QPushButton[permission_key="supplier_credit_update"],
+QPushButton[permission_key="supplier_import_stage"],
+QPushButton[permission_key="supplier_statement_view"],
+QPushButton[permission_key="supplier_statement_export"],
+QPushButton[permission_key="reports_export"] {
+    background-color: #f7f9fb;
+    border-color: #cbd5df;
+    color: #24313f;
+    font-weight: 750;
+}
+
+QPushButton[ui_action_zone="tools"],
+QPushButton[permission_key="footer_tools"],
+QPushButton[permission_key="footer_account"] {
+    background-color: #fff8e8;
+    border-color: #e3b762;
+    color: #7a4d08;
+    font-weight: 750;
+}
+
+QPushButton[danger="true"],
+QPushButton[ui_action_zone="danger"],
+QPushButton[permission_key="supplier_operation_reverse"],
+QPushButton[permission_key="legacy_credit_reverse"] {
+    background-color: #fff5f3;
+    border-color: #e66f61;
+    color: #be3528;
+    font-weight: 800;
+}
+
+QPushButton[danger="true"]:hover,
+QPushButton[ui_action_zone="danger"]:hover,
+QPushButton[permission_key="supplier_operation_reverse"]:hover,
+QPushButton[permission_key="legacy_credit_reverse"]:hover {
+    background-color: #d94d3f;
+    border-color: #c43f32;
+    color: #ffffff;
+}
+
+QLabel[ui_element_type="display_field"],
+QLabel#countPill,
+QLabel#profileDescription,
+QLabel#supplierDebtGoldSummary {
+    background-color: #eef7f5;
+    border: 1px solid #c7e6df;
+    border-radius: 6px;
+    color: #075f58;
+    font-weight: 800;
+    padding: 5px 9px;
+}
+
+QLabel#pageTitle {
+    color: #1f2933;
+    font-size: 22px;
+    font-weight: 900;
+}
+
+QLabel#sectionTitle,
+QLabel#sidebar_group_label {
+    color: #526170;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0px;
+}
+
+QLabel#mutedLabel,
+QLabel[permission_label="Compte"],
+QLabel[permission_label="Outils"] {
+    color: #6b7a89;
+    font-weight: 650;
+}
+
+QWidget[ui_element_type="data_container"],
+QFrame#panel,
+QFrame#structureToolbar,
+QGroupBox#supplierSidebarForm {
+    background-color: #ffffff;
+    border: 1px solid #dfe6ee;
+    border-radius: 8px;
+}
+
+QScrollArea#supplierSidebarScroll {
+    background-color: transparent;
+    border: none;
+}
+
+QFrame#footerFrame {
+    background-color: #ffffff;
+    border-top: 1px solid #d9e1ea;
+}
+
+QToolButton#_q_qlineeditclearaction {
+    background-color: transparent;
+    border: none;
+    padding: 2px;
+}
+
 /* Dialog-specific compatibility */
 #PriceDialog QComboBox,
 #PriceDialog QDoubleSpinBox {

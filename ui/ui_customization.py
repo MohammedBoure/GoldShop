@@ -466,13 +466,46 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
         font-size: {_px(15, scale)}px;
         font-weight: 700;
     }}
-    QLabel#mutedLabel {{
+    QLabel#sidebar_group_label {{
+        color: {palette['muted']};
+        font-size: {_px(12, scale)}px;
+        font-weight: 800;
+        letter-spacing: 0px;
+    }}
+    QLabel#mutedLabel,
+    QLabel[permission_label="Compte"],
+    QLabel[permission_label="Outils"] {{
         color: {palette['muted']};
     }}
-    QFrame#panel {{
-        background: {palette['surface']};
+    QLabel[ui_element_type="display_field"],
+    QLabel#countPill,
+    QLabel#profileDescription,
+    QLabel#supplierDebtGoldSummary {{
+        background: {palette['surface_alt']};
+        background-color: {palette['surface_alt']};
         border: 1px solid {palette['border']};
         border-radius: {radius}px;
+        color: {palette['text']};
+        font-weight: 800;
+        padding: 4px 8px;
+    }}
+    QFrame#panel,
+    QWidget[ui_element_type="data_container"],
+    QFrame#structureToolbar,
+    QGroupBox#supplierSidebarForm {{
+        background: {palette['surface']};
+        background-color: {palette['surface']};
+        border: 1px solid {palette['border']};
+        border-radius: {radius}px;
+    }}
+    QScrollArea#supplierSidebarScroll {{
+        background: transparent;
+        border: none;
+    }}
+    QFrame#footerFrame {{
+        background: {palette['surface']};
+        background-color: {palette['surface']};
+        border-top: 1px solid {palette['border']};
     }}
     QFrame#card {{
         background: {palette['surface']};
@@ -509,31 +542,77 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
         border-color: {palette['border']};
         color: {palette['muted']};
     }}
-    QPushButton[primary="true"] {{
+    QPushButton[class="btn_primary"],
+    QPushButton[primary="true"],
+    QPushButton[ui_action_zone="primary"],
+    QPushButton[permission_key="client_credit_publish"],
+    QPushButton[permission_key="supplier_credit_publish"],
+    QPushButton[permission_key="supplier_import_publish"],
+    QPushButton[permission_key="supplier_payment_post"],
+    QPushButton[permission_key="supplier_operation_create"] {{
         background: {palette['primary']};
+        background-color: {palette['primary']};
         color: #ffffff;
         border-color: {palette['primary']};
+        font-weight: 800;
     }}
-    QPushButton[danger="true"] {{
-        color: {palette['danger']};
-        border-color: {palette['danger']};
-    }}
-    QPushButton[ui_action_zone="primary"] {{
-        background: {palette['primary']};
+    QPushButton[class="btn_primary"]:hover,
+    QPushButton[primary="true"]:hover,
+    QPushButton[ui_action_zone="primary"]:hover,
+    QPushButton[permission_key="client_credit_publish"]:hover,
+    QPushButton[permission_key="supplier_credit_publish"]:hover,
+    QPushButton[permission_key="supplier_import_publish"]:hover,
+    QPushButton[permission_key="supplier_payment_post"]:hover,
+    QPushButton[permission_key="supplier_operation_create"]:hover {{
+        background: {palette['primary_hover']};
+        background-color: {palette['primary_hover']};
+        border-color: {palette['primary_hover']};
         color: #ffffff;
-        border-color: {palette['primary']};
     }}
-    QPushButton[ui_action_zone="secondary"] {{
+    QPushButton[ui_action_zone="secondary"],
+    QPushButton[permission_key="client_credit_create"],
+    QPushButton[permission_key="client_credit_update"],
+    QPushButton[permission_key="supplier_credit_create"],
+    QPushButton[permission_key="supplier_credit_update"],
+    QPushButton[permission_key="supplier_import_stage"],
+    QPushButton[permission_key="supplier_statement_view"],
+    QPushButton[permission_key="supplier_statement_export"],
+    QPushButton[permission_key="reports_export"] {{
         background: {palette['surface_alt']};
-        border-style: dashed;
+        background-color: {palette['surface_alt']};
+        border-color: {palette['border']};
+        color: {palette['text']};
+        font-weight: 750;
     }}
-    QPushButton[ui_action_zone="tools"] {{
+    QPushButton[ui_action_zone="tools"],
+    QPushButton[permission_key="footer_tools"],
+    QPushButton[permission_key="footer_account"] {{
+        background: {palette['surface_alt']};
+        background-color: {palette['surface_alt']};
         color: {palette['accent']};
         border-color: {palette['accent']};
+        font-weight: 750;
     }}
-    QPushButton[ui_action_zone="danger"] {{
+    QPushButton[class="btn_danger"],
+    QPushButton[danger="true"],
+    QPushButton[ui_action_zone="danger"],
+    QPushButton[permission_key="supplier_operation_reverse"],
+    QPushButton[permission_key="legacy_credit_reverse"] {{
+        background: {palette['surface_alt']};
+        background-color: {palette['surface_alt']};
         color: {palette['danger']};
         border-color: {palette['danger']};
+        font-weight: 800;
+    }}
+    QPushButton[class="btn_danger"]:hover,
+    QPushButton[danger="true"]:hover,
+    QPushButton[ui_action_zone="danger"]:hover,
+    QPushButton[permission_key="supplier_operation_reverse"]:hover,
+    QPushButton[permission_key="legacy_credit_reverse"]:hover {{
+        background: {palette['danger']};
+        background-color: {palette['danger']};
+        border-color: {palette['danger']};
+        color: #ffffff;
     }}
     QPushButton[class="nav_button"] {{
         text-align: left;
