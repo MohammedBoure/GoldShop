@@ -376,6 +376,10 @@ class ClientCreditSchemaTests(unittest.TestCase):
         partner_sql = "\n".join(PARTNER_TABLE_QUERIES)
 
         self.assertIn("CREATE TABLE IF NOT EXISTS LegacyImportRows", partner_sql)
+        self.assertIn("import_domain ENUM('SUPPLIER_CREDIT', 'CLIENT_CREDIT'", partner_sql)
+        self.assertIn("ALTER TABLE LegacyImportBatches ADD COLUMN import_domain", partner_sql)
+        self.assertIn("workbook_year", partner_sql)
+        self.assertIn("source_sheet_count", partner_sql)
         for column in (
             "proposed_client_id",
             "proposed_client_name",
@@ -389,6 +393,64 @@ class ClientCreditSchemaTests(unittest.TestCase):
         self.assertIn("idx_legacy_import_rows_client_status", partner_sql)
         self.assertIn("idx_legacy_import_rows_published_client", partner_sql)
 
+    def test_schema_has_structured_credit_client_excel_rows_with_migrations(self):
+        partner_sql = "\n".join(PARTNER_TABLE_QUERIES)
+
+        self.assertIn("CREATE TABLE IF NOT EXISTS LegacyClientCreditRows", partner_sql)
+        for column in (
+            "client_name",
+            "credit_date",
+            "object_description",
+            "weight_g",
+            "amount_da",
+            "paid_amount_da",
+            "remaining_amount_da",
+            "observation",
+            "published_sale_id",
+            "published_payment_id",
+        ):
+            self.assertIn(column, partner_sql)
+            self.assertIn(f"ALTER TABLE LegacyClientCreditRows ADD COLUMN {column}", partner_sql)
+        self.assertIn("uq_legacy_client_credit_row_identity", partner_sql)
+        self.assertIn("idx_legacy_client_credit_batch_status", partner_sql)
+        self.assertIn("fk_legacy_client_credit_batch", partner_sql)
+        self.assertIn("fk_legacy_client_credit_client", partner_sql)
+
+    def test_schema_has_structured_credit_supplier_excel_rows_with_migrations(self):
+        partner_sql = "\n".join(PARTNER_TABLE_QUERIES)
+
+        self.assertIn("CREATE TABLE IF NOT EXISTS LegacySupplierCreditRows", partner_sql)
+        for column in (
+            "ledger_domain",
+            "sheet_name",
+            "operation_date",
+            "article_description",
+            "raw_weight",
+            "input_purity",
+            "accounted_weight",
+            "labor_price_per_gram",
+            "money_amount",
+            "tpe_amount",
+            "card_number",
+            "purchase_price",
+            "sale_price",
+            "loss_weight",
+            "visible_total_weight",
+            "visible_total_amount",
+            "weight_difference",
+            "amount_difference",
+            "observation",
+            "published_operation_id",
+            "published_transaction_id",
+        ):
+            self.assertIn(column, partner_sql)
+            self.assertIn(f"ALTER TABLE LegacySupplierCreditRows ADD COLUMN {column}", partner_sql)
+        self.assertIn("'TPE'", partner_sql)
+        self.assertIn("'SCRAP_GOLD'", partner_sql)
+        self.assertIn("idx_legacy_supplier_credit_sheet_domain", partner_sql)
+        self.assertIn("fk_legacy_supplier_credit_batch", partner_sql)
+        self.assertIn("fk_legacy_supplier_credit_account", partner_sql)
+
     def test_forced_schema_initialization_runs_client_credit_migrations(self):
         cursor = SchemaCursor()
 
@@ -399,9 +461,14 @@ class ClientCreditSchemaTests(unittest.TestCase):
         self.assertIn("ALTER TABLE Sales ADD COLUMN legacy_source_ref", statements)
         self.assertIn("ALTER TABLE Sales ADD INDEX idx_sales_source_date", statements)
         self.assertIn("ALTER TABLE Sales ADD INDEX idx_sales_legacy_import_batch", statements)
+        self.assertIn("ALTER TABLE LegacyImportBatches ADD COLUMN import_domain", statements)
         self.assertIn("ALTER TABLE LegacyImportRows ADD COLUMN proposed_client_id", statements)
         self.assertIn("ALTER TABLE LegacyImportRows ADD COLUMN published_sale_id", statements)
         self.assertIn("ALTER TABLE LegacyImportRows ADD INDEX idx_legacy_import_rows_client_status", statements)
+        self.assertIn("CREATE TABLE IF NOT EXISTS LegacyClientCreditRows", statements)
+        self.assertIn("ALTER TABLE LegacyClientCreditRows ADD COLUMN object_description", statements)
+        self.assertIn("CREATE TABLE IF NOT EXISTS LegacySupplierCreditRows", statements)
+        self.assertIn("ALTER TABLE LegacySupplierCreditRows ADD COLUMN ledger_domain", statements)
 
 
 class SupplierOperationLedgerSchemaTests(unittest.TestCase):
@@ -419,6 +486,7 @@ class SupplierOperationLedgerSchemaTests(unittest.TestCase):
         self.assertIn("CREATE TABLE IF NOT EXISTS LegacyImportBatches", partner_sql)
         self.assertIn("uq_legacy_import_batch_checksum", partner_sql)
         self.assertIn("CREATE TABLE IF NOT EXISTS LegacyImportRows", partner_sql)
+        self.assertIn("CREATE TABLE IF NOT EXISTS LegacySupplierCreditRows", partner_sql)
         self.assertIn("uq_legacy_import_row_identity", partner_sql)
         self.assertIn("segment_start_column", partner_sql)
         self.assertIn("publication_mode", partner_sql)
@@ -441,6 +509,9 @@ class SupplierOperationLedgerSchemaTests(unittest.TestCase):
         self.assertLess(TABLE_IMPORT_ORDER.index("Suppliers"), TABLE_IMPORT_ORDER.index("SupplierAccounts"))
         self.assertLess(TABLE_IMPORT_ORDER.index("SupplierAccounts"), TABLE_IMPORT_ORDER.index("LegacyImportBatches"))
         self.assertLess(TABLE_IMPORT_ORDER.index("LegacyImportBatches"), TABLE_IMPORT_ORDER.index("LegacyImportRows"))
+        self.assertLess(TABLE_IMPORT_ORDER.index("LegacyImportRows"), TABLE_IMPORT_ORDER.index("LegacyClientCreditRows"))
+        self.assertLess(TABLE_IMPORT_ORDER.index("LegacyImportRows"), TABLE_IMPORT_ORDER.index("LegacySupplierCreditRows"))
+        self.assertLess(TABLE_IMPORT_ORDER.index("LegacySupplierCreditRows"), TABLE_IMPORT_ORDER.index("SupplierOperations"))
         self.assertLess(TABLE_IMPORT_ORDER.index("SupplierAccounts"), TABLE_IMPORT_ORDER.index("SupplierOperations"))
         self.assertLess(TABLE_IMPORT_ORDER.index("SupplierOperations"), TABLE_IMPORT_ORDER.index("SupplierOperationLines"))
         self.assertLess(TABLE_IMPORT_ORDER.index("SupplierOperations"), TABLE_IMPORT_ORDER.index("TreasuryMetals"))

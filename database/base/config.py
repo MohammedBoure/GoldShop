@@ -56,6 +56,7 @@ TABLE_IMPORT_ORDER = [
     'Users', 'MetalTypes', 'Categories', 'ProductNames', 'StorageLocations',
     'Currencies', 'TreasuryLocations', 'ExpenseCategories', 'InvoiceNotes',
     'Suppliers', 'Clients', 'SupplierAccounts', 'LegacyImportBatches', 'LegacyImportRows',
+    'LegacyClientCreditRows', 'LegacySupplierCreditRows',
     'PartnerInitialBalances',
     'SupplierOperations', 'SupplierOperationLines', 'TreasuryMetals',
     'RegisterSessions', 'SessionAudits', 'SessionAuditDetails', 'SessionReconciliations',
