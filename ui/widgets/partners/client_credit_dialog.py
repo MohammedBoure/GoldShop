@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, QEvent, Qt
 from PySide6.QtWidgets import (
     QApplication,
     QAbstractSpinBox,
@@ -58,6 +58,14 @@ def _is_keyboard_target_usable(widget) -> bool:
 
 
 def _dialog_keyboard_target(dialog, fallback=None):
+    remembered = getattr(dialog, "_last_keyboard_target", None)
+    if _is_keyboard_target_usable(remembered):
+        try:
+            if remembered.window() is dialog:
+                return remembered
+        except RuntimeError:
+            pass
+
     focus = QApplication.focusWidget()
     target = None
     if focus is not None and (focus is dialog or dialog.isAncestorOf(focus)):
@@ -86,6 +94,7 @@ def _show_keyboard_for(dialog, target, keyboard_attr="vkb"):
     from ui.tools.virtual_keyboard import KeyboardFocusTracker, VirtualKeyboardDialog
 
     if target is not None:
+        dialog._last_keyboard_target = target
         KeyboardFocusTracker.last_input_widget = target
     keyboard = getattr(dialog, keyboard_attr, None)
     if keyboard is None:
@@ -104,6 +113,7 @@ class ClientCreditEditorDialog(QDialog):
         self.credit = credit or {}
         self.selected_client = selected_client or {}
         self.vkb = None
+        self._last_keyboard_target = None
         self.setWindowTitle("Crédit client")
         self.resize(620, 560)
         self._build_ui()
@@ -191,6 +201,18 @@ class ClientCreditEditorDialog(QDialog):
             self.txt_observation,
         ):
             apply_touch_input_defaults(widget)
+        self._register_keyboard_targets(
+            self.combo_client,
+            self.combo_client.lineEdit(),
+            self.inp_client_name,
+            self.combo_inventory,
+            self.combo_inventory.lineEdit(),
+            self.inp_object,
+            self.spin_weight,
+            self.spin_amount,
+            self.spin_paid,
+            self.txt_observation,
+        )
 
         self.spin_weight.valueChanged.connect(self._update_remaining)
         self.spin_amount.valueChanged.connect(self._update_remaining)
@@ -221,6 +243,43 @@ class ClientCreditEditorDialog(QDialog):
         buttons.accepted.connect(self._validate_and_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def _register_keyboard_targets(self, *widgets):
+        for widget in widgets:
+            target = _editable_keyboard_target(widget)
+            if not _is_keyboard_target_usable(target):
+                continue
+            if self._last_keyboard_target is None:
+                self._last_keyboard_target = target
+            for watched in {widget, target, getattr(widget, "viewport", lambda: None)()}:
+                if watched is not None:
+                    watched.installEventFilter(self)
+
+    def _remember_keyboard_target(self, widget):
+        target = _editable_keyboard_target(widget)
+        if not _is_keyboard_target_usable(target):
+            try:
+                target = _editable_keyboard_target(widget.parentWidget())
+            except RuntimeError:
+                target = None
+        if _is_keyboard_target_usable(target):
+            self._last_keyboard_target = target
+            try:
+                from ui.tools.virtual_keyboard import KeyboardFocusTracker
+
+                KeyboardFocusTracker.last_input_widget = target
+            except RuntimeError:
+                pass
+
+    def eventFilter(self, obj, event):
+        if event.type() in {
+            QEvent.FocusIn,
+            QEvent.MouseButtonPress,
+            QEvent.MouseButtonRelease,
+            QEvent.TouchBegin,
+        }:
+            self._remember_keyboard_target(obj)
+        return super().eventFilter(obj, event)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -460,6 +519,7 @@ class ClientCreditManagementDialog(QDialog):
         self.manager = manager
         self.selected_client = selected_client or {}
         self.vkb = None
+        self._last_keyboard_target = None
         self.setWindowTitle("Gestion Crédit client")
         self.resize(900, 620)
         self._build_ui()
@@ -492,6 +552,12 @@ class ClientCreditManagementDialog(QDialog):
         self.txt_description.setPlaceholderText("Observation / origine du crédit")
         for widget in (self.date_credit, self.inp_ref, self.spin_amount, self.spin_weight, self.txt_description):
             apply_touch_input_defaults(widget)
+        self._register_keyboard_targets(
+            self.inp_ref,
+            self.spin_amount,
+            self.spin_weight,
+            self.txt_description,
+        )
         form.addRow("Date:", self.date_credit)
         form.addRow("Référence:", self.inp_ref)
         form.addRow("Montant:", self.spin_amount)
@@ -522,6 +588,43 @@ class ClientCreditManagementDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def _register_keyboard_targets(self, *widgets):
+        for widget in widgets:
+            target = _editable_keyboard_target(widget)
+            if not _is_keyboard_target_usable(target):
+                continue
+            if self._last_keyboard_target is None:
+                self._last_keyboard_target = target
+            for watched in {widget, target, getattr(widget, "viewport", lambda: None)()}:
+                if watched is not None:
+                    watched.installEventFilter(self)
+
+    def _remember_keyboard_target(self, widget):
+        target = _editable_keyboard_target(widget)
+        if not _is_keyboard_target_usable(target):
+            try:
+                target = _editable_keyboard_target(widget.parentWidget())
+            except RuntimeError:
+                target = None
+        if _is_keyboard_target_usable(target):
+            self._last_keyboard_target = target
+            try:
+                from ui.tools.virtual_keyboard import KeyboardFocusTracker
+
+                KeyboardFocusTracker.last_input_widget = target
+            except RuntimeError:
+                pass
+
+    def eventFilter(self, obj, event):
+        if event.type() in {
+            QEvent.FocusIn,
+            QEvent.MouseButtonPress,
+            QEvent.MouseButtonRelease,
+            QEvent.TouchBegin,
+        }:
+            self._remember_keyboard_target(obj)
+        return super().eventFilter(obj, event)
 
     def showEvent(self, event):
         super().showEvent(event)

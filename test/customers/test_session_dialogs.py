@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -674,22 +674,30 @@ class CustomerMiniDialogsTests(QtWidgetTestCase):
         focused = QApplication.focusWidget()
         if focused is not None:
             focused.clearFocus()
+        editor._last_keyboard_target = editor.combo_inventory.lineEdit()
+        editor.eventFilter(editor.inp_client_name, QEvent(QEvent.FocusIn))
+        self.assertIs(editor._keyboard_target(), editor.inp_client_name)
+
+        editor.eventFilter(editor.combo_client.lineEdit(), QEvent(QEvent.FocusIn))
+        self.assertIs(editor._keyboard_target(), editor.combo_client.lineEdit())
+
         KeyboardFocusTracker.last_input_widget = editor.inp_object
+        editor._last_keyboard_target = None
         self.assertIs(editor._keyboard_target(), editor.inp_object)
 
-        KeyboardFocusTracker.last_input_widget = editor.combo_inventory.lineEdit()
+        editor.eventFilter(editor.combo_inventory.lineEdit(), QEvent(QEvent.FocusIn))
         self.assertIs(editor._keyboard_target(), editor.combo_inventory.lineEdit())
 
-        KeyboardFocusTracker.last_input_widget = editor.spin_amount.lineEdit()
+        editor.eventFilter(editor.spin_amount.lineEdit(), QEvent(QEvent.FocusIn))
         self.assertIs(editor._keyboard_target(), editor.spin_amount.lineEdit())
 
-        KeyboardFocusTracker.last_input_widget = editor.txt_observation
+        editor.eventFilter(editor.txt_observation.viewport(), QEvent(QEvent.FocusIn))
         self.assertIs(editor._keyboard_target(), editor.txt_observation)
 
-        KeyboardFocusTracker.last_input_widget = management.txt_description
+        management.eventFilter(management.txt_description.viewport(), QEvent(QEvent.FocusIn))
         self.assertIs(management._keyboard_target(), management.txt_description)
 
-        KeyboardFocusTracker.last_input_widget = editor.txt_observation
+        editor.eventFilter(editor.txt_observation.viewport(), QEvent(QEvent.FocusIn))
         keyboard = MagicMock()
         keyboard.isVisible.return_value = True
         with patch("ui.tools.virtual_keyboard.VirtualKeyboardDialog", return_value=keyboard) as keyboard_type:
