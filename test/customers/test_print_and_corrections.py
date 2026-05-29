@@ -14,7 +14,14 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint, Qt, QDate
 from PySide6.QtGui import QColor, QIcon
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QTreeWidgetItem
+from PySide6.QtWidgets import (
+    QApplication,
+    QAbstractItemView,
+    QDialog,
+    QHeaderView,
+    QMessageBox,
+    QTreeWidgetItem,
+)
 
 try:
     import qtawesome as qta
@@ -433,6 +440,30 @@ class ClientExcelTabTests(QtWidgetTestCase):
                 "Etat": "UNUSED",
             },
         ]
+
+    def test_register_table_keeps_columns_content_sized_with_horizontal_scroll(self):
+        tab, _manager = self.make_tab()
+        header = tab.tbl.horizontalHeader()
+
+        self.assertFalse(header.stretchLastSection())
+        self.assertEqual(tab.tbl.horizontalScrollMode(), QAbstractItemView.ScrollPerPixel)
+        self.assertEqual(tab.tbl.horizontalScrollBarPolicy(), Qt.ScrollBarAsNeeded)
+        self.assertEqual(tab.tbl.textElideMode(), Qt.ElideNone)
+        self.assertFalse(tab.tbl.wordWrap())
+        self.assertEqual(header.sectionResizeMode(5), QHeaderView.Interactive)
+        self.assertEqual(header.sectionResizeMode(13), QHeaderView.Interactive)
+
+        long_object = "Bracelet or 750 avec certificat fournisseur Atelier Nord et gravure detaillee"
+        long_observation = "Crédit client avec observation complete visible dans le registre"
+        row = dict(self.rows()[0], Objets=long_object, Observation=long_observation)
+
+        tab._append_data_to_table([row])
+
+        self.assertGreaterEqual(tab.tbl.columnWidth(5), tab.COLUMN_MIN_WIDTHS[5])
+        self.assertGreaterEqual(tab.tbl.columnWidth(13), tab.COLUMN_MIN_WIDTHS[13])
+        self.assertGreaterEqual(tab.tbl.horizontalHeader().length(), sum(tab.COLUMN_MIN_WIDTHS.values()))
+        self.assertEqual(tab.tbl.item(0, 5).toolTip(), long_object)
+        self.assertEqual(tab.tbl.item(0, 13).toolTip(), long_observation)
 
     def test_loading_documents_forwards_filters_and_keeps_vrs_as_primary_number(self):
         tab, manager = self.make_tab()

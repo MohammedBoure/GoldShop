@@ -19,6 +19,22 @@ class ClientExcelTab(QWidget):
     ROLE_LEGACY_SOURCE_REF = Qt.UserRole + 5
     ROLE_LEGACY_BATCH_ID = Qt.UserRole + 6
     ROLE_LEGACY_DESCRIPTION = Qt.UserRole + 7
+    COLUMN_MIN_WIDTHS = {
+        0: 130,
+        1: 145,
+        2: 125,
+        3: 180,
+        4: 165,
+        5: 320,
+        6: 100,
+        7: 145,
+        8: 145,
+        9: 125,
+        10: 125,
+        11: 110,
+        12: 130,
+        13: 360,
+    }
 
     def __init__(self, manager, current_user=None, can_correct_sales=False):
         super().__init__()
@@ -185,11 +201,7 @@ class ClientExcelTab(QWidget):
             "Disponible", "Dette (DA)", "Dette (g)", "État", "Observation"
         ])
         
-        header = self.tbl.horizontalHeader()
-        for column in range(14):
-            header.setSectionResizeMode(column, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(5, QHeaderView.Stretch)
-        header.setSectionResizeMode(13, QHeaderView.Stretch)
+        self._configure_register_table_widths()
 
         self.tbl.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tbl.setSelectionMode(QAbstractItemView.SingleSelection)
@@ -216,6 +228,24 @@ class ClientExcelTab(QWidget):
         root.addWidget(self.tbl, stretch=1)
         
         defer_initial_load(self, self.refresh_data)
+
+    def _configure_register_table_widths(self):
+        header = self.tbl.horizontalHeader()
+        header.setStretchLastSection(False)
+        header.setMinimumSectionSize(80)
+        for column in range(self.tbl.columnCount()):
+            header.setSectionResizeMode(column, QHeaderView.Interactive)
+
+        self.tbl.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.tbl.setTextElideMode(Qt.ElideNone)
+        self.tbl.setWordWrap(False)
+        self._resize_register_columns_to_contents()
+
+    def _resize_register_columns_to_contents(self):
+        self.tbl.resizeColumnsToContents()
+        for column, minimum_width in self.COLUMN_MIN_WIDTHS.items():
+            if column < self.tbl.columnCount() and self.tbl.columnWidth(column) < minimum_width:
+                self.tbl.setColumnWidth(column, minimum_width)
 
     def refresh_data(self):
         self.load_excel_data(reset=True)
@@ -591,6 +621,24 @@ class ClientExcelTab(QWidget):
                     if item is not None:
                         item.setBackground(QColor(background))
                         item.setToolTip(tooltip)
+
+            self._refresh_row_tooltips(row)
+
+        self._resize_register_columns_to_contents()
+
+    def _refresh_row_tooltips(self, row):
+        for column in range(self.tbl.columnCount()):
+            item = self.tbl.item(row, column)
+            if item is None:
+                continue
+            text = item.text()
+            existing = item.toolTip()
+            if not text:
+                continue
+            if existing and existing != text:
+                item.setToolTip(f"{existing}\n{text}")
+            else:
+                item.setToolTip(text)
 
     def _update_loaded_summary(self):
         unique_documents = []
