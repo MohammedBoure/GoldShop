@@ -625,8 +625,10 @@ class ClientPaymentManagerTests(unittest.TestCase):
         result = manager.get_payments_by_client(7)
         self.assertEqual(result[0]["operation_number"], "VRS-000014")
         self.assertEqual(result[1]["operation_number"], "")
-        self.assertEqual(cursor.executed[0][1], (7, 7))
+        self.assertEqual(cursor.executed[0][1], (7, 7, 7))
         self.assertIn("ClientWalletTransactions", cursor.executed[0][0])
+        self.assertIn("LEGACY_CLIENT_CREDIT", cursor.executed[0][0])
+        self.assertIn("LEGACY_OPENING_BALANCE", cursor.executed[0][0])
 
     def test_payment_history_date_range_is_applied_and_numbers_are_normalized(self):
         cursor = ScriptedCursor(responses=[[{"versement_operation_id": 18, "operation_number": ""}]])

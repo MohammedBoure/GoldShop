@@ -103,7 +103,7 @@ class SupplierStatementDialogTests(unittest.TestCase):
             user_id=9,
         )
         self.assertEqual(dialog.table.item(0, 3).text(), "LEGACY_IMPORT")
-        self.assertEqual(dialog.table.item(0, 4).text(), "IMPORT / A REVOIR")
+        self.assertEqual(dialog.table.item(0, 4).text(), "Crédit ancien / A REVOIR")
         self.assertIn("LegacyImportRows:7", dialog.txt_detail.toPlainText())
         self.assertIn("Ouverture", dialog.lbl_opening.text())
         self.assertEqual(dialog.btn_export.property("permission_key"), "supplier_statement_export")
@@ -114,6 +114,7 @@ class SupplierStatementDialogTests(unittest.TestCase):
         statement = sample_statement()
         statement["rows"][0].update({
             "source_kind": "SUPPLIER_CREDIT",
+            "operation_type": "OPENING_BALANCE",
             "requires_review": False,
             "is_imported": False,
         })
@@ -122,7 +123,7 @@ class SupplierStatementDialogTests(unittest.TestCase):
         dialog = SupplierStatementDialog(manager, 2, "Supplier Anonymous")
         self.addCleanup(dialog.close)
 
-        self.assertEqual(dialog.table.item(0, 4).text(), "CRÉDIT FOURNISSEUR")
+        self.assertEqual(dialog.table.item(0, 4).text(), "Balance initiale")
         self.assertEqual(dialog.table.item(0, 3).text(), "SUPPLIER_CREDIT")
 
     def test_statement_dialog_exports_current_report(self):

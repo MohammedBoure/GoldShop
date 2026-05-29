@@ -393,6 +393,10 @@ class DataLoader:
             ty, clr = "Acompte", "#e67e22"
         elif ptype == 'WALLET_USE':
             ty, clr = "Solde Utilisé", "#8e44ad"
+        elif ptype == 'LEGACY_OPENING_BALANCE':
+            ty, clr = "Balance initiale", "#b9770e"
+        elif ptype == 'LEGACY_CLIENT_CREDIT':
+            ty, clr = "Crédit ancien", "#8e44ad"
         else:
             ty, clr = "Paiement", "#2980b9"
 
@@ -407,20 +411,20 @@ class DataLoader:
         child.setText(3, t.get('notes', ''))
         child.setForeground(3, QColor("#7f8c8d"))
 
-        btn_del = QPushButton("🗑️")
-        btn_del.setToolTip("Supprimer ce paiement")
-        btn_del.setStyleSheet(
-            "background-color:#e74c3c;color:white;border-radius:5px;"
-            "font-weight:bold;padding:3px 8px;font-size:12px;"
-        )
-        btn_del.setCursor(Qt.PointingHandCursor)
-        btn_del.clicked.connect(lambda _, p=t: d._delete_payment(p))
-
         dw = QWidget()
         dl = QHBoxLayout(dw)
         dl.setContentsMargins(3, 3, 3, 3)
         dl.setAlignment(Qt.AlignCenter)
-        dl.addWidget(btn_del)
+        if ptype not in {'LEGACY_CLIENT_CREDIT', 'LEGACY_OPENING_BALANCE'}:
+            btn_del = QPushButton("🗑️")
+            btn_del.setToolTip("Supprimer ce paiement")
+            btn_del.setStyleSheet(
+                "background-color:#e74c3c;color:white;border-radius:5px;"
+                "font-weight:bold;padding:3px 8px;font-size:12px;"
+            )
+            btn_del.setCursor(Qt.PointingHandCursor)
+            btn_del.clicked.connect(lambda _, p=t: d._delete_payment(p))
+            dl.addWidget(btn_del)
         d.tree_history.setItemWidget(child, 4, dw)
 
     def _populate_free_payments(self, free_payments, font_bold):

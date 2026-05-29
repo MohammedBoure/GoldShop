@@ -292,6 +292,8 @@ class SupplierStatementManager:
         for operation_id, document in documents.items():
             document["delta"] = operation_deltas.get(operation_id, self._empty_balance())
             document["is_imported"] = document["source_kind"] == "LEGACY_IMPORT"
+            document["is_supplier_credit"] = document["source_kind"] == "SUPPLIER_CREDIT"
+            document["source_label"] = self._source_label(document)
             document["requires_review"] = any(
                 bool(line.get("requires_review")) for line in document["lines"]
             )
@@ -314,6 +316,7 @@ class SupplierStatementManager:
                 "description": row.get("description") or "",
                 "status": "POSTED",
                 "source_kind": "LEGACY_TRANSACTION",
+                "source_label": "Crédit ancien",
                 "legacy_batch_id": None,
                 "supplier_account_id": mapped_account,
                 "account_code": account.get("code") or "DEFAULT",
@@ -322,6 +325,7 @@ class SupplierStatementManager:
                 "reference_metal_name": account.get("reference_metal_name") or "",
                 "delta": delta,
                 "is_imported": False,
+                "is_supplier_credit": False,
                 "requires_review": False,
                 "is_corrected": False,
                 "lines": [{
@@ -380,8 +384,21 @@ class SupplierStatementManager:
             "documents": ordered_documents,
             "rows": flat_rows,
             "closing_balance": self._copy_balance(running),
-            "includes_legacy": any(row["source_kind"] == "LEGACY_TRANSACTION" for row in ordered_documents),
+            "includes_legacy": any(
+                row["source_kind"] in {"LEGACY_TRANSACTION", "SUPPLIER_CREDIT"}
+                for row in ordered_documents
+            ),
         }
+
+    @staticmethod
+    def _source_label(document: Dict[str, Any]) -> str:
+        source_kind = str(document.get("source_kind") or "MANUAL").upper()
+        operation_type = str(document.get("operation_type") or "").upper()
+        if source_kind == "SUPPLIER_CREDIT" and operation_type == "OPENING_BALANCE":
+            return "Balance initiale"
+        if source_kind in {"SUPPLIER_CREDIT", "LEGACY_IMPORT", "LEGACY_TRANSACTION"}:
+            return "Crédit ancien"
+        return "Normal"
 
     def get_supplier_debt_summary(self, user_id: int = None) -> Dict[str, Any]:
         """Return balances by supplier/account with a 750-per-mille gold equivalent."""

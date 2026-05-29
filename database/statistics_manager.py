@@ -169,6 +169,7 @@ class StatisticsManager:
                     SELECT DATE(sale_date) as date, SUM(final_amount) as daily_value
                     FROM Sales
                     WHERE sale_date >= DATE_SUB(CURDATE(), INTERVAL %s DAY)
+                      AND COALESCE(source_type, 'NORMAL') = 'NORMAL'
                     GROUP BY DATE(sale_date)
                     ORDER BY date ASC
                 """
@@ -184,21 +185,27 @@ class StatisticsManager:
                 cursor = conn.cursor(dictionary=True)
                 query = """
                     SELECT
-                        DATE(transaction_date) as date,
+                        DATE(t.transaction_date) as date,
                         SUM(
                             CASE
-                                WHEN COALESCE(amount_credit, 0) <> 0 OR COALESCE(amount_debit, 0) <> 0
-                                    THEN COALESCE(amount_credit, 0)
-                                WHEN currency_id = 1
-                                    THEN amount
+                                WHEN COALESCE(t.amount_credit, 0) <> 0 OR COALESCE(t.amount_debit, 0) <> 0
+                                    THEN COALESCE(t.amount_credit, 0)
+                                WHEN t.currency_id = 1
+                                    THEN t.amount
                                 ELSE 0
                             END
                         ) as daily_cost
-                    FROM SupplierTransactions
-                    WHERE UPPER(type) LIKE 'PURCHASE%'
-                      AND transaction_date >= DATE_SUB(CURDATE(), INTERVAL %s DAY)
-                    GROUP BY DATE(transaction_date)
-                    ORDER BY DATE(transaction_date) ASC
+                    FROM SupplierTransactions t
+                    LEFT JOIN SupplierOperations so ON so.id = t.operation_id
+                    WHERE UPPER(t.type) LIKE 'PURCHASE%'
+                      AND (
+                          t.operation_id IS NULL
+                          OR COALESCE(so.source_kind, 'MANUAL') <> 'SUPPLIER_CREDIT'
+                          OR so.operation_type = 'GOODS_RECEIPT'
+                      )
+                      AND t.transaction_date >= DATE_SUB(CURDATE(), INTERVAL %s DAY)
+                    GROUP BY DATE(t.transaction_date)
+                    ORDER BY DATE(t.transaction_date) ASC
                 """
                 cursor.execute(query, (days,))
                 return cursor.fetchall()

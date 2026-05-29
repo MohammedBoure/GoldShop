@@ -435,6 +435,17 @@ class ClientExcelTab(QWidget):
 
         return " | ".join([" - ".join(prefix_parts)] + details)
 
+    @staticmethod
+    def _source_badge(transaction):
+        source_type = str(transaction.get('source_type') or '').upper()
+        if source_type == 'LEGACY_CLIENT_CREDIT':
+            return "Crédit ancien"
+        if source_type == 'LEGACY_OPENING_BALANCE':
+            return "Balance initiale"
+        if source_type:
+            return "Normal"
+        return ""
+
     def _append_data_to_table(self, data):
         start_row = self.tbl.rowCount()
         self.tbl.setRowCount(start_row + len(data))
@@ -444,6 +455,8 @@ class ClientExcelTab(QWidget):
             
             record_type = t.get('record_type') or 'SALE'
             is_legacy_credit = self._is_legacy_credit(t)
+            source_badge = self._source_badge(t)
+            is_opening_balance = str(t.get('source_type') or '').upper() == 'LEGACY_OPENING_BALANCE'
             sale_id = t.get('sale_id')
             if record_type == 'SALE' and not sale_id and not is_legacy_credit:
                 sale_id = t.get('NO')
@@ -471,11 +484,15 @@ class ClientExcelTab(QWidget):
                 type_text += f"\n{payment_count} paiements"
             if is_legacy_credit:
                 type_text = "Crédit ancien" if record_type == 'SALE' else f"{type_text}\nCrédit ancien"
+            elif is_opening_balance:
+                type_text = "Balance initiale" if record_type == 'SALE' else f"{type_text}\nBalance initiale"
             it_type = QTableWidgetItem(type_text)
             it_type.setTextAlignment(Qt.AlignCenter)
             it_type.setFont(QFont("", -1, QFont.Bold))
             if is_legacy_credit:
                 nature_color = "#8e44ad"
+            elif is_opening_balance:
+                nature_color = "#b9770e"
             else:
                 nature_color = "#2980b9" if record_type == 'SALE' else "#0f8f83"
             it_type.setForeground(QColor(nature_color))
@@ -550,15 +567,30 @@ class ClientExcelTab(QWidget):
             it_state.setForeground(QColor(state_color))
             self.tbl.setItem(row, 12, it_state)
 
-            observation = self._legacy_observation(t) if is_legacy_credit else str(t.get('Observation') or '')
+            if is_legacy_credit:
+                observation = self._legacy_observation(t)
+            else:
+                raw_observation = str(t.get('Observation') or '').strip()
+                if source_badge:
+                    observation = (
+                        f"{source_badge} | {raw_observation}"
+                        if raw_observation else source_badge
+                    )
+                else:
+                    observation = raw_observation
             self.tbl.setItem(row, 13, QTableWidgetItem(observation))
 
-            if is_legacy_credit:
+            if is_legacy_credit or is_opening_balance:
+                tooltip = (
+                    "Crédit client ancien publié"
+                    if is_legacy_credit else "Balance initiale publiée"
+                )
+                background = "#f7f0fb" if is_legacy_credit else "#fff8e1"
                 for column in range(self.tbl.columnCount()):
                     item = self.tbl.item(row, column)
                     if item is not None:
-                        item.setBackground(QColor("#f7f0fb"))
-                        item.setToolTip("Crédit client ancien publié")
+                        item.setBackground(QColor(background))
+                        item.setToolTip(tooltip)
 
     def _update_loaded_summary(self):
         unique_documents = []

@@ -155,11 +155,7 @@ class SupplierStatementDialog(QDialog):
                 float(record.get("running_gold_weight") or 0)
                 + float(record.get("running_silver_weight") or 0)
             )
-            flags = []
-            if record.get("is_imported"):
-                flags.append("IMPORT")
-            if record.get("source_kind") == "SUPPLIER_CREDIT":
-                flags.append("CRÉDIT FOURNISSEUR")
+            flags = [self._source_badge(record)]
             if record.get("requires_review"):
                 flags.append("A REVOIR")
             if record.get("is_corrected"):
@@ -193,10 +189,23 @@ class SupplierStatementDialog(QDialog):
                 elif record.get("is_corrected"):
                     item.setBackground(QColor("#f8d7da"))
                 elif record.get("source_kind") == "SUPPLIER_CREDIT":
-                    item.setBackground(QColor("#eaf7ef"))
+                    item.setBackground(QColor("#fff4db"))
                 elif record.get("is_imported"):
                     item.setBackground(QColor("#d9edf7"))
                 self.table.setItem(row, column, item)
+
+    @staticmethod
+    def _source_badge(record) -> str:
+        label = str(record.get("source_label") or "").strip()
+        if label:
+            return label
+        source_kind = str(record.get("source_kind") or "MANUAL").upper()
+        operation_type = str(record.get("operation_type") or "").upper()
+        if source_kind == "SUPPLIER_CREDIT" and operation_type == "OPENING_BALANCE":
+            return "Balance initiale"
+        if source_kind in {"SUPPLIER_CREDIT", "LEGACY_IMPORT", "LEGACY_TRANSACTION"}:
+            return "Crédit ancien"
+        return "Normal"
 
     @staticmethod
     def _format(value, decimals: int) -> str:

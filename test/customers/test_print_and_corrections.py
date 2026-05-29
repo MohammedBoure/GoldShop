@@ -515,6 +515,24 @@ class ClientExcelTabTests(QtWidgetTestCase):
         self.assertEqual(tab.tbl.item(0, 13).text(), "")
         self.assertEqual(tab.tbl.item(0, 0).data(tab.ROLE_SALE_ID), 321)
 
+    def test_source_badges_show_normal_and_opening_balance(self):
+        tab, _manager = self.make_tab()
+        normal = dict(self.rows()[0], source_type="NORMAL")
+        opening = dict(
+            self.rows()[0],
+            NO="OPEN-001",
+            sale_id=902,
+            source_type="LEGACY_OPENING_BALANCE",
+            Observation="Initial balance",
+        )
+
+        tab._append_data_to_table([normal, opening])
+
+        self.assertEqual(tab.tbl.item(0, 13).text(), "Normal")
+        self.assertEqual(tab.tbl.item(1, 1).text(), "Balance initiale")
+        self.assertIn("Balance initiale", tab.tbl.item(1, 13).text())
+        self.assertEqual(tab.tbl.item(1, 0).background().color(), QColor("#fff8e1"))
+
     def test_selection_opens_sale_payments_for_linked_vrs_and_details_for_free_vrs(self):
         tab, _manager = self.make_tab()
         tab._append_data_to_table(self.rows()[1:])

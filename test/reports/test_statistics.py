@@ -77,12 +77,16 @@ class DashboardMetricsTests(unittest.TestCase):
         manager = StatisticsManager(FakeDB(FakeConnection(cursor)))
         self.assertEqual(manager.get_sales_trend(12)[0]["daily_value"], 44)
         self.assertEqual(cursor.executed[0][1], (12,))
+        self.assertIn("COALESCE(source_type, 'NORMAL') = 'NORMAL'", cursor.executed[0][0])
 
     def test_purchase_trend_passes_requested_day_window(self):
         cursor = ScriptedCursor(responses=[[{"date": "2026-01-01", "daily_cost": 33}]])
         manager = StatisticsManager(FakeDB(FakeConnection(cursor)))
         self.assertEqual(manager.get_purchases_trend(9)[0]["daily_cost"], 33)
         self.assertEqual(cursor.executed[0][1], (9,))
+        self.assertIn("LEFT JOIN SupplierOperations so", cursor.executed[0][0])
+        self.assertIn("COALESCE(so.source_kind, 'MANUAL') <> 'SUPPLIER_CREDIT'", cursor.executed[0][0])
+        self.assertIn("so.operation_type = 'GOODS_RECEIPT'", cursor.executed[0][0])
 
     def test_active_alerts_formats_dormant_items(self):
         cursor = ScriptedCursor(

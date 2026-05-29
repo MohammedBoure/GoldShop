@@ -502,10 +502,40 @@ class ClientPaymentManager:
                     FROM ClientWalletTransactions cwt
                     WHERE cwt.client_id = %s
                     AND cwt.description NOT LIKE 'ACOMPTE_VENTE|%'
+
+                    UNION ALL
+
+                    SELECT
+                        (-1000000000 - s.id) as id,
+                        s.id as sale_id,
+                        NULL as versement_operation_id,
+                        '' as operation_number,
+                        NULL as inventory_id,
+                        COALESCE(NULLIF(s.final_amount, 0), NULLIF(s.total_amount, 0), NULLIF(s.total_facon, 0), s.remaining_amount, 0) as amount,
+                        CASE
+                            WHEN s.source_type = 'LEGACY_OPENING_BALANCE' THEN 'LEGACY_OPENING_BALANCE'
+                            ELSE 'LEGACY_CLIENT_CREDIT'
+                        END as payment_type,
+                        CONCAT(
+                            CASE WHEN COALESCE(s.legacy_source_ref, '') <> '' THEN CONCAT(s.legacy_source_ref, ' | ') ELSE '' END,
+                            COALESCE(NULLIF(s.legacy_description, ''), 'Crédit client ancien')
+                        ) as notes,
+                        s.sale_date as payment_date,
+                        COALESCE(s.paid_amount, 0.0) as used_amount,
+                        COALESCE(s.remaining_amount, 0.0) as remaining_amount,
+                        0.0 as metal_rate_at_payment,
+                        COALESCE(NULLIF(s.total_weight, 0), s.remaining_weight, 0.0) as purchased_weight,
+                        0.0 as metal_purity_at_payment,
+                        NULL as source_payment_id,
+                        COALESCE(NULLIF(s.legacy_description, ''), 'Crédit client ancien') as product_name,
+                        NULL as barcode
+                    FROM Sales s
+                    WHERE s.client_id = %s
+                      AND s.source_type IN ('LEGACY_CLIENT_CREDIT', 'LEGACY_OPENING_BALANCE')
                     
                     ORDER BY payment_date DESC
                 """
-                cursor.execute(query, (client_id, client_id))
+                cursor.execute(query, (client_id, client_id, client_id))
                 return self._normalize_operation_numbers(cursor.fetchall())
         except Exception as e:
             logging.error(f"Error retrieving client payments {client_id}: {e}")
