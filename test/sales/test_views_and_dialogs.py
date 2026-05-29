@@ -315,6 +315,17 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
             "remaining_weight": 1.5,
             "total_weight": 2.0,
             "payment_status": "Partial",
+            "items": [{
+                "item_name": "Bague Lotus",
+                "category_name": "Bagues",
+                "metal_invoice_name": "Or",
+                "metal_purity": 750,
+                "supplier_name": "Atelier Nord",
+                "sold_weight": 2.0,
+                "sold_price": 20000,
+                "item_paid_weight": 0.5,
+                "is_delivered": True,
+            }],
             "payments_history": [],
         }
         manager = SimpleNamespace(sales=SimpleNamespace(get_sale_details=lambda _sale_id: details))
@@ -327,6 +338,11 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.assertTrue(dialog.windowState() & Qt.WindowMaximized)
         self.assertIn("Reste", dialog.lbl_remaining.text())
         self.assertEqual(dialog.items_table.rowCount(), 1)
+        article_text = dialog.items_table.item(0, 0).text()
+        self.assertIn("Bague Lotus", article_text)
+        self.assertIn("Bagues", article_text)
+        self.assertIn("750", article_text)
+        self.assertIn("Atelier Nord", article_text)
 
     def test_sale_versement_entry_does_not_offer_free_deposit_mode(self):
         details = {

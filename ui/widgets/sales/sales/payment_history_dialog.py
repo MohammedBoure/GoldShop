@@ -35,6 +35,61 @@ from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 from ui.tools.virtual_numpad import VirtualNumpad
 
 
+def _clean_text(value) -> str:
+    return str(value or "").strip()
+
+
+def _format_purity(value) -> str:
+    if value in (None, ""):
+        return ""
+    try:
+        numeric = float(value)
+        text = f"{numeric:.0f}" if numeric.is_integer() else f"{numeric:g}"
+    except (TypeError, ValueError):
+        text = str(value).strip()
+    if not text:
+        return ""
+    return text if "‰" in text else f"{text}‰"
+
+
+def _product_line(item: dict) -> str:
+    name = (
+        _clean_text(item.get("item_name"))
+        or _clean_text(item.get("name"))
+        or "Article"
+    )
+    category = (
+        _clean_text(item.get("category_name"))
+        or _clean_text(item.get("category"))
+    )
+    metal = (
+        _clean_text(item.get("metal_invoice_name"))
+        or _clean_text(item.get("metal_type_name"))
+        or _clean_text(item.get("metal_name"))
+        or _clean_text(item.get("metal_type"))
+    )
+    purity = _format_purity(
+        item.get("metal_purity")
+        or item.get("metal_purity_at_sale")
+        or item.get("purity_value")
+        or item.get("purity")
+    )
+    supplier = (
+        _clean_text(item.get("supplier_name"))
+        or _clean_text(item.get("supplier"))
+    )
+
+    parts = [name]
+    if category:
+        parts.append(f"Catégorie: {category}")
+    if metal or purity:
+        metal_text = " ".join(part for part in (metal, purity) if part)
+        parts.append(f"Métal/Titre: {metal_text}")
+    if supplier:
+        parts.append(f"Fournisseur: {supplier}")
+    return " | ".join(parts)
+
+
 class VersementEntryDialog(QDialog):
     """Saisie commune pour versement produit, crédit client et versement libre."""
 
@@ -265,45 +320,16 @@ class VersementEntryDialog(QDialog):
         x = screen_geom.x() + (screen_geom.width() - self.width()) // 2
         self.move(x, screen_geom.y())
 
-    @staticmethod
-    def _clean_text(value) -> str:
-        return str(value or "").strip()
-
-    def _product_line(self, item: dict) -> str:
-        name = (
-            self._clean_text(item.get("item_name"))
-            or self._clean_text(item.get("name"))
-            or "Article"
-        )
-        category = self._clean_text(item.get("category_name"))
-        metal = (
-            self._clean_text(item.get("metal_invoice_name"))
-            or self._clean_text(item.get("metal_type_name"))
-            or self._clean_text(item.get("metal_name"))
-        )
-        purity = self._clean_text(item.get("metal_purity"))
-        supplier = self._clean_text(item.get("supplier_name"))
-
-        parts = [name]
-        if category:
-            parts.append(f"Catégorie: {category}")
-        if metal or purity:
-            metal_text = " ".join(part for part in (metal, purity) if part)
-            parts.append(f"Métal/Titre: {metal_text}")
-        if supplier:
-            parts.append(f"Fournisseur: {supplier}")
-        return " | ".join(parts)
-
     def _product_name_summary(self) -> str:
         items = self.sale_details.get("items") or []
         if items:
-            lines = [self._product_line(item) for item in items[:3]]
+            lines = [_product_line(item) for item in items[:3]]
             if len(items) > 3:
                 lines.append(f"+ {len(items) - 3} autre(s) article(s)")
             return "\n".join(lines)
 
-        legacy_description = self._clean_text(self.sale_details.get("legacy_description"))
-        source_ref = self._clean_text(self.sale_details.get("legacy_source_ref"))
+        legacy_description = _clean_text(self.sale_details.get("legacy_description"))
+        source_ref = _clean_text(self.sale_details.get("legacy_source_ref"))
         if legacy_description or source_ref:
             parts = [part for part in ("Crédit client", legacy_description, source_ref) if part]
             return " | ".join(parts)
@@ -703,18 +729,20 @@ class PaymentHistoryDialog(QDialog):
             sold_weight = float(item.get("sold_weight") or item.get("weight") or 0)
             paid_weight = float(item.get("item_paid_weight") or 0)
             remaining_weight = max(0.0, sold_weight - paid_weight)
-            self._set_item_cell(row, 0, item.get("item_name") or item.get("name") or "-")
+            self._set_item_cell(row, 0, _product_line(item))
             self._set_item_cell(row, 1, f"{sold_weight:.3f} g")
             self._set_item_cell(row, 2, f"{float(item.get('sold_price') or 0):,.2f} DA")
             self._set_item_cell(row, 3, f"{paid_weight:.3f} g")
             self._set_item_cell(row, 4, f"{remaining_weight:.3f} g")
             self._set_item_cell(row, 5, "Livre" if item.get("is_delivered") else "En attente")
+            self.items_table.setRowHeight(row, max(self.items_table.rowHeight(row), 64))
 
         self.items_title.setVisible(bool(self.sale_id))
         self.items_table.setVisible(bool(self.sale_id))
 
     def _set_item_cell(self, row: int, column: int, text: str):
         item = QTableWidgetItem(str(text))
+        item.setToolTip(str(text))
         if column > 0:
             item.setTextAlignment(Qt.AlignCenter)
         self.items_table.setItem(row, column, item)
