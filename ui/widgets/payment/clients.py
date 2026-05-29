@@ -49,7 +49,7 @@ class ClientExcelTab(QWidget):
         top_bar = QHBoxLayout()
         
         self.search_bar = QLineEdit()
-        self.search_bar.setPlaceholderText("🔍 Rechercher par nom, facture ou VRS...")
+        self.search_bar.setPlaceholderText("🔍 Rechercher par nom, facture, VRS ou référence crédit...")
         self.search_bar.setFixedHeight(45)
         self.search_bar.setStyleSheet("font-size: 15px; padding: 5px 10px; border: 1px solid #bdc3c7; border-radius: 6px;")
         self.search_bar.textChanged.connect(lambda: self.search_timer.start())
@@ -423,7 +423,7 @@ class ClientExcelTab(QWidget):
         legacy_source_ref = str(transaction.get('legacy_source_ref') or '').strip()
         legacy_description = str(transaction.get('legacy_description') or '').strip()
 
-        prefix_parts = ["Ancien Excel"]
+        prefix_parts = ["Crédit client ancien"]
         if legacy_source_ref:
             prefix_parts.append(legacy_source_ref)
 
@@ -553,28 +553,44 @@ class ClientExcelTab(QWidget):
             observation = self._legacy_observation(t) if is_legacy_credit else str(t.get('Observation') or '')
             self.tbl.setItem(row, 13, QTableWidgetItem(observation))
 
+            if is_legacy_credit:
+                for column in range(self.tbl.columnCount()):
+                    item = self.tbl.item(row, column)
+                    if item is not None:
+                        item.setBackground(QColor("#f7f0fb"))
+                        item.setToolTip("Crédit client ancien publié")
+
     def _update_loaded_summary(self):
-        factures = sum(1 for row in self.loaded_documents if row.get('document_type') == 'FACTURE')
-        versements = sum(1 for row in self.loaded_documents if row.get('document_type') == 'VERSEMENT')
+        unique_documents = []
+        seen_keys = set()
+        for row in self.loaded_documents:
+            key = self._document_key(row)
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
+            unique_documents.append(row)
+
+        factures = sum(1 for row in unique_documents if row.get('document_type') == 'FACTURE')
+        versements = sum(1 for row in unique_documents if row.get('document_type') == 'VERSEMENT')
         available = sum(
             float(row.get('Disponible') or 0)
-            for row in self.loaded_documents
+            for row in unique_documents
             if row.get('versement_type') == 'LIBRE'
         )
         debt = sum(
             float(row.get('Reste_DA') or 0)
-            for row in self.loaded_documents
+            for row in unique_documents
             if row.get('document_type') == 'FACTURE'
         )
         legacy_factures = [
-            row for row in self.loaded_documents
+            row for row in unique_documents
             if row.get('document_type') == 'FACTURE' and self._is_legacy_credit(row)
         ]
         legacy_count = len(legacy_factures)
         legacy_debt = sum(float(row.get('Reste_DA') or row.get('reste_da') or 0) for row in legacy_factures)
         legacy_weight = sum(float(row.get('Reste_g') or row.get('reste_g') or 0) for row in legacy_factures)
         summary = (
-            f"Résultats chargés : {len(self.loaded_documents)} document(s)  |  "
+            f"Résultats chargés : {len(unique_documents)} document(s)  |  "
             f"Factures : {factures}  |  Versements : {versements}  |  "
             f"Disponible libre : {available:,.2f} DA  |  Dette factures : {debt:,.2f} DA"
         )
@@ -628,7 +644,7 @@ class ClientExcelTab(QWidget):
         batch_id = no_item.data(self.ROLE_LEGACY_BATCH_ID)
         description = str(no_item.data(self.ROLE_LEGACY_DESCRIPTION) or "").strip()
 
-        lines = ["Origine : Ancien Excel"]
+        lines = ["Origine : Crédit client ancien"]
         if source_ref:
             lines.append(f"Référence : {source_ref}")
         if batch_id:
@@ -636,7 +652,7 @@ class ClientExcelTab(QWidget):
         if description:
             lines.append(f"Description : {description}")
         if len(lines) == 1:
-            lines.append("Aucune information de batch ou de référence n'est disponible pour cette ligne.")
+            lines.append("Aucune information de source n'est disponible pour cette ligne.")
 
         QMessageBox.information(self, "Origine crédit", "\n".join(lines))
 
@@ -665,10 +681,11 @@ class ClientExcelTab(QWidget):
         PaymentHistoryDialog(int(sale_id), self.manager, parent=self).exec()
 
     def _open_selected_client_details(self):
-        current_row = self.tbl.currentRow()
-        if current_row < 0: return
-        
-        client_id = self.tbl.item(current_row, 0).data(self.ROLE_CLIENT_ID)
+        no_item = self._selected_no_item()
+        if no_item is None:
+            return
+
+        client_id = no_item.data(self.ROLE_CLIENT_ID)
         
         if not client_id:
             QMessageBox.warning(self, "Erreur", "Données du client introuvables.")

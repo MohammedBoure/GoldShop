@@ -469,6 +469,9 @@ class ClientExcelTabTests(QtWidgetTestCase):
     def test_source_filter_forwards_legacy_credit_choice(self):
         tab, manager = self.make_tab()
         manager.sales.get_excel_style_transactions_paginated.return_value = []
+        self.assertEqual(tab.combo_source.itemText(0), "Tous les crédits")
+        self.assertEqual(tab.combo_source.itemText(1), "Ventes normales")
+        self.assertEqual(tab.combo_source.itemText(2), "Crédit client ancien")
         tab.combo_source.blockSignals(True)
         tab.combo_source.setCurrentIndex(2)
         tab.combo_source.blockSignals(False)
@@ -556,8 +559,10 @@ class ClientExcelTabTests(QtWidgetTestCase):
 
         self.assertEqual(tab.tbl.item(0, 1).text(), "Crédit ancien")
         self.assertEqual(tab.tbl.item(0, 1).foreground().color(), QColor("#8e44ad"))
+        self.assertEqual(tab.tbl.item(0, 0).background().color(), QColor("#f7f0fb"))
+        self.assertIn("Crédit client ancien", tab.tbl.item(0, 0).toolTip())
         observation = tab.tbl.item(0, 13).text()
-        self.assertIn("Ancien Excel", observation)
+        self.assertIn("Crédit client ancien", observation)
         self.assertIn("CC-2026-R9", observation)
         self.assertIn("Solde repris", observation)
 
@@ -663,7 +668,7 @@ class ClientExcelTabTests(QtWidgetTestCase):
             tab._show_legacy_source_info()
 
         information.assert_called_once()
-        self.assertIn("Ancien Excel", information.call_args.args[2])
+        self.assertIn("Crédit client ancien", information.call_args.args[2])
 
     def test_legacy_credit_correction_is_blocked_even_for_admin(self):
         tab, _manager = self.make_tab(can_correct_sales=True)
@@ -706,6 +711,24 @@ class ClientExcelTabTests(QtWidgetTestCase):
         self.assertIn("Dette ancienne : 150.00 DA", summary)
         self.assertIn("Poids ancien : 1.25 g", summary)
         self.assertNotIn("999.00", summary)
+
+    def test_summary_deduplicates_legacy_factures_even_if_loaded_twice(self):
+        tab, _manager = self.make_tab()
+        legacy_facture = dict(
+            self.rows()[0],
+            source_type="LEGACY_CLIENT_CREDIT",
+            is_legacy_credit=True,
+            Reste_DA=Decimal("150.00"),
+            Reste_g=Decimal("1.25"),
+        )
+        tab.loaded_documents = [legacy_facture, dict(legacy_facture)]
+
+        tab._update_loaded_summary()
+
+        summary = tab.lbl_summary.text()
+        self.assertIn("Crédit ancien : 1", summary)
+        self.assertIn("Dette ancienne : 150.00 DA", summary)
+        self.assertNotIn("300.00", summary)
 
     def test_summary_does_not_double_count_legacy_duplicate_from_lazy_pages(self):
         tab, manager = self.make_tab()
@@ -874,6 +897,21 @@ class ClientExcelTabTests(QtWidgetTestCase):
         )
         dialog.return_value.showMaximized.assert_called_once_with()
         dialog.return_value.exec.assert_called_once_with()
+        tab.load_excel_data.assert_called_once_with(reset=True)
+
+    def test_client_details_uses_selected_row_when_current_row_is_not_set(self):
+        cursor = ScriptedCursor(responses=[{"id": 8, "name": "Aya"}])
+        tab, _manager = self.make_tab(can_correct_sales=True)
+        tab.manager.db = FakeDB(FakeConnection(cursor))
+        tab._append_data_to_table([self.rows()[0]])
+        tab.tbl.clearSelection()
+        tab.tbl.item(0, 0).setSelected(True)
+        tab.load_excel_data = MagicMock()
+
+        with patch("ui.dialogs.customer_detail_dialog.CustomerDetailDialog") as dialog:
+            tab._open_selected_client_details()
+
+        dialog.assert_called_once()
         tab.load_excel_data.assert_called_once_with(reset=True)
 
     def test_unlinked_versement_cannot_open_facture_payments(self):
