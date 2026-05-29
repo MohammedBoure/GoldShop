@@ -484,6 +484,10 @@ class ClientExcelTabTests(QtWidgetTestCase):
         self.assertFalse(tab.tbl.wordWrap())
         self.assertEqual(header.sectionResizeMode(5), QHeaderView.Interactive)
         self.assertEqual(header.sectionResizeMode(13), QHeaderView.Interactive)
+        self.assertTrue(tab.tbl.isSortingEnabled())
+        self.assertTrue(header.isSortIndicatorShown())
+        self.assertEqual(header.sortIndicatorSection(), 4)
+        self.assertEqual(header.sortIndicatorOrder(), Qt.DescendingOrder)
 
         long_object = "Bracelet or 750 avec certificat fournisseur Atelier Nord et gravure detaillee"
         long_observation = "Crédit client avec observation complete visible dans le registre"
@@ -496,6 +500,29 @@ class ClientExcelTabTests(QtWidgetTestCase):
         self.assertGreaterEqual(tab.tbl.horizontalHeader().length(), sum(tab.COLUMN_MIN_WIDTHS.values()))
         self.assertEqual(tab.tbl.item(0, 5).toolTip(), long_object)
         self.assertEqual(tab.tbl.item(0, 13).toolTip(), long_observation)
+
+    def test_register_table_sorts_by_date_desc_by_default_and_numeric_headers(self):
+        tab, _manager = self.make_tab()
+        old_row = dict(
+            self.rows()[0],
+            NO="OLD",
+            Dates=datetime.datetime(2026, 5, 1, 8, 0),
+            Vers=900,
+        )
+        new_row = dict(
+            self.rows()[1],
+            NO="NEW",
+            Dates=datetime.datetime(2026, 5, 24, 8, 0),
+            Vers=10,
+        )
+
+        tab._append_data_to_table([old_row, new_row])
+
+        self.assertEqual(tab.tbl.item(0, 0).text(), "NEW")
+
+        tab.tbl.sortItems(8, Qt.DescendingOrder)
+
+        self.assertEqual(tab.tbl.item(0, 0).text(), "OLD")
 
     def test_loading_documents_forwards_filters_and_keeps_vrs_as_primary_number(self):
         tab, manager = self.make_tab()

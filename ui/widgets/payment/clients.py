@@ -7,8 +7,48 @@ from PySide6.QtWidgets import (
 from PySide6.QtGui import QFont, QColor
 from PySide6.QtCore import Qt, QTimer, QDate
 
+from datetime import datetime
 import qtawesome as qta
 from ui.deferred_loading import defer_initial_load
+
+SORT_VALUE_ROLE = Qt.UserRole + 1000
+
+
+class SortableTableWidgetItem(QTableWidgetItem):
+    def __lt__(self, other):
+        left = self.data(SORT_VALUE_ROLE)
+        right = other.data(SORT_VALUE_ROLE) if other is not None else None
+        if left is not None and right is not None:
+            try:
+                return left < right
+            except TypeError:
+                return str(left).casefold() < str(right).casefold()
+        return super().__lt__(other)
+
+
+def _text_sort_value(value):
+    return str(value or "").casefold()
+
+
+def _date_sort_value(value):
+    if hasattr(value, "timestamp"):
+        try:
+            return float(value.timestamp())
+        except (TypeError, ValueError, OSError):
+            pass
+    text = str(value or "").strip()
+    for date_format in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(text, date_format).timestamp()
+        except ValueError:
+            continue
+    return _text_sort_value(text)
+
+
+def _register_item(text, sort_value=None):
+    item = SortableTableWidgetItem(str(text))
+    item.setData(SORT_VALUE_ROLE, _text_sort_value(text) if sort_value is None else sort_value)
+    return item
 
 class ClientExcelTab(QWidget):
     ROLE_CLIENT_ID = Qt.UserRole
@@ -224,6 +264,7 @@ class ClientExcelTab(QWidget):
 
         self.tbl.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tbl.customContextMenuRequested.connect(self._show_context_menu)
+        self._enable_register_sorting()
         
         root.addWidget(self.tbl, stretch=1)
         
@@ -233,6 +274,8 @@ class ClientExcelTab(QWidget):
         header = self.tbl.horizontalHeader()
         header.setStretchLastSection(False)
         header.setMinimumSectionSize(80)
+        header.setSectionsClickable(True)
+        header.setSortIndicatorShown(True)
         for column in range(self.tbl.columnCount()):
             header.setSectionResizeMode(column, QHeaderView.Interactive)
 
@@ -240,6 +283,22 @@ class ClientExcelTab(QWidget):
         self.tbl.setTextElideMode(Qt.ElideNone)
         self.tbl.setWordWrap(False)
         self._resize_register_columns_to_contents()
+
+    def _enable_register_sorting(self):
+        header = self.tbl.horizontalHeader()
+        header.setSortIndicator(4, Qt.DescendingOrder)
+        self.tbl.setSortingEnabled(True)
+        self.tbl.sortItems(4, Qt.DescendingOrder)
+
+    def _apply_register_sort(self):
+        if not self.tbl.isSortingEnabled():
+            return
+        header = self.tbl.horizontalHeader()
+        section = header.sortIndicatorSection()
+        if section < 0:
+            section = 4
+            header.setSortIndicator(section, Qt.DescendingOrder)
+        self.tbl.sortItems(section, header.sortIndicatorOrder())
 
     def _resize_register_columns_to_contents(self):
         self.tbl.resizeColumnsToContents()
@@ -477,6 +536,10 @@ class ClientExcelTab(QWidget):
         return ""
 
     def _append_data_to_table(self, data):
+        sorting_enabled = self.tbl.isSortingEnabled()
+        if sorting_enabled:
+            self.tbl.setSortingEnabled(False)
+
         start_row = self.tbl.rowCount()
         self.tbl.setRowCount(start_row + len(data))
         
@@ -491,7 +554,7 @@ class ClientExcelTab(QWidget):
             if record_type == 'SALE' and not sale_id and not is_legacy_credit:
                 sale_id = t.get('NO')
 
-            it_no = QTableWidgetItem(str(t.get('NO', '')))
+            it_no = _register_item(t.get('NO', ''))
             it_no.setData(self.ROLE_CLIENT_ID, t.get('client_id'))
             it_no.setData(self.ROLE_SALE_ID, sale_id)
             it_no.setData(self.ROLE_PAYMENT_ID, t.get('payment_id'))
@@ -516,7 +579,7 @@ class ClientExcelTab(QWidget):
                 type_text = "Crédit client" if record_type == 'SALE' else f"{type_text}\nCrédit client"
             elif is_opening_balance:
                 type_text = "Balance initiale" if record_type == 'SALE' else f"{type_text}\nBalance initiale"
-            it_type = QTableWidgetItem(type_text)
+            it_type = _register_item(type_text)
             it_type.setTextAlignment(Qt.AlignCenter)
             it_type.setFont(QFont("", -1, QFont.Bold))
             if is_legacy_credit:
@@ -529,37 +592,37 @@ class ClientExcelTab(QWidget):
             self.tbl.setItem(row, 1, it_type)
             
             facture_ref = t.get('facture_number') if record_type != 'SALE' else "-"
-            self.tbl.setItem(row, 2, QTableWidgetItem(str(facture_ref or "-")))
-            self.tbl.setItem(row, 3, QTableWidgetItem(t.get('Nom') or 'Inconnu'))
+            self.tbl.setItem(row, 2, _register_item(facture_ref or "-"))
+            self.tbl.setItem(row, 3, _register_item(t.get('Nom') or 'Inconnu'))
             
             date_val = t.get('Dates')
             date_str = date_val.strftime("%Y-%m-%d %H:%M") if hasattr(date_val, 'strftime') else str(date_val or '')
-            self.tbl.setItem(row, 4, QTableWidgetItem(date_str))
+            self.tbl.setItem(row, 4, _register_item(date_str, _date_sort_value(date_val or date_str)))
             
-            self.tbl.setItem(row, 5, QTableWidgetItem(t.get('Objets') or ''))
+            self.tbl.setItem(row, 5, _register_item(t.get('Objets') or ''))
             
             poids_val = t.get('Poids') or t.get('poids') or t.get('poids_g') or t.get('poids_verse') or 0
             poids = float(poids_val)
             
-            it_poids = QTableWidgetItem(f"{poids:.2f}")
+            it_poids = _register_item(f"{poids:.2f}", poids)
             it_poids.setTextAlignment(Qt.AlignCenter)
             self.tbl.setItem(row, 6, it_poids)
             
             prix = float(t.get('Prix') or 0)
             price_text = f"{prix:,.2f}" if record_type == 'SALE' else "-"
-            it_prix = QTableWidgetItem(price_text)
+            it_prix = _register_item(price_text, prix if record_type == 'SALE' else -1.0)
             it_prix.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             self.tbl.setItem(row, 7, it_prix)
             
             vers = float(t.get('Vers') or 0)
-            it_vers = QTableWidgetItem(f"{vers:,.2f}")
+            it_vers = _register_item(f"{vers:,.2f}", vers)
             it_vers.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             it_vers.setForeground(QColor("#27ae60"))
             self.tbl.setItem(row, 8, it_vers)
 
             available = float(t.get('Disponible') or 0.0)
             available_text = f"{available:,.2f}" if versement_type == 'LIBRE' else "-"
-            it_available = QTableWidgetItem(available_text)
+            it_available = _register_item(available_text, available if versement_type == 'LIBRE' else -1.0)
             it_available.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             it_available.setForeground(QColor("#27ae60") if available > 0.05 else QColor("#7f8c8d"))
             it_available.setFont(QFont("", -1, QFont.Bold))
@@ -567,7 +630,7 @@ class ClientExcelTab(QWidget):
 
             reste_da = float(t.get('Reste_DA') or t.get('reste_da') or 0.0)
             debt_text = f"{reste_da:,.2f}" if t.get('facture_number') else "-"
-            it_reste_da = QTableWidgetItem(debt_text)
+            it_reste_da = _register_item(debt_text, reste_da if t.get('facture_number') else -1.0)
             it_reste_da.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             it_reste_da.setForeground(QColor("#c0392b") if reste_da > 0.05 else QColor("#7f8c8d"))
             it_reste_da.setFont(QFont("", -1, QFont.Bold))
@@ -575,7 +638,7 @@ class ClientExcelTab(QWidget):
             
             reste_g = float(t.get('Reste_g') or t.get('reste_g') or 0.0)
             debt_weight_text = f"{reste_g:.2f}" if t.get('facture_number') else "-"
-            it_reste = QTableWidgetItem(debt_weight_text)
+            it_reste = _register_item(debt_weight_text, reste_g if t.get('facture_number') else -1.0)
             it_reste.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             it_reste.setForeground(QColor("#c0392b") if reste_g > 0.005 else QColor("#7f8c8d"))
             it_reste.setFont(QFont("", -1, QFont.Bold))
@@ -590,7 +653,7 @@ class ClientExcelTab(QWidget):
                 "PARTIALLY_USED": "Partiellement utilisé",
                 "FULLY_USED": "Utilisé",
             }
-            it_state = QTableWidgetItem(state_labels.get(etat, etat))
+            it_state = _register_item(state_labels.get(etat, etat))
             it_state.setTextAlignment(Qt.AlignCenter)
             it_state.setFont(QFont("", -1, QFont.Bold))
             state_color = "#c0392b" if etat in {"Partial", "Unpaid"} else "#27ae60"
@@ -608,7 +671,7 @@ class ClientExcelTab(QWidget):
                     )
                 else:
                     observation = raw_observation
-            self.tbl.setItem(row, 13, QTableWidgetItem(observation))
+            self.tbl.setItem(row, 13, _register_item(observation))
 
             if is_legacy_credit or is_opening_balance:
                 tooltip = (
@@ -625,6 +688,9 @@ class ClientExcelTab(QWidget):
             self._refresh_row_tooltips(row)
 
         self._resize_register_columns_to_contents()
+        if sorting_enabled:
+            self.tbl.setSortingEnabled(True)
+            self._apply_register_sort()
 
     def _refresh_row_tooltips(self, row):
         for column in range(self.tbl.columnCount()):
