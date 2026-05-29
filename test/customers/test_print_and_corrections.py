@@ -471,7 +471,7 @@ class ClientExcelTabTests(QtWidgetTestCase):
         manager.sales.get_excel_style_transactions_paginated.return_value = []
         self.assertEqual(tab.combo_source.itemText(0), "Tous les crédits")
         self.assertEqual(tab.combo_source.itemText(1), "Ventes normales")
-        self.assertEqual(tab.combo_source.itemText(2), "Crédit client ancien")
+        self.assertEqual(tab.combo_source.itemText(2), "Crédit client")
         tab.combo_source.blockSignals(True)
         tab.combo_source.setCurrentIndex(2)
         tab.combo_source.blockSignals(False)
@@ -575,12 +575,12 @@ class ClientExcelTabTests(QtWidgetTestCase):
 
         tab._append_data_to_table([row])
 
-        self.assertEqual(tab.tbl.item(0, 1).text(), "Crédit ancien")
+        self.assertEqual(tab.tbl.item(0, 1).text(), "Crédit client")
         self.assertEqual(tab.tbl.item(0, 1).foreground().color(), QColor("#8e44ad"))
         self.assertEqual(tab.tbl.item(0, 0).background().color(), QColor("#f7f0fb"))
-        self.assertIn("Crédit client ancien", tab.tbl.item(0, 0).toolTip())
+        self.assertIn("Crédit client", tab.tbl.item(0, 0).toolTip())
         observation = tab.tbl.item(0, 13).text()
-        self.assertIn("Crédit client ancien", observation)
+        self.assertIn("Crédit client", observation)
         self.assertIn("CC-2026-R9", observation)
         self.assertIn("Solde repris", observation)
 
@@ -686,7 +686,7 @@ class ClientExcelTabTests(QtWidgetTestCase):
             tab._show_legacy_source_info()
 
         information.assert_called_once()
-        self.assertIn("Crédit client ancien", information.call_args.args[2])
+        self.assertIn("Crédit client", information.call_args.args[2])
 
     def test_legacy_credit_correction_is_blocked_even_for_admin(self):
         tab, _manager = self.make_tab(can_correct_sales=True)
@@ -725,9 +725,9 @@ class ClientExcelTabTests(QtWidgetTestCase):
         summary = tab.lbl_summary.text()
         self.assertIn("Factures : 1", summary)
         self.assertIn("Versements : 2", summary)
-        self.assertIn("Crédit ancien : 1", summary)
-        self.assertIn("Dette ancienne : 150.00 DA", summary)
-        self.assertIn("Poids ancien : 1.25 g", summary)
+        self.assertIn("Crédit client : 1", summary)
+        self.assertIn("Solde Crédit client : 150.00 DA", summary)
+        self.assertIn("Poids Crédit client : 1.25 g", summary)
         self.assertNotIn("999.00", summary)
 
     def test_summary_deduplicates_legacy_factures_even_if_loaded_twice(self):
@@ -744,8 +744,8 @@ class ClientExcelTabTests(QtWidgetTestCase):
         tab._update_loaded_summary()
 
         summary = tab.lbl_summary.text()
-        self.assertIn("Crédit ancien : 1", summary)
-        self.assertIn("Dette ancienne : 150.00 DA", summary)
+        self.assertIn("Crédit client : 1", summary)
+        self.assertIn("Solde Crédit client : 150.00 DA", summary)
         self.assertNotIn("300.00", summary)
 
     def test_summary_does_not_double_count_legacy_duplicate_from_lazy_pages(self):
@@ -766,8 +766,8 @@ class ClientExcelTabTests(QtWidgetTestCase):
 
         summary = tab.lbl_summary.text()
         self.assertEqual(len(tab.loaded_documents), 1)
-        self.assertIn("Crédit ancien : 1", summary)
-        self.assertIn("Dette ancienne : 150.00 DA", summary)
+        self.assertIn("Crédit client : 1", summary)
+        self.assertIn("Solde Crédit client : 150.00 DA", summary)
 
     def test_lazy_scroll_loads_next_page_only_when_more_data_is_available(self):
         tab, _manager = self.make_tab()

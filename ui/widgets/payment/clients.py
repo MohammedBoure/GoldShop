@@ -86,7 +86,7 @@ class ClientExcelTab(QWidget):
         self.combo_source.addItems([
             "Tous les crédits",
             "Ventes normales",
-            "Crédit client ancien",
+            "Crédit client",
         ])
         self.combo_source.setStyleSheet("font-size: 14px; font-weight: bold; border: 1px solid #bdc3c7; border-radius: 6px; padding: 5px;")
         self.combo_source.currentIndexChanged.connect(lambda: self.load_excel_data(reset=True))
@@ -286,7 +286,7 @@ class ClientExcelTab(QWidget):
             QMessageBox.warning(
                 self,
                 "Correction refusée",
-                "Ce crédit ancien doit être corrigé par une contre-écriture ou une correction de migration.",
+                "Ce Crédit client doit être corrigé par une contre-écriture ou une correction dédiée.",
             )
             return
         if not self.can_correct_sales:
@@ -423,7 +423,7 @@ class ClientExcelTab(QWidget):
         legacy_source_ref = str(transaction.get('legacy_source_ref') or '').strip()
         legacy_description = str(transaction.get('legacy_description') or '').strip()
 
-        prefix_parts = ["Crédit client ancien"]
+        prefix_parts = ["Crédit client"]
         if legacy_source_ref:
             prefix_parts.append(legacy_source_ref)
 
@@ -439,7 +439,7 @@ class ClientExcelTab(QWidget):
     def _source_badge(transaction):
         source_type = str(transaction.get('source_type') or '').upper()
         if source_type == 'LEGACY_CLIENT_CREDIT':
-            return "Crédit ancien"
+            return "Crédit client"
         if source_type == 'LEGACY_OPENING_BALANCE':
             return "Balance initiale"
         if source_type:
@@ -483,7 +483,7 @@ class ClientExcelTab(QWidget):
             if record_type != 'SALE' and payment_count > 1:
                 type_text += f"\n{payment_count} paiements"
             if is_legacy_credit:
-                type_text = "Crédit ancien" if record_type == 'SALE' else f"{type_text}\nCrédit ancien"
+                type_text = "Crédit client" if record_type == 'SALE' else f"{type_text}\nCrédit client"
             elif is_opening_balance:
                 type_text = "Balance initiale" if record_type == 'SALE' else f"{type_text}\nBalance initiale"
             it_type = QTableWidgetItem(type_text)
@@ -582,7 +582,7 @@ class ClientExcelTab(QWidget):
 
             if is_legacy_credit or is_opening_balance:
                 tooltip = (
-                    "Crédit client ancien publié"
+                    "Crédit client publié"
                     if is_legacy_credit else "Balance initiale publiée"
                 )
                 background = "#f7f0fb" if is_legacy_credit else "#fff8e1"
@@ -628,11 +628,11 @@ class ClientExcelTab(QWidget):
         )
         if legacy_count:
             summary += (
-                f"  |  Crédit ancien : {legacy_count}"
-                f"  |  Dette ancienne : {legacy_debt:,.2f} DA"
+                f"  |  Crédit client : {legacy_count}"
+                f"  |  Solde Crédit client : {legacy_debt:,.2f} DA"
             )
             if legacy_weight > 0.005:
-                summary += f"  |  Poids ancien : {legacy_weight:.2f} g"
+                summary += f"  |  Poids Crédit client : {legacy_weight:.2f} g"
         self.lbl_summary.setText(summary)
 
     def _on_selection_changed(self):
@@ -665,7 +665,7 @@ class ClientExcelTab(QWidget):
             current_row = self.tbl.selectedItems()[0].row()
         type_item = self.tbl.item(current_row, 1) if current_row >= 0 else None
         type_text = type_item.text().lower() if type_item is not None else ""
-        return "cr" in type_text and "ancien" in type_text
+        return "cr" in type_text and ("ancien" in type_text or "client" in type_text)
 
     def _show_legacy_source_info(self, no_item=None):
         no_item = self._selected_no_item() if no_item is None else no_item
@@ -676,11 +676,11 @@ class ClientExcelTab(QWidget):
         batch_id = no_item.data(self.ROLE_LEGACY_BATCH_ID)
         description = str(no_item.data(self.ROLE_LEGACY_DESCRIPTION) or "").strip()
 
-        lines = ["Origine : Crédit client ancien"]
+        lines = ["Origine : Crédit client"]
         if source_ref:
             lines.append(f"Référence : {source_ref}")
         if batch_id:
-            lines.append(f"Batch : {batch_id}")
+            lines.append(f"Lot interne : {batch_id}")
         if description:
             lines.append(f"Description : {description}")
         if len(lines) == 1:
@@ -694,8 +694,8 @@ class ClientExcelTab(QWidget):
             if self._selected_is_legacy_credit():
                 QMessageBox.information(
                     self,
-                    "Crédit ancien",
-                    "Ce crédit ancien n'est pas lié à une facture. Ouvrez les détails du client pour le consulter.",
+                    "Crédit client",
+                    "Ce Crédit client n'est pas lié à une facture. Ouvrez les détails du client pour le consulter.",
                 )
                 return
             QMessageBox.information(self, "Info", "Cette ligne n'est pas liÃ©e Ã  une facture.")

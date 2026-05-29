@@ -75,10 +75,10 @@ class ClientsTab(QWidget):
         self.btn_details.setEnabled(False) 
         self.btn_details.clicked.connect(self.open_client_details)
 
-        self.btn_credit_manage = QPushButton(" Gestion Credit Client")
+        self.btn_credit_manage = QPushButton(" Gestion Crédit client")
         self.btn_credit_manage.setIcon(qta.icon("fa5s.hand-holding-usd", color="#8e44ad"))
         self.btn_credit_manage.setProperty("permission_key", "client_credit_create")
-        self.btn_credit_manage.setProperty("permission_label", "Gerer credit client")
+        self.btn_credit_manage.setProperty("permission_label", "Gérer Crédit client")
         apply_touch_button_defaults(self.btn_credit_manage)
         self.btn_credit_manage.clicked.connect(self.open_credit_client_management)
         
@@ -190,7 +190,7 @@ class ClientsTab(QWidget):
         actions = QHBoxLayout()
         self.btn_credit_new = QPushButton("Nouveau crédit")
         self.btn_credit_edit = QPushButton("Modifier")
-        self.btn_credit_ready = QPushButton("Marquer prêt")
+        self.btn_credit_ready = QPushButton("Marquer À vérifier")
         self.btn_credit_publish = QPushButton("Publier")
         self.btn_credit_view_client = QPushButton("Voir client")
         self.btn_credit_view_payments = QPushButton("Voir versements")
@@ -355,7 +355,11 @@ class ClientsTab(QWidget):
         try:
             rows = service.list_staged_credit_rows(limit=1000)
         except Exception as exc:
-            QMessageBox.critical(self, "Crédit client", f"Impossible de charger les crédits: {exc}")
+            QMessageBox.critical(
+                self,
+                "Crédit client",
+                f"Impossible de charger les crédits client. Vérifiez les données puis réessayez.\n\nDétail: {exc}",
+            )
             rows = []
         self.lbl_credit_empty.setVisible(not bool(rows))
         if not rows:
@@ -472,7 +476,11 @@ class ClientsTab(QWidget):
         if not credit:
             return
         if credit.get("published_sale_id") or credit.get("validation_status") == "PUBLISHED":
-            QMessageBox.information(self, "Crédit client", "Un crédit publié ne peut pas être modifié directement.")
+            QMessageBox.information(
+                self,
+                "Crédit client",
+                "Un crédit publié ne peut pas être modifié directement. Utilisez une correction ou une contre-écriture.",
+            )
             return
         dialog = ClientCreditEditorDialog(self.manager, self, credit=credit)
         if dialog.exec() != QDialog.Accepted:
@@ -487,7 +495,11 @@ class ClientsTab(QWidget):
         if not credit:
             return
         if credit.get("published_sale_id"):
-            QMessageBox.information(self, "Crédit client", "Ce crédit est déjà publié.")
+            QMessageBox.information(
+                self,
+                "Crédit client",
+                "Ce crédit est déjà publié. Utilisez une correction ou une contre-écriture si le solde doit changer.",
+            )
             return
         payload = {
             "client_id": credit.get("client_id"),
@@ -513,12 +525,12 @@ class ClientsTab(QWidget):
             QMessageBox.information(self, "Crédit client", "Ce crédit est déjà publié.")
             return
         if credit.get("validation_status") != "READY":
-            QMessageBox.warning(self, "Crédit client", "Marquez ce crédit prêt avant publication.")
+            QMessageBox.warning(self, "Crédit client", "Marquez ce crédit À vérifier avant publication.")
             return
         reply = QMessageBox.question(
             self,
             "Publier crédit client",
-            "Publier ce crédit client dans les dettes et versements ?",
+            "Publier ce Crédit client dans les dettes et versements ? Cette action crée la dette officielle et ne pourra pas être supprimée directement.",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
         )

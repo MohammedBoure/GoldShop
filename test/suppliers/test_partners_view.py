@@ -110,7 +110,7 @@ class SupplierViewLayoutTests(unittest.TestCase):
             self.assertEqual(scroll.verticalScrollBarPolicy(), Qt.ScrollBarAsNeeded)
             self.assertIsNotNone(scroll.widget())
             self.assertEqual(scroll.widget().objectName(), "supplierSidebarForm")
-            self.assertEqual(view.tabs.tabText(1), "Crédit fournisseurs")
+            self.assertEqual(view.tabs.tabText(1), "Crédit fournisseur")
             self.assertEqual(view.tbl_supplier_credit.columnCount(), 12)
             self.assertEqual(view.btn_credit_new.property("permission_key"), "supplier_credit_create")
             self.assertEqual(view.btn_credit_edit.property("permission_key"), "supplier_credit_update")
@@ -486,7 +486,7 @@ class SupplierEditingLogicTests(unittest.TestCase):
         self.assertEqual(kwargs["supplier_id"], 12)
         self.assertEqual(kwargs["account_code"], "LOCAL")
         self.assertEqual(view.tbl_supplier_credit.item(0, 0).text(), "Rachid")
-        self.assertEqual(view.tbl_supplier_credit.item(0, 10).text(), "Prêt")
+        self.assertEqual(view.tbl_supplier_credit.item(0, 10).text(), "À vérifier")
         view.tbl_supplier_credit.selectRow(0)
         self.assertTrue(view.btn_credit_publish.isEnabled())
 

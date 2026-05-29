@@ -90,7 +90,7 @@ class SupplierStatementDialog(QDialog):
 
         self.table = QTableWidget(0, 18)
         self.table.setHorizontalHeaderLabels([
-            "Date", "Document", "Etat", "Source", "Marques", "Compte", "Type", "Description",
+            "Date", "Document", "État", "Source", "Marques", "Compte", "Type", "Description",
             "Poids brut", "Titre", "Poids compte", "Afacon", "Main oeuvre",
             "Montant", "Delta poids", "Delta DA", "Solde poids", "Solde DA",
         ])
@@ -157,14 +157,14 @@ class SupplierStatementDialog(QDialog):
             )
             flags = [self._source_badge(record)]
             if record.get("requires_review"):
-                flags.append("A REVOIR")
+                flags.append("À vérifier")
             if record.get("is_corrected"):
-                flags.append("CORRIGE")
+                flags.append("Corrigé")
             cells = [
                 str(record.get("operation_date") or "")[:10],
                 record.get("operation_number") or "",
                 record.get("status") or "",
-                record.get("source_kind") or "",
+                self._source_badge(record),
                 " / ".join(flags),
                 record.get("account_code") or "DEFAULT",
                 record.get("operation_type") or "",
@@ -204,8 +204,17 @@ class SupplierStatementDialog(QDialog):
         if source_kind == "SUPPLIER_CREDIT" and operation_type == "OPENING_BALANCE":
             return "Balance initiale"
         if source_kind in {"SUPPLIER_CREDIT", "LEGACY_IMPORT", "LEGACY_TRANSACTION"}:
-            return "Crédit ancien"
+            return "Crédit fournisseur"
         return "Normal"
+
+    @staticmethod
+    def _display_reference(value) -> str:
+        reference = str(value or "").strip()
+        if reference.startswith("LegacyImportRows:"):
+            return "Archive #" + reference.split(":", 1)[1]
+        if reference.startswith("SupplierCreditRows:"):
+            return "Crédit fournisseur #" + reference.split(":", 1)[1]
+        return reference
 
     @staticmethod
     def _format(value, decimals: int) -> str:
@@ -219,9 +228,9 @@ class SupplierStatementDialog(QDialog):
         details = {
             "document": record.get("operation_number"),
             "status": record.get("status"),
-            "source": record.get("source_kind"),
-            "legacy_batch_id": record.get("legacy_batch_id"),
-            "source_row_reference": record.get("source_row_reference"),
+            "source": self._source_badge(record),
+            "lot_interne": record.get("legacy_batch_id"),
+            "reference": self._display_reference(record.get("source_row_reference")),
             "notes": record.get("notes"),
             "requires_review": bool(record.get("requires_review")),
             "corrected_or_reversed": bool(record.get("is_corrected")),

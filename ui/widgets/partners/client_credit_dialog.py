@@ -221,7 +221,7 @@ class ClientCreditManagementDialog(QDialog):
         super().__init__(parent)
         self.manager = manager
         self.selected_client = selected_client or {}
-        self.setWindowTitle("Gestion Credit Client")
+        self.setWindowTitle("Gestion Crédit client")
         self.resize(900, 620)
         self._build_ui()
         self._apply_selected_client()
@@ -238,7 +238,7 @@ class ClientCreditManagementDialog(QDialog):
         self.date_credit = QDateEdit(QDate.currentDate())
         self.date_credit.setCalendarPopup(True)
         self.inp_ref = QLineEdit()
-        self.inp_ref.setPlaceholderText("Reference interne, ancienne note, numero...")
+        self.inp_ref.setPlaceholderText("Référence interne, note, numéro...")
         self.spin_amount = QDoubleSpinBox()
         self.spin_amount.setRange(0, 1_000_000_000)
         self.spin_amount.setDecimals(2)
@@ -249,18 +249,18 @@ class ClientCreditManagementDialog(QDialog):
         self.spin_weight.setSuffix(" g")
         self.txt_description = QTextEdit()
         self.txt_description.setMaximumHeight(80)
-        self.txt_description.setPlaceholderText("Observation / origine du credit")
+        self.txt_description.setPlaceholderText("Observation / origine du crédit")
         for widget in (self.date_credit, self.inp_ref, self.spin_amount, self.spin_weight, self.txt_description):
             apply_touch_input_defaults(widget)
         form.addRow("Date:", self.date_credit)
-        form.addRow("Reference:", self.inp_ref)
+        form.addRow("Référence:", self.inp_ref)
         form.addRow("Montant:", self.spin_amount)
         form.addRow("Poids Or:", self.spin_weight)
         form.addRow("Observation:", self.txt_description)
         layout.addLayout(form)
 
         actions = QHBoxLayout()
-        self.btn_save = QPushButton("Enregistrer credit")
+        self.btn_save = QPushButton("Enregistrer crédit")
         apply_touch_button_defaults(self.btn_save, primary=True)
         self.btn_save.clicked.connect(self.save_credit)
         actions.addStretch()
@@ -269,7 +269,7 @@ class ClientCreditManagementDialog(QDialog):
 
         self.table = QTableWidget()
         self.table.setColumnCount(7)
-        self.table.setHorizontalHeaderLabels(["ID", "Date", "Reference", "Montant", "Reste DA", "Reste g", "Etat"])
+        self.table.setHorizontalHeaderLabels(["ID", "Date", "Référence", "Montant", "Reste DA", "Reste g", "État"])
         apply_touch_table_defaults(self.table)
         layout.addWidget(self.table, 1)
 
@@ -288,7 +288,7 @@ class ClientCreditManagementDialog(QDialog):
     def save_credit(self):
         client_id = self._client_id()
         if not client_id:
-            QMessageBox.warning(self, "Client requis", "Selectionnez un client avant d'ajouter un credit.")
+            QMessageBox.warning(self, "Client requis", "Sélectionnez un client avant d'ajouter un crédit.")
             return
         try:
             self.manager.client_credits.create_credit(
@@ -300,14 +300,14 @@ class ClientCreditManagementDialog(QDialog):
                 description=self.txt_description.toPlainText(),
             )
         except Exception as exc:
-            QMessageBox.critical(self, "Credit Client", str(exc))
+            QMessageBox.critical(self, "Crédit client", str(exc))
             return
         self.spin_amount.setValue(0)
         self.spin_weight.setValue(0)
         self.inp_ref.clear()
         self.txt_description.clear()
         self.load_credits()
-        QMessageBox.information(self, "Credit Client", "Credit client enregistre.")
+        QMessageBox.information(self, "Crédit client", "Crédit client enregistré.")
 
     def load_credits(self):
         credits = self.manager.client_credits.list_credits(self._client_id())

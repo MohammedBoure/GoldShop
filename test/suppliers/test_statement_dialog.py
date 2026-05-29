@@ -102,9 +102,9 @@ class SupplierStatementDialogTests(unittest.TestCase):
             2, QDate(2026, 1, 1).toPython(), QDate(2026, 1, 31).toPython(), 10,
             user_id=9,
         )
-        self.assertEqual(dialog.table.item(0, 3).text(), "LEGACY_IMPORT")
-        self.assertEqual(dialog.table.item(0, 4).text(), "Crédit ancien / A REVOIR")
-        self.assertIn("LegacyImportRows:7", dialog.txt_detail.toPlainText())
+        self.assertEqual(dialog.table.item(0, 3).text(), "Crédit fournisseur")
+        self.assertEqual(dialog.table.item(0, 4).text(), "Crédit fournisseur / À vérifier")
+        self.assertIn("Archive #7", dialog.txt_detail.toPlainText())
         self.assertIn("Ouverture", dialog.lbl_opening.text())
         self.assertEqual(dialog.btn_export.property("permission_key"), "supplier_statement_export")
         self.assertGreaterEqual(dialog.table.verticalHeader().defaultSectionSize(), 42)
@@ -124,7 +124,7 @@ class SupplierStatementDialogTests(unittest.TestCase):
         self.addCleanup(dialog.close)
 
         self.assertEqual(dialog.table.item(0, 4).text(), "Balance initiale")
-        self.assertEqual(dialog.table.item(0, 3).text(), "SUPPLIER_CREDIT")
+        self.assertEqual(dialog.table.item(0, 3).text(), "Balance initiale")
 
     def test_statement_dialog_exports_current_report(self):
         manager = self.make_manager()

@@ -197,12 +197,12 @@ class SuppliersView(QWidget):
         self.btn_receipt.setProperty("permission_key", "supplier_operation_create")
         self.btn_receipt.setEnabled(False)
 
-        self.btn_legacy_import = QPushButton(" Migration ancien fichier (optionnel)")
-        self.btn_legacy_import.setToolTip("Option de reprise historique; non requise pour la gestion quotidienne.")
+        self.btn_legacy_import = QPushButton(" Archive Excel (optionnel)")
+        self.btn_legacy_import.setToolTip("Option d'archive historique; non requise pour la gestion quotidienne.")
         self.btn_legacy_import.setProperty("permission_key", "supplier_import_stage")
-        self.btn_legacy_import.setProperty("permission_label", "Importer ancien registre fournisseurs")
+        self.btn_legacy_import.setProperty("permission_label", "Ouvrir archive Excel fournisseurs")
         self.btn_legacy_import.clicked.connect(self.open_legacy_import_dialog)
-        self.btn_debt_report = QPushButton(" Rapport global dettes / Export")
+        self.btn_debt_report = QPushButton(" Rapport global crédits / Export")
         self.btn_debt_report.clicked.connect(self.open_debt_report_dialog)
         self.btn_debt_report.setProperty("permission_key", "supplier_statement_view")
 
@@ -253,7 +253,7 @@ class SuppliersView(QWidget):
         layout.addWidget(self.supplier_form_scroll)
         self.tabs.addTab(self.suppliers_page, "Fournisseurs")
         self.credit_page = self._create_credit_tab()
-        self.tabs.addTab(self.credit_page, "Crédit fournisseurs")
+        self.tabs.addTab(self.credit_page, "Crédit fournisseur")
         self.tabs.currentChanged.connect(self._on_main_tab_changed)
 
         self.current_edit_id    = None
@@ -281,7 +281,7 @@ class SuppliersView(QWidget):
         self.combo_credit_status.addItem("Tous les états", None)
         for status, label in (
             ("NEEDS_REVIEW", "Brouillon"),
-            ("READY", "Prêt"),
+            ("READY", "À vérifier"),
             ("PUBLISHED", "Publié"),
             ("INVALID", "À vérifier"),
         ):
@@ -326,9 +326,9 @@ class SuppliersView(QWidget):
         layout.addLayout(filters)
 
         actions = QHBoxLayout()
-        self.btn_credit_new = QPushButton("Nouvelle dette fournisseur")
+        self.btn_credit_new = QPushButton("Nouveau Crédit fournisseur")
         self.btn_credit_edit = QPushButton("Modifier")
-        self.btn_credit_ready = QPushButton("Marquer prêt")
+        self.btn_credit_ready = QPushButton("Marquer À vérifier")
         self.btn_credit_publish = QPushButton("Publier")
         self.btn_credit_view_supplier = QPushButton("Voir fournisseur")
         self.btn_credit_view_operation = QPushButton("Voir opération")
@@ -351,7 +351,7 @@ class SuppliersView(QWidget):
         actions.addStretch()
         layout.addLayout(actions)
 
-        self.lbl_credit_empty = QLabel("Aucune dette fournisseur. Utilisez Nouvelle dette fournisseur pour commencer.")
+        self.lbl_credit_empty = QLabel("Aucun Crédit fournisseur. Utilisez Nouveau Crédit fournisseur pour commencer.")
         self.lbl_credit_empty.setStyleSheet(
             "background-color:#f8fbff;border:1px solid #d6e4f0;border-radius:6px;"
             "padding:10px;color:#34495e;font-weight:bold;"
@@ -495,7 +495,7 @@ class SuppliersView(QWidget):
     def _credit_status_label(status):
         return {
             "NEEDS_REVIEW": "Brouillon",
-            "READY": "Prêt",
+            "READY": "À vérifier",
             "PUBLISHED": "Publié",
             "INVALID": "À vérifier",
         }.get(str(status or ""), str(status or "Brouillon"))
@@ -506,7 +506,7 @@ class SuppliersView(QWidget):
         service = getattr(self.manager, "supplier_credits", None)
         self.tbl_supplier_credit.setRowCount(0)
         if service is None:
-            self.lbl_credit_empty.setText("Le service Crédit fournisseurs n'est pas disponible.")
+            self.lbl_credit_empty.setText("Le service Crédit fournisseur n'est pas disponible.")
             self.lbl_credit_empty.setVisible(True)
             self._on_credit_selection_changed()
             return
@@ -523,7 +523,11 @@ class SuppliersView(QWidget):
                 limit=1000,
             )
         except Exception as exc:
-            QMessageBox.critical(self, "Crédit fournisseurs", f"Impossible de charger les dettes: {exc}")
+            QMessageBox.critical(
+                self,
+                "Crédit fournisseur",
+                f"Impossible de charger les crédits fournisseur. Vérifiez les filtres puis réessayez.\n\nDétail: {exc}",
+            )
             rows = []
         self.lbl_credit_empty.setVisible(not bool(rows))
         for credit in rows or []:
@@ -608,7 +612,7 @@ class SuppliersView(QWidget):
                 **dialog.get_payload(),
             )
         except Exception as exc:
-            QMessageBox.critical(self, "Crédit fournisseurs", str(exc))
+            QMessageBox.critical(self, "Crédit fournisseur", str(exc))
             return
         self.load_supplier_credit_rows()
 
@@ -617,7 +621,11 @@ class SuppliersView(QWidget):
         if not credit:
             return
         if credit.get("published_operation_id") or credit.get("validation_status") == "PUBLISHED":
-            QMessageBox.information(self, "Crédit fournisseurs", "Une dette publiée ne peut pas être modifiée directement.")
+            QMessageBox.information(
+                self,
+                "Crédit fournisseur",
+                "Un crédit publié ne peut pas être modifié directement. Utilisez une correction ou une contre-écriture.",
+            )
             return
         from .supplier_ledger_dialogs import SupplierCreditDialog
 
@@ -632,7 +640,7 @@ class SuppliersView(QWidget):
                 **dialog.get_payload(),
             )
         except Exception as exc:
-            QMessageBox.critical(self, "Crédit fournisseurs", str(exc))
+            QMessageBox.critical(self, "Crédit fournisseur", str(exc))
             return
         self.load_supplier_credit_rows()
 
@@ -642,10 +650,10 @@ class SuppliersView(QWidget):
             return
         try:
             if not self.manager.supplier_credits.mark_supplier_credit_ready(credit["id"], user_id=active_user_id.get()):
-                QMessageBox.warning(self, "Crédit fournisseurs", "Impossible de marquer cette dette prête.")
+                QMessageBox.warning(self, "Crédit fournisseur", "Impossible de marquer ce crédit À vérifier.")
                 return
         except Exception as exc:
-            QMessageBox.critical(self, "Crédit fournisseurs", str(exc))
+            QMessageBox.critical(self, "Crédit fournisseur", str(exc))
             return
         self.load_supplier_credit_rows()
 
@@ -654,12 +662,12 @@ class SuppliersView(QWidget):
         if not credit:
             return
         if credit.get("validation_status") != "READY":
-            QMessageBox.warning(self, "Crédit fournisseurs", "Marquez cette dette prête avant publication.")
+            QMessageBox.warning(self, "Crédit fournisseur", "Marquez ce crédit À vérifier avant publication.")
             return
         reply = QMessageBox.question(
             self,
-            "Publier dette fournisseur",
-            "Publier cette dette fournisseur dans les opérations fournisseur ?",
+            "Publier Crédit fournisseur",
+            "Publier ce Crédit fournisseur dans les opérations fournisseur ? Cette action crée l'opération officielle et ne pourra pas être supprimée directement.",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
         )
@@ -669,17 +677,17 @@ class SuppliersView(QWidget):
             credit["id"], user_id=active_user_id.get()
         )
         if not success:
-            QMessageBox.critical(self, "Crédit fournisseurs", message)
+            QMessageBox.critical(self, "Crédit fournisseur", message)
             return
         self.load_supplier_credit_rows()
         self.load_data()
-        QMessageBox.information(self, "Crédit fournisseurs", "Dette fournisseur publiée.")
+        QMessageBox.information(self, "Crédit fournisseur", "Crédit fournisseur publié.")
 
     def view_selected_credit_supplier(self):
         credit = self._selected_supplier_credit()
         supplier_id = credit.get("supplier_id") if credit else None
         if not supplier_id:
-            QMessageBox.information(self, "Crédit fournisseurs", "Cette dette n'est pas encore liée à un fournisseur existant.")
+            QMessageBox.information(self, "Crédit fournisseur", "Ce crédit n'est pas encore lié à un fournisseur existant.")
             return
         for row in range(self.table.rowCount()):
             item = self.table.item(row, 0)
@@ -687,18 +695,18 @@ class SuppliersView(QWidget):
                 self.tabs.setCurrentWidget(self.suppliers_page)
                 self.select_supplier_for_edit(row)
                 return
-        QMessageBox.information(self, "Crédit fournisseurs", "Fournisseur non visible dans la liste actuelle.")
+        QMessageBox.information(self, "Crédit fournisseur", "Fournisseur non visible dans la liste actuelle.")
 
     def view_selected_credit_operation(self):
         credit = self._selected_supplier_credit()
         if not credit:
             return
         if not credit.get("published_operation_id"):
-            QMessageBox.information(self, "Crédit fournisseurs", "Publiez cette dette avant d'ouvrir son opération.")
+            QMessageBox.information(self, "Crédit fournisseur", "Publiez ce crédit avant d'ouvrir son opération.")
             return
         supplier_id = credit.get("supplier_id")
         if not supplier_id:
-            QMessageBox.information(self, "Crédit fournisseurs", "Fournisseur introuvable pour cette opération.")
+            QMessageBox.information(self, "Crédit fournisseur", "Fournisseur introuvable pour cette opération.")
             return
         from .supplier_statement_dialog import SupplierStatementDialog
 

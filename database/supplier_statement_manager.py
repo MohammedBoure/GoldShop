@@ -316,7 +316,7 @@ class SupplierStatementManager:
                 "description": row.get("description") or "",
                 "status": "POSTED",
                 "source_kind": "LEGACY_TRANSACTION",
-                "source_label": "Crédit ancien",
+                "source_label": "Crédit fournisseur",
                 "legacy_batch_id": None,
                 "supplier_account_id": mapped_account,
                 "account_code": account.get("code") or "DEFAULT",
@@ -397,7 +397,7 @@ class SupplierStatementManager:
         if source_kind == "SUPPLIER_CREDIT" and operation_type == "OPENING_BALANCE":
             return "Balance initiale"
         if source_kind in {"SUPPLIER_CREDIT", "LEGACY_IMPORT", "LEGACY_TRANSACTION"}:
-            return "Crédit ancien"
+            return "Crédit fournisseur"
         return "Normal"
 
     def get_supplier_debt_summary(self, user_id: int = None) -> Dict[str, Any]:
