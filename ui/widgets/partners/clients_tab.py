@@ -66,6 +66,13 @@ class ClientsTab(QWidget):
         """)
         self.btn_details.setEnabled(False) 
         self.btn_details.clicked.connect(self.open_client_details)
+
+        self.btn_credit_import = QPushButton(" Import Credit Client")
+        self.btn_credit_import.setIcon(qta.icon("fa5s.file-import", color="#8e44ad"))
+        self.btn_credit_import.setProperty("permission_key", "act_client_manage")
+        self.btn_credit_import.setProperty("permission_label", "Importer ancien credit client")
+        apply_touch_button_defaults(self.btn_credit_import)
+        self.btn_credit_import.clicked.connect(self.open_credit_client_import_dialog)
         
         self.btn_delete = QPushButton(" Supprimer")
         self.btn_delete.setIcon(qta.icon("fa5s.trash", color="#e74c3c"))
@@ -75,6 +82,7 @@ class ClientsTab(QWidget):
         
         btn_layout.addWidget(self.btn_refresh)
         btn_layout.addWidget(self.btn_details)
+        btn_layout.addWidget(self.btn_credit_import)
         btn_layout.addWidget(self.btn_delete)
         btn_layout.addStretch()
         table_container.addLayout(btn_layout)
@@ -263,6 +271,30 @@ class ClientsTab(QWidget):
                 self.refresh_data() 
         except Exception as e:
             QMessageBox.critical(self, "Erreur", f"Impossible d'ouvrir les détails: {e}")
+
+    def open_credit_client_import_dialog(self):
+        try:
+            from ui.widgets.partners.client_credit_import_dialog import ClientCreditImportDialog
+        except ImportError:
+            QMessageBox.information(
+                self,
+                "Import Credit Client",
+                "La base est prete pour Credit Client 2026.xls. "
+                "Le dialogue d'import client sera ajoute a l'etape suivante.",
+            )
+            return
+
+        if not hasattr(self.manager, "legacy_client_credit_imports"):
+            QMessageBox.warning(
+                self,
+                "Import Credit Client",
+                "Le service d'import Credit Client n'est pas encore disponible.",
+            )
+            return
+
+        dialog = ClientCreditImportDialog(self.manager, self)
+        if dialog.exec() == QDialog.Accepted:
+            self.refresh_data()
 
     def on_table_click(self):
         row = self.table.currentRow()
