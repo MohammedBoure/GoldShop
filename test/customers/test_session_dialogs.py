@@ -37,6 +37,7 @@ from ui.dialogs.customer_detail_dialog.dialogs import (
     PrintChoiceDialog,
     TransactionDialog,
 )
+from ui.widgets.partners.client_credit_dialog import ClientCreditEditorDialog
 from ui.widgets.partners.clients_tab import ClientsTab
 from ui.touch_design import TOUCH_BUTTON_HEIGHT, TOUCH_TABLE_ROW_HEIGHT
 
@@ -549,6 +550,63 @@ class CustomerActionWorkflowTests(unittest.TestCase):
 
 
 class CustomerMiniDialogsTests(QtWidgetTestCase):
+    def test_client_credit_editor_handles_empty_database_with_manual_client_name(self):
+        manager = SimpleNamespace(
+            clients=SimpleNamespace(get_clients_paginated=MagicMock(return_value=[]))
+        )
+        dialog = ClientCreditEditorDialog(manager)
+        self.addCleanup(dialog.close)
+
+        dialog.inp_client_name.setText("Client manuel")
+        dialog.inp_object.setText("Bague")
+        dialog.spin_amount.setValue(1000)
+        dialog.spin_paid.setValue(250)
+
+        payload = dialog.get_payload()
+
+        self.assertIsNone(payload["client_id"])
+        self.assertEqual(payload["client_name"], "Client manuel")
+        self.assertEqual(payload["object_description"], "Bague")
+        self.assertEqual(payload["remaining_amount_da"], 750)
+        self.assertEqual(dialog._validate_payload(payload), "")
+        self.assertGreaterEqual(dialog.inp_client_name.minimumHeight(), TOUCH_BUTTON_HEIGHT - 2)
+
+    def test_client_credit_editor_uses_existing_client_selection(self):
+        manager = SimpleNamespace(
+            clients=SimpleNamespace(get_clients_paginated=MagicMock(return_value=[
+                {"id": 5, "name": "Aya"}
+            ]))
+        )
+        dialog = ClientCreditEditorDialog(manager, selected_client={"id": 5, "name": "Aya"})
+        self.addCleanup(dialog.close)
+
+        dialog.spin_weight.setValue(2.5)
+        payload = dialog.get_payload()
+
+        self.assertEqual(payload["client_id"], 5)
+        self.assertEqual(payload["client_name"], "Aya")
+        self.assertEqual(payload["weight_g"], 2.5)
+        self.assertEqual(dialog._validate_payload(payload), "")
+
+    def test_client_credit_editor_rejects_invalid_values(self):
+        manager = SimpleNamespace(
+            clients=SimpleNamespace(get_clients_paginated=MagicMock(return_value=[]))
+        )
+        dialog = ClientCreditEditorDialog(manager)
+        self.addCleanup(dialog.close)
+
+        payload = dialog.get_payload()
+        self.assertIn("client", dialog._validate_payload(payload).lower())
+
+        dialog.inp_client_name.setText("Client manuel")
+        payload = dialog.get_payload()
+        self.assertIn("montant", dialog._validate_payload(payload).lower())
+
+        dialog.spin_amount.setValue(100)
+        dialog.spin_paid.setValue(150)
+        payload = dialog.get_payload()
+        self.assertIn("vers", dialog._validate_payload(payload).lower())
+
     def test_clients_tab_exposes_touch_search_form_and_keyboard_buttons(self):
         manager = SimpleNamespace(
             clients=SimpleNamespace(get_clients_paginated=MagicMock(return_value=[]))

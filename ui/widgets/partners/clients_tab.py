@@ -3,14 +3,14 @@
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem, 
     QHeaderView, QPushButton, QLineEdit, QFormLayout, QGroupBox, 
-    QMessageBox, QTextEdit, QLabel, QDialog, QTabWidget, QDateEdit,
-    QDoubleSpinBox, QComboBox, QDialogButtonBox
+    QMessageBox, QTextEdit, QLabel, QDialog, QTabWidget
 )
-from PySide6.QtCore import Qt, QTimer, QDate
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont
 import qtawesome as qta
 
 from ui.deferred_loading import defer_initial_load
+from ui.widgets.partners.client_credit_dialog import ClientCreditEditorDialog
 from ui.touch_design import (
     apply_touch_button_defaults,
     apply_touch_input_defaults,
@@ -18,148 +18,6 @@ from ui.touch_design import (
 )
 
 # استيراد نافذة التفاصيل (تأكد من صحة المسار حسب مشروعك)
-
-class ClientCreditEditorDialog(QDialog):
-    def __init__(self, manager, parent=None, *, credit=None, selected_client=None):
-        super().__init__(parent)
-        self.manager = manager
-        self.credit = credit or {}
-        self.selected_client = selected_client or {}
-        self.setWindowTitle("Crédit client")
-        self.resize(560, 520)
-        self._build_ui()
-        self._load_clients()
-        self._apply_values()
-
-    def _build_ui(self):
-        layout = QVBoxLayout(self)
-        form = QFormLayout()
-        self.combo_client = QComboBox()
-        self.inp_client_name = QLineEdit()
-        self.inp_client_name.setPlaceholderText("Nom client si nouveau")
-        self.date_credit = QDateEdit(QDate.currentDate())
-        self.date_credit.setCalendarPopup(True)
-        self.inp_object = QLineEdit()
-        self.inp_object.setPlaceholderText("Objet / description")
-        self.spin_weight = QDoubleSpinBox()
-        self.spin_weight.setRange(0, 1_000_000)
-        self.spin_weight.setDecimals(3)
-        self.spin_weight.setSuffix(" g")
-        self.spin_amount = QDoubleSpinBox()
-        self.spin_amount.setRange(0, 1_000_000_000)
-        self.spin_amount.setDecimals(2)
-        self.spin_amount.setSuffix(" DA")
-        self.spin_paid = QDoubleSpinBox()
-        self.spin_paid.setRange(0, 1_000_000_000)
-        self.spin_paid.setDecimals(2)
-        self.spin_paid.setSuffix(" DA")
-        self.spin_remaining = QDoubleSpinBox()
-        self.spin_remaining.setRange(0, 1_000_000_000)
-        self.spin_remaining.setDecimals(2)
-        self.spin_remaining.setSuffix(" DA")
-        self.spin_remaining.setEnabled(False)
-        self.txt_observation = QTextEdit()
-        self.txt_observation.setMaximumHeight(80)
-        for widget in (
-            self.combo_client,
-            self.inp_client_name,
-            self.date_credit,
-            self.inp_object,
-            self.spin_weight,
-            self.spin_amount,
-            self.spin_paid,
-            self.spin_remaining,
-            self.txt_observation,
-        ):
-            apply_touch_input_defaults(widget)
-        self.spin_amount.valueChanged.connect(self._update_remaining)
-        self.spin_paid.valueChanged.connect(self._update_remaining)
-        form.addRow("Client existant:", self.combo_client)
-        form.addRow("Ou nouveau client:", self.inp_client_name)
-        form.addRow("Date:", self.date_credit)
-        form.addRow("Objet:", self.inp_object)
-        form.addRow("Poids:", self.spin_weight)
-        form.addRow("Montant:", self.spin_amount)
-        form.addRow("Déjà versé:", self.spin_paid)
-        form.addRow("Reste:", self.spin_remaining)
-        form.addRow("Observation:", self.txt_observation)
-        layout.addLayout(form)
-
-        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        buttons.accepted.connect(self._validate_and_accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
-    def _load_clients(self):
-        self.combo_client.clear()
-        self.combo_client.addItem("Nouveau client / non lie", None)
-        try:
-            clients = self.manager.clients.get_clients_paginated("", 1000, 0)
-        except Exception:
-            clients = []
-        for client in clients or []:
-            self.combo_client.addItem(client.get("name") or "", client)
-
-    def _set_combo_client_id(self, client_id):
-        if not client_id:
-            return
-        for index in range(self.combo_client.count()):
-            data = self.combo_client.itemData(index) or {}
-            if int(data.get("id") or 0) == int(client_id):
-                self.combo_client.setCurrentIndex(index)
-                return
-
-    def _apply_values(self):
-        client_id = self.credit.get("client_id") or self.selected_client.get("id")
-        self._set_combo_client_id(client_id)
-        self.inp_client_name.setText(
-            self.credit.get("client_name")
-            or self.selected_client.get("name")
-            or ""
-        )
-        raw_date = str(self.credit.get("credit_date") or "")[:10]
-        if raw_date:
-            parsed = QDate.fromString(raw_date, "yyyy-MM-dd")
-            if parsed.isValid():
-                self.date_credit.setDate(parsed)
-        self.inp_object.setText(str(self.credit.get("object_description") or ""))
-        self.spin_weight.setValue(float(self.credit.get("weight_g") or 0))
-        self.spin_amount.setValue(float(self.credit.get("amount_da") or 0))
-        self.spin_paid.setValue(float(self.credit.get("paid_amount_da") or 0))
-        self.txt_observation.setPlainText(str(self.credit.get("observation") or ""))
-        self._update_remaining()
-
-    def _update_remaining(self):
-        self.spin_remaining.setValue(max(0.0, self.spin_amount.value() - self.spin_paid.value()))
-
-    def _validate_and_accept(self):
-        payload = self.get_payload()
-        if not payload["client_id"] and not payload["client_name"]:
-            QMessageBox.warning(self, "Client requis", "Choisissez un client ou saisissez un nouveau nom.")
-            return
-        if payload["amount_da"] <= 0 and payload["weight_g"] <= 0:
-            QMessageBox.warning(self, "Crédit requis", "Saisissez un montant ou un poids.")
-            return
-        if payload["paid_amount_da"] > payload["amount_da"] and payload["amount_da"] > 0:
-            QMessageBox.warning(self, "Montant invalide", "Le montant versé ne peut pas dépasser le montant du crédit.")
-            return
-        self.accept()
-
-    def get_payload(self):
-        selected_client = self.combo_client.currentData() or {}
-        client_name = self.inp_client_name.text().strip() or selected_client.get("name") or ""
-        return {
-            "client_id": selected_client.get("id"),
-            "client_name": client_name,
-            "credit_date": self.date_credit.date().toPython(),
-            "object_description": self.inp_object.text().strip(),
-            "weight_g": self.spin_weight.value(),
-            "amount_da": self.spin_amount.value(),
-            "paid_amount_da": self.spin_paid.value(),
-            "remaining_amount_da": self.spin_remaining.value(),
-            "observation": self.txt_observation.toPlainText().strip(),
-        }
-
 
 class ClientsTab(QWidget):
     def __init__(self, manager):
