@@ -101,6 +101,7 @@ class LegacySupplierImportManagerTests(unittest.TestCase):
         statements = "\n".join(sql for sql, _params in cursor.executed)
         self.assertIn("INSERT INTO LegacyImportBatches", statements)
         self.assertIn("INSERT INTO LegacyImportRows", statements)
+        self.assertIn("INSERT INTO LegacySupplierCreditRows", statements)
         self.assertNotIn("SupplierOperations", statements)
         self.assertNotIn("SupplierTransactions", statements)
         audit = next(
@@ -117,6 +118,13 @@ class LegacySupplierImportManagerTests(unittest.TestCase):
         self.assertEqual(normalized["amount_difference"], "10.00")
         self.assertEqual(inserted_rows[1][12], "IGNORED_TOTAL")
         self.assertEqual(inserted_rows[2][12], "OUT_OF_SCOPE")
+        supplier_rows = [
+            params for sql, params in cursor.executed if "INSERT INTO LegacySupplierCreditRows" in sql
+        ]
+        self.assertEqual(supplier_rows[0][0], 45)
+        self.assertEqual(supplier_rows[0][1], 45)
+        self.assertEqual(supplier_rows[0][4], "SUPPLIER")
+        self.assertEqual(supplier_rows[-1][4], "TPE")
 
     def test_staging_insert_can_carry_client_credit_mapping_columns(self):
         cursor = ScriptedCursor()
@@ -182,6 +190,8 @@ class LegacySupplierImportManagerTests(unittest.TestCase):
         self.assertTrue(success)
         self.assertEqual(batch_id, 82)
         rebuilt_sql = "\n".join(sql for sql, _params in rebuilt.cursor_instance.executed)
+        self.assertIn("DELETE FROM LegacyClientCreditRows", rebuilt_sql)
+        self.assertIn("DELETE FROM LegacySupplierCreditRows", rebuilt_sql)
         self.assertIn("DELETE FROM LegacyImportRows", rebuilt_sql)
         self.assertIn("UPDATE LegacyImportBatches", rebuilt_sql)
         self.assertNotIn("SupplierOperations", rebuilt_sql)
@@ -253,6 +263,7 @@ class LegacySupplierImportManagerTests(unittest.TestCase):
         self.assertTrue(success, message)
         statements = "\n".join(sql for sql, _params in cursor.executed)
         self.assertIn("UPDATE LegacyImportRows", statements)
+        self.assertIn("UPDATE LegacySupplierCreditRows", statements)
         self.assertIn("section_hint", statements)
         self.assertIn("JSON_EXTRACT", statements)
         self.assertIn("proposed_client_id = NULL", statements)

@@ -170,6 +170,7 @@ class LegacySupplierPublishManagerTests(unittest.TestCase):
         self.assertEqual(sql.count("INSERT INTO SupplierAccounts"), 2)
         self.assertEqual(sql.count("INSERT INTO SupplierOperations"), 3)
         self.assertEqual(sql.count("INSERT INTO SupplierTransactions"), 6)
+        self.assertEqual(sql.count("UPDATE LegacySupplierCreditRows"), 3)
         self.assertIn("INSERT INTO SystemLogs", sql)
         self.assertNotIn("TPE", sql)
         self.assertEqual(connection.commits, 1)

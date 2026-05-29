@@ -718,6 +718,17 @@ class LegacySupplierPublishManager:
                     "UPDATE LegacyImportRows SET published_operation_id = %s WHERE id = %s",
                     (operation_id, row_id),
                 )
+                cursor.execute(
+                    """
+                    UPDATE LegacySupplierCreditRows
+                    SET published_operation_id = %s,
+                        validation_status = 'PUBLISHED',
+                        validation_message = 'Published as supplier operation.',
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE import_row_id = %s
+                    """,
+                    (operation_id, row_id),
+                )
             cursor.execute(
                 """
                 UPDATE LegacyImportBatches

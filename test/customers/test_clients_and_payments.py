@@ -82,7 +82,8 @@ class ClientManagerTests(unittest.TestCase):
         self.assertEqual(params[0], 8)
         self.assertEqual(params[2], "2.25")
         self.assertEqual(params[3], "1500")
-        self.assertEqual(params[7], "LEGACY_CLIENT_CREDIT")
+        self.assertEqual(params[6], "0")
+        self.assertEqual(params[10], "LEGACY_CLIENT_CREDIT")
         self.assertEqual(conn.commits, 1)
 
     def test_manual_client_credit_requires_amount_or_weight(self):
@@ -90,6 +91,79 @@ class ClientManagerTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             manager.create_credit(8)
+
+    def test_stage_client_credit_rows_writes_structured_review_table(self):
+        cursor = ScriptedCursor(lastrowid=73)
+        conn = FakeConnection(cursor)
+        manager = ClientCreditManager(FakeDB(conn))
+
+        count = manager.stage_credit_rows(
+            12,
+            [{
+                "row_number": 4,
+                "client_id": 8,
+                "client_name": "Client Review",
+                "credit_date": "2026-05-01",
+                "amount_da": 1200,
+                "paid_amount_da": 200,
+                "remaining_amount_da": 1000,
+                "weight_g": 1.5,
+                "observation": "Ancien Excel",
+                "validation_status": "READY",
+            }],
+            replace=True,
+        )
+
+        self.assertEqual(count, 1)
+        statements = "\n".join(query for query, _params in cursor.executed)
+        self.assertIn("DELETE FROM LegacyClientCreditRows", statements)
+        self.assertIn("INSERT INTO LegacyClientCreditRows", statements)
+        insert_params = next(
+            params for query, params in cursor.executed if "INSERT INTO LegacyClientCreditRows" in query
+        )
+        self.assertEqual(insert_params[0], 12)
+        self.assertEqual(insert_params[4], 8)
+        self.assertEqual(insert_params[5], "Client Review")
+        self.assertEqual(insert_params[15], "READY")
+        self.assertEqual(conn.commits, 1)
+
+    def test_publish_staged_client_credit_creates_sale_payment_and_marks_rows(self):
+        staged_row = {
+            "id": 7,
+            "batch_id": 12,
+            "import_row_id": 44,
+            "client_id": None,
+            "client_name": "Client Review",
+            "credit_date": "2026-05-01",
+            "object_description": "Bague",
+            "weight_g": "1.500",
+            "amount_da": "1200.00",
+            "paid_amount_da": "200.00",
+            "remaining_amount_da": "1000.00",
+            "row_identity": "row-ref",
+            "validation_status": "READY",
+            "published_sale_id": None,
+        }
+        cursor = ScriptedCursor(responses=[staged_row, None], lastrowid=91)
+        conn = FakeConnection(cursor)
+        manager = ClientCreditManager(FakeDB(conn))
+
+        sale_id = manager.publish_staged_credit_row(7, user_id=9)
+
+        self.assertEqual(sale_id, 91)
+        statements = "\n".join(query for query, _params in cursor.executed)
+        self.assertIn("INSERT INTO Clients", statements)
+        self.assertIn("INSERT INTO Sales", statements)
+        self.assertIn("INSERT INTO ClientPayments", statements)
+        self.assertIn("UPDATE LegacyClientCreditRows", statements)
+        self.assertIn("UPDATE LegacyImportRows", statements)
+        sale_params = next(
+            params for query, params in cursor.executed if "INSERT INTO Sales" in query
+        )
+        self.assertEqual(sale_params[9], "LEGACY_CLIENT_CREDIT")
+        self.assertEqual(sale_params[10], 12)
+        self.assertEqual(sale_params[11], 44)
+        self.assertEqual(conn.commits, 1)
 
     def test_nonpositive_payment_is_rejected_before_database_access(self):
         manager = ClientManager(FakeDB())

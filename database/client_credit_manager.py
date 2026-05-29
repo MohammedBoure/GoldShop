@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
+import json
+import hashlib
 from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional
 
 
@@ -25,6 +27,26 @@ class ClientCreditManager:
         return amount
 
     @staticmethod
+    def _row_value(row, key: str, position: int = 0):
+        if isinstance(row, dict):
+            return row.get(key)
+        return row[position] if row else None
+
+    @staticmethod
+    def _json_payload(payload: Any) -> str:
+        return json.dumps(payload or {}, ensure_ascii=False, default=str, sort_keys=True)
+
+    @staticmethod
+    def _row_identity(row: Dict[str, Any]) -> str:
+        identity = "{client}\x1f{date}\x1f{ref}\x1f{row}".format(
+            client=row.get("client_id") or row.get("client_name") or row.get("Nom") or "",
+            date=row.get("credit_date") or row.get("Dates") or "",
+            ref=row.get("source_ref") or row.get("legacy_source_ref") or row.get("NO") or "",
+            row=row.get("row_number") or "",
+        )
+        return hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+    @staticmethod
     def _format_date(value) -> str:
         if isinstance(value, datetime):
             return value.strftime("%Y-%m-%d %H:%M:%S")
@@ -40,16 +62,35 @@ class ClientCreditManager:
         *,
         amount_da=0,
         weight_g=0,
+        paid_amount_da=0,
+        paid_weight_g=0,
         credit_date=None,
         source_ref: str = "",
         description: str = "",
+        import_batch_id: Optional[int] = None,
+        import_row_id: Optional[int] = None,
     ) -> int:
         amount = self._decimal(amount_da, "credit amount")
         weight = self._decimal(weight_g, "credit weight")
+        paid_amount = self._decimal(paid_amount_da, "paid credit amount")
+        paid_weight = self._decimal(paid_weight_g, "paid credit weight")
+        if paid_amount > amount and amount > 0:
+            raise ValueError("paid credit amount cannot exceed credit amount.")
+        if paid_weight > weight and weight > 0:
+            raise ValueError("paid credit weight cannot exceed credit weight.")
         if amount <= 0 and weight <= 0:
             raise ValueError("Enter a DA amount or gold weight for the client credit.")
         if not client_id:
             raise ValueError("A client is required.")
+        remaining_weight = max(weight - paid_weight, Decimal("0")).quantize(
+            Decimal("0.001"), rounding=ROUND_HALF_UP
+        )
+        if (amount > 0 and paid_amount >= amount) and remaining_weight <= 0:
+            payment_status = "Paid"
+        elif paid_amount > 0 or paid_weight > 0:
+            payment_status = "Partial"
+        else:
+            payment_status = "Unpaid"
 
         with self.db.get_db_connection() as conn:
             cursor = conn.cursor()
@@ -60,12 +101,13 @@ class ClientCreditManager:
                     client_id, sale_date, currency_id,
                     total_weight, total_cost, total_amount, discount, total_facon,
                     final_amount, paid_amount, paid_weight, remaining_weight,
-                    payment_status, source_type, legacy_source_ref,
+                    payment_status, source_type, legacy_import_batch_id,
+                    legacy_import_row_id, legacy_source_ref,
                     legacy_description, legacy_imported_at
                 )
                 VALUES
-                (%s, %s, 1, %s, 0, %s, 0, %s, %s, 0, 0, %s,
-                 'Unpaid', %s, %s, %s, NOW())
+                (%s, %s, 1, %s, 0, %s, 0, %s, %s, %s, %s, %s,
+                 %s, %s, %s, %s, %s, %s, NOW())
                 """,
                 (
                     int(client_id),
@@ -74,14 +116,274 @@ class ClientCreditManager:
                     str(amount),
                     str(amount),
                     str(amount),
-                    str(weight),
+                    str(paid_amount),
+                    str(paid_weight),
+                    str(remaining_weight),
+                    payment_status,
                     self.LEGACY_SOURCE,
+                    import_batch_id,
+                    import_row_id,
                     source_ref.strip() or None,
                     description.strip() or "Credit client manuel",
                 ),
             )
             conn.commit()
             return int(cursor.lastrowid)
+
+    def stage_credit_rows(
+        self,
+        batch_id: int,
+        rows: List[Dict[str, Any]],
+        *,
+        replace: bool = False,
+    ) -> int:
+        """Store reviewed client credit rows before publishing them to Sales."""
+        conn = None
+        try:
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor()
+            if replace:
+                cursor.execute("DELETE FROM LegacyClientCreditRows WHERE batch_id = %s", (batch_id,))
+            count = 0
+            for row in rows:
+                self._insert_staged_credit_row(cursor, batch_id, row)
+                count += 1
+            conn.commit()
+            return count
+        except Exception:
+            if conn:
+                conn.rollback()
+            raise
+        finally:
+            if conn:
+                conn.close()
+
+    @classmethod
+    def _insert_staged_credit_row(cls, cursor, batch_id: int, row: Dict[str, Any]) -> int:
+        amount = cls._decimal(row.get("amount_da") or row.get("Prix"), "credit amount")
+        paid = cls._decimal(row.get("paid_amount_da") or row.get("Vers"), "paid credit amount")
+        remaining = row.get("remaining_amount_da")
+        if remaining is None:
+            remaining = row.get("Reste_DA")
+        if remaining is None:
+            remaining = max(amount - paid, Decimal("0"))
+        remaining = cls._decimal(remaining, "remaining credit amount")
+        cursor.execute(
+            """
+            INSERT INTO LegacyClientCreditRows
+            (
+                batch_id, import_row_id, row_number, row_identity, client_id,
+                client_name, credit_date, object_description, weight_g, amount_da,
+                paid_amount_da, remaining_amount_da, observation,
+                raw_values_json, normalized_values_json,
+                validation_status, validation_message
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                batch_id,
+                row.get("import_row_id"),
+                int(row.get("row_number") or 0),
+                row.get("row_identity") or cls._row_identity(row),
+                row.get("client_id"),
+                row.get("client_name") or row.get("Nom"),
+                cls._format_date(row.get("credit_date") or row.get("Dates")),
+                row.get("object_description") or row.get("Objets"),
+                str(cls._decimal(row.get("weight_g") or row.get("Poids"), "credit weight")),
+                str(amount),
+                str(paid),
+                str(remaining),
+                row.get("observation") or row.get("Observation"),
+                cls._json_payload(row.get("raw_values") or row),
+                cls._json_payload(row.get("normalized_values") or {}),
+                row.get("validation_status") or "NEEDS_REVIEW",
+                row.get("validation_message"),
+            ),
+        )
+        return int(cursor.lastrowid)
+
+    def list_staged_credit_rows(
+        self,
+        batch_id: Optional[int] = None,
+        *,
+        status: Optional[str] = None,
+        limit: int = 200,
+    ) -> List[Dict[str, Any]]:
+        with self.db.get_db_connection() as conn:
+            cursor = conn.cursor(dictionary=True)
+            clauses = []
+            params: list[Any] = []
+            if batch_id is not None:
+                clauses.append("batch_id = %s")
+                params.append(int(batch_id))
+            if status:
+                clauses.append("validation_status = %s")
+                params.append(status)
+            where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+            cursor.execute(
+                f"""
+                SELECT *
+                FROM LegacyClientCreditRows
+                {where}
+                ORDER BY credit_date DESC, id DESC
+                LIMIT {int(limit)}
+                """,
+                tuple(params),
+            )
+            return cursor.fetchall()
+
+    def update_staged_credit_row(
+        self,
+        row_id: int,
+        *,
+        client_id: Optional[int] = None,
+        client_name: str = "",
+        validation_status: str = "READY",
+        validation_message: str = "",
+    ) -> bool:
+        with self.db.get_db_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                UPDATE LegacyClientCreditRows
+                SET client_id = %s, client_name = COALESCE(NULLIF(%s, ''), client_name),
+                    validation_status = %s, validation_message = %s,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = %s
+                """,
+                (client_id, client_name.strip(), validation_status, validation_message, row_id),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+
+    def publish_staged_credit_row(self, row_id: int, *, user_id: Optional[int] = None) -> int:
+        conn = None
+        try:
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+            cursor.execute(
+                """
+                SELECT *
+                FROM LegacyClientCreditRows
+                WHERE id = %s
+                LIMIT 1
+                FOR UPDATE
+                """,
+                (row_id,),
+            )
+            row = cursor.fetchone()
+            if not row:
+                raise ValueError("Client credit row was not found.")
+            if self._row_value(row, "published_sale_id"):
+                conn.commit()
+                return int(self._row_value(row, "published_sale_id"))
+            if self._row_value(row, "validation_status") not in {"READY", "NEEDS_REVIEW"}:
+                raise ValueError("Only reviewed client credit rows can be published.")
+
+            client_id = self._resolve_client(cursor, row)
+            amount = self._decimal(self._row_value(row, "amount_da"), "credit amount")
+            paid = self._decimal(self._row_value(row, "paid_amount_da"), "paid credit amount")
+            remaining = self._decimal(self._row_value(row, "remaining_amount_da"), "remaining credit amount")
+            if amount <= 0 and remaining > 0:
+                amount = paid + remaining
+            weight = self._decimal(self._row_value(row, "weight_g"), "credit weight")
+            status = "Paid" if amount > 0 and paid >= amount and weight <= 0 else "Partial" if paid > 0 else "Unpaid"
+            cursor.execute(
+                """
+                INSERT INTO Sales
+                (
+                    client_id, sale_date, currency_id, total_weight, total_cost,
+                    total_amount, discount, total_facon, final_amount, paid_amount,
+                    paid_weight, remaining_weight, payment_status, source_type,
+                    legacy_import_batch_id, legacy_import_row_id, legacy_source_ref,
+                    legacy_description, legacy_imported_at
+                )
+                VALUES (%s, %s, 1, %s, 0, %s, 0, %s, %s, %s, 0, %s, %s, %s, %s, %s, %s, %s, NOW())
+                """,
+                (
+                    client_id,
+                    self._format_date(self._row_value(row, "credit_date")),
+                    str(weight),
+                    str(amount),
+                    str(amount),
+                    str(amount),
+                    str(paid),
+                    str(weight),
+                    status,
+                    self.LEGACY_SOURCE,
+                    self._row_value(row, "batch_id"),
+                    self._row_value(row, "import_row_id"),
+                    self._row_value(row, "row_identity"),
+                    self._row_value(row, "object_description")
+                    or self._row_value(row, "observation")
+                    or "Credit client ancien",
+                ),
+            )
+            sale_id = int(cursor.lastrowid)
+            payment_id = None
+            if paid > 0:
+                cursor.execute(
+                    """
+                    INSERT INTO ClientPayments
+                    (client_id, sale_id, amount, used_amount, payment_type, user_id, notes)
+                    VALUES (%s, %s, %s, %s, 'LEGACY_CLIENT_CREDIT_PAYMENT', %s, %s)
+                    """,
+                    (
+                        client_id,
+                        sale_id,
+                        str(paid),
+                        str(paid),
+                        user_id,
+                        "Paiement historique lie au credit client ancien",
+                    ),
+                )
+                payment_id = int(cursor.lastrowid)
+            cursor.execute(
+                """
+                UPDATE LegacyClientCreditRows
+                SET client_id = %s, published_sale_id = %s, published_payment_id = %s,
+                    validation_status = 'PUBLISHED',
+                    validation_message = 'Published as legacy client credit sale.',
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = %s
+                """,
+                (client_id, sale_id, payment_id, row_id),
+            )
+            import_row_id = self._row_value(row, "import_row_id")
+            if import_row_id:
+                cursor.execute(
+                    """
+                    UPDATE LegacyImportRows
+                    SET published_sale_id = %s, published_payment_id = %s
+                    WHERE id = %s
+                    """,
+                    (sale_id, payment_id, import_row_id),
+                )
+            conn.commit()
+            return sale_id
+        except Exception:
+            if conn:
+                conn.rollback()
+            raise
+        finally:
+            if conn:
+                conn.close()
+
+    def _resolve_client(self, cursor, row) -> int:
+        client_id = self._row_value(row, "client_id")
+        if client_id:
+            return int(client_id)
+        client_name = str(self._row_value(row, "client_name") or "").strip()
+        if not client_name:
+            raise ValueError("Client credit row needs a client.")
+        cursor.execute("SELECT id FROM Clients WHERE name = %s LIMIT 1 FOR UPDATE", (client_name,))
+        stored = cursor.fetchone()
+        if stored:
+            return int(self._row_value(stored, "id", 0))
+        cursor.execute("INSERT INTO Clients (name) VALUES (%s)", (client_name,))
+        return int(cursor.lastrowid)
 
     def list_credits(self, client_id: Optional[int] = None, limit: int = 100) -> List[Dict[str, Any]]:
         try:
