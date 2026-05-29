@@ -37,7 +37,10 @@ from ui.dialogs.customer_detail_dialog.dialogs import (
     PrintChoiceDialog,
     TransactionDialog,
 )
-from ui.widgets.partners.client_credit_dialog import ClientCreditEditorDialog
+from ui.widgets.partners.client_credit_dialog import (
+    ClientCreditEditorDialog,
+    ClientCreditManagementDialog,
+)
 from ui.widgets.partners.clients_tab import ClientsTab
 from ui.touch_design import TOUCH_BUTTON_HEIGHT, TOUCH_TABLE_ROW_HEIGHT
 
@@ -638,6 +641,37 @@ class CustomerMiniDialogsTests(QtWidgetTestCase):
         dialog.spin_paid.setValue(150)
         payload = dialog.get_payload()
         self.assertIn("vers", dialog._validate_payload(payload).lower())
+
+    def test_client_credit_dialogs_are_touch_keyboard_ready(self):
+        manager = SimpleNamespace(
+            clients=SimpleNamespace(get_clients_paginated=MagicMock(return_value=[])),
+            client_credits=SimpleNamespace(list_credits=MagicMock(return_value=[])),
+        )
+        editor = ClientCreditEditorDialog(manager)
+        management = ClientCreditManagementDialog(
+            manager,
+            selected_client={"id": 5, "name": "Aya"},
+        )
+        self.addCleanup(editor.close)
+        self.addCleanup(management.close)
+
+        for dialog in (editor, management):
+            self.assertEqual(dialog.btn_keyboard.toolTip(), "Clavier")
+            self.assertGreaterEqual(dialog.btn_keyboard.minimumHeight(), TOUCH_BUTTON_HEIGHT)
+            dialog._fit_to_screen_top()
+            screen = QApplication.primaryScreen()
+            if screen is not None:
+                self.assertEqual(dialog.y(), screen.availableGeometry().y())
+
+        keyboard = MagicMock()
+        keyboard.isVisible.return_value = True
+        with patch("ui.tools.virtual_keyboard.VirtualKeyboardDialog", return_value=keyboard) as keyboard_type:
+            editor.show_virtual_keyboard()
+            editor.reject()
+
+        keyboard_type.assert_called_once_with(editor)
+        keyboard.show.assert_called_once_with()
+        keyboard.close.assert_called_once_with()
 
     def test_clients_tab_exposes_touch_search_form_and_keyboard_buttons(self):
         manager = SimpleNamespace(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QCompleter,
     QDateEdit,
@@ -33,12 +34,14 @@ class ClientCreditEditorDialog(QDialog):
         self.manager = manager
         self.credit = credit or {}
         self.selected_client = selected_client or {}
+        self.vkb = None
         self.setWindowTitle("Crédit client")
-        self.resize(560, 520)
+        self.resize(620, 560)
         self._build_ui()
         self._load_clients()
         self._load_inventory_items()
         self._apply_values()
+        self._fit_to_screen_top()
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
@@ -140,9 +143,62 @@ class ClientCreditEditorDialog(QDialog):
         layout.addLayout(form)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        self.btn_keyboard = QPushButton("Clavier")
+        self.btn_keyboard.setToolTip("Clavier")
+        apply_touch_button_defaults(self.btn_keyboard)
+        self.btn_keyboard.clicked.connect(self.show_virtual_keyboard)
+        buttons.addButton(self.btn_keyboard, QDialogButtonBox.ActionRole)
         buttons.accepted.connect(self._validate_and_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._fit_to_screen_top()
+
+    def _fit_to_screen_top(self):
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is None:
+            return
+        screen_geom = screen.availableGeometry()
+        width = min(660, max(560, screen_geom.width() - 40))
+        height = min(580, max(500, screen_geom.height() - 320))
+        self.resize(width, height)
+        x = screen_geom.x() + (screen_geom.width() - self.width()) // 2
+        self.move(x, screen_geom.y())
+
+    def _keyboard_target(self):
+        focus = QApplication.focusWidget()
+        if focus is not None and (focus is self or self.isAncestorOf(focus)):
+            return focus
+        return self.combo_client.lineEdit() or self.inp_client_name
+
+    def show_virtual_keyboard(self):
+        target = self._keyboard_target()
+        if target is not None:
+            target.setFocus(Qt.OtherFocusReason)
+        if self.vkb is None:
+            from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+
+            self.vkb = VirtualKeyboardDialog(self)
+        self.vkb.show()
+        self.vkb.raise_()
+
+    def close_virtual_keyboard(self):
+        if self.vkb and self.vkb.isVisible():
+            self.vkb.close()
+
+    def accept(self):
+        self.close_virtual_keyboard()
+        super().accept()
+
+    def reject(self):
+        self.close_virtual_keyboard()
+        super().reject()
+
+    def closeEvent(self, event):
+        self.close_virtual_keyboard()
+        super().closeEvent(event)
 
     def _load_clients(self):
         self.combo_client.clear()
@@ -344,11 +400,13 @@ class ClientCreditManagementDialog(QDialog):
         super().__init__(parent)
         self.manager = manager
         self.selected_client = selected_client or {}
+        self.vkb = None
         self.setWindowTitle("Gestion Crédit client")
         self.resize(900, 620)
         self._build_ui()
         self._apply_selected_client()
         self.load_credits()
+        self._fit_to_screen_top()
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
@@ -386,7 +444,12 @@ class ClientCreditManagementDialog(QDialog):
         self.btn_save = QPushButton("Enregistrer crédit")
         apply_touch_button_defaults(self.btn_save, primary=True)
         self.btn_save.clicked.connect(self.save_credit)
+        self.btn_keyboard = QPushButton("Clavier")
+        self.btn_keyboard.setToolTip("Clavier")
+        apply_touch_button_defaults(self.btn_keyboard)
+        self.btn_keyboard.clicked.connect(self.show_virtual_keyboard)
         actions.addStretch()
+        actions.addWidget(self.btn_keyboard)
         actions.addWidget(self.btn_save)
         layout.addLayout(actions)
 
@@ -399,6 +462,46 @@ class ClientCreditManagementDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._fit_to_screen_top()
+
+    def _fit_to_screen_top(self):
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is None:
+            return
+        screen_geom = screen.availableGeometry()
+        width = min(940, max(720, screen_geom.width() - 40))
+        height = min(640, max(520, screen_geom.height() - 320))
+        self.resize(width, height)
+        x = screen_geom.x() + (screen_geom.width() - self.width()) // 2
+        self.move(x, screen_geom.y())
+
+    def show_virtual_keyboard(self):
+        self.inp_ref.setFocus(Qt.OtherFocusReason)
+        if self.vkb is None:
+            from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+
+            self.vkb = VirtualKeyboardDialog(self)
+        self.vkb.show()
+        self.vkb.raise_()
+
+    def close_virtual_keyboard(self):
+        if self.vkb and self.vkb.isVisible():
+            self.vkb.close()
+
+    def accept(self):
+        self.close_virtual_keyboard()
+        super().accept()
+
+    def reject(self):
+        self.close_virtual_keyboard()
+        super().reject()
+
+    def closeEvent(self, event):
+        self.close_virtual_keyboard()
+        super().closeEvent(event)
 
     def _apply_selected_client(self):
         name = self.selected_client.get("name") or "-"
