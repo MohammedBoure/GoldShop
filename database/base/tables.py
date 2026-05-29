@@ -217,9 +217,13 @@ PARTNER_TABLE_QUERIES = [
         proposed_supplier_name VARCHAR(150) NULL,
         proposed_supplier_account_id INT NULL,
         proposed_account_code VARCHAR(30) NULL,
+        proposed_client_id INT NULL,
+        proposed_client_name VARCHAR(150) NULL,
         proposed_reference_metal_type_id INT NULL,
         proposed_reference_purity DECIMAL(7, 2) NULL,
         published_operation_id INT NULL,
+        published_sale_id INT NULL,
+        published_payment_id INT NULL,
         validation_status ENUM('NEEDS_REVIEW', 'READY', 'OUT_OF_SCOPE', 'IGNORED_TOTAL', 'INVALID')
             NOT NULL DEFAULT 'NEEDS_REVIEW',
         validation_message TEXT NULL,
@@ -228,11 +232,23 @@ PARTNER_TABLE_QUERIES = [
         UNIQUE KEY uq_legacy_import_row_identity (batch_id, row_identity),
         KEY idx_legacy_import_rows_batch_status (batch_id, validation_status),
         KEY idx_legacy_import_rows_sheet_section (batch_id, sheet_name, section_hint, segment_start_column),
+        KEY idx_legacy_import_rows_client_status (proposed_client_id, validation_status),
+        KEY idx_legacy_import_rows_published_client (published_sale_id, published_payment_id),
         FOREIGN KEY (batch_id) REFERENCES LegacyImportBatches(id) ON DELETE CASCADE,
         FOREIGN KEY (proposed_supplier_id) REFERENCES Suppliers(id) ON DELETE SET NULL,
         FOREIGN KEY (proposed_supplier_account_id) REFERENCES SupplierAccounts(id) ON DELETE SET NULL,
+        FOREIGN KEY (proposed_client_id) REFERENCES Clients(id) ON DELETE SET NULL,
         FOREIGN KEY (proposed_reference_metal_type_id) REFERENCES MetalTypes(id) ON DELETE SET NULL
     );""",
+    """ALTER TABLE LegacyImportRows ADD COLUMN proposed_client_id INT NULL;""",
+    """ALTER TABLE LegacyImportRows ADD COLUMN proposed_client_name VARCHAR(150) NULL;""",
+    """ALTER TABLE LegacyImportRows ADD COLUMN published_sale_id INT NULL;""",
+    """ALTER TABLE LegacyImportRows ADD COLUMN published_payment_id INT NULL;""",
+    """ALTER TABLE LegacyImportRows ADD INDEX idx_legacy_import_rows_client_status (proposed_client_id, validation_status);""",
+    """ALTER TABLE LegacyImportRows ADD INDEX idx_legacy_import_rows_published_client (published_sale_id, published_payment_id);""",
+    """ALTER TABLE LegacyImportRows
+       ADD CONSTRAINT fk_legacy_import_rows_client
+       FOREIGN KEY (proposed_client_id) REFERENCES Clients(id) ON DELETE SET NULL;""",
     """ALTER TABLE LegacyImportBatches MODIFY status
        ENUM('STAGED', 'NEEDS_REVIEW', 'OUT_OF_SCOPE', 'REJECTED', 'PUBLISHED')
        NOT NULL DEFAULT 'NEEDS_REVIEW';""",

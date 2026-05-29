@@ -372,6 +372,23 @@ class ClientCreditSchemaTests(unittest.TestCase):
         self.assertIn("idx_sales_legacy_import_batch", sales_sql)
         self.assertIn("(legacy_import_batch_id)", sales_sql)
 
+    def test_legacy_import_rows_can_stage_and_publish_client_credit_excel_rows(self):
+        partner_sql = "\n".join(PARTNER_TABLE_QUERIES)
+
+        self.assertIn("CREATE TABLE IF NOT EXISTS LegacyImportRows", partner_sql)
+        for column in (
+            "proposed_client_id",
+            "proposed_client_name",
+            "published_sale_id",
+            "published_payment_id",
+        ):
+            self.assertIn(column, partner_sql)
+            self.assertIn(f"ALTER TABLE LegacyImportRows ADD COLUMN {column}", partner_sql)
+        self.assertIn("fk_legacy_import_rows_client", partner_sql)
+        self.assertIn("REFERENCES Clients(id)", partner_sql)
+        self.assertIn("idx_legacy_import_rows_client_status", partner_sql)
+        self.assertIn("idx_legacy_import_rows_published_client", partner_sql)
+
     def test_forced_schema_initialization_runs_client_credit_migrations(self):
         cursor = SchemaCursor()
 
@@ -382,6 +399,9 @@ class ClientCreditSchemaTests(unittest.TestCase):
         self.assertIn("ALTER TABLE Sales ADD COLUMN legacy_source_ref", statements)
         self.assertIn("ALTER TABLE Sales ADD INDEX idx_sales_source_date", statements)
         self.assertIn("ALTER TABLE Sales ADD INDEX idx_sales_legacy_import_batch", statements)
+        self.assertIn("ALTER TABLE LegacyImportRows ADD COLUMN proposed_client_id", statements)
+        self.assertIn("ALTER TABLE LegacyImportRows ADD COLUMN published_sale_id", statements)
+        self.assertIn("ALTER TABLE LegacyImportRows ADD INDEX idx_legacy_import_rows_client_status", statements)
 
 
 class SupplierOperationLedgerSchemaTests(unittest.TestCase):
