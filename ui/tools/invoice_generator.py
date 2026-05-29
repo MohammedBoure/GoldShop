@@ -604,8 +604,19 @@ class ReceiptGenerator:
         operation_number = _versement_operation_number(data)
         items = data.get('items', [])
         
-        total_price = float(data.get('total_price', 0))
-        total_weight = float(data.get('total_weight', 0))
+        def _safe_float(value, default=0.0):
+            try:
+                return float(value if value not in (None, "") else default)
+            except (TypeError, ValueError):
+                return default
+
+        total_price = _safe_float(data.get('total_price', 0))
+        total_weight = _safe_float(data.get('total_weight', 0))
+        total_quantity = _safe_float(data.get('total_quantity', 0))
+        declared_total_paid = data.get('total_paid')
+        declared_remaining_amount = data.get('remaining_amount')
+        declared_remaining_weight = data.get('remaining_weight')
+        declared_remaining_quantity = data.get('remaining_quantity')
         
         show_code = pdf_cfg["display"].get("show_item_code_column", True)
         code_format = pdf_cfg["display"].get("item_code_format", "Code-Barres")
@@ -622,7 +633,8 @@ class ReceiptGenerator:
             for v in data['versements']:
                 date_val = v['payment_date']
                 date_str = date_val.strftime("%Y-%m-%d %H:%M") if hasattr(date_val, 'strftime') else str(date_val)
-                amount = float(v['amount']); weight = float(v.get('weight', v.get('purchased_weight', 0)))
+                amount = _safe_float(v.get('amount'))
+                weight = _safe_float(v.get('weight', v.get('purchased_weight', 0)))
                 total_paid += amount; total_paid_weight += weight
                 pay_id = v.get('id', '')
                 operation_prefix = _payment_operation_prefix(v, f_norm, operation_number)
@@ -653,8 +665,26 @@ class ReceiptGenerator:
             cols = 5 if show_code else 4
             versements_html = f"<tr><td colspan='{cols}' style='text-align:center; font-style:italic; padding:10px;'>Aucun versement</td></tr>"
 
-        if data.get('exact_paid_weight', 0) > 0: total_paid_weight = float(data['exact_paid_weight'])
-        remainder_weight = max(0.0, total_weight - total_paid_weight)
+        if declared_total_paid is not None:
+            total_paid = _safe_float(declared_total_paid)
+        if data.get('exact_paid_weight', 0) > 0:
+            total_paid_weight = _safe_float(data['exact_paid_weight'])
+
+        if declared_remaining_amount is not None:
+            remainder_amount = max(0.0, _safe_float(declared_remaining_amount))
+        else:
+            remainder_amount = max(0.0, total_price - total_paid)
+
+        if declared_remaining_weight is not None:
+            remainder_weight = max(0.0, _safe_float(declared_remaining_weight))
+        else:
+            remainder_weight = max(0.0, total_weight - total_paid_weight)
+
+        if declared_remaining_quantity is not None:
+            remainder_quantity = max(0.0, _safe_float(declared_remaining_quantity))
+        else:
+            paid_quantity = sum(_safe_float(v.get('quantity', v.get('paid_quantity', 0))) for v in data.get('versements') or [])
+            remainder_quantity = max(0.0, total_quantity - paid_quantity)
 
         logo_html = PdfHelper.get_logo_html(pdf_cfg["logo"])
         align_opt = pdf_cfg["logo"].get("align", "À gauche du nom")
@@ -671,6 +701,12 @@ class ReceiptGenerator:
         sale_reference_html = _sale_reference_html(sale_id, f_norm)
 
         th_code = f'<th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Code Produit</th>' if show_code else ""
+        quantity_summary_html = ""
+        if total_quantity > 0 or remainder_quantity > 0:
+            quantity_summary_html = f"""
+                            <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>Quantite totale :</td><td style='padding:5px; text-align:right; font-weight:bold;'>{total_quantity:g}</td></tr>
+                            <tr><td style='padding:5px; text-align:right; color:{c_red}; font-size:{int(f_norm*0.9)}px;'>Reste quantite :</td><td style='padding:5px; text-align:right; color:{c_red}; font-weight:bold;'>{remainder_quantity:g}</td></tr>
+            """
 
         # 🟢 تجميع الـ HTML النهائي بدون جدول "Détails des Produits"
         html = f"""
@@ -717,8 +753,11 @@ class ReceiptGenerator:
                     </td>
                     <td width="50%" style="vertical-align: top; padding: 0;">
                         <table width="100%" style="border-collapse: collapse;">
+                            <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>Montant facture :</td><td style='padding:5px; text-align:right; font-weight:bold;'>{total_price:,.2f} {currency}</td></tr>
                             <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>Poids Total d'article :</td><td style='padding:5px; text-align:right; font-weight:bold;'>{total_weight:.2f} g</td></tr>
+                            {quantity_summary_html}
                             <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>Total Payé :</td><td style='padding:5px; text-align:right; color:{c_grn}; font-weight:bold;'>{total_paid:,.2f} {currency}</td></tr>
+                            <tr><td style='padding:5px; text-align:right; color:{c_red}; font-size:{int(f_norm*0.9)}px;'>Reste DA :</td><td style='padding:5px; text-align:right; color:{c_red}; font-weight:bold;'>{remainder_amount:,.2f} {currency}</td></tr>
                             <tr><td style='padding:5px; text-align:right; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px;'>Poids Acquis ({pdf_cfg['texts'].get('arabic_paid', 'الوزن المدفوع')}) :</td><td style='padding:5px; text-align:right; color:#2980b9; font-weight:bold; border-bottom:1px solid #eee;'>{total_paid_weight:.2f} g</td></tr>
                             <tr><td style='padding:8px 5px; text-align:right; font-weight:bold; color:{c_red};'>Reste en Poids (الغرام المتبقي) :</td><td style='padding:8px 5px; text-align:right; font-weight:bold; background-color:#f9f9f9; border:1px solid #eee; color:{c_red};'>{remainder_weight:.2f} g</td></tr>
                         </table>

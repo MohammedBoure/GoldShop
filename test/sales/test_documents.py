@@ -143,6 +143,44 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertEqual(html.count("VRS-000004"), 1)
         self.assertIn("Facture N&deg;: 00007", html)
 
+    def test_product_versement_uses_declared_remaining_totals(self):
+        html, _output_path, _result = self._capture_html(
+            lambda directory: invoice_generator.ReceiptGenerator.generate_product_versement_receipt(
+                {
+                    "customer_name": "Aya",
+                    "sale_id": 7,
+                    "items": [],
+                    "total_price": 20000,
+                    "total_paid": 5000,
+                    "remaining_amount": 15000,
+                    "total_weight": 2.0,
+                    "exact_paid_weight": 0.5,
+                    "remaining_weight": 1.5,
+                    "total_quantity": 3,
+                    "remaining_quantity": 1,
+                    "versements": [
+                        {
+                            "payment_date": "2026-05-24",
+                            "amount": 4000,
+                            "weight": 0.4,
+                            "operation_number": "VRS-000004",
+                        }
+                    ],
+                },
+                os.path.join(directory, "receipt.pdf"),
+            )
+        )
+
+        self.assertIn("Montant facture", html)
+        self.assertIn("20,000.00 DA", html)
+        self.assertIn("Total Payé", html)
+        self.assertIn("5,000.00 DA", html)
+        self.assertIn("Reste DA", html)
+        self.assertIn("15,000.00 DA", html)
+        self.assertIn("Quantite totale", html)
+        self.assertIn("Reste quantite", html)
+        self.assertIn("1.50 g", html)
+
     def test_free_versement_pdf_uses_free_operation_number(self):
         html, _output_path, _result = self._capture_html(
             lambda directory: invoice_generator.ReceiptGenerator.generate_global_versement_receipt(

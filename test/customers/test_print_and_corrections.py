@@ -215,13 +215,14 @@ class PrintHandlerWorkflowTests(QtWidgetTestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(
             handler, "get_config", return_value={"invoice_path": directory}
         ), patch(
-            "ui.tools.versement_receipt_numbers.QInputDialog.getText",
-            return_value=(" REF-11 ", True),
-        ), patch.object(
+            "ui.tools.versement_receipt_numbers.ManualReceiptNumberDialog",
+        ) as number_dialog, patch.object(
             print_module.ReceiptGenerator,
             "generate_global_versement_receipt",
             return_value=str(Path(directory) / "receipt.pdf"),
         ) as generate, patch.object(print_module.QDesktopServices, "openUrl"):
+            number_dialog.return_value.exec.return_value = QDialog.Accepted
+            number_dialog.return_value.manual_number.return_value = "REF-11"
             handler.print_global_versement()
 
         manager.client_payments.update_versement_manual_receipt_number.assert_called_once_with(11, "REF-11")
@@ -290,6 +291,8 @@ class PrintHandlerWorkflowTests(QtWidgetTestCase):
         self.assertEqual(package["total_price"], 300)
         self.assertEqual(package["total_paid"], 80)
         self.assertEqual(package["exact_paid_weight"], 0.8)
+        self.assertEqual(package["remaining_amount"], 220)
+        self.assertEqual(package["remaining_weight"], 2.2)
         self.assertEqual(package["versements"][0]["operation_number"], "VRS-000005")
         self.assertEqual(package["product_name"], "Articles Multiples")
 

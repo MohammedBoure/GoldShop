@@ -4,8 +4,7 @@ import os
 import json
 import logging
 from PySide6.QtWidgets import (
-    QMessageBox, QTableWidgetItem, QWidget, QHBoxLayout, QPushButton, QDialog,
-    QInputDialog, QLineEdit
+    QMessageBox, QTableWidgetItem, QWidget, QHBoxLayout, QPushButton, QDialog
 )
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QFont, QColor, QDesktopServices
@@ -17,6 +16,7 @@ from ui.tools.invoice_generator import (
     build_product_versement_filename,
     generate_invoice_pdf,
 )
+from ui.tools.versement_receipt_numbers import prompt_manual_receipt_number_for_pdf
 from .sale_details_dialog import SaleDetailsDialog
 from .invoice_dialogs import InvoiceItemsDialog
 from .payment_history_dialog import PaymentHistoryDialog
@@ -340,65 +340,6 @@ class DailySalesActions:
     def show_payment_history(self, sale_id: int):
         PaymentHistoryDialog(sale_id, self.manager, parent=self).exec()
 
-    @staticmethod
-    def _versement_rows_for_receipt(data: dict):
-        return data.get('versements') or data.get('payments_history') or []
-
-    @classmethod
-    def _primary_versement_operation_context(cls, data: dict):
-        operation_id = data.get('versement_operation_id')
-        manual_number = str(data.get('manual_receipt_number') or '').strip()
-        for payment in cls._versement_rows_for_receipt(data):
-            if not operation_id:
-                operation_id = payment.get('versement_operation_id')
-            if not manual_number:
-                manual_number = str(payment.get('manual_receipt_number') or '').strip()
-            if operation_id and manual_number:
-                break
-        try:
-            operation_id = int(operation_id or 0)
-        except (TypeError, ValueError):
-            operation_id = 0
-        return operation_id, manual_number
-
-    @classmethod
-    def _apply_manual_receipt_number_to_data(cls, data: dict, operation_id: int, manual_number: str) -> None:
-        data['manual_receipt_number'] = manual_number
-        for payment in cls._versement_rows_for_receipt(data):
-            try:
-                payment_operation_id = int(payment.get('versement_operation_id') or 0)
-            except (TypeError, ValueError):
-                payment_operation_id = 0
-            if payment_operation_id == operation_id:
-                payment['manual_receipt_number'] = manual_number
-
-    def _prompt_manual_receipt_number_for_pdf(self, data: dict) -> bool:
-        operation_id, current_number = self._primary_versement_operation_context(data)
-        if not operation_id:
-            return True
-
-        text, ok = QInputDialog.getText(
-            self,
-            "Numéro du versement",
-            "Numéro à afficher à côté du VRS (facultatif).\nLaissez vide pour ne rien afficher :",
-            QLineEdit.Normal,
-            current_number,
-        )
-        if not ok:
-            return False
-
-        manual_number = str(text or "").replace("\r", " ").replace("\n", " ").strip()[:80].strip()
-        client_payments = getattr(getattr(self, "manager", None), "client_payments", None)
-        if not client_payments or not hasattr(client_payments, "update_versement_manual_receipt_number"):
-            QMessageBox.warning(self, "Versement", "Impossible de sauvegarder le numéro du versement.")
-            return False
-        if not client_payments.update_versement_manual_receipt_number(operation_id, manual_number):
-            QMessageBox.warning(self, "Versement", "Le numéro du versement n'a pas pu être sauvegardé.")
-            return False
-
-        self._apply_manual_receipt_number_to_data(data, operation_id, manual_number)
-        return True
-
     def print_sale(self, sale_id: int, is_thermal: bool = False):
         details = self.manager.sales.get_sale_details(sale_id)
         if not details: return
@@ -495,18 +436,38 @@ class DailySalesActions:
         real_total_weight = sum(float(item.get('sold_weight') or item.get('weight') or 0) for item in details.get('items', []))
 
         items_for_pdf = []
+        total_quantity = 0.0
         for item in details.get('items', []):
             new_item = dict(item)
-            new_item['cart_sold_weight'] = float(item.get('sold_weight') or 0)
+            sold_weight = float(item.get('sold_weight') or item.get('weight') or 0)
+            sold_qty = float(item.get('sold_qty') or item.get('sold_quantity') or item.get('quantity') or 1)
+            new_item['item_type'] = 'WEIGHT' if sold_weight > 0 else 'QTY'
+            new_item['cart_sold_weight'] = sold_weight
+            new_item['cart_sold_qty'] = sold_qty
+            new_item['cart_line_total'] = float(item.get('sold_price') or item.get('cart_line_total') or 0)
+            new_item['allocated_payment'] = float(item.get('allocated_payment') or 0)
+            new_item['item_paid_weight'] = float(item.get('item_paid_weight') or 0)
             items_for_pdf.append(new_item)
+            if sold_weight <= 0:
+                total_quantity += sold_qty
 
         client_name = details.get('client_name') or 'Passager'
+        paid_amount = float(details.get('paid_amount') or 0)
+        total_price = float(details.get('final_amount') or details.get('total_amount') or 0)
+        remaining_amount = float(details.get('remaining_amount') or max(0.0, total_price - paid_amount))
+        remaining_weight = float(details.get('remaining_weight') or max(0.0, real_total_weight - total_paid_weight))
         data = {
             'customer_name': client_name, 'sale_id': sale_id, 'items': items_for_pdf,
-            'total_price': float(details.get('final_amount') or 0), 'total_weight': real_total_weight,
-            'versements': details.get('payments_history', []), 'exact_paid_weight': total_paid_weight
+            'total_price': total_price, 'total_weight': real_total_weight,
+            'total_quantity': total_quantity,
+            'total_paid': paid_amount,
+            'remaining_amount': remaining_amount,
+            'remaining_weight': remaining_weight,
+            'remaining_quantity': details.get('remaining_quantity') or 0,
+            'versements': details.get('payments_history', []),
+            'exact_paid_weight': total_paid_weight,
         }
-        if not self._prompt_manual_receipt_number_for_pdf(data):
+        if not prompt_manual_receipt_number_for_pdf(self, self.manager, data):
             return
 
         global_cfg, _ = PdfHelper.load_pdf_config()

@@ -1007,14 +1007,23 @@ class PaymentHistoryDialog(QDialog):
         items_for_pdf = []
         total_paid_weight = 0.0
         real_total_weight = 0.0
+        total_quantity = 0.0
         for item in details.get("items", []) or []:
             new_item = dict(item)
             sold_weight = float(item.get("sold_weight") or item.get("weight") or 0)
+            sold_qty = float(item.get("sold_qty") or item.get("sold_quantity") or item.get("quantity") or 1)
             paid_weight = float(item.get("item_paid_weight") or 0)
+            new_item["item_type"] = "WEIGHT" if sold_weight > 0 else "QTY"
             new_item["cart_sold_weight"] = sold_weight
+            new_item["cart_sold_qty"] = sold_qty
+            new_item["cart_line_total"] = float(item.get("sold_price") or item.get("cart_line_total") or 0)
+            new_item["allocated_payment"] = float(item.get("allocated_payment") or 0)
+            new_item["item_paid_weight"] = paid_weight
             items_for_pdf.append(new_item)
             real_total_weight += sold_weight
             total_paid_weight += paid_weight
+            if sold_weight <= 0:
+                total_quantity += sold_qty
 
         if real_total_weight <= 0:
             real_total_weight = float(details.get("total_weight") or 0)
@@ -1022,12 +1031,21 @@ class PaymentHistoryDialog(QDialog):
             total_paid_weight = float(details.get("paid_weight") or 0)
 
         client_name = details.get("client_name") or self._client_name(self.client_id) or "Passager"
+        total_price = float(details.get("final_amount") or details.get("total_amount") or 0)
+        paid_amount = float(details.get("paid_amount") or sum(float(p.get("amount") or 0) for p in self.payments))
+        remaining_amount = float(details.get("remaining_amount") or max(0.0, total_price - paid_amount))
+        remaining_weight = float(details.get("remaining_weight") or max(0.0, real_total_weight - total_paid_weight))
         data = {
             "customer_name": client_name,
             "sale_id": self.sale_id,
             "items": items_for_pdf,
-            "total_price": float(details.get("final_amount") or details.get("total_amount") or 0),
+            "total_price": total_price,
             "total_weight": real_total_weight,
+            "total_quantity": total_quantity,
+            "total_paid": paid_amount,
+            "remaining_amount": remaining_amount,
+            "remaining_weight": remaining_weight,
+            "remaining_quantity": details.get("remaining_quantity") or 0,
             "versements": [dict(payment) for payment in self.payments],
             "exact_paid_weight": total_paid_weight,
         }

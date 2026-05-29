@@ -26,6 +26,7 @@ from ui.widgets.sales.sales.daily_sales_ui import DailySalesUI, SalesPeriodDialo
 from ui.widgets.sales.sales.invoice_dialogs import AddNoteDialog, InvoiceItemsDialog
 from ui.widgets.sales.sales.payment_history_dialog import PaymentHistoryDialog, VersementEntryDialog
 from ui.widgets.sales.sales.sale_details_dialog import SaleDetailsDialog
+from ui.tools.versement_receipt_numbers import ManualReceiptNumberDialog
 
 
 class QtWidgetTestCase(unittest.TestCase):
@@ -160,7 +161,10 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
             "id": 321,
             "client_name": "Aya",
             "final_amount": 20000,
-            "items": [{"sold_weight": 2.0, "weight": 2.0, "item_paid_weight": 0.5}],
+            "paid_amount": 5000,
+            "remaining_amount": 15000,
+            "remaining_weight": 1.5,
+            "items": [{"sold_weight": 2.0, "weight": 2.0, "sold_price": 20000, "item_paid_weight": 0.5}],
             "payments_history": [{
                 "id": 5,
                 "versement_operation_id": 8,
@@ -178,9 +182,8 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
         )
 
         with tempfile.TemporaryDirectory() as directory, patch(
-            "ui.widgets.sales.sales.daily_sales_actions.QInputDialog.getText",
-            return_value=(" REF-77 ", True),
-        ), patch(
+            "ui.tools.versement_receipt_numbers.ManualReceiptNumberDialog",
+        ) as number_dialog, patch(
             "ui.widgets.sales.sales.daily_sales_actions.PdfHelper.load_pdf_config",
             return_value=({"invoice_path": directory}, {}),
         ), patch(
@@ -189,12 +192,36 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
         ) as generate, patch(
             "ui.widgets.sales.sales.daily_sales_actions.QDesktopServices.openUrl",
         ):
+            number_dialog.return_value.exec.return_value = QDialog.Accepted
+            number_dialog.return_value.manual_number.return_value = "REF-77"
             DailySalesActions.print_versement_receipt(view, 321)
 
         client_payments.update_versement_manual_receipt_number.assert_called_once_with(8, "REF-77")
         data = generate.call_args.args[0]
         self.assertEqual(data["manual_receipt_number"], "REF-77")
         self.assertEqual(data["versements"][0]["manual_receipt_number"], "REF-77")
+        self.assertEqual(data["total_paid"], 5000)
+        self.assertEqual(data["remaining_amount"], 15000)
+        self.assertEqual(data["remaining_weight"], 1.5)
+
+    def test_manual_receipt_number_dialog_has_numpad_and_keyboard_actions(self):
+        dialog = ManualReceiptNumberDialog("12")
+        self.addCleanup(dialog.close)
+
+        with patch("ui.tools.versement_receipt_numbers.VirtualNumpad") as numpad:
+            pad = numpad.return_value
+            pad.exec.return_value = QDialog.Accepted
+            pad.get_value.return_value = "007"
+            dialog._open_numpad()
+
+        self.assertEqual(dialog.manual_number(), "007")
+
+        with patch("ui.tools.versement_receipt_numbers.VirtualKeyboardDialog") as keyboard:
+            dialog._open_keyboard()
+
+        keyboard.assert_called_once_with(dialog)
+        keyboard.return_value.show.assert_called_once_with()
+        keyboard.return_value.raise_.assert_called_once_with()
 
 
 class SaleDetailsDialogBehaviorTests(QtWidgetTestCase):
@@ -622,8 +649,11 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
             "client_id": 8,
             "client_name": "Aya",
             "final_amount": 20000,
+            "paid_amount": 5000,
+            "remaining_amount": 15000,
+            "remaining_weight": 1.5,
             "total_weight": 2.0,
-            "items": [{"item_name": "Bague", "sold_weight": 2.0, "item_paid_weight": 0.5}],
+            "items": [{"item_name": "Bague", "sold_weight": 2.0, "sold_price": 20000, "item_paid_weight": 0.5}],
             "payments_history": [{
                 "id": 5,
                 "versement_operation_id": 8,
@@ -647,9 +677,8 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
             return path
 
         with tempfile.TemporaryDirectory() as directory, patch(
-            "ui.tools.versement_receipt_numbers.QInputDialog.getText",
-            return_value=(" REF-77 ", True),
-        ), patch(
+            "ui.tools.versement_receipt_numbers.ManualReceiptNumberDialog",
+        ) as number_dialog, patch(
             "ui.widgets.sales.sales.payment_history_dialog.PdfHelper.load_pdf_config",
             return_value=({"invoice_path": directory}, {}),
         ), patch(
@@ -658,12 +687,17 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         ) as generate, patch(
             "ui.widgets.sales.sales.payment_history_dialog.QDesktopServices.openUrl",
         ) as open_url:
+            number_dialog.return_value.exec.return_value = QDialog.Accepted
+            number_dialog.return_value.manual_number.return_value = "REF-77"
             dialog.print_receipt_via_parent()
 
         client_payments.update_versement_manual_receipt_number.assert_called_once_with(8, "REF-77")
         data = generate.call_args.args[0]
         self.assertEqual(data["manual_receipt_number"], "REF-77")
         self.assertEqual(data["versements"][0]["manual_receipt_number"], "REF-77")
+        self.assertEqual(data["total_paid"], 5000)
+        self.assertEqual(data["remaining_amount"], 15000)
+        self.assertEqual(data["remaining_weight"], 1.5)
         open_url.assert_called_once()
 
 

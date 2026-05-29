@@ -177,13 +177,18 @@ class PrintHandler:
                 'shopAddress': cfg.get("shop_address", ""),
                 'currency': cfg.get("currency", "DA"),
                 'client_name': d.customer['name'],
+                'customer_name': d.customer['name'],
                 'sale_id': primary_sale_id,
                 'total_price': total_net,
                 'total_weight': total_weight,
+                'total_quantity': 0.0,
                 'versements': rel_versements,
                 'items': items_to_print,
                 'exact_paid_weight': total_paid_weight,
                 'total_paid': total_paid_money,
+                'remaining_amount': max(0.0, total_net - total_paid_money),
+                'remaining_weight': max(0.0, total_weight - total_paid_weight),
+                'remaining_quantity': 0.0,
                 'product_name': "Articles Multiples" if len(items_to_print) > 1 else (items_to_print[0]['name'] if items_to_print else "")
             }
 
@@ -396,8 +401,13 @@ class PrintHandler:
                 'sale_id': sale_id,
                 'total_price': net or 0.0,
                 'total_weight': total_weight,
+                'total_quantity': sum(float(item.get('cart_sold_qty') or 0) for item in items if item.get('item_type') != 'WEIGHT'),
                 'versements': final_history,
                 'items': items,
+                'total_paid': total_paid,
+                'remaining_amount': remainder,
+                'remaining_weight': max(0.0, total_weight - exact_paid_weight),
+                'remaining_quantity': 0.0,
                 'exact_paid_weight': exact_paid_weight,
             }
             if not prompt_manual_receipt_number_for_pdf(d, d.manager, data_pkg):
