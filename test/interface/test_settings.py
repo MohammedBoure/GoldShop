@@ -296,6 +296,33 @@ class SettingsTabLogicTests(unittest.TestCase):
             widget.deleteLater()
             sync_application_inline_styles(self.app, light_config)
 
+    def test_dark_theme_keeps_inline_input_styles_legible(self):
+        dark_config = ensure_ui_customization({"ui_customization": {"active_theme": DARK_THEME_NAME}})
+        light_config = ensure_ui_customization({})
+        line_edit = QLineEdit()
+        combo = QComboBox()
+        line_edit.setStyleSheet("font-size: 14px; padding: 5px;")
+        combo.setStyleSheet("QComboBox { font-size: 14px; padding: 5px; }")
+
+        try:
+            sync_application_inline_styles(self.app, dark_config)
+            line_edit.show()
+            combo.show()
+            self.app.processEvents()
+
+            self.assertIn("background-color: #17222c", line_edit.styleSheet())
+            self.assertIn("color: #eef4f8", line_edit.styleSheet())
+            self.assertIn("QComboBox { background-color: #17222c", combo.styleSheet())
+            self.assertIn("selection-background-color: #204f55", combo.styleSheet())
+
+            sync_application_inline_styles(self.app, light_config)
+            self.assertEqual(line_edit.styleSheet(), "font-size: 14px; padding: 5px;")
+            self.assertEqual(combo.styleSheet(), "QComboBox { font-size: 14px; padding: 5px; }")
+        finally:
+            line_edit.deleteLater()
+            combo.deleteLater()
+            sync_application_inline_styles(self.app, light_config)
+
     def test_application_theme_stylesheet_parses_for_common_inputs(self):
         config = {"ui_customization": {"active_theme": DARK_THEME_NAME}}
         stylesheet = build_application_stylesheet(ensure_ui_customization(config))

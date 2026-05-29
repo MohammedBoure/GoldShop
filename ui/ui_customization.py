@@ -7,7 +7,21 @@ import re
 
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QColor, QPalette
-from PySide6.QtWidgets import QTableWidget, QTreeWidget, QWidget
+from PySide6.QtWidgets import (
+    QAbstractSpinBox,
+    QComboBox,
+    QDateEdit,
+    QDateTimeEdit,
+    QDoubleSpinBox,
+    QLineEdit,
+    QPlainTextEdit,
+    QSpinBox,
+    QTableWidget,
+    QTextEdit,
+    QTimeEdit,
+    QTreeWidget,
+    QWidget,
+)
 
 
 DEFAULT_THEME_NAME = "ERP Clair"
@@ -553,11 +567,23 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
         border-radius: {radius}px;
         padding: 3px 7px;
         background: {palette['surface']};
+        background-color: {palette['surface']};
         color: {palette['text']};
+        selection-background-color: {palette['selection']};
+        selection-color: {palette['text']};
     }}
     QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus,
     QSpinBox:focus, QDoubleSpinBox:focus, QDateEdit:focus, QTimeEdit:focus, QDateTimeEdit:focus {{
+        background: {palette['surface']};
+        background-color: {palette['surface']};
+        color: {palette['text']};
         border-color: {palette['primary']};
+    }}
+    QLineEdit:disabled, QTextEdit:disabled, QPlainTextEdit:disabled, QComboBox:disabled,
+    QSpinBox:disabled, QDoubleSpinBox:disabled, QDateEdit:disabled, QTimeEdit:disabled, QDateTimeEdit:disabled {{
+        background: {palette['surface_alt']};
+        background-color: {palette['surface_alt']};
+        color: {palette['muted']};
     }}
     QComboBox::drop-down,
     QAbstractSpinBox::up-button,
@@ -570,6 +596,7 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
     QComboBox QAbstractItemView,
     QAbstractItemView {{
         background: {palette['surface']};
+        background-color: {palette['surface']};
         border: 1px solid {palette['border']};
         color: {palette['text']};
         selection-background-color: {palette['selection']};
@@ -1143,6 +1170,7 @@ def _apply_inline_stylesheet_theme(widget, ui_config):
             source = current
 
         adapted = adapt_inline_stylesheet_for_theme(source, ui_config)
+        adapted = _add_input_inline_theme_safeguard(widget, adapted, ui_config)
         if adapted == source:
             return
         widget.setProperty(_INLINE_THEME_ORIGINAL_PROP, source)
@@ -1155,6 +1183,94 @@ def _apply_inline_stylesheet_theme(widget, ui_config):
                 widget.setProperty(_INLINE_THEME_SYNCING_PROP, False)
     except RuntimeError:
         return
+
+
+def _add_input_inline_theme_safeguard(widget, stylesheet, ui_config):
+    if not is_dark_theme(ui_config) or not _is_input_widget(widget):
+        return stylesheet
+
+    palette = active_theme(ui_config).get("palette", {})
+    surface = palette.get("surface", "#17222c")
+    surface_alt = palette.get("surface_alt", "#22303d")
+    text = palette.get("text", "#eef4f8")
+    muted = palette.get("muted", "#a8b5c2")
+    border = palette.get("border", "#354655")
+    primary = palette.get("primary", "#33c7b8")
+    selection = palette.get("selection", "#204f55")
+    selector = _input_widget_selector(widget)
+
+    declarations = (
+        f"background-color: {surface}; "
+        f"background: {surface}; "
+        f"color: {text}; "
+        f"border-color: {border}; "
+        f"selection-background-color: {selection}; "
+        f"selection-color: {text};"
+    )
+    focus_declarations = (
+        f"background-color: {surface}; "
+        f"background: {surface}; "
+        f"color: {text}; "
+        f"border-color: {primary};"
+    )
+    disabled_declarations = (
+        f"background-color: {surface_alt}; "
+        f"background: {surface_alt}; "
+        f"color: {muted};"
+    )
+
+    if "{" in stylesheet:
+        safeguard = (
+            f"\n{selector} {{ {declarations} }}\n"
+            f"{selector}:focus {{ {focus_declarations} }}\n"
+            f"{selector}:disabled {{ {disabled_declarations} }}"
+        )
+    else:
+        safeguard = f"\n{declarations}"
+
+    if safeguard.strip() in stylesheet:
+        return stylesheet
+    return f"{stylesheet.rstrip()}{safeguard}"
+
+
+def _is_input_widget(widget):
+    return isinstance(widget, _THEMED_INPUT_WIDGETS)
+
+
+def _input_widget_selector(widget):
+    if isinstance(widget, QDoubleSpinBox):
+        return "QDoubleSpinBox"
+    if isinstance(widget, QSpinBox):
+        return "QSpinBox"
+    if isinstance(widget, QAbstractSpinBox):
+        return "QAbstractSpinBox"
+    if isinstance(widget, QComboBox):
+        return "QComboBox"
+    if isinstance(widget, QLineEdit):
+        return "QLineEdit"
+    if isinstance(widget, QTextEdit):
+        return "QTextEdit"
+    if isinstance(widget, QPlainTextEdit):
+        return "QPlainTextEdit"
+    if isinstance(widget, QDateEdit):
+        return "QDateEdit"
+    if isinstance(widget, QTimeEdit):
+        return "QTimeEdit"
+    if isinstance(widget, QDateTimeEdit):
+        return "QDateTimeEdit"
+    return widget.metaObject().className() if hasattr(widget, "metaObject") else "QWidget"
+
+
+_THEMED_INPUT_WIDGETS = (
+    QLineEdit,
+    QTextEdit,
+    QPlainTextEdit,
+    QComboBox,
+    QAbstractSpinBox,
+    QDateEdit,
+    QTimeEdit,
+    QDateTimeEdit,
+)
 
 
 def _color_luminance(value):

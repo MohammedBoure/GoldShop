@@ -20,6 +20,15 @@ from licensing import check_license
 from ui.activation_dialog import ActivationDialog
 from ui.saved_accounts import save_saved_account
 from ui.touch_design import apply_touch_button_defaults, apply_touch_input_defaults
+from config import load_full_config
+from ui.ui_customization import (
+    active_theme,
+    build_application_palette,
+    build_application_stylesheet,
+    ensure_ui_customization,
+    is_dark_theme,
+    sync_application_inline_styles,
+)
 
 RUNTIME_DIR = get_external_path("runtime")
 SESSION_FILE = os.path.join(RUNTIME_DIR, "session.json")
@@ -38,6 +47,9 @@ class LoginDialog(QDialog):
         self.data_manager = data_manager
         self.authenticated_user = None 
         self.current_request_code = ""
+        self.ui_config = ensure_ui_customization(load_full_config())
+        self.theme_palette = active_theme(self.ui_config).get("palette", {})
+        self.dark_theme = is_dark_theme(self.ui_config)
         
         self.vkb = None 
 
@@ -64,6 +76,7 @@ class LoginDialog(QDialog):
         
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
         
+        self.apply_saved_theme()
         self.init_ui()
         self.refresh_license_status()
         self.load_available_users()
@@ -88,30 +101,95 @@ class LoginDialog(QDialog):
         self.close_keyboard()
         super().reject()
 
+    def apply_saved_theme(self):
+        app = QApplication.instance()
+        if app is None:
+            return
+        app.setPalette(build_application_palette(self.ui_config))
+        app.setStyleSheet(build_application_stylesheet(self.ui_config))
+        sync_application_inline_styles(app, self.ui_config)
+
     def init_ui(self):
-        self.setStyleSheet("""
-            QDialog { background-color: #ffffff; }
-            QLineEdit { 
-                padding: 12px; border: 2px solid #ccc; border-radius: 8px; font-size: 16px; 
-            }
-            QLineEdit:focus { border: 2px solid #0f8f83; background-color: #f8fffd; }
-            QPushButton#btn_login {
-                background-color: #0f8f83; color: white; font-weight: bold;
+        palette = self.theme_palette
+        background = palette.get("background", "#f5f7f9")
+        surface = palette.get("surface", "#ffffff")
+        surface_alt = palette.get("surface_alt", "#eef3f7")
+        text = palette.get("text", "#1f2933")
+        muted = palette.get("muted", "#6b7280")
+        border = palette.get("border", "#d9e1e8")
+        primary = palette.get("primary", "#0f8f83")
+        primary_hover = palette.get("primary_hover", "#0a7c72")
+        selection = palette.get("selection", "#dff2f1")
+        danger = palette.get("danger", "#e74c3c")
+
+        self.setStyleSheet(f"""
+            QDialog {{ background-color: {background}; color: {text}; }}
+            QLabel {{ color: {text}; background: transparent; }}
+            QLineEdit {{
+                padding: 12px;
+                border: 2px solid {border};
+                border-radius: 8px;
+                font-size: 16px;
+                background-color: {surface};
+                color: {text};
+                selection-background-color: {selection};
+                selection-color: {text};
+            }}
+            QLineEdit:focus {{
+                border: 2px solid {primary};
+                background-color: {surface};
+                color: {text};
+            }}
+            QComboBox {{
+                padding: 8px 12px;
+                border: 2px solid {border};
+                border-radius: 8px;
+                font-size: 15px;
+                background-color: {surface};
+                color: {text};
+                selection-background-color: {selection};
+                selection-color: {text};
+            }}
+            QComboBox:focus {{ border: 2px solid {primary}; }}
+            QComboBox QAbstractItemView {{
+                background-color: {surface};
+                color: {text};
+                border: 1px solid {border};
+                selection-background-color: {selection};
+                selection-color: {text};
+            }}
+            QPushButton#btn_login {{
+                background-color: {primary}; color: white; font-weight: bold;
                 padding: 15px; border-radius: 8px; font-size: 18px;
-            }
-            QPushButton#btn_login:hover { background-color: #0a7c72; }
-            QPushButton#btn_cancel {
-                background-color: #ecf0f1; color: #7f8c8d; font-weight: bold; border: none; font-size: 16px; padding: 15px; border-radius: 8px;
-            }
-            QPushButton#btn_cancel:hover { background-color: #e74c3c; color: white; }
-            QCheckBox { font-size: 15px; font-weight: bold; color: #34495e; padding: 5px; }
-            QCheckBox::indicator { width: 24px; height: 24px; }
-            QLabel#login_message {
+            }}
+            QPushButton#btn_login:hover {{ background-color: {primary_hover}; }}
+            QPushButton#btn_cancel {{
+                background-color: {surface_alt};
+                color: {muted};
+                font-weight: bold;
+                border: 1px solid {border};
+                font-size: 16px;
+                padding: 15px;
+                border-radius: 8px;
+            }}
+            QPushButton#btn_cancel:hover {{ background-color: {danger}; color: white; }}
+            QCheckBox {{ font-size: 15px; font-weight: bold; color: {text}; padding: 5px; }}
+            QCheckBox::indicator {{
+                width: 24px;
+                height: 24px;
+                background-color: {surface};
+                border: 1px solid {border};
+            }}
+            QCheckBox::indicator:checked {{
+                background-color: {primary};
+                border-color: {primary};
+            }}
+            QLabel#login_message {{
                 border-radius: 8px;
                 padding: 10px 12px;
                 font-size: 14px;
                 font-weight: bold;
-            }
+            }}
         """)
 
         layout = QVBoxLayout(self)
@@ -120,37 +198,38 @@ class LoginDialog(QDialog):
 
         # --- 1. الشعار ---
         lbl_icon = QLabel()
-        lbl_icon.setPixmap(qta.icon('fa5s.gem', color='#0f8f83').pixmap(80, 80))
+        lbl_icon.setPixmap(qta.icon('fa5s.gem', color=primary).pixmap(80, 80))
         lbl_icon.setAlignment(Qt.AlignCenter)
         layout.addWidget(lbl_icon)
 
         # --- 2. العنوان ---
         lbl_title = QLabel("Bienvenue")
         lbl_title.setAlignment(Qt.AlignCenter)
-        lbl_title.setStyleSheet("font-size: 26px; font-weight: bold; color: #2c3e50; margin-bottom: 10px;")
+        lbl_title.setStyleSheet(f"font-size: 26px; font-weight: bold; color: {text}; margin-bottom: 10px;")
         layout.addWidget(lbl_title)
 
         self.license_frame = QFrame()
-        self.license_frame.setStyleSheet("""
-            QFrame {
-                background-color: #f8fffd;
-                border: 1px solid #b8dfd9;
+        self.license_frame.setStyleSheet(f"""
+            QFrame {{
+                background-color: {surface_alt};
+                border: 1px solid {border};
                 border-radius: 8px;
-            }
-            QLabel {
+            }}
+            QLabel {{
                 border: none;
                 background: transparent;
-                color: #2c3e50;
+                color: {text};
                 font-size: 13px;
-            }
-            QPushButton {
-                background-color: #34495e;
-                color: white;
+            }}
+            QPushButton {{
+                background-color: {surface};
+                color: {text};
+                border: 1px solid {border};
                 border-radius: 6px;
                 padding: 7px 10px;
                 font-weight: bold;
-            }
-            QPushButton:hover { background-color: #2c3e50; }
+            }}
+            QPushButton:hover {{ background-color: {primary}; color: white; }}
         """)
         license_layout = QVBoxLayout(self.license_frame)
         license_layout.setContentsMargins(12, 9, 12, 9)
@@ -230,12 +309,13 @@ class LoginDialog(QDialog):
         self.btn_vkb = QPushButton(" ⌨️ Clavier")
         self.btn_vkb.setCursor(Qt.PointingHandCursor)
         apply_touch_button_defaults(self.btn_vkb)
-        self.btn_vkb.setStyleSheet("""
-            QPushButton {
-                background-color: #34495e; color: white; font-weight: bold; 
+        self.btn_vkb.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {surface_alt}; color: {text}; font-weight: bold;
+                border: 1px solid {border};
                 padding: 5px 15px; border-radius: 8px; font-size: 14px;
-            }
-            QPushButton:hover { background-color: #2c3e50; }
+            }}
+            QPushButton:hover {{ background-color: {primary}; color: white; }}
         """)
         self.btn_vkb.clicked.connect(self.show_virtual_keyboard)
         options_layout.addWidget(self.btn_vkb)
@@ -261,13 +341,23 @@ class LoginDialog(QDialog):
         layout.addStretch()
 
     def set_login_message(self, message: str, *, level: str = "info"):
-        colors = {
-            "info": ("#e8f4fd", "#2471a3"),
-            "success": ("#eafaf1", "#1e8449"),
-            "warning": ("#fff4df", "#b9770e"),
-            "error": ("#fdecea", "#c0392b"),
-        }
-        background, color = colors.get(level, colors["info"])
+        if self.dark_theme:
+            background = self.theme_palette.get("surface_alt", "#22303d")
+            colors = {
+                "info": self.theme_palette.get("primary", "#33c7b8"),
+                "success": self.theme_palette.get("success", "#58d68d"),
+                "warning": self.theme_palette.get("accent", "#f1a849"),
+                "error": self.theme_palette.get("danger", "#ff7b72"),
+            }
+            color = colors.get(level, colors["info"])
+        else:
+            colors = {
+                "info": ("#e8f4fd", "#2471a3"),
+                "success": ("#eafaf1", "#1e8449"),
+                "warning": ("#fff4df", "#b9770e"),
+                "error": ("#fdecea", "#c0392b"),
+            }
+            background, color = colors.get(level, colors["info"])
         self.lbl_login_message.setStyleSheet(
             f"background-color: {background}; color: {color}; border: 1px solid {color};"
         )
