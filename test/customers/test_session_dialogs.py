@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -657,16 +658,43 @@ class CustomerMiniDialogsTests(QtWidgetTestCase):
 
         for dialog in (editor, management):
             self.assertEqual(dialog.btn_keyboard.toolTip(), "Clavier")
+            self.assertEqual(dialog.btn_keyboard.focusPolicy(), Qt.NoFocus)
             self.assertGreaterEqual(dialog.btn_keyboard.minimumHeight(), TOUCH_BUTTON_HEIGHT)
             dialog._fit_to_screen_top()
             screen = QApplication.primaryScreen()
             if screen is not None:
                 self.assertEqual(dialog.y(), screen.availableGeometry().y())
 
+        editor.show()
+        management.show()
+        self.app.processEvents()
+
+        from ui.tools.virtual_keyboard import KeyboardFocusTracker
+
+        focused = QApplication.focusWidget()
+        if focused is not None:
+            focused.clearFocus()
+        KeyboardFocusTracker.last_input_widget = editor.inp_object
+        self.assertIs(editor._keyboard_target(), editor.inp_object)
+
+        KeyboardFocusTracker.last_input_widget = editor.combo_inventory.lineEdit()
+        self.assertIs(editor._keyboard_target(), editor.combo_inventory.lineEdit())
+
+        KeyboardFocusTracker.last_input_widget = editor.spin_amount.lineEdit()
+        self.assertIs(editor._keyboard_target(), editor.spin_amount.lineEdit())
+
+        KeyboardFocusTracker.last_input_widget = editor.txt_observation
+        self.assertIs(editor._keyboard_target(), editor.txt_observation)
+
+        KeyboardFocusTracker.last_input_widget = management.txt_description
+        self.assertIs(management._keyboard_target(), management.txt_description)
+
+        KeyboardFocusTracker.last_input_widget = editor.txt_observation
         keyboard = MagicMock()
         keyboard.isVisible.return_value = True
         with patch("ui.tools.virtual_keyboard.VirtualKeyboardDialog", return_value=keyboard) as keyboard_type:
             editor.show_virtual_keyboard()
+            self.assertIs(KeyboardFocusTracker.last_input_widget, editor.txt_observation)
             editor.reject()
 
         keyboard_type.assert_called_once_with(editor)

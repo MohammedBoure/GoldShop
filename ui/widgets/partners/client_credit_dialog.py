@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
     QApplication,
+    QAbstractSpinBox,
     QComboBox,
     QCompleter,
     QDateEdit,
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QPlainTextEdit,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -24,6 +26,73 @@ from PySide6.QtWidgets import (
 )
 
 from ui.touch_design import apply_touch_button_defaults, apply_touch_input_defaults, apply_touch_table_defaults
+
+
+def _editable_keyboard_target(widget):
+    current = widget
+    while current is not None:
+        try:
+            if isinstance(current, QComboBox):
+                return current.lineEdit() if current.isEditable() else None
+            if isinstance(current, QAbstractSpinBox):
+                return current.lineEdit()
+            if isinstance(current, (QLineEdit, QTextEdit, QPlainTextEdit)):
+                return current
+            current = current.parentWidget()
+        except RuntimeError:
+            return None
+    return None
+
+
+def _is_keyboard_target_usable(widget) -> bool:
+    if widget is None:
+        return False
+    try:
+        if not widget.isEnabled():
+            return False
+        if hasattr(widget, "isReadOnly") and widget.isReadOnly():
+            return False
+    except RuntimeError:
+        return False
+    return True
+
+
+def _dialog_keyboard_target(dialog, fallback=None):
+    focus = QApplication.focusWidget()
+    target = None
+    if focus is not None and (focus is dialog or dialog.isAncestorOf(focus)):
+        target = _editable_keyboard_target(focus)
+    if _is_keyboard_target_usable(target):
+        return target
+
+    try:
+        from ui.tools.virtual_keyboard import KeyboardFocusTracker
+
+        previous = KeyboardFocusTracker.last_input_widget
+        if previous is not None and previous.window() is dialog:
+            target = _editable_keyboard_target(previous)
+    except RuntimeError:
+        target = None
+    if _is_keyboard_target_usable(target):
+        return target
+
+    target = _editable_keyboard_target(fallback)
+    return target if _is_keyboard_target_usable(target) else None
+
+
+def _show_keyboard_for(dialog, target, keyboard_attr="vkb"):
+    if target is not None:
+        target.setFocus(Qt.OtherFocusReason)
+    from ui.tools.virtual_keyboard import KeyboardFocusTracker, VirtualKeyboardDialog
+
+    if target is not None:
+        KeyboardFocusTracker.last_input_widget = target
+    keyboard = getattr(dialog, keyboard_attr, None)
+    if keyboard is None:
+        keyboard = VirtualKeyboardDialog(dialog)
+        setattr(dialog, keyboard_attr, keyboard)
+    keyboard.show()
+    keyboard.raise_()
 
 
 class ClientCreditEditorDialog(QDialog):
@@ -145,6 +214,7 @@ class ClientCreditEditorDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         self.btn_keyboard = QPushButton("Clavier")
         self.btn_keyboard.setToolTip("Clavier")
+        self.btn_keyboard.setFocusPolicy(Qt.NoFocus)
         apply_touch_button_defaults(self.btn_keyboard)
         self.btn_keyboard.clicked.connect(self.show_virtual_keyboard)
         buttons.addButton(self.btn_keyboard, QDialogButtonBox.ActionRole)
@@ -168,21 +238,10 @@ class ClientCreditEditorDialog(QDialog):
         self.move(x, screen_geom.y())
 
     def _keyboard_target(self):
-        focus = QApplication.focusWidget()
-        if focus is not None and (focus is self or self.isAncestorOf(focus)):
-            return focus
-        return self.combo_client.lineEdit() or self.inp_client_name
+        return _dialog_keyboard_target(self, self.combo_client.lineEdit() or self.inp_client_name)
 
     def show_virtual_keyboard(self):
-        target = self._keyboard_target()
-        if target is not None:
-            target.setFocus(Qt.OtherFocusReason)
-        if self.vkb is None:
-            from ui.tools.virtual_keyboard import VirtualKeyboardDialog
-
-            self.vkb = VirtualKeyboardDialog(self)
-        self.vkb.show()
-        self.vkb.raise_()
+        _show_keyboard_for(self, self._keyboard_target())
 
     def close_virtual_keyboard(self):
         if self.vkb and self.vkb.isVisible():
@@ -446,6 +505,7 @@ class ClientCreditManagementDialog(QDialog):
         self.btn_save.clicked.connect(self.save_credit)
         self.btn_keyboard = QPushButton("Clavier")
         self.btn_keyboard.setToolTip("Clavier")
+        self.btn_keyboard.setFocusPolicy(Qt.NoFocus)
         apply_touch_button_defaults(self.btn_keyboard)
         self.btn_keyboard.clicked.connect(self.show_virtual_keyboard)
         actions.addStretch()
@@ -478,14 +538,11 @@ class ClientCreditManagementDialog(QDialog):
         x = screen_geom.x() + (screen_geom.width() - self.width()) // 2
         self.move(x, screen_geom.y())
 
-    def show_virtual_keyboard(self):
-        self.inp_ref.setFocus(Qt.OtherFocusReason)
-        if self.vkb is None:
-            from ui.tools.virtual_keyboard import VirtualKeyboardDialog
+    def _keyboard_target(self):
+        return _dialog_keyboard_target(self, self.inp_ref)
 
-            self.vkb = VirtualKeyboardDialog(self)
-        self.vkb.show()
-        self.vkb.raise_()
+    def show_virtual_keyboard(self):
+        _show_keyboard_for(self, self._keyboard_target())
 
     def close_virtual_keyboard(self):
         if self.vkb and self.vkb.isVisible():
