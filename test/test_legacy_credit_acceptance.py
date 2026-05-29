@@ -90,7 +90,7 @@ class LegacyCreditDatabaseAcceptanceTests(unittest.TestCase):
         sale_params = next(
             params for query, params in publish_cursor.executed if "INSERT INTO Sales" in query
         )
-        self.assertEqual(sale_params[9], "LEGACY_CLIENT_CREDIT")
+        self.assertEqual(sale_params[10], "LEGACY_CLIENT_CREDIT")
 
     def test_supplier_credit_can_be_staged_then_published_to_supplier_operations(self):
         create_cursor = ScriptedCursor(responses=[ADMIN, None], lastrowid=34)

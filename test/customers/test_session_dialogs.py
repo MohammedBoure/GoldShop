@@ -568,6 +568,7 @@ class CustomerMiniDialogsTests(QtWidgetTestCase):
         self.assertEqual(payload["client_name"], "Client manuel")
         self.assertEqual(payload["object_description"], "Bague")
         self.assertEqual(payload["remaining_amount_da"], 750)
+        self.assertEqual(payload["remaining_weight_g"], 0)
         self.assertEqual(dialog._validate_payload(payload), "")
         self.assertGreaterEqual(dialog.inp_client_name.minimumHeight(), TOUCH_BUTTON_HEIGHT - 2)
 
@@ -586,6 +587,7 @@ class CustomerMiniDialogsTests(QtWidgetTestCase):
         self.assertEqual(payload["client_id"], 5)
         self.assertEqual(payload["client_name"], "Aya")
         self.assertEqual(payload["weight_g"], 2.5)
+        self.assertEqual(payload["remaining_weight_g"], 2.5)
         self.assertEqual(dialog._validate_payload(payload), "")
 
     def test_client_credit_editor_can_link_credit_to_inventory_item(self):
@@ -613,6 +615,8 @@ class CustomerMiniDialogsTests(QtWidgetTestCase):
         self.assertEqual(payload["object_description"], "Bague stock")
         self.assertEqual(payload["weight_g"], 1.75)
         self.assertEqual(payload["amount_da"], 1250)
+        self.assertAlmostEqual(payload["price_per_gram_da"], 714.29, places=2)
+        self.assertEqual(payload["remaining_weight_g"], 1.75)
         self.assertIn("BC44", payload["inventory_label"])
         self.assertEqual(dialog._validate_payload(payload), "")
 
@@ -655,7 +659,7 @@ class CustomerMiniDialogsTests(QtWidgetTestCase):
         self.assertEqual(tab.btn_credit_publish.property("permission_key"), "client_credit_publish")
         self.assertIn("Gestion", tab.btn_credit_manage.text())
         self.assertEqual(tab.tabs.tabText(1), "Crédit client")
-        self.assertEqual(tab.tbl_client_credit.columnCount(), 10)
+        self.assertEqual(tab.tbl_client_credit.columnCount(), 11)
 
     def test_clients_tab_credit_management_opens_credit_tab(self):
         manager = SimpleNamespace(
@@ -685,6 +689,7 @@ class CustomerMiniDialogsTests(QtWidgetTestCase):
                     "amount_da": 1000,
                     "paid_amount_da": 100,
                     "remaining_amount_da": 900,
+                    "remaining_weight_g": 1.8,
                     "validation_status": "NEEDS_REVIEW",
                     "published_sale_id": None,
                     "observation": "note",
@@ -702,7 +707,8 @@ class CustomerMiniDialogsTests(QtWidgetTestCase):
             tab.publish_selected_credit()
 
         self.assertEqual(tab.tbl_client_credit.item(0, 0).text(), "Aya")
-        self.assertIn("Brouillon", tab.tbl_client_credit.item(0, 7).text())
+        self.assertEqual(tab.tbl_client_credit.item(0, 7).text(), "1.800")
+        self.assertIn("Brouillon", tab.tbl_client_credit.item(0, 8).text())
         manager.client_credits.publish_staged_credit_row.assert_not_called()
         warning.assert_called_once()
 

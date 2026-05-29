@@ -227,17 +227,17 @@ class ClientsTab(QWidget):
         )
         layout.addWidget(self.lbl_credit_empty)
 
-        self.tbl_client_credit = QTableWidget(0, 10)
+        self.tbl_client_credit = QTableWidget(0, 11)
         self.tbl_client_credit.setHorizontalHeaderLabels([
             "Client", "Date", "Objet", "Poids", "Montant", "Verse",
-            "Reste", "État", "Facture", "Observation"
+            "Reste DA", "Reste g", "État", "Facture", "Observation"
         ])
         self.tbl_client_credit.setSelectionBehavior(QTableWidget.SelectRows)
         self.tbl_client_credit.setEditTriggers(QTableWidget.NoEditTriggers)
         self.tbl_client_credit.setAlternatingRowColors(True)
         self.tbl_client_credit.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.tbl_client_credit.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
-        self.tbl_client_credit.horizontalHeader().setSectionResizeMode(9, QHeaderView.Stretch)
+        self.tbl_client_credit.horizontalHeader().setSectionResizeMode(10, QHeaderView.Stretch)
         apply_touch_table_defaults(self.tbl_client_credit)
         self.tbl_client_credit.itemSelectionChanged.connect(self._on_credit_selection_changed)
         self.tbl_client_credit.cellDoubleClicked.connect(lambda *_args: self.edit_selected_credit())
@@ -371,6 +371,16 @@ class ClientsTab(QWidget):
             object_text = credit.get("object_description") or ""
             if credit.get("inventory_id"):
                 object_text = credit.get("inventory_label") or object_text or f"Stock #{credit.get('inventory_id')}"
+            remaining_da = float(credit.get('remaining_amount_da') or 0)
+            remaining_weight = credit.get("remaining_weight_g")
+            if remaining_weight in (None, ""):
+                amount = float(credit.get('amount_da') or 0)
+                weight = float(credit.get('weight_g') or 0)
+                price_per_gram = float(credit.get("price_per_gram_da") or 0)
+                if price_per_gram <= 0 and amount > 0 and weight > 0:
+                    price_per_gram = amount / weight
+                remaining_weight = (remaining_da / price_per_gram) if price_per_gram > 0 else max(0.0, weight)
+            remaining_weight = float(remaining_weight or 0)
             values = [
                 credit.get("client_name") or "",
                 str(credit.get("credit_date") or "")[:10],
@@ -378,7 +388,8 @@ class ClientsTab(QWidget):
                 f"{float(credit.get('weight_g') or 0):,.3f}",
                 f"{float(credit.get('amount_da') or 0):,.2f}",
                 f"{float(credit.get('paid_amount_da') or 0):,.2f}",
-                f"{float(credit.get('remaining_amount_da') or 0):,.2f}",
+                f"{remaining_da:,.2f}",
+                f"{remaining_weight:,.3f}",
                 self._credit_status_label(credit.get("validation_status")),
                 str(credit.get("published_sale_id") or ""),
                 credit.get("observation") or "",
@@ -521,6 +532,8 @@ class ClientsTab(QWidget):
             "amount_da": credit.get("amount_da"),
             "paid_amount_da": credit.get("paid_amount_da"),
             "remaining_amount_da": credit.get("remaining_amount_da"),
+            "price_per_gram_da": credit.get("price_per_gram_da"),
+            "remaining_weight_g": credit.get("remaining_weight_g"),
             "observation": credit.get("observation"),
         }
         try:

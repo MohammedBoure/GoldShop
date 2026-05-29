@@ -13,8 +13,8 @@ class InstallmentPaymentExtendedTests(unittest.TestCase):
     def test_partial_allocation_updates_item_and_deposits_unallocated_balance(self, _ensure):
         cursor = ScriptedCursor(
             responses=[
+                {"total_amount": 100, "final_amount": 100, "total_weight": 10, "source_type": "NORMAL"},
                 [],
-                {"total_amount": 100, "final_amount": 100},
                 [{
                     "sale_item_id": 9,
                     "inventory_id": 4,
@@ -54,8 +54,8 @@ class InstallmentPaymentExtendedTests(unittest.TestCase):
     def test_final_installment_marks_delivered_item_and_paid_document(self, _ensure):
         cursor = ScriptedCursor(
             responses=[
+                {"total_amount": 100, "final_amount": 100, "total_weight": 5, "source_type": "NORMAL"},
                 [],
-                {"total_amount": 100, "final_amount": 100},
                 [{
                     "sale_item_id": 5,
                     "inventory_id": 6,

@@ -19,6 +19,12 @@ class SalePaymentProcessor:
     def __init__(self, db):
         self.db = db
 
+    @staticmethod
+    def _sale_price_per_gram(sale) -> float:
+        final_amount = float(sale.get('final_amount') or 0)
+        total_weight = float(sale.get('total_weight') or 0)
+        return round(final_amount / total_weight, 2) if final_amount > 0 and total_weight > 0 else 0.0
+
     # ══════════════════════════════════════════════════════════════
     # دفعة عادية على فاتورة واحدة
     # ══════════════════════════════════════════════════════════════
@@ -35,7 +41,8 @@ class SalePaymentProcessor:
             cursor = conn.cursor(dictionary=True)
 
             cursor.execute("""
-                SELECT id, client_id, final_amount, paid_amount, remaining_weight, paid_weight
+                SELECT id, client_id, final_amount, paid_amount, total_weight,
+                       remaining_weight, paid_weight, source_type
                 FROM Sales WHERE id = %s FOR UPDATE
             """, (sale_id,))
             sale = cursor.fetchone()
@@ -47,7 +54,11 @@ class SalePaymentProcessor:
             current_paid    = round(float(sale.get('paid_amount') or 0), 2)
             current_paid_w  = round(float(sale.get('paid_weight') or 0), 3)
             new_paid_amount = round(current_paid + amount, 2)
-            total_weight    = round(current_paid_w + float(sale.get('remaining_weight') or 0), 3)
+            total_weight    = round(float(sale.get('total_weight') or 0), 3)
+            if total_weight <= 0:
+                total_weight = round(current_paid_w + float(sale.get('remaining_weight') or 0), 3)
+            legacy_credit = str(sale.get('source_type') or '').upper() == 'LEGACY_CLIENT_CREDIT'
+            sale_price_per_gram = self._sale_price_per_gram(sale)
 
             if new_paid_amount >= (final_price - 0.05):
                 new_status        = 'Paid'
@@ -56,9 +67,14 @@ class SalePaymentProcessor:
                 new_remaining_w   = 0.0
             else:
                 new_status      = 'Partial'
-                ratio           = min(1.0, max(0.0, (new_paid_amount / final_price) if final_price > 0 else 1.0))
-                new_paid_weight = round(total_weight * ratio, 3)
-                new_remaining_w = max(0.0, round(total_weight - new_paid_weight, 3))
+                if legacy_credit and sale_price_per_gram > 0:
+                    remaining_amount = max(0.0, final_price - new_paid_amount)
+                    new_paid_weight = min(total_weight, round(new_paid_amount / sale_price_per_gram, 3))
+                    new_remaining_w = min(total_weight, round(remaining_amount / sale_price_per_gram, 3))
+                else:
+                    ratio           = min(1.0, max(0.0, (new_paid_amount / final_price) if final_price > 0 else 1.0))
+                    new_paid_weight = round(total_weight * ratio, 3)
+                    new_remaining_w = max(0.0, round(total_weight - new_paid_weight, 3))
 
             cursor.execute("""
                 UPDATE Sales
@@ -66,7 +82,8 @@ class SalePaymentProcessor:
                 WHERE id = %s
             """, (new_paid_amount, new_status, new_paid_weight, new_remaining_w, sale_id))
 
-            rate_note = f" | Taux: {current_gold_rate} DA/g" if current_gold_rate else ""
+            effective_rate = sale_price_per_gram if legacy_credit and sale_price_per_gram > 0 else (current_gold_rate or 0)
+            rate_note = f" | Taux: {effective_rate} DA/g" if effective_rate else ""
             purchased_weight = max(0.0, round(new_paid_weight - current_paid_w, 3))
             payment_type = 'PAIEMENT_FACTURE' if new_status == 'Paid' else 'ACOMPTE_PRODUIT'
             operation_id = ensure_versement_operation(
@@ -82,7 +99,7 @@ class SalePaymentProcessor:
                 VALUES (%s, %s, %s, NOW(), %s, %s, %s, %s, %s, %s)
             """, (sale['client_id'], sale_id, operation_id, amount, amount, payment_type,
                   f"Reglement Vente #{sale_id}{rate_note}. {notes}",
-                  current_gold_rate or 0, purchased_weight))
+                  effective_rate, purchased_weight))
 
             conn.commit()
             return True
@@ -119,9 +136,22 @@ class SalePaymentProcessor:
 
                     total_allocated_to_sales += amount_allocated
 
+                    cursor.execute("""
+                        SELECT total_amount, final_amount, total_weight, source_type
+                        FROM Sales WHERE id = %s
+                    """, (sale_id,))
+                    sale_info      = cursor.fetchone() or {}
+                    legacy_credit = str(sale_info.get('source_type') or '').upper() == 'LEGACY_CLIENT_CREDIT'
+                    sale_price = Decimal(str(self._sale_price_per_gram(sale_info)))
+                    effective_rate = (
+                        sale_price
+                        if legacy_credit and sale_price > Decimal('0')
+                        else current_gold_rate_dec
+                    )
+
                     purchased_w = (
-                        (amount_allocated / current_gold_rate_dec).quantize(Decimal('0.001'), rounding=ROUND_HALF_UP)
-                        if current_gold_rate_dec > Decimal('0') else Decimal('0.000')
+                        (amount_allocated / effective_rate).quantize(Decimal('0.001'), rounding=ROUND_HALF_UP)
+                        if effective_rate > Decimal('0') else Decimal('0.000')
                     )
 
                     cursor.execute("""
@@ -132,8 +162,6 @@ class SalePaymentProcessor:
                         WHERE id = %s
                     """, (float(amount_allocated), float(purchased_w), float(purchased_w), sale_id))
 
-                    cursor.execute("SELECT total_amount, final_amount FROM Sales WHERE id = %s", (sale_id,))
-                    sale_info      = cursor.fetchone()
                     tot_amt        = Decimal(str(sale_info['total_amount'] or 0))
                     fin_amt        = Decimal(str(sale_info['final_amount'] or 0))
                     discount_ratio = (fin_amt / tot_amt) if tot_amt > Decimal('0') else Decimal('1')
@@ -222,7 +250,7 @@ class SalePaymentProcessor:
                         (client_id, sale_id, versement_operation_id, inventory_id, amount, used_amount, payment_type, user_id, notes, metal_rate_at_payment, purchased_weight)
                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """, (client_id, sale_id, operation_id, first_inv_id, float(amount_allocated), float(amount_allocated),
-                          p_type, user_id, note_txt, float(current_gold_rate_dec), float(purchased_w)))
+                          p_type, user_id, note_txt, float(effective_rate), float(purchased_w)))
                     sale_ids_to_recalculate.append(sale_id)
 
                 remaining_unallocated = total_paid_dec - total_allocated_to_sales
@@ -355,7 +383,7 @@ class SalePaymentProcessor:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
 
-                cursor.execute("SELECT total_amount, final_amount, total_weight FROM Sales WHERE id = %s", (sale_id,))
+                cursor.execute("SELECT total_amount, final_amount, total_weight, source_type FROM Sales WHERE id = %s", (sale_id,))
                 sale = cursor.fetchone()
                 if not sale:
                     return False
@@ -372,7 +400,20 @@ class SalePaymentProcessor:
                 total_paid      = float(payments['total_paid'] or 0)
                 total_paid_w    = float(payments['total_paid_weight'] or 0)
                 
-                remaining_w     = max(0.0, total_weight - total_paid_w)
+                legacy_credit = str(sale.get('source_type') or '').upper() == 'LEGACY_CLIENT_CREDIT'
+                if legacy_credit:
+                    sale_price_per_gram = self._sale_price_per_gram(sale)
+                    remaining_money_preview = max(0.0, final_amount - total_paid)
+                    total_paid_w = (
+                        min(total_weight, round(total_paid / sale_price_per_gram, 3))
+                        if sale_price_per_gram > 0 else total_paid_w
+                    )
+                    remaining_w = (
+                        min(total_weight, round(remaining_money_preview / sale_price_per_gram, 3))
+                        if sale_price_per_gram > 0 else max(0.0, total_weight - total_paid_w)
+                    )
+                else:
+                    remaining_w = max(0.0, total_weight - total_paid_w)
 
                 # -----------------------------------------------------------------
                 # 🟢 التصحيح المحاسبي الشامل للذهب:

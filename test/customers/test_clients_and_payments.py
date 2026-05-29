@@ -186,7 +186,7 @@ class ClientManagerTests(unittest.TestCase):
         self.assertEqual(update_params[1], "Aya")
         self.assertEqual(update_params[5], "1000")
         self.assertEqual(update_params[6], "250")
-        self.assertEqual(update_params[7], "750")
+        self.assertEqual(update_params[7], "750.00")
         self.assertEqual(update_params[9], "READY")
         self.assertEqual(conn.commits, 1)
 
@@ -223,9 +223,11 @@ class ClientManagerTests(unittest.TestCase):
         sale_params = next(
             params for query, params in cursor.executed if "INSERT INTO Sales" in query
         )
-        self.assertEqual(sale_params[9], "LEGACY_CLIENT_CREDIT")
-        self.assertEqual(sale_params[10], 12)
-        self.assertEqual(sale_params[11], 44)
+        self.assertEqual(sale_params[7], "0.250")
+        self.assertEqual(sale_params[8], "1.250")
+        self.assertEqual(sale_params[10], "LEGACY_CLIENT_CREDIT")
+        self.assertEqual(sale_params[11], 12)
+        self.assertEqual(sale_params[12], 44)
         self.assertEqual(conn.commits, 1)
 
     def test_publish_staged_client_credit_with_inventory_sells_real_stock_item(self):

@@ -72,7 +72,15 @@ class ClientCreditManager:
         data = dict(row or {})
         normalized = cls._json_object(data.get("normalized_values_json"))
         data["normalized_values"] = normalized
-        for key in ("inventory_id", "inventory_label", "inventory_barcode", "inventory_item_type"):
+        for key in (
+            "inventory_id",
+            "inventory_label",
+            "inventory_barcode",
+            "inventory_item_type",
+            "price_per_gram_da",
+            "paid_weight_g",
+            "remaining_weight_g",
+        ):
             if key in normalized and key not in data:
                 data[key] = normalized.get(key)
         return data
@@ -104,6 +112,68 @@ class ClientCreditManager:
             return str(value)
         return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
+    @staticmethod
+    def _weight(value: Decimal) -> Decimal:
+        return Decimal(value).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+
+    @staticmethod
+    def _money(value: Decimal) -> Decimal:
+        return Decimal(value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    @classmethod
+    def _price_per_gram(cls, amount: Decimal, weight: Decimal, fallback=None) -> Decimal:
+        fallback_price = cls._decimal(fallback, "credit price per gram") if fallback not in (None, "") else Decimal("0")
+        if fallback_price > 0:
+            return fallback_price
+        if amount > 0 and weight > 0:
+            return cls._money(amount / weight)
+        return Decimal("0")
+
+    @classmethod
+    def _credit_balance(
+        cls,
+        *,
+        amount: Decimal,
+        weight: Decimal,
+        paid_amount: Decimal,
+        paid_weight: Optional[Decimal] = None,
+        remaining_amount: Optional[Decimal] = None,
+        remaining_weight: Optional[Decimal] = None,
+        price_per_gram: Optional[Decimal] = None,
+    ) -> Dict[str, Decimal]:
+        price = cls._price_per_gram(amount, weight, price_per_gram)
+        remaining_amount = (
+            cls._money(max(amount - paid_amount, Decimal("0")))
+            if remaining_amount is None
+            else cls._money(max(remaining_amount, Decimal("0")))
+        )
+        if paid_weight is None:
+            paid_weight = (
+                cls._weight(paid_amount / price)
+                if price > 0 and paid_amount > 0
+                else Decimal("0.000")
+            )
+        else:
+            paid_weight = cls._weight(max(paid_weight, Decimal("0")))
+
+        if remaining_weight is None:
+            if price > 0 and remaining_amount > 0:
+                remaining_weight = cls._weight(remaining_amount / price)
+            else:
+                remaining_weight = cls._weight(max(weight - paid_weight, Decimal("0")))
+        else:
+            remaining_weight = cls._weight(max(remaining_weight, Decimal("0")))
+
+        if weight > 0:
+            paid_weight = min(paid_weight, cls._weight(weight))
+            remaining_weight = min(remaining_weight, cls._weight(weight))
+        return {
+            "price_per_gram": price,
+            "paid_weight": paid_weight,
+            "remaining_amount": remaining_amount,
+            "remaining_weight": remaining_weight,
+        }
+
     def create_credit(
         self,
         client_id: int,
@@ -122,18 +192,23 @@ class ClientCreditManager:
         amount = self._decimal(amount_da, "credit amount")
         weight = self._decimal(weight_g, "credit weight")
         paid_amount = self._decimal(paid_amount_da, "paid credit amount")
-        paid_weight = self._decimal(paid_weight_g, "paid credit weight")
+        raw_paid_weight = self._decimal(paid_weight_g, "paid credit weight")
         if paid_amount > amount and amount > 0:
             raise ValueError("paid credit amount cannot exceed credit amount.")
-        if paid_weight > weight and weight > 0:
+        if raw_paid_weight > weight and weight > 0:
             raise ValueError("paid credit weight cannot exceed credit weight.")
         if amount <= 0 and weight <= 0:
             raise ValueError("Enter a DA amount or gold weight for the client credit.")
         if not client_id:
             raise ValueError("A client is required.")
-        remaining_weight = max(weight - paid_weight, Decimal("0")).quantize(
-            Decimal("0.001"), rounding=ROUND_HALF_UP
+        balance = self._credit_balance(
+            amount=amount,
+            weight=weight,
+            paid_amount=paid_amount,
+            paid_weight=raw_paid_weight if raw_paid_weight > 0 else None,
         )
+        paid_weight = balance["paid_weight"]
+        remaining_weight = balance["remaining_weight"]
         if (amount > 0 and paid_amount >= amount) and remaining_weight <= 0:
             payment_status = "Paid"
         elif paid_amount > 0 or paid_weight > 0:
@@ -253,12 +328,35 @@ class ClientCreditManager:
             row["row_identity"] = hashlib.sha256(identity_seed.encode("utf-8")).hexdigest()
         amount = cls._decimal(row.get("amount_da") or row.get("Prix"), "credit amount")
         paid = cls._decimal(row.get("paid_amount_da") or row.get("Vers"), "paid credit amount")
+        weight = cls._decimal(row.get("weight_g") or row.get("Poids"), "credit weight")
         remaining = row.get("remaining_amount_da")
         if remaining is None:
             remaining = row.get("Reste_DA")
         if remaining is None:
             remaining = max(amount - paid, Decimal("0"))
         remaining = cls._decimal(remaining, "remaining credit amount")
+        remaining_weight = row.get("remaining_weight_g")
+        if remaining_weight is None:
+            remaining_weight = row.get("Reste_g")
+        remaining_weight = (
+            cls._decimal(remaining_weight, "remaining credit weight")
+            if remaining_weight not in (None, "")
+            else None
+        )
+        balance = cls._credit_balance(
+            amount=amount,
+            weight=weight,
+            paid_amount=paid,
+            remaining_amount=remaining,
+            remaining_weight=remaining_weight,
+            price_per_gram=row.get("price_per_gram_da"),
+        )
+        normalized = cls._normalized_payload(row)
+        normalized.update({
+            "price_per_gram_da": str(balance["price_per_gram"]),
+            "paid_weight_g": str(balance["paid_weight"]),
+            "remaining_weight_g": str(balance["remaining_weight"]),
+        })
         cursor.execute(
             """
             INSERT INTO LegacyClientCreditRows
@@ -280,13 +378,13 @@ class ClientCreditManager:
                 row.get("client_name") or row.get("Nom"),
                 cls._format_date(row.get("credit_date") or row.get("Dates")),
                 row.get("object_description") or row.get("Objets"),
-                str(cls._decimal(row.get("weight_g") or row.get("Poids"), "credit weight")),
+                str(weight),
                 str(amount),
                 str(paid),
                 str(remaining),
                 row.get("observation") or row.get("Observation"),
                 cls._json_payload(row.get("raw_values") or row),
-                cls._json_payload(cls._normalized_payload(row)),
+                cls._json_payload(normalized),
                 row.get("validation_status") or "NEEDS_REVIEW",
                 row.get("validation_message"),
             ),
@@ -368,11 +466,19 @@ class ClientCreditManager:
                 raise ValueError("Enter a DA amount or gold weight for the client credit.")
             if paid > amount and amount > 0:
                 raise ValueError("paid credit amount cannot exceed credit amount.")
-            remaining = (
-                max(amount - paid, Decimal("0"))
+            requested_remaining = (
+                None
                 if remaining_amount_da is None
                 else self._decimal(remaining_amount_da, "remaining credit amount")
             )
+            balance = self._credit_balance(
+                amount=amount,
+                weight=weight,
+                paid_amount=paid,
+                remaining_amount=requested_remaining,
+                price_per_gram=None,
+            )
+            remaining = balance["remaining_amount"]
             normalized = self._normalized_payload({
                 "inventory_id": inventory_id,
                 "inventory_label": inventory_label,
@@ -385,6 +491,9 @@ class ClientCreditManager:
                 "paid_amount_da": str(paid),
                 "remaining_amount_da": str(remaining),
                 "weight_g": str(weight),
+                "price_per_gram_da": str(balance["price_per_gram"]),
+                "paid_weight_g": str(balance["paid_weight"]),
+                "remaining_weight_g": str(balance["remaining_weight"]),
             })
             cursor.execute(
                 """
@@ -459,7 +568,23 @@ class ClientCreditManager:
                     inventory.get("remaining_weight") or inventory.get("weight"),
                     "inventory remaining weight",
                 )
-            status = "Paid" if amount > 0 and paid >= amount and weight <= 0 else "Partial" if paid > 0 else "Unpaid"
+            normalized_values = row.get("normalized_values") or {}
+            remaining_weight = self._decimal(
+                normalized_values.get("remaining_weight_g"),
+                "remaining credit weight",
+            ) if normalized_values.get("remaining_weight_g") not in (None, "") else None
+            balance = self._credit_balance(
+                amount=amount,
+                weight=weight,
+                paid_amount=paid,
+                remaining_amount=remaining,
+                remaining_weight=remaining_weight,
+                price_per_gram=normalized_values.get("price_per_gram_da"),
+            )
+            paid_weight = balance["paid_weight"]
+            remaining = balance["remaining_amount"]
+            remaining_weight = balance["remaining_weight"]
+            status = "Paid" if amount > 0 and paid >= amount and remaining_weight <= 0 else "Partial" if paid > 0 else "Unpaid"
             description = (
                 self._row_value(row, "object_description")
                 or (inventory.get("name") if inventory else None)
@@ -476,7 +601,7 @@ class ClientCreditManager:
                     legacy_import_batch_id, legacy_import_row_id, legacy_source_ref,
                     legacy_description, legacy_imported_at
                 )
-                VALUES (%s, %s, 1, %s, 0, %s, 0, %s, %s, %s, 0, %s, %s, %s, %s, %s, %s, %s, NOW())
+                VALUES (%s, %s, 1, %s, 0, %s, 0, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW())
                 """,
                 (
                     client_id,
@@ -486,7 +611,8 @@ class ClientCreditManager:
                     str(amount),
                     str(amount),
                     str(paid),
-                    str(weight),
+                    str(paid_weight),
+                    str(remaining_weight),
                     status,
                     self.LEGACY_SOURCE,
                     self._row_value(row, "batch_id"),
@@ -511,8 +637,11 @@ class ClientCreditManager:
                 cursor.execute(
                     """
                     INSERT INTO ClientPayments
-                    (client_id, sale_id, amount, used_amount, payment_type, user_id, notes)
-                    VALUES (%s, %s, %s, %s, 'LEGACY_CLIENT_CREDIT_PAYMENT', %s, %s)
+                    (
+                        client_id, sale_id, amount, used_amount, payment_type,
+                        user_id, notes, metal_rate_at_payment, purchased_weight
+                    )
+                    VALUES (%s, %s, %s, %s, 'LEGACY_CLIENT_CREDIT_PAYMENT', %s, %s, %s, %s)
                     """,
                     (
                         client_id,
@@ -521,6 +650,8 @@ class ClientCreditManager:
                         str(paid),
                         user_id,
                         "Paiement historique lie au credit client ancien",
+                        str(balance["price_per_gram"]),
+                        str(paid_weight),
                     ),
                 )
                 payment_id = int(cursor.lastrowid)

@@ -83,11 +83,23 @@ class ClientCreditEditorDialog(QDialog):
         self.spin_paid.setDecimals(2)
         self.spin_paid.setSuffix(" DA")
 
+        self.spin_price_per_gram = QDoubleSpinBox()
+        self.spin_price_per_gram.setRange(0, 1_000_000_000)
+        self.spin_price_per_gram.setDecimals(2)
+        self.spin_price_per_gram.setSuffix(" DA/g")
+        self.spin_price_per_gram.setEnabled(False)
+
         self.spin_remaining = QDoubleSpinBox()
         self.spin_remaining.setRange(0, 1_000_000_000)
         self.spin_remaining.setDecimals(2)
         self.spin_remaining.setSuffix(" DA")
         self.spin_remaining.setEnabled(False)
+
+        self.spin_remaining_weight = QDoubleSpinBox()
+        self.spin_remaining_weight.setRange(0, 1_000_000)
+        self.spin_remaining_weight.setDecimals(3)
+        self.spin_remaining_weight.setSuffix(" g")
+        self.spin_remaining_weight.setEnabled(False)
 
         self.txt_observation = QTextEdit()
         self.txt_observation.setMaximumHeight(80)
@@ -101,11 +113,14 @@ class ClientCreditEditorDialog(QDialog):
             self.spin_weight,
             self.spin_amount,
             self.spin_paid,
+            self.spin_price_per_gram,
             self.spin_remaining,
+            self.spin_remaining_weight,
             self.txt_observation,
         ):
             apply_touch_input_defaults(widget)
 
+        self.spin_weight.valueChanged.connect(self._update_remaining)
         self.spin_amount.valueChanged.connect(self._update_remaining)
         self.spin_paid.valueChanged.connect(self._update_remaining)
         self.combo_inventory.currentIndexChanged.connect(self._on_inventory_changed)
@@ -118,7 +133,9 @@ class ClientCreditEditorDialog(QDialog):
         form.addRow("Poids:", self.spin_weight)
         form.addRow("Montant:", self.spin_amount)
         form.addRow("Déjà versé:", self.spin_paid)
-        form.addRow("Reste:", self.spin_remaining)
+        form.addRow("Prix actuel/g:", self.spin_price_per_gram)
+        form.addRow("Reste montant:", self.spin_remaining)
+        form.addRow("Reste poids:", self.spin_remaining_weight)
         form.addRow("Observation:", self.txt_observation)
         layout.addLayout(form)
 
@@ -266,7 +283,15 @@ class ClientCreditEditorDialog(QDialog):
         self._update_remaining()
 
     def _update_remaining(self):
-        self.spin_remaining.setValue(max(0.0, self.spin_amount.value() - self.spin_paid.value()))
+        amount = self.spin_amount.value()
+        paid = self.spin_paid.value()
+        weight = self.spin_weight.value()
+        remaining_amount = max(0.0, amount - paid)
+        price_per_gram = (amount / weight) if amount > 0 and weight > 0 else 0.0
+        remaining_weight = (remaining_amount / price_per_gram) if price_per_gram > 0 else max(0.0, weight)
+        self.spin_price_per_gram.setValue(price_per_gram)
+        self.spin_remaining.setValue(remaining_amount)
+        self.spin_remaining_weight.setValue(remaining_weight)
 
     def _validate_payload(self, payload):
         if not payload["client_id"] and not payload["client_name"]:
@@ -279,6 +304,8 @@ class ClientCreditEditorDialog(QDialog):
             return "Le montant versé ne peut pas dépasser le montant du crédit."
         if payload["remaining_amount_da"] < 0:
             return "Le reste ne peut pas être négatif."
+        if payload["remaining_weight_g"] < 0:
+            return "Le reste poids ne peut pas être négatif."
         return ""
 
     def _validate_and_accept(self):
@@ -306,6 +333,8 @@ class ClientCreditEditorDialog(QDialog):
             "amount_da": self.spin_amount.value(),
             "paid_amount_da": self.spin_paid.value(),
             "remaining_amount_da": remaining,
+            "price_per_gram_da": self.spin_price_per_gram.value(),
+            "remaining_weight_g": self.spin_remaining_weight.value(),
             "observation": self.txt_observation.toPlainText().strip(),
         }
 

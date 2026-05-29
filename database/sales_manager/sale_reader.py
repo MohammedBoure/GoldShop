@@ -240,6 +240,22 @@ class SaleReader:
                     "                            NULL AS legacy_import_batch_id,\n"
                     "                            NULL AS legacy_description,"
                 )
+                legacy_facture_reste_g = (
+                    "CASE WHEN s.source_type = 'LEGACY_CLIENT_CREDIT' "
+                    "AND s.final_amount > 0 AND s.total_weight > 0 "
+                    "THEN ROUND(GREATEST(0, s.remaining_amount) / (s.final_amount / s.total_weight), 3) "
+                    "ELSE s.remaining_weight END"
+                    if has_sale_source_fields
+                    else "s.remaining_weight"
+                )
+                legacy_payment_reste_g = (
+                    "MAX(CASE WHEN s.source_type = 'LEGACY_CLIENT_CREDIT' "
+                    "AND s.final_amount > 0 AND s.total_weight > 0 "
+                    "THEN ROUND(GREATEST(0, s.remaining_amount) / (s.final_amount / s.total_weight), 3) "
+                    "ELSE s.remaining_weight END)"
+                    if has_sale_source_fields
+                    else "COALESCE(MAX(s.remaining_weight), 0.0)"
+                )
 
                 if search_text:
                     search_value = f"%{search_text}%"
@@ -330,7 +346,7 @@ class SaleReader:
                             s.final_amount AS Prix,
                             s.paid_amount AS Vers,
                             0.0 AS Disponible,
-                            s.remaining_weight AS Reste_g,
+                            {legacy_facture_reste_g} AS Reste_g,
                             GREATEST(0, s.remaining_amount) AS Reste_DA,
                             s.payment_status AS Etat,
                             NULL AS payment_state,
@@ -403,7 +419,7 @@ class SaleReader:
                                 ELSE 0.0
                             END AS Disponible,
                             CASE
-                                WHEN cp.sale_id IS NOT NULL THEN COALESCE(MAX(s.remaining_weight), 0.0)
+                                WHEN cp.sale_id IS NOT NULL THEN COALESCE({legacy_payment_reste_g}, 0.0)
                                 ELSE 0.0
                             END AS Reste_g,
                             CASE

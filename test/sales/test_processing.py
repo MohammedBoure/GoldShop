@@ -71,6 +71,33 @@ class SalePaymentProcessorTests(unittest.TestCase):
         self.assertEqual(cursor.executed[2][1][5], "PAIEMENT_FACTURE")
         self.assertEqual(cursor.executed[2][1][8], 2.0)
 
+    @patch("database.sales_manager.sale_payment_processor.ensure_versement_operation", return_value=42)
+    def test_legacy_credit_payment_uses_product_price_for_remaining_weight(self, _ensure_operation):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "id": 9,
+                    "client_id": 8,
+                    "final_amount": 1200,
+                    "paid_amount": 200,
+                    "total_weight": 1.5,
+                    "remaining_weight": 1.25,
+                    "paid_weight": 0.25,
+                    "source_type": "LEGACY_CLIENT_CREDIT",
+                },
+                [],
+                [],
+            ]
+        )
+        manager = SalePaymentProcessor(FakeDB(FakeConnection(cursor)))
+
+        self.assertTrue(manager.add_payment(9, 400, 9999, "credit"))
+
+        self.assertEqual(cursor.executed[1][1], (600.0, "Partial", 0.75, 0.75, 9))
+        inserted = cursor.executed[2][1]
+        self.assertEqual(inserted[7], 800.0)
+        self.assertEqual(inserted[8], 0.5)
+
     def test_recalculation_marks_fully_paid_sale_as_paid(self):
         cursor = ScriptedCursor(
             responses=[
