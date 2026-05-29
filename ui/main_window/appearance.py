@@ -98,8 +98,6 @@ class MainWindowAppearanceMixin:
             app = QApplication.instance()
             if app is not None and app.styleSheet() != stylesheet:
                 app.setStyleSheet(stylesheet)
-            if self.styleSheet() != stylesheet:
-                self.setStyleSheet(stylesheet)
         except Exception:
             pass
 

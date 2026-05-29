@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import qInstallMessageHandler
 from PySide6.QtGui import QIcon
 
 try:
@@ -41,7 +42,7 @@ from ui.widgets.settings.thermal_printer_tab import ThermalPrinterTab
 from ui.widgets.settings.users_view import UsersManagementView
 from ui.widgets.settings.web_access_settings import WebAccessSettingsGroup
 from ui.ui_customization import DARK_THEME_NAME, build_application_stylesheet, ensure_ui_customization
-from PySide6.QtWidgets import QApplication, QLineEdit, QPushButton
+from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QLineEdit, QPushButton, QSpinBox
 
 
 def text_widget(value=""):
@@ -199,6 +200,26 @@ class SettingsTabLogicTests(unittest.TestCase):
         self.assertIn("QCalendarWidget", stylesheet)
         self.assertIn("QScrollBar:vertical", stylesheet)
         self.assertIn("#111820", stylesheet)
+        self.assertNotIn(">", stylesheet)
+
+    def test_application_theme_stylesheet_parses_for_common_inputs(self):
+        config = {"ui_customization": {"active_theme": DARK_THEME_NAME}}
+        stylesheet = build_application_stylesheet(ensure_ui_customization(config))
+        messages = []
+        previous_handler = qInstallMessageHandler(lambda _mode, _context, message: messages.append(message))
+        widgets = [QLineEdit(), QComboBox(), QDoubleSpinBox(), QSpinBox()]
+
+        try:
+            self.app.setStyleSheet(stylesheet)
+            for widget in widgets:
+                widget.setStyleSheet(stylesheet)
+        finally:
+            self.app.setStyleSheet("")
+            for widget in widgets:
+                widget.deleteLater()
+            qInstallMessageHandler(previous_handler)
+
+        self.assertFalse([message for message in messages if "stylesheet" in message.lower()])
 
     def test_duckdns_completion_persists_status_and_reenables_button(self):
         view = SimpleNamespace(

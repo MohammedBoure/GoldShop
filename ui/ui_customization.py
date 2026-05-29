@@ -392,9 +392,6 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
     QWidget#main_widget, QStackedWidget, QScrollArea, QAbstractScrollArea {{
         background: {palette['background']};
     }}
-    QScrollArea > QWidget > QWidget {{
-        background: {palette['background']};
-    }}
     QLabel#pageTitle {{
         color: {palette['text']};
         font-size: {_px(22, scale)}px;

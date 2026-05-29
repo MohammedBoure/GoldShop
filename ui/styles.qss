@@ -29,10 +29,6 @@ QAbstractScrollArea {
     background-color: #f3f5f8;
 }
 
-QScrollArea > QWidget > QWidget {
-    background-color: #f3f5f8;
-}
-
 QLabel {
     color: #24313f;
 }
