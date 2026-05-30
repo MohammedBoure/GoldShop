@@ -654,6 +654,7 @@ class AchievementsTab(QWidget):
                     LEFT JOIN Clients c ON cw.client_id = c.id
                     LEFT JOIN Currencies curr ON cw.currency_id = curr.id
                     WHERE cw.transaction_type = 'DEPOSIT' AND cw.transaction_date BETWEEN %s AND %s
+                      AND (cw.description IS NULL OR cw.description NOT LIKE 'ACOMPTE_VENTE|%')
 
                     ORDER BY date DESC
                 """, (d_from, d_to, d_from, d_to))

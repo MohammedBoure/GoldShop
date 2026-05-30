@@ -490,10 +490,6 @@ class AdvancedPaymentDialog(QDialog):
                         if trans_id: cursor.execute("UPDATE MoneyTransactions SET transaction_date=%s WHERE id=%s", (hist_datetime, trans_id))
                         if sale_id:
                             cursor.execute("UPDATE Sales SET sale_date=%s WHERE id=%s", (hist_datetime, sale_id))
-                            cursor.execute(
-                                "UPDATE ClientWalletTransactions SET transaction_date=%s WHERE description LIKE %s",
-                                (hist_datetime, f"ACOMPTE_VENTE|%Vente #{sale_id}%")
-                            )
                         conn.commit()
 
             QMessageBox.information(self, "Succès", "Vente historique enregistrée avec succès.")

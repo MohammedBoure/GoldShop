@@ -58,6 +58,7 @@ class TableStore:
         self.columns = columns
         self.selected_row = None
         self.scrolled_item = None
+        self.spans = []
 
     def setRowCount(self, count):
         self.rows = count
@@ -78,6 +79,12 @@ class TableStore:
 
     def columnCount(self):
         return self.columns
+
+    def clearSpans(self):
+        self.spans = []
+
+    def setSpan(self, row, column, row_span, column_span):
+        self.spans.append((row, column, row_span, column_span))
 
     def selectRow(self, row):
         self.selected_row = row
@@ -353,6 +360,8 @@ class AchievementsLogicTests(QtWidgetTestCase):
 
         view.load_data()
 
+        queries = "\n".join(query for query, _params in cursor.executed)
+        self.assertIn("cw.description NOT LIKE 'ACOMPTE_VENTE|%'", queries)
         self.assertEqual(view.tree.topLevelItemCount(), 1)
         self.assertEqual(view.tree.topLevelItem(0).data(0, Qt.UserRole)["sale_id"], 21)
         self.assertEqual(view.table_versements.rowCount(), 1)

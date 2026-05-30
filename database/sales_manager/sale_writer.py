@@ -171,19 +171,9 @@ class SaleWriter:
                 WHERE id = %s
             """, (paid_amount, actual_paid_weight, remaining_weight, payment_status, sale_id))
 
-            # 5. 🟢 Handle Initial Payment
-            if paid_amount > 0.001:
-                # A. Register in ClientWalletTransactions (Legacy/Backwards Compatibility)
-                if client_id != 1:
-                    cursor.execute("""
-                        INSERT INTO ClientWalletTransactions
-                        (client_id, currency_id, transaction_type, amount, description, user_id, transaction_date)
-                        VALUES (%s, 1, 'DEPOSIT', %s, %s, 1, NOW())
-                    """, (client_id, paid_amount, f"ACOMPTE_VENTE|Acompte à l'achat - Vente #{sale_id}"))
-
-                # ❌ تم حذف الجزء B من هنا بالكامل:
-                # لم نعد نكتب الدفعة الإجمالية في جدول ClientPayments 
-                # لأن دالة `_record_payments_for_new_items` في واجهة البيع تتكفل بإدخالها مفصلة لكل منتج.
+            # Initial sale money is already represented by the Sale row and the
+            # cash-box SALE transaction. Partial product deposits are recorded
+            # separately by POSCheckoutManager as ClientPayments.
 
             conn.commit()
             return True, sale_id

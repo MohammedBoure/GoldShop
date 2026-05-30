@@ -358,11 +358,6 @@ class SaleReader:
                         FROM Sales s
                         LEFT JOIN Clients c ON s.client_id = c.id
                         WHERE s.client_id IS NOT NULL
-                          AND (
-                              s.remaining_amount > 0
-                              OR s.remaining_weight > 0
-                              OR EXISTS (SELECT 1 FROM ClientPayments cp WHERE cp.sale_id = s.id)
-                          )
                           {sale_where}
 
                         UNION ALL

@@ -490,7 +490,7 @@ class AdvancedPaymentWorkflowTests(unittest.TestCase):
         self.assertEqual(cash_kwargs["related_sale_id"], 31)
         self.assertTrue(cash_kwargs["description"].startswith("Acompte Hist."))
         self.assertEqual(connection.commits, 1)
-        self.assertEqual(len(cursor.executed), 4)
+        self.assertEqual(len(cursor.executed), 3)
         information.assert_called_once()
         dialog.accept.assert_called_once_with()
 
@@ -540,7 +540,7 @@ class AdvancedPaymentWorkflowTests(unittest.TestCase):
         self.assertEqual(cash_kwargs["related_sale_id"], 31)
         self.assertTrue(cash_kwargs["description"].startswith("Vente Hist."))
         self.assertEqual(connection.commits, 1)
-        self.assertEqual(len(cursor.executed), 3)
+        self.assertEqual(len(cursor.executed), 2)
         dialog.accept.assert_called_once_with()
 
     def test_saving_reserved_item_links_existing_sale_payment_and_historic_dates(self):
@@ -592,7 +592,7 @@ class AdvancedPaymentWorkflowTests(unittest.TestCase):
         self.assertEqual(cash_kwargs["related_payment_id"], 71)
         self.assertEqual(cash_kwargs["related_sale_id"], 22)
         self.assertEqual(update_connection.commits, 1)
-        self.assertEqual(len(update_cursor.executed), 4)
+        self.assertEqual(len(update_cursor.executed), 3)
         dialog.accept.assert_called_once_with()
 
     def test_save_rejects_zero_payment_before_any_backend_write(self):

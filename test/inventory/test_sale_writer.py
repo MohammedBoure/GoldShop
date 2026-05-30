@@ -226,7 +226,7 @@ class SaleWriterTransactionTests(unittest.TestCase):
         sale_params = cursor.executed[0][1]
         self.assertEqual(sale_params, (2, 2.0, 120.0, 200.0, 0.0, 100.0, 200.0, 200.0, 2.0, 0.0, "Paid"))
         self.assertEqual(cursor.executed[3][1][0:3], (0.0, 0, "Sold"))
-        self.assertIn("ClientWalletTransactions", cursor.executed[5][0])
+        self.assertFalse(any("ClientWalletTransactions" in query for query, _params in cursor.executed))
         self.assertEqual(conn.commits, 1)
         self.assertTrue(conn.closed)
 

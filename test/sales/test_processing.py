@@ -347,6 +347,19 @@ class SaleReaderTests(unittest.TestCase):
         self.assertIn("document_type = 'FACTURE'", query)
         self.assertIn("document_type = 'FACTURE' AND (Reste_g > 0.005 OR Reste_DA > 0.05)", query)
 
+    def test_transaction_listing_includes_paid_factures_without_payment_rows(self):
+        row = {"NO": "00031", "record_type": "SALE", "document_type": "FACTURE"}
+        cursor = ScriptedCursor(responses=[[], [row]])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        rows = reader.get_excel_style_transactions_paginated(payment_type="INVOICE")
+
+        query, _params = cursor.executed[-1]
+        self.assertEqual(rows, [row])
+        self.assertIn("FROM Sales s", query)
+        self.assertIn("WHERE s.client_id IS NOT NULL", query)
+        self.assertNotIn("OR EXISTS (SELECT 1 FROM ClientPayments cp WHERE cp.sale_id = s.id)", query)
+
     def test_transaction_listing_supports_used_free_versements_and_linked_versements(self):
         consumed_cursor = ScriptedCursor(responses=[[]])
         reader = SaleReader(FakeDB(FakeConnection(consumed_cursor)))
