@@ -49,7 +49,7 @@ class KeyboardFocusTracker:
 
     @classmethod
     def _target_for_widget(cls, widget, respect_target_types=True):
-        if widget is None:
+        if widget is None or not isinstance(widget, QWidget):
             return None
         if cls._is_keyboard_widget(widget):
             return None
@@ -181,6 +181,9 @@ class KeyboardFocusTracker:
 
 class KeyboardTargetEventFilter(QObject):
     def eventFilter(self, obj, event):
+        if not isinstance(obj, QWidget):
+            return super().eventFilter(obj, event)
+
         event_type = event.type()
         if event_type == QEvent.FocusIn:
             KeyboardFocusTracker.track_widget(

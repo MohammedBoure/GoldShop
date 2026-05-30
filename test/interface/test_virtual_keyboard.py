@@ -13,7 +13,7 @@ except ModuleNotFoundError:
     qtawesome.icon = lambda *_args, **_kwargs: None
     sys.modules["qtawesome"] = qtawesome
 
-from PySide6.QtCore import QEvent
+from PySide6.QtCore import QObject, QEvent
 from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QPlainTextEdit, QSpinBox, QTextEdit
 
 from ui.tools.virtual_keyboard import KeyboardFocusTracker, KeyboardTargetEventFilter, VirtualKeyboardDialog
@@ -179,6 +179,12 @@ class VirtualKeyboardLogicTests(unittest.TestCase):
         event_filter.eventFilter(second, QEvent(QEvent.MouseButtonPress))
 
         self.assertIs(KeyboardFocusTracker.last_input_widget, second)
+
+    def test_mouse_event_filter_ignores_non_widget_qobjects(self):
+        event_filter = KeyboardTargetEventFilter()
+        obj = QObject()
+
+        self.assertFalse(event_filter.eventFilter(obj, QEvent(QEvent.FocusIn)))
 
     def test_text_edit_viewport_resolves_to_editable_text_target(self):
         editor = QTextEdit()
