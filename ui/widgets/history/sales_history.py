@@ -265,15 +265,74 @@ class SalesHistoryTab(QWidget):
                 # =========================================================
                 # --- 2. CHARGEMENT DES VENTES (تحميل جدول الفواتير) ---
                 # =========================================================
+                if search_val:
+                    if search_val.isdigit():
+                        sales_filter_sql = """
+                            AND (
+                                s.id = %s
+                                OR (
+                                    (
+                                        DATE(s.sale_date) BETWEEN %s AND %s
+                                        OR cp_activity.sale_id IS NOT NULL
+                                        OR mt_activity.sale_id IS NOT NULL
+                                    )
+                                    AND c.name LIKE %s
+                                )
+                            )
+                        """
+                        sales_params = [int(search_val), d_from, d_to, f"%{search_val}%"]
+                    else:
+                        sales_filter_sql = """
+                            AND (
+                                DATE(s.sale_date) BETWEEN %s AND %s
+                                OR cp_activity.sale_id IS NOT NULL
+                                OR mt_activity.sale_id IS NOT NULL
+                            )
+                            AND c.name LIKE %s
+                        """
+                        sales_params = [d_from, d_to, f"%{search_val}%"]
+                else:
+                    sales_filter_sql = """
+                        AND (
+                            DATE(s.sale_date) BETWEEN %s AND %s
+                            OR cp_activity.sale_id IS NOT NULL
+                            OR mt_activity.sale_id IS NOT NULL
+                        )
+                    """
+                    sales_params = [d_from, d_to]
+
                 query_sales = f"""
-                    SELECT s.id, s.sale_date, c.name as client_name, 
+                    SELECT s.id, s.sale_date, c.name as client_name,
+                           CASE
+                               WHEN DATE(s.sale_date) BETWEEN %s AND %s THEN s.sale_date
+                               ELSE COALESCE(cp_activity.last_payment_date, mt_activity.last_transaction_date, s.sale_date)
+                           END AS activity_date,
                            s.final_amount, s.total_cost, s.paid_amount, s.remaining_amount, s.payment_status
                     FROM Sales s
                     LEFT JOIN Clients c ON s.client_id = c.id
-                    WHERE 1=1 {filter_sql}
-                    ORDER BY s.sale_date DESC
+                    LEFT JOIN (
+                        SELECT sale_id, MAX(payment_date) AS last_payment_date
+                        FROM ClientPayments
+                        WHERE sale_id IS NOT NULL
+                          AND payment_date >= %s
+                          AND payment_date < DATE_ADD(%s, INTERVAL 1 DAY)
+                        GROUP BY sale_id
+                    ) cp_activity ON cp_activity.sale_id = s.id
+                    LEFT JOIN (
+                        SELECT related_sale_id AS sale_id, MAX(transaction_date) AS last_transaction_date
+                        FROM MoneyTransactions
+                        WHERE related_sale_id IS NOT NULL
+                          AND amount > 0
+                          AND transaction_type IN ('SALE', 'VERSEMENT_CLIENT', 'DEBT_PAYMENT')
+                          AND transaction_date >= %s
+                          AND transaction_date < DATE_ADD(%s, INTERVAL 1 DAY)
+                        GROUP BY related_sale_id
+                    ) mt_activity ON mt_activity.sale_id = s.id
+                    WHERE 1=1 {sales_filter_sql}
+                    ORDER BY activity_date DESC, s.id DESC
                 """
-                cursor.execute(query_sales, tuple(params))
+                sales_query_params = [d_from, d_to, d_from, d_to, d_from, d_to] + sales_params
+                cursor.execute(query_sales, tuple(sales_query_params))
                 sales = cursor.fetchall()
                 
             self.table_sales.setRowCount(0)

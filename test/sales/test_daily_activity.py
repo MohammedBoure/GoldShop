@@ -47,6 +47,7 @@ class DailySalesActivityTests(unittest.TestCase):
         self.assertNotIn("DATE(transaction_date)", query)
         self.assertIn("COALESCE(c.name, 'Passager') LIKE %s", query)
         self.assertIn("COALESCE(s.source_type, 'NORMAL') = 'NORMAL'", query)
+        self.assertIn("'DEBT_PAYMENT'", query)
         self.assertIn("LIMIT %s OFFSET %s", query)
         self.assertEqual(params[-3:], ("%Aya%", 51, 50))
         self.assertTrue(rows[0]["is_payment_activity"])

@@ -231,8 +231,24 @@ class SalesHistoryLogicTests(unittest.TestCase):
         SalesHistoryTab.load_sales(view)
 
         expected_params = (12, "2026-05-01", "2026-05-31", "%12%")
+        expected_sales_params = (
+            "2026-05-01",
+            "2026-05-31",
+            "2026-05-01",
+            "2026-05-31",
+            "2026-05-01",
+            "2026-05-31",
+            12,
+            "2026-05-01",
+            "2026-05-31",
+            "%12%",
+        )
         self.assertEqual(cursor.executed[0][1], expected_params)
-        self.assertEqual(cursor.executed[2][1], expected_params)
+        query_sales, query_sales_params = cursor.executed[2]
+        self.assertIn("cp_activity.sale_id IS NOT NULL", query_sales)
+        self.assertIn("mt_activity.sale_id IS NOT NULL", query_sales)
+        self.assertIn("'DEBT_PAYMENT'", query_sales)
+        self.assertEqual(query_sales_params, expected_sales_params)
         self.assertEqual(view.table_sales.item(0, 4).text(), "20.00")
         self.assertEqual(view.table_sales.item(0, 7).text(), "Partiel")
         self.assertEqual(view.table_sales.item(0, 0).data(Qt.UserRole), 12)

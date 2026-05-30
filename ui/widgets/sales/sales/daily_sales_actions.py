@@ -239,7 +239,7 @@ class DailySalesActions:
                 FROM MoneyTransactions
                 WHERE related_sale_id IS NOT NULL
                   AND amount > 0
-                  AND transaction_type IN ('SALE', 'VERSEMENT_CLIENT')
+                  AND transaction_type IN ('SALE', 'VERSEMENT_CLIENT', 'DEBT_PAYMENT')
                   AND transaction_date >= %s AND transaction_date <= %s
                 GROUP BY related_sale_id
             ) mt ON mt.sale_id = s.id
