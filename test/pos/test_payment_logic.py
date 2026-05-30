@@ -188,9 +188,32 @@ class POSCheckoutHelperTests(unittest.TestCase):
         calls = harness.manager.client_payments.add_payment.call_args_list
         self.assertEqual(calls[0].kwargs["source_payment_id"], 33)
         self.assertEqual(calls[0].kwargs["amount"], 20.0)
+        self.assertEqual(calls[0].kwargs["payment_type"], "ACOMPTE_PRODUIT")
         self.assertEqual(calls[1].kwargs["source_payment_id"], None)
         self.assertEqual(calls[1].kwargs["amount"], 30.0)
+        self.assertEqual(calls[1].kwargs["payment_type"], "ACOMPTE_PRODUIT")
         harness.manager.sales.recalculate_sale_status.assert_called_once_with(5)
+
+    def test_full_initial_sale_does_not_record_client_payment_rows(self):
+        harness = CheckoutLogicHarness()
+        harness.manager = SimpleNamespace(
+            client_payments=MagicMock(),
+            sales=MagicMock(),
+        )
+        item = {
+            "id": 4, "name": "Ring", "item_type": "WEIGHT",
+            "cart_sold_weight": 5, "cart_line_total": 100, "allocated_payment": 100,
+            "allocated_paid_weight": 5, "metal_purity": 750,
+        }
+        harness._record_payments_for_new_items(
+            [item],
+            sale_id=5,
+            client_id=2,
+            discount_ratio=1,
+            sale_is_fully_paid=True,
+        )
+        harness.manager.client_payments.add_payment.assert_not_called()
+        harness.manager.sales.recalculate_sale_status.assert_not_called()
 
     def test_consume_wallet_writes_wallet_withdrawal_and_consumes_deposit(self):
         harness = CheckoutLogicHarness()

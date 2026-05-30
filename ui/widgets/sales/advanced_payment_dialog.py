@@ -378,7 +378,7 @@ class AdvancedPaymentDialog(QDialog):
             f"Montant verse: {paid_total:,.2f} DA\n"
             f"{total_net_text}\n"
             f"{paid_weight_text}\n\n"
-            "Cette operation enregistre une vente et un acompte avec les tarifs affiches."
+            "Cette operation enregistre la vente et un acompte seulement si le paiement est partiel."
         )
         confirm = QMessageBox.question(
             self,
@@ -419,22 +419,22 @@ class AdvancedPaymentDialog(QDialog):
                     
                     if success:
                         line_net = float(item['calculated_hist_unit_net']) * float(item['cart_sold_weight'])
-                        payment_type = 'PAIEMENT_FACTURE' if share_amount >= (line_net - 0.05) else 'ACOMPTE_PRODUIT'
-                        payment_id = self.manager.client_payments.add_payment(
-                            client_id=self.client_id,
-                            amount=share_amount,
-                            payment_type=payment_type,
-                            sale_id=sale_id,
-                            inventory_id=item['id'],
-                            user_id=self.session_info['user_id'],
-                            notes=f"Acompte historique: {item['name']}",
-                            metal_rate_at_payment=item.get('calculated_hist_unit_net', 0),
-                            purchased_weight=item.get('calculated_purchased_weight', 0)
-                        )
-                        if payment_id:
-                            success = self.manager.client_payments.consume_payment(payment_id, share_amount)
-                        if not payment_id or not success:
-                            success = False
+                        if share_amount < (line_net - 0.05):
+                            payment_id = self.manager.client_payments.add_payment(
+                                client_id=self.client_id,
+                                amount=share_amount,
+                                payment_type='ACOMPTE_PRODUIT',
+                                sale_id=sale_id,
+                                inventory_id=item['id'],
+                                user_id=self.session_info['user_id'],
+                                notes=f"Acompte historique: {item['name']}",
+                                metal_rate_at_payment=item.get('calculated_hist_unit_net', 0),
+                                purchased_weight=item.get('calculated_purchased_weight', 0)
+                            )
+                            if payment_id:
+                                success = self.manager.client_payments.consume_payment(payment_id, share_amount)
+                            if not payment_id or not success:
+                                success = False
 
                 # B. Reserved item: Update old debts
                 elif status == 'Partially_Sold':
@@ -471,12 +471,13 @@ class AdvancedPaymentDialog(QDialog):
                     raise RuntimeError(f"Echec d'enregistrement du versement pour {item.get('name', 'article')}.")
 
                 if success:
+                    cash_description_prefix = "Acompte Hist." if payment_id else "Vente Hist."
                     trans_id = self.manager.cash_box.add_transaction(
                         location_id=self.session_info.get('location_id', 2),
                         currency_id=1,
                         amount=share_amount,
                         transaction_type='SALE',
-                        description=f"Acompte Hist. - {item['barcode']}",
+                        description=f"{cash_description_prefix} - {item['barcode']}",
                         session_id=self.session_info.get('id'),
                         related_payment_id=payment_id,
                         related_sale_id=sale_id,
@@ -495,7 +496,7 @@ class AdvancedPaymentDialog(QDialog):
                             )
                         conn.commit()
 
-            QMessageBox.information(self, "Succès", "Vente et Versement Historique enregistrés avec succès.")
+            QMessageBox.information(self, "Succès", "Vente historique enregistrée avec succès.")
             self.accept()
             
         except Exception as e:

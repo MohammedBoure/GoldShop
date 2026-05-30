@@ -488,9 +488,59 @@ class AdvancedPaymentWorkflowTests(unittest.TestCase):
         cash_kwargs = manager.cash_box.add_transaction.call_args.kwargs
         self.assertEqual(cash_kwargs["related_payment_id"], 41)
         self.assertEqual(cash_kwargs["related_sale_id"], 31)
+        self.assertTrue(cash_kwargs["description"].startswith("Acompte Hist."))
         self.assertEqual(connection.commits, 1)
         self.assertEqual(len(cursor.executed), 4)
         information.assert_called_once()
+        dialog.accept.assert_called_once_with()
+
+    def test_saving_full_available_item_records_invoice_without_payment_row(self):
+        item = {
+            "id": 7,
+            "name": "Chain",
+            "barcode": "C-7",
+            "status": "Available",
+            "cart_sold_weight": 2.0,
+            "calculated_hist_unit_net": 100.0,
+            "calculated_purchased_weight": 2.0,
+            "calculated_item_discount": 0.0,
+        }
+        cursor = ScriptedCursor()
+        connection = FakeConnection(cursor)
+        manager = SimpleNamespace(
+            sales=MagicMock(),
+            client_payments=MagicMock(),
+            cash_box=MagicMock(),
+            db=FakeDB(connection),
+        )
+        manager.sales.create_sale_transaction.return_value = (True, 31)
+        manager.cash_box.add_transaction.return_value = 51
+        date_value = MagicMock()
+        date_value.toString.return_value = "2026-05-01 10:30:00"
+        dialog = SimpleNamespace(
+            spin_total_paid=value_widget(200.0),
+            date_edit=SimpleNamespace(dateTime=lambda: date_value),
+            cart_items=[item],
+            manager=manager,
+            client_id=6,
+            session_info={"id": 10, "user_id": 4, "location_id": 2},
+            accept=MagicMock(),
+        )
+
+        with (
+            patch("ui.widgets.sales.advanced_payment_dialog.QMessageBox.question", return_value=QMessageBox.Yes),
+            patch("ui.widgets.sales.advanced_payment_dialog.QMessageBox.information"),
+        ):
+            AdvancedPaymentDialog.handle_save(dialog)
+
+        manager.client_payments.add_payment.assert_not_called()
+        manager.client_payments.consume_payment.assert_not_called()
+        cash_kwargs = manager.cash_box.add_transaction.call_args.kwargs
+        self.assertIsNone(cash_kwargs["related_payment_id"])
+        self.assertEqual(cash_kwargs["related_sale_id"], 31)
+        self.assertTrue(cash_kwargs["description"].startswith("Vente Hist."))
+        self.assertEqual(connection.commits, 1)
+        self.assertEqual(len(cursor.executed), 3)
         dialog.accept.assert_called_once_with()
 
     def test_saving_reserved_item_links_existing_sale_payment_and_historic_dates(self):

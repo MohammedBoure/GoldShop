@@ -88,10 +88,6 @@ class POSCheckoutManager:
                 discount=discount_val,
                 paid_amount=paid_for_new
             )
-            if success:
-                self._record_payments_for_new_items(
-                    new_items, sale_id, client_id, discount_ratio
-                )
 
         if success and reserved_items:
             for item in reserved_items:
@@ -220,7 +216,8 @@ class POSCheckoutManager:
             )
             if success:
                 self._record_payments_for_new_items(
-                    new_items, sale_id, client_id, discount_ratio
+                    new_items, sale_id, client_id, discount_ratio,
+                    sale_is_fully_paid=is_full_payment,
                 )
 
         if success and reserved_items:
@@ -500,7 +497,11 @@ class POSCheckoutManager:
             if paid_weight >= item_weight - 0.005:
                 item['item_status'] = "LIVRÉ"
 
-    def _record_payments_for_new_items(self, items, sale_id, client_id, discount_ratio):
+    def _record_payments_for_new_items(self, items, sale_id, client_id, discount_ratio,
+                                       sale_is_fully_paid=False):
+        if sale_is_fully_paid:
+            return
+
         recorded = False
         for item in items:
             alloc_pay = float(item.get('allocated_payment', 0))
@@ -514,13 +515,8 @@ class POSCheckoutManager:
                 p_w = round(min(i_w, max(0.0, float(item.get('allocated_paid_weight') or 0))), 3)
             else:
                 p_w = round((alloc_pay / i_r), 3) if (i_r > 0 and is_w) else 0.0
-            is_paid_full = (not is_w) or p_w >= (i_w - 0.005) or alloc_pay >= (i_t - 0.05)
-
-            p_type  = ('PAIEMENT_FACTURE' if is_paid_full
-                       else 'ACOMPTE_PRODUIT')
-            note    = (f"Paiement Complet: {item.get('name')}"
-                       if is_paid_full
-                       else f"Acompte sur: {item.get('name')}")
+            p_type  = 'ACOMPTE_PRODUIT'
+            note    = f"Acompte sur: {item.get('name')}"
             item_purity = self._item_purity(item)
             applications = item.get('wallet_source_applications') or []
             app_amount = 0.0
