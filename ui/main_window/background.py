@@ -7,6 +7,9 @@ import threading
 from PySide6.QtCore import QTimer
 
 
+RUNTIME_COMMAND_POLL_INTERVAL_MS = 2500
+
+
 class MainWindowBackgroundMixin:
     """Background workers and periodically scheduled integrations."""
 
@@ -97,7 +100,53 @@ class MainWindowBackgroundMixin:
         except Exception as exc:
             logging.warning("Could not persist DuckDNS update result: %s", exc)
 
+    def setup_runtime_command_watcher(self):
+        if hasattr(self, "runtime_command_timer"):
+            return
+
+        try:
+            from services.runtime_control import remember_current_force_logout_command
+
+            remember_current_force_logout_command(self.data_manager.db)
+        except Exception as exc:
+            logging.warning("Could not initialize runtime command watcher: %s", exc)
+
+        self._runtime_command_check_running = False
+        self.runtime_command_timer = QTimer(self)
+        self.runtime_command_timer.timeout.connect(self._run_runtime_command_check)
+        self.runtime_command_timer.start(RUNTIME_COMMAND_POLL_INTERVAL_MS)
+
+    def _run_runtime_command_check(self):
+        if getattr(self, "_runtime_command_check_running", False):
+            return
+        self._runtime_command_check_running = True
+        thread = threading.Thread(
+            target=self._runtime_command_check_background,
+            name="RuntimeCommandWatcher",
+            daemon=True,
+        )
+        thread.start()
+
+    def _runtime_command_check_background(self):
+        try:
+            from services.runtime_control import (
+                execute_force_logout_command,
+                load_latest_force_logout_command,
+                should_handle_force_logout_command,
+            )
+
+            command = load_latest_force_logout_command(self.data_manager.db)
+            if should_handle_force_logout_command(command):
+                logging.warning("Runtime force logout command received; closing this device.")
+                execute_force_logout_command(command)
+        except Exception as exc:
+            logging.warning("Runtime command watcher failed: %s", exc)
+        finally:
+            self._runtime_command_check_running = False
+
     def _stop_background_workers(self):
+        if hasattr(self, "runtime_command_timer"):
+            self.runtime_command_timer.stop()
         if hasattr(self, "duckdns_timer"):
             self.duckdns_timer.stop()
         if hasattr(self, "auto_backup_thread") and self.auto_backup_thread.isRunning():

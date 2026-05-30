@@ -156,9 +156,11 @@ class MainWindow(
 
         QTimer.singleShot(120, self._open_first_available_page)
         QTimer.singleShot(3000, self._start_auto_backup)
+        self.setup_runtime_command_watcher()
         QTimer.singleShot(4500, self.setup_duckdns_timer)
         app = QApplication.instance()
         if app is not None:
+            app.current_main_window = self
             app.aboutToQuit.connect(self._stop_background_workers)
 
     def closeEvent(self, event):

@@ -539,6 +539,32 @@ class AuthenticatedApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         root_app.inventory_manager.update_market_price_by_reference.assert_not_called()
 
+    def test_runtime_force_logout_broadcasts_command_and_schedules_local_exit(self):
+        command = {
+            "id": "cmd-1",
+            "url": root_app.DEFAULT_FORCE_LOGOUT_URL,
+        }
+        with (
+            patch.object(root_app, "create_force_logout_command", return_value=command) as create_command,
+            patch.object(root_app, "execute_force_logout_command") as execute_command,
+        ):
+            response = self.client.post(
+                "/api/v1/runtime/force-logout",
+                environ_base={"REMOTE_ADDR": "10.0.0.5"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertEqual(payload["data"]["command_id"], "cmd-1")
+        self.assertEqual(payload["data"]["target"], "all_running_devices")
+        self.assertEqual(response.headers["X-API-Mode"], "password-protected-write")
+        create_command.assert_called_once_with(
+            root_app.db,
+            url=root_app.DEFAULT_FORCE_LOGOUT_URL,
+            issued_by="10.0.0.5",
+        )
+        execute_command.assert_called_once_with(command, exit_delay_seconds=0.5)
+
     def test_reference_route_and_empty_search_return_stable_shapes(self):
         with patch.object(root_app, "_reference_rows", return_value=None):
             missing = self.client.get("/api/v1/references/missing")

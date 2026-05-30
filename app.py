@@ -30,6 +30,11 @@ from web.security import (
 from web.routes.core import register_core_routes
 from web.routes.operations import register_operation_routes
 from web.routes.partners import register_partner_routes
+from services.runtime_control import (
+    DEFAULT_FORCE_LOGOUT_URL,
+    create_force_logout_command,
+    execute_force_logout_command,
+)
 
 
 logger = logging.getLogger("JEWELLERY_SYS")
@@ -49,7 +54,7 @@ treasury_manager = TreasuryManager(db)
 reports_manager = ReportsManager(db)
 
 READ_ONLY_METHODS = {"GET", "HEAD", "OPTIONS"}
-WRITE_POST_PATHS = {"/api/v1/market-price/gold"}
+WRITE_POST_PATHS = {"/api/v1/market-price/gold", "/api/v1/runtime/force-logout"}
 WEB_PASSWORD_HEADER = "X-GoldShop-Password"
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 200
@@ -348,6 +353,7 @@ def _catalog_payload():
         ("/api/v1/inventory", "inventory"),
         ("/api/v1/inventory/<id>", "inventory_details"),
         ("/api/v1/market-price/gold", "gold_price_update"),
+        ("/api/v1/runtime/force-logout", "runtime_force_logout"),
         ("/inventory", "inventory_page"),
         ("/finance", "finance_page"),
         ("/api/v1/clients", "clients"),
@@ -433,6 +439,32 @@ def enforce_read_only_api():
             status=405,
         )
     return None
+
+
+@flask_app.route("/api/v1/runtime/force-logout", methods=["POST"])
+def api_v1_runtime_force_logout():
+    payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return _json_error(_translate_key("api.errors.invalid_payload"), status=400)
+
+    command = create_force_logout_command(
+        db,
+        url=DEFAULT_FORCE_LOGOUT_URL,
+        issued_by=request.remote_addr or "api",
+    )
+    execute_force_logout_command(command, exit_delay_seconds=0.5)
+    logger.warning(
+        "Runtime force logout command issued by %s: %s",
+        request.remote_addr or "api",
+        command.get("id"),
+    )
+    return _ok(
+        {
+            "command_id": command.get("id"),
+            "target": "all_running_devices",
+            "url": command.get("url") or DEFAULT_FORCE_LOGOUT_URL,
+        }
+    )
 
 
 @flask_app.after_request
