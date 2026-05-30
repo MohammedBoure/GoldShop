@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
     QPushButton, QLineEdit, QSizePolicy, QApplication,
     QTextEdit, QPlainTextEdit, QAbstractSpinBox, QWidget, QComboBox
 )
-from PySide6.QtCore import Qt, QTimer, QEvent
+from PySide6.QtCore import Qt, QTimer, QEvent, QObject
 from PySide6.QtGui import QKeyEvent
 import qtawesome as qta
 
@@ -24,6 +24,7 @@ class KeyboardFocusTracker:
     last_input_widget = None
     auto_open_enabled = False
     target_types = dict(DEFAULT_TARGETS)
+    _event_filter = None
 
     @classmethod
     def configure_targets(cls, targets=None):
@@ -47,51 +48,112 @@ class KeyboardFocusTracker:
         return None
 
     @classmethod
-    def _target_for_widget(cls, widget):
+    def _target_for_widget(cls, widget, respect_target_types=True):
         if widget is None:
             return None
-        spin_parent = cls._find_parent(widget.parentWidget(), QAbstractSpinBox)
-        if spin_parent is not None:
-            return widget if cls.target_types.get("spin_box", False) else None
+        if cls._is_keyboard_widget(widget):
+            return None
 
         combo_parent = cls._find_parent(widget, QComboBox)
         if combo_parent is not None:
             if combo_parent.isEditable():
-                return combo_parent.lineEdit() if cls.target_types.get("editable_combo", False) else None
+                if respect_target_types and not cls.target_types.get("editable_combo", False):
+                    return None
+                return combo_parent.lineEdit()
             return combo_parent if cls.target_types.get("combo_box", False) else None
 
+        spin_parent = cls._find_parent(widget, QAbstractSpinBox)
+        if spin_parent is not None:
+            if respect_target_types and not cls.target_types.get("spin_box", False):
+                return None
+            return spin_parent.lineEdit() if hasattr(spin_parent, "lineEdit") else spin_parent
+
+        text_parent = cls._find_parent(widget, (QTextEdit, QPlainTextEdit))
+        if text_parent is not None:
+            if respect_target_types and not cls.target_types.get("text_edit", True):
+                return None
+            return text_parent
+
         if isinstance(widget, QLineEdit):
-            return widget if cls.target_types.get("line_edit", True) else None
-        if isinstance(widget, (QTextEdit, QPlainTextEdit)):
-            return widget if cls.target_types.get("text_edit", True) else None
+            if respect_target_types and not cls.target_types.get("line_edit", True):
+                return None
+            return widget
         return None
+
+    @classmethod
+    def _is_keyboard_widget(cls, widget):
+        current = widget
+        while current is not None:
+            try:
+                if current.property("is_vkb") or isinstance(current, VirtualKeyboardDialog):
+                    return True
+                current = current.parentWidget()
+            except RuntimeError:
+                return True
+        return False
+
+    @classmethod
+    def _is_usable_target(cls, target):
+        try:
+            if target is None or target.property("is_vkb"):
+                return False
+            if not target.isEnabled():
+                return False
+            if hasattr(target, "isReadOnly") and target.isReadOnly():
+                return False
+            return True
+        except RuntimeError:
+            return False
+
+    @classmethod
+    def _activate_target(cls, target):
+        if not cls._is_usable_target(target):
+            return False
+        cls.last_input_widget = target
+        try:
+            kb = VirtualKeyboardDialog._instance
+            if kb:
+                kb.set_active_parent(target.window())
+        except RuntimeError:
+            return False
+        return True
+
+    @classmethod
+    def track_widget(cls, widget, auto_open=False):
+        try:
+            target = cls._target_for_widget(widget, respect_target_types=False)
+        except RuntimeError:
+            return False
+        if not cls._activate_target(target):
+            return False
+        if auto_open:
+            try:
+                auto_target = cls._target_for_widget(widget, respect_target_types=True)
+            except RuntimeError:
+                auto_target = None
+            if auto_target is not None:
+                cls.open_for_target(target)
+        return True
 
     @classmethod
     def track_focus(cls, old, new):
         if new is None or new.property("is_vkb"):
             return
 
-        target = None
-        try:
-            target = cls._target_for_widget(new)
-        except RuntimeError: pass
-
-        if target is not None:
-            cls.last_input_widget = target
-            try:
-                kb = VirtualKeyboardDialog._instance
-                if kb:
-                    kb.set_active_parent(cls.last_input_widget.window())
-                if cls.auto_open_enabled:
-                    cls.open_for_target(cls.last_input_widget)
-            except RuntimeError: pass
+        cls.track_widget(new, auto_open=cls.auto_open_enabled)
 
     @classmethod
     def install(cls):
         app = QApplication.instance()
-        if app and not hasattr(app, '_kb_tracker_installed'):
+        if not app:
+            return
+        if not hasattr(app, '_kb_tracker_installed'):
             app.focusChanged.connect(cls.track_focus)
             app._kb_tracker_installed = True
+        if cls._event_filter is None:
+            cls._event_filter = KeyboardTargetEventFilter(app)
+            app.installEventFilter(cls._event_filter)
+            app._kb_target_event_filter = cls._event_filter
 
     @classmethod
     def configure_auto_open(cls, enabled: bool, targets=None):
@@ -104,9 +166,7 @@ class KeyboardFocusTracker:
         if not target or target.property("is_vkb"):
             return
         try:
-            if not target.isEnabled():
-                return
-            if hasattr(target, "isReadOnly") and target.isReadOnly():
+            if not cls._is_usable_target(target):
                 return
             keyboard = VirtualKeyboardDialog._instance
             if keyboard is None:
@@ -117,6 +177,19 @@ class KeyboardFocusTracker:
             keyboard.raise_()
         except RuntimeError:
             cls.last_input_widget = None
+
+
+class KeyboardTargetEventFilter(QObject):
+    def eventFilter(self, obj, event):
+        event_type = event.type()
+        if event_type == QEvent.FocusIn:
+            KeyboardFocusTracker.track_widget(
+                obj,
+                auto_open=KeyboardFocusTracker.auto_open_enabled,
+            )
+        elif event_type in (QEvent.MouseButtonPress, QEvent.MouseButtonRelease):
+            KeyboardFocusTracker.track_widget(obj, auto_open=False)
+        return super().eventFilter(obj, event)
 
 
 def configure_auto_virtual_keyboard(enabled: bool, targets=None):
@@ -216,11 +289,19 @@ class VirtualKeyboardDialog(QDialog):
         try:
             # Check if the underlying C++ object is still valid
             import shiboken6
-            if target and shiboken6.isValid(target) and target.isEnabled():
+            if (
+                target
+                and shiboken6.isValid(target)
+                and KeyboardFocusTracker._is_usable_target(target)
+            ):
                 return target
         except (RuntimeError, ImportError):
             pass
-            
+
+        fallback = QApplication.focusWidget()
+        if KeyboardFocusTracker.track_widget(fallback, auto_open=False):
+            return KeyboardFocusTracker.last_input_widget
+
         KeyboardFocusTracker.last_input_widget = None
         return None
 
@@ -378,6 +459,7 @@ class VirtualKeyboardDialog(QDialog):
                 try:
                     target.setFocus()
                     if hasattr(target, 'insert'): target.insert(char_to_add)
+                    elif hasattr(target, 'insertPlainText'): target.insertPlainText(char_to_add)
                     else:
                         press = QKeyEvent(QEvent.KeyPress, 0, Qt.NoModifier, char_to_add)
                         release = QKeyEvent(QEvent.KeyRelease, 0, Qt.NoModifier, char_to_add)
@@ -392,6 +474,13 @@ class VirtualKeyboardDialog(QDialog):
             try:
                 target.setFocus()
                 if hasattr(target, 'backspace'): target.backspace()
+                elif hasattr(target, 'textCursor') and hasattr(target, 'setTextCursor'):
+                    cursor = target.textCursor()
+                    if cursor.hasSelection():
+                        cursor.removeSelectedText()
+                    else:
+                        cursor.deletePreviousChar()
+                    target.setTextCursor(cursor)
                 else:
                     press = QKeyEvent(QEvent.KeyPress, Qt.Key_Backspace, Qt.NoModifier)
                     release = QKeyEvent(QEvent.KeyRelease, Qt.Key_Backspace, Qt.NoModifier)

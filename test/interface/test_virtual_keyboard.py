@@ -13,9 +13,10 @@ except ModuleNotFoundError:
     qtawesome.icon = lambda *_args, **_kwargs: None
     sys.modules["qtawesome"] = qtawesome
 
-from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QSpinBox
+from PySide6.QtCore import QEvent
+from PySide6.QtWidgets import QApplication, QComboBox, QLineEdit, QPlainTextEdit, QSpinBox, QTextEdit
 
-from ui.tools.virtual_keyboard import KeyboardFocusTracker, VirtualKeyboardDialog
+from ui.tools.virtual_keyboard import KeyboardFocusTracker, KeyboardTargetEventFilter, VirtualKeyboardDialog
 
 
 class KeyboardHarness:
@@ -166,6 +167,73 @@ class VirtualKeyboardLogicTests(unittest.TestCase):
 
         self.assertIs(KeyboardFocusTracker.last_input_widget, editor)
         open_for_target.assert_called_once_with(editor)
+
+    def test_mouse_event_filter_switches_target_to_clicked_external_field(self):
+        first = QLineEdit()
+        second = QLineEdit()
+        self.addCleanup(first.deleteLater)
+        self.addCleanup(second.deleteLater)
+        KeyboardFocusTracker.last_input_widget = first
+        event_filter = KeyboardTargetEventFilter()
+
+        event_filter.eventFilter(second, QEvent(QEvent.MouseButtonPress))
+
+        self.assertIs(KeyboardFocusTracker.last_input_widget, second)
+
+    def test_text_edit_viewport_resolves_to_editable_text_target(self):
+        editor = QTextEdit()
+        self.addCleanup(editor.deleteLater)
+
+        self.assertIs(KeyboardFocusTracker._target_for_widget(editor.viewport()), editor)
+
+    def test_editable_combo_and_spinbox_resolve_to_internal_line_edit(self):
+        combo = QComboBox()
+        combo.setEditable(True)
+        spin = QSpinBox()
+        self.addCleanup(combo.deleteLater)
+        self.addCleanup(spin.deleteLater)
+        KeyboardFocusTracker.configure_targets({"editable_combo": True, "spin_box": True})
+
+        self.assertIs(KeyboardFocusTracker._target_for_widget(combo.lineEdit()), combo.lineEdit())
+        self.assertIs(KeyboardFocusTracker._target_for_widget(spin), spin.lineEdit())
+
+        KeyboardFocusTracker.configure_targets()
+
+    def test_manual_tracking_uses_editable_combo_and_spinbox_even_without_auto_targets(self):
+        combo = QComboBox()
+        combo.setEditable(True)
+        spin = QSpinBox()
+        self.addCleanup(combo.deleteLater)
+        self.addCleanup(spin.deleteLater)
+        KeyboardFocusTracker.configure_targets()
+
+        self.assertTrue(KeyboardFocusTracker.track_widget(combo.lineEdit(), auto_open=False))
+        self.assertIs(KeyboardFocusTracker.last_input_widget, combo.lineEdit())
+
+        self.assertTrue(KeyboardFocusTracker.track_widget(spin, auto_open=False))
+        self.assertIs(KeyboardFocusTracker.last_input_widget, spin.lineEdit())
+
+    def test_direct_text_edit_entry_uses_selected_external_target(self):
+        target = QPlainTextEdit()
+        self.addCleanup(target.deleteLater)
+        keyboard = KeyboardHarness(target)
+
+        keyboard.add_char("A")
+        keyboard.add_char("B")
+        keyboard.backspace()
+
+        self.assertEqual(target.toPlainText(), "a")
+
+    def test_read_only_field_is_not_used_as_keyboard_target(self):
+        target = QLineEdit()
+        target.setReadOnly(True)
+        self.addCleanup(target.deleteLater)
+        KeyboardFocusTracker.last_input_widget = target
+
+        keyboard = KeyboardHarness()
+        keyboard.get_target = VirtualKeyboardDialog.get_target.__get__(keyboard, KeyboardHarness)
+
+        self.assertIsNone(keyboard.get_target())
 
 
 if __name__ == "__main__":
