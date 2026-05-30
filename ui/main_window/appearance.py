@@ -30,6 +30,7 @@ from ui.ui_customization import (
     layout_structure,
     sync_application_inline_styles,
 )
+from ui.tools.date_picker import install_custom_date_picker
 
 
 def get_resource_path(relative_path):
@@ -104,6 +105,7 @@ class MainWindowAppearanceMixin:
                 if app.styleSheet() != stylesheet:
                     app.setStyleSheet(stylesheet)
                 sync_application_inline_styles(app, ui_config)
+                install_custom_date_picker(app)
         except Exception:
             pass
 
