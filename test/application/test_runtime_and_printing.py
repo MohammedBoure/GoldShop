@@ -237,48 +237,8 @@ class MainRuntimeTests(unittest.TestCase):
 
         window.logout_all_accounts.assert_called_once_with()
 
-    def test_global_logout_issues_runtime_command_after_confirmation(self):
+    def test_global_logout_issues_runtime_command_immediately(self):
         ui_main_window = importlib.import_module("ui.main_window")
-        original_message_box = ui_main_window.QMessageBox
-
-        class ConfirmationDialog:
-            Warning = original_message_box.Warning
-            Yes = original_message_box.Yes
-            No = original_message_box.No
-            created = []
-
-            def __init__(self, parent):
-                self.parent = parent
-                self.buttons = {}
-                self.exec = MagicMock(return_value=self.Yes)
-                ConfirmationDialog.created.append(self)
-
-            def setIcon(self, *_args):
-                pass
-
-            def setWindowTitle(self, *_args):
-                pass
-
-            def setText(self, *_args):
-                pass
-
-            def setInformativeText(self, *_args):
-                pass
-
-            def setStandardButtons(self, *_args):
-                pass
-
-            def setDefaultButton(self, *_args):
-                pass
-
-            def button(self, button):
-                self.buttons[button] = MagicMock()
-                return self.buttons[button]
-
-            @staticmethod
-            def critical(*_args):
-                raise AssertionError("critical should not be shown")
-
         window = ui_main_window.MainWindow.__new__(ui_main_window.MainWindow)
         window.data_manager = MagicMock()
         window.data_manager.db = object()
@@ -286,16 +246,15 @@ class MainRuntimeTests(unittest.TestCase):
         command = {"id": "cmd-1"}
 
         with (
-            patch.object(ui_main_window, "QMessageBox", ConfirmationDialog),
-            patch.object(ui_main_window, "apply_dialog_theme"),
             patch("services.runtime_control.create_force_logout_command", return_value=command) as create_command,
             patch("services.runtime_control.execute_force_logout_command") as execute_command,
+            patch.object(ui_main_window.QMessageBox, "critical") as critical,
         ):
             window.logout_all_accounts()
 
-        self.assertIs(ConfirmationDialog.created[0].parent, window)
         create_command.assert_called_once_with(window.data_manager.db, issued_by="ui:admin")
-        execute_command.assert_called_once_with(command, exit_delay_seconds=0.5)
+        execute_command.assert_called_once_with(command, exit_delay_seconds=0.1)
+        critical.assert_not_called()
 
 
 if __name__ == "__main__":

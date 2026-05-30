@@ -291,29 +291,6 @@ class MainWindow(
                 self._skip_exit_confirmation = False
 
     def logout_all_accounts(self):
-        dialog = QMessageBox(self)
-        apply_dialog_theme(dialog, self, "logoutAllAccountsDialog")
-        dialog.setIcon(QMessageBox.Warning)
-        dialog.setWindowTitle("Déconnexion globale")
-        dialog.setText("Déconnecter tous les comptes sur tous les appareils ?")
-        dialog.setInformativeText(
-            "Tous les postes connectés à cette base fermeront GoldShop et ouvriront le graphique BullionVault."
-        )
-        dialog.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
-        dialog.setDefaultButton(QMessageBox.No)
-
-        yes_button = dialog.button(QMessageBox.Yes)
-        no_button = dialog.button(QMessageBox.No)
-        if yes_button is not None:
-            yes_button.setText("Déconnecter tout")
-            yes_button.setProperty("danger", True)
-        if no_button is not None:
-            no_button.setText("Annuler")
-            no_button.setProperty("primary", True)
-
-        if dialog.exec() != QMessageBox.Yes:
-            return
-
         try:
             from services.runtime_control import create_force_logout_command, execute_force_logout_command
 
@@ -321,7 +298,7 @@ class MainWindow(
                 self.data_manager.db,
                 issued_by=f"ui:{self.current_user.get('username', 'unknown')}",
             )
-            execute_force_logout_command(command, exit_delay_seconds=0.5)
+            execute_force_logout_command(command, exit_delay_seconds=0.1)
         except Exception as exc:
             logging.exception("Global account logout failed: %s", exc)
             QMessageBox.critical(
