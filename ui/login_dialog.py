@@ -19,7 +19,7 @@ from database.base import get_external_path
 from licensing import check_license
 from ui.activation_dialog import ActivationDialog
 from ui.saved_accounts import save_saved_account
-from ui.touch_design import apply_touch_button_defaults, apply_touch_input_defaults
+from ui.touch_design import TOUCH_BUTTON_HEIGHT, apply_touch_button_defaults, apply_touch_input_defaults
 from config import load_full_config
 from ui.ui_customization import (
     active_theme,
@@ -313,10 +313,12 @@ class LoginDialog(QDialog):
             QPushButton {{
                 background-color: {surface_alt}; color: {text}; font-weight: bold;
                 border: 1px solid {border};
+                min-height: {TOUCH_BUTTON_HEIGHT}px;
                 padding: 5px 15px; border-radius: 8px; font-size: 14px;
             }}
             QPushButton:hover {{ background-color: {primary}; color: white; }}
         """)
+        apply_touch_button_defaults(self.btn_vkb)
         self.btn_vkb.clicked.connect(self.show_virtual_keyboard)
         options_layout.addWidget(self.btn_vkb)
 

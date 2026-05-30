@@ -26,12 +26,21 @@ from ui.touch_design import apply_touch_button_defaults, apply_touch_table_defau
 
 
 class AccountSwitcherDialog(QDialog):
-    def __init__(self, data_manager, current_user, parent=None, can_switch=True, can_logout=True):
+    def __init__(
+        self,
+        data_manager,
+        current_user,
+        parent=None,
+        can_switch=True,
+        can_logout=True,
+        can_logout_all=None,
+    ):
         super().__init__(parent)
         self.data_manager = data_manager
         self.current_user = current_user or {}
         self.can_switch = bool(can_switch)
         self.can_logout = bool(can_logout)
+        self.can_logout_all = self.can_logout if can_logout_all is None else bool(can_logout_all)
         self.selected_user = None
         self.action = None
 
@@ -127,6 +136,12 @@ class AccountSwitcherDialog(QDialog):
         apply_touch_button_defaults(self.btn_logout, danger=True)
         self.btn_logout.clicked.connect(self.logout_requested)
         bottom.addWidget(self.btn_logout)
+
+        self.btn_logout_all = QPushButton("Déconnecter tous les comptes")
+        self.btn_logout_all.setObjectName("danger")
+        apply_touch_button_defaults(self.btn_logout_all, danger=True)
+        self.btn_logout_all.clicked.connect(self.logout_all_requested)
+        bottom.addWidget(self.btn_logout_all)
         bottom.addStretch()
 
         self.btn_cancel = QPushButton("Annuler")
@@ -195,6 +210,7 @@ class AccountSwitcherDialog(QDialog):
         self.btn_add.setEnabled(self.can_switch)
         self.accounts_list.setEnabled(self.can_switch)
         self.btn_logout.setEnabled(self.can_logout)
+        self.btn_logout_all.setEnabled(self.can_logout_all)
         if has_accounts:
             self.accounts_list.setCurrentRow(0)
 
@@ -305,4 +321,8 @@ class AccountSwitcherDialog(QDialog):
 
     def logout_requested(self):
         self.action = "logout"
+        self.accept()
+
+    def logout_all_requested(self):
+        self.action = "logout_all"
         self.accept()

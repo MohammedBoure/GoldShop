@@ -2,6 +2,7 @@
 
 import os
 import sys
+import logging
 
 import qtawesome as qta
 from PySide6.QtCore import QSize, Qt, QTimer
@@ -260,12 +261,16 @@ class MainWindow(
             self,
             can_switch=self.has_permission("act_account_switch"),
             can_logout=self.has_permission("act_account_logout"),
+            can_logout_all=self.has_permission("act_account_logout"),
         )
         if dialog.exec() != QDialog.Accepted:
             return
 
         if dialog.action == "logout":
             self.logout_app()
+            return
+        if dialog.action == "logout_all":
+            self.logout_all_accounts()
             return
         if dialog.action == "switch":
             self.switch_to_user(dialog.selected_user)
@@ -284,6 +289,46 @@ class MainWindow(
                     os.execl(sys.executable, sys.executable, *sys.argv)
             finally:
                 self._skip_exit_confirmation = False
+
+    def logout_all_accounts(self):
+        dialog = QMessageBox(self)
+        apply_dialog_theme(dialog, self, "logoutAllAccountsDialog")
+        dialog.setIcon(QMessageBox.Warning)
+        dialog.setWindowTitle("Déconnexion globale")
+        dialog.setText("Déconnecter tous les comptes sur tous les appareils ?")
+        dialog.setInformativeText(
+            "Tous les postes connectés à cette base fermeront GoldShop et ouvriront le graphique BullionVault."
+        )
+        dialog.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        dialog.setDefaultButton(QMessageBox.No)
+
+        yes_button = dialog.button(QMessageBox.Yes)
+        no_button = dialog.button(QMessageBox.No)
+        if yes_button is not None:
+            yes_button.setText("Déconnecter tout")
+            yes_button.setProperty("danger", True)
+        if no_button is not None:
+            no_button.setText("Annuler")
+            no_button.setProperty("primary", True)
+
+        if dialog.exec() != QMessageBox.Yes:
+            return
+
+        try:
+            from services.runtime_control import create_force_logout_command, execute_force_logout_command
+
+            command = create_force_logout_command(
+                self.data_manager.db,
+                issued_by=f"ui:{self.current_user.get('username', 'unknown')}",
+            )
+            execute_force_logout_command(command, exit_delay_seconds=0.5)
+        except Exception as exc:
+            logging.exception("Global account logout failed: %s", exc)
+            QMessageBox.critical(
+                self,
+                "Déconnexion globale",
+                f"Impossible de lancer la déconnexion globale:\n{exc}",
+            )
 
     def open_zakat(self):
         if not hasattr(self, "zakat_dialog") or self.zakat_dialog is None:

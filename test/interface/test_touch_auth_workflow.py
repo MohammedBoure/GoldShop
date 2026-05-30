@@ -119,6 +119,28 @@ class TouchAuthWorkflowTests(unittest.TestCase):
         self.assertEqual(dialog.action, "switch")
         self.assertEqual(dialog.selected_user["username"], "sales")
 
+    def test_account_switcher_exposes_global_logout_action(self):
+        manager = DataManagerDouble([])
+        dialog = AccountSwitcherDialog(
+            manager,
+            {"username": "admin", "role": "Admin"},
+            can_logout_all=True,
+        )
+
+        self.assertEqual(dialog.btn_logout_all.text(), "Déconnecter tous les comptes")
+        self.assertTrue(dialog.btn_logout_all.isEnabled())
+
+        dialog.logout_all_requested()
+
+        self.assertEqual(dialog.action, "logout_all")
+
+        disabled_dialog = AccountSwitcherDialog(
+            manager,
+            {"username": "admin", "role": "Admin"},
+            can_logout=False,
+        )
+        self.assertFalse(disabled_dialog.btn_logout_all.isEnabled())
+
     def test_account_switcher_blocks_permissionless_saved_account(self):
         user = {
             "username": "limited",
