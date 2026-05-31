@@ -7,6 +7,43 @@ from datetime import datetime
 from decimal import Decimal
 
 from .system_logger import log_methods 
+from .versement_operations import (
+    CREDIT_CLIENT,
+    FACTURE_VENTE,
+    VERSEMENT_LIBRE,
+    VERSEMENT_PRODUIT,
+)
+
+
+CLIENT_OPERATION_ALIASES = {
+    "FACTURE": FACTURE_VENTE,
+    "FACTURE_VENTE": FACTURE_VENTE,
+    "SALE": FACTURE_VENTE,
+    "LIBRE": VERSEMENT_LIBRE,
+    "VERSEMENT_LIBRE": VERSEMENT_LIBRE,
+    "FREE_DEPOSIT": VERSEMENT_LIBRE,
+    "ACOMPTE_PRODUIT": VERSEMENT_PRODUIT,
+    "PAIEMENT_FACTURE": VERSEMENT_PRODUIT,
+    "VERSEMENT_PRODUIT": VERSEMENT_PRODUIT,
+    "CREDIT_CLIENT": CREDIT_CLIENT,
+    "LEGACY_CLIENT_CREDIT": CREDIT_CLIENT,
+    "CREDIT_CLIENT_PAYMENT": CREDIT_CLIENT,
+}
+
+
+DEFAULT_CLIENT_OPERATION_BY_TRANSACTION = {
+    "SALE": FACTURE_VENTE,
+    "DEBT_PAYMENT": VERSEMENT_PRODUIT,
+    "VERSEMENT_LIBRE": VERSEMENT_LIBRE,
+    "FREE_DEPOSIT": VERSEMENT_LIBRE,
+    "VERSEMENT_PRODUIT": VERSEMENT_PRODUIT,
+    "ACOMPTE_PRODUIT": VERSEMENT_PRODUIT,
+    "PAIEMENT_FACTURE": VERSEMENT_PRODUIT,
+    "CREDIT_CLIENT": CREDIT_CLIENT,
+    "LEGACY_CLIENT_CREDIT": CREDIT_CLIENT,
+    "CREDIT_CLIENT_PAYMENT": CREDIT_CLIENT,
+}
+
 
 @log_methods("CashBoxManager")
 class CashBoxManager:
@@ -18,6 +55,30 @@ class CashBoxManager:
     def __init__(self, db_instance):
         self.db = db_instance
 
+    @staticmethod
+    def _normalize_client_operation_type(client_operation_type: str = None) -> Optional[str]:
+        if client_operation_type is None:
+            return None
+        normalized = str(client_operation_type).strip().upper()
+        if not normalized:
+            return None
+        return CLIENT_OPERATION_ALIASES.get(normalized, client_operation_type)
+
+    @classmethod
+    def _classify_client_operation_type(cls,
+                                        transaction_type: str,
+                                        client_operation_type: str = None) -> Optional[str]:
+        """
+        Classify the cash movement only. Receipt numbers are reserved by the
+        client payment managers, never by MoneyTransactions.
+        """
+        explicit_type = cls._normalize_client_operation_type(client_operation_type)
+        if explicit_type:
+            return explicit_type
+
+        normalized_transaction_type = str(transaction_type or "").strip().upper()
+        return DEFAULT_CLIENT_OPERATION_BY_TRANSACTION.get(normalized_transaction_type)
+
     def add_transaction(self, 
                         location_id: int,
                         currency_id: int,
@@ -27,27 +88,36 @@ class CashBoxManager:
                         session_id: int = None,
                         related_sale_id: int = None,
                         related_payment_id: int = None,
+                        related_client_versement_id: int = None,
+                        related_client_versement_payment_id: int = None,
                         related_expense_id: int = None,
                         related_supplier_transaction_id: int = None,
                         transfer_related_id: int = None,
-                        client_id: int = None) -> Optional[int]: # 🟢 تمت إضافة client_id هنا
+                        client_id: int = None,
+                        client_operation_type: str = None) -> Optional[int]: # 🟢 تمت إضافة client_id هنا
         """
         Enregistre une transaction financière.
         NOTE: 'amount' doit être POSITIF pour les entrées, NÉGATIF pour les sorties.
         """
         try:
+            client_operation_type = self._classify_client_operation_type(
+                transaction_type,
+                client_operation_type,
+            )
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
                 # 🟢 تمت إضافة client_id إلى الاستعلام
                 query = """
                     INSERT INTO MoneyTransactions 
-                    (transaction_date, location_id, currency_id, amount, transaction_type, 
-                     description, session_id, related_sale_id, related_payment_id, 
+                    (transaction_date, location_id, currency_id, amount, transaction_type, client_operation_type,
+                     description, session_id, related_sale_id, related_payment_id,
+                     related_client_versement_id, related_client_versement_payment_id,
                      related_expense_id, related_supplier_transaction_id, transfer_related_id, client_id)
-                    VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """
                 params = (location_id, currency_id, amount, transaction_type, 
-                          description, session_id, related_sale_id, related_payment_id, 
+                          client_operation_type, description, session_id, related_sale_id, related_payment_id,
+                          related_client_versement_id, related_client_versement_payment_id,
                           related_expense_id, related_supplier_transaction_id, transfer_related_id, client_id)
                 
                 cursor.execute(query, params)
@@ -175,7 +245,8 @@ class CashBoxManager:
         """Encaissement Vente (Montant POSITIF)"""
         return self.add_transaction(
             location_id, currency_id, abs(amount), 'SALE', 
-            f"Vente #{sale_id}", related_sale_id=sale_id, client_id=client_id
+            f"Vente #{sale_id}", related_sale_id=sale_id, client_id=client_id,
+            client_operation_type=FACTURE_VENTE
         )
         
     def register_sale_cash(self, sale_id: int, amount: float, client_id: int = None):
@@ -187,7 +258,25 @@ class CashBoxManager:
         """Encaissement dette client (Montant POSITIF)"""
         return self.add_transaction(
             location_id, currency_id, abs(amount), 'DEBT_PAYMENT', 
-            f"Paiement Client: {client_name}", related_payment_id=payment_id, client_id=client_id
+            f"Paiement Client: {client_name}", related_payment_id=payment_id, client_id=client_id,
+            client_operation_type=VERSEMENT_PRODUIT
+        )
+
+    def register_versement_payment(self, location_id: int, currency_id: int, amount: float,
+                                   versement_id: int, versement_payment_id: int,
+                                   client_id: int = None,
+                                   client_operation_type: str = VERSEMENT_PRODUIT):
+        """Encaissement d'un PAIEMENT_VERSEMENT sans reserver de numero document."""
+        return self.add_transaction(
+            location_id,
+            currency_id,
+            abs(amount),
+            'VERSEMENT_PAYMENT',
+            f"Paiement versement #{versement_id}",
+            related_client_versement_id=versement_id,
+            related_client_versement_payment_id=versement_payment_id,
+            client_id=client_id,
+            client_operation_type=client_operation_type,
         )
 
     def register_expense(self, location_id: int, currency_id: int, amount: float, 

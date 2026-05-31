@@ -11,7 +11,13 @@ import logging
 import math
 import json
 from database.system_logger import active_user_id
-from database.versement_operations import attach_source_payment_to_operation, ensure_versement_operation
+from database.versement_operations import (
+    VERSEMENT_LIBRE,
+    VERSEMENT_PRODUIT,
+    ensure_client_payment_receipt,
+    ensure_facture_number,
+    ensure_versement_operation,
+)
 
 logger = logging.getLogger("JEWELLERY_SYS")
 
@@ -82,6 +88,9 @@ class SaleWriter:
 
             if not client_id:
                 client_id = 1
+            if paid_amount < (final_amount - 0.05):
+                conn.rollback()
+                return False, "Partial purchases must be created as VERSEMENT, not FACTURE."
 
             # 3. Insert into Sales table
             cursor.execute("""
@@ -93,6 +102,10 @@ class SaleWriter:
             """, (client_id, total_weight, total_cost, total_amount, discount, total_facon,
                   final_amount, paid_amount, paid_weight, remaining_weight, payment_status))
             sale_id = cursor.lastrowid
+            facture_sequence, facture_number = ensure_facture_number(cursor, sale_id)
+            if not facture_number:
+                conn.rollback()
+                return False, "Unable to reserve facture number."
 
             # 4. Insert Sale Items and Update Inventory
             actual_paid_weight = 0.0
@@ -184,6 +197,121 @@ class SaleWriter:
         finally:
             if conn: conn.close()
 
+    def create_facture_from_versement(self, versement_id: int, user_id: int = None):
+        """Create a final FACTURE from a completed top-level VERSEMENT."""
+        conn = None
+        try:
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+
+            cursor.execute("""
+                SELECT *
+                FROM ClientVersements
+                WHERE id = %s
+                FOR UPDATE
+            """, (versement_id,))
+            versement = cursor.fetchone()
+            if not versement:
+                conn.rollback()
+                return False, "Versement introuvable."
+            if versement.get("linked_sale_id"):
+                conn.commit()
+                return True, versement.get("linked_sale_id")
+            if str(versement.get("versement_type") or "").upper() == VERSEMENT_LIBRE:
+                conn.rollback()
+                return False, "Un versement libre ne cree pas de facture directement."
+
+            total_amount = float(versement.get("total_amount") or 0)
+            paid_amount = float(versement.get("paid_amount") or 0)
+            total_weight = float(versement.get("total_weight") or 0)
+            paid_weight = float(versement.get("paid_weight") or 0)
+            amount_is_complete = paid_amount >= (total_amount - 0.05)
+            weight_is_complete = total_weight <= 0.005 or paid_weight >= (total_weight - 0.005)
+            if not (amount_is_complete and weight_is_complete):
+                conn.rollback()
+                return False, "Le versement n'est pas encore complet."
+
+            cursor.execute("""
+                SELECT *
+                FROM ClientVersementItems
+                WHERE versement_id = %s
+                ORDER BY id ASC
+            """, (versement_id,))
+            items = cursor.fetchall() or []
+            total_cost = 0.0
+            total_facon = max(0.0, total_amount)
+            cursor.execute("""
+                INSERT INTO Sales (
+                    client_id, total_weight, total_cost, total_amount, discount, total_facon,
+                    final_amount, paid_amount, paid_weight, remaining_weight,
+                    payment_status, source_versement_id, sale_date
+                ) VALUES (%s, %s, %s, %s, 0, %s, %s, %s, %s, 0, 'Paid', %s, NOW())
+            """, (
+                versement.get("client_id"),
+                total_weight,
+                total_cost,
+                total_amount,
+                total_facon,
+                total_amount,
+                total_amount,
+                total_weight,
+                versement_id,
+            ))
+            sale_id = cursor.lastrowid
+            facture_sequence, facture_number = ensure_facture_number(cursor, sale_id)
+            if not facture_number:
+                conn.rollback()
+                return False, "Unable to reserve facture number."
+
+            for item in items:
+                inventory_id = item.get("inventory_id")
+                if not inventory_id:
+                    continue
+                item_amount = float(item.get("total_amount") or 0)
+                item_weight = float(item.get("total_weight") or 0)
+                cursor.execute("""
+                    INSERT INTO SaleItems
+                    (sale_id, inventory_id, sold_price, sold_weight, cost_price,
+                     metal_rate_at_sale, item_paid_weight, is_delivered, delivery_date)
+                    VALUES (%s, %s, %s, %s, 0, %s, %s, TRUE, NOW())
+                """, (
+                    sale_id,
+                    inventory_id,
+                    item_amount,
+                    item_weight,
+                    float(item.get("metal_rate_reference") or 0),
+                    item_weight,
+                ))
+                sale_item_id = cursor.lastrowid
+                cursor.execute("""
+                    UPDATE ClientVersementItems
+                    SET sale_item_id = %s,
+                        status = 'DELIVERED',
+                        updated_at = NOW()
+                    WHERE id = %s
+                """, (sale_item_id, item.get("id")))
+
+            cursor.execute("""
+                UPDATE ClientVersements
+                SET linked_sale_id = %s,
+                    status = 'INVOICED',
+                    invoiced_at = NOW(),
+                    updated_at = NOW()
+                WHERE id = %s
+            """, (sale_id, versement_id))
+
+            conn.commit()
+            return True, sale_id
+        except Exception as e:
+            if conn:
+                conn.rollback()
+            logger.error(f"Erreur create_facture_from_versement: {e}")
+            return False, str(e)
+        finally:
+            if conn:
+                conn.close()
+
     # ══════════════════════════════════════════════════════════════
     # حذف فاتورة
     # ══════════════════════════════════════════════════════════════
@@ -273,65 +401,10 @@ class SaleWriter:
                         WHERE id = %s
                     """, (float(source_use['amount'] or 0), source_use['source_payment_id']))
 
-                cursor.execute("""
-                    SELECT id, amount
-                    FROM ClientPayments
-                    WHERE sale_id = %s
-                      AND (source_payment_id IS NULL OR source_payment_id <= 0)
-                """, (sale_id,))
-                converted_payments = cursor.fetchall()
-                
-                cursor.execute("""
-                    UPDATE ClientPayments
-                    SET sale_id = NULL,
-                        inventory_id = NULL,
-                        payment_type = 'VERSEMENT_LIBRE',
-                        used_amount = 0.0,
-                        metal_rate_at_payment = CASE
-                            WHEN COALESCE(purchased_weight, 0) > 0
-                            THEN ROUND(amount / purchased_weight, 2)
-                            ELSE COALESCE(metal_rate_at_payment, 0)
-                        END,
-                        notes = CONCAT(%s, COALESCE(notes, ''))
-                    WHERE sale_id = %s
-                      AND (source_payment_id IS NULL OR source_payment_id <= 0)
-                """, (f"Récupéré (Annulation Vente #{sale_id}) | ", sale_id))
-
-                if converted_payments:
-                    libre_operation_id = ensure_versement_operation(
-                        cursor,
-                        client_id=client_id,
-                        payment_type='VERSEMENT_LIBRE',
-                    )
-                    for payment in converted_payments:
-                        payment_id = payment.get('id') if isinstance(payment, dict) else payment[0]
-                        cursor.execute("""
-                            UPDATE ClientPayments
-                            SET versement_operation_id = %s
-                            WHERE id = %s
-                        """, (libre_operation_id, payment_id))
-                        attach_source_payment_to_operation(cursor, libre_operation_id, payment_id)
-
-                if payments and converted_payments:
-                    loc_id = payments[0]['location_id']
-                    for payment in converted_payments:
-                        payment_id = payment.get('id') if isinstance(payment, dict) else payment[0]
-                        direct_amount = float(payment.get('amount') or 0) if isinstance(payment, dict) else 0.0
-                        if direct_amount <= 0.001:
-                            continue
-                        cursor.execute("""
-                            INSERT INTO MoneyTransactions
-                            (transaction_date, location_id, currency_id, amount, transaction_type,
-                             description, session_id, related_payment_id, client_id)
-                            VALUES (NOW(), %s, 1, %s, 'DEPOSIT', %s, %s, %s, %s)
-                        """, (
-                            loc_id,
-                            direct_amount,
-                            f"Transfert vers Versement Libre (Annulation Vente #{sale_id})",
-                            target_sess_id,
-                            payment_id,
-                            client_id,
-                        ))
+                # A cancelled sale is refunded/released here. Product payment
+                # rows stay product payments and are removed with the sale by
+                # the FK cascade; cancellation must not silently create a free
+                # versement or reserve a new VL/VP number.
 
             cursor.execute("UPDATE MoneyTransactions SET related_sale_id = NULL WHERE related_sale_id = %s", (sale_id,))
             cursor.execute("DELETE FROM SaleItems WHERE sale_id = %s", (sale_id,))
@@ -502,14 +575,16 @@ class SaleWriter:
                 trans_type = 'SALE_CORRECTION_DEPOSIT' if money_difference > 0 else 'SALE_CORRECTION_WITHDRAWAL'
                 cursor.execute("""
                     INSERT INTO MoneyTransactions
-                    (location_id, currency_id, amount, transaction_type, description, related_sale_id, user_id, transaction_date)
+                    (location_id, currency_id, amount, transaction_type, client_operation_type,
+                     description, related_sale_id, user_id, transaction_date)
                     VALUES (
                         (SELECT id FROM TreasuryLocations WHERE type = 'REGISTER' LIMIT 1),
-                        1, %s, %s, %s, %s, %s, NOW()
+                        1, %s, %s, %s, %s, %s, %s, NOW()
                     )
                 """, (
                     money_difference,
                     trans_type,
+                    VERSEMENT_PRODUIT,
                     f"Correction Admin (Ajustement Vente #{sale_id}) | {reason}",
                     sale_id,
                     operator_id,
@@ -518,6 +593,8 @@ class SaleWriter:
                 # A payment document represents collected funds; a reduction is
                 # audited by the cash withdrawal and SystemLogs, never a negative versement.
                 if money_difference > 0:
+                    document_type = VERSEMENT_PRODUIT
+                    receipt_sequence, receipt_number = ensure_client_payment_receipt(cursor, document_type)
                     operation_id = ensure_versement_operation(
                         cursor,
                         client_id=client_id,
@@ -526,14 +603,18 @@ class SaleWriter:
                     )
                     cursor.execute("""
                         INSERT INTO ClientPayments
-                        (client_id, sale_id, versement_operation_id, amount, used_amount, payment_type, notes, user_id)
-                        VALUES (%s, %s, %s, %s, %s, 'CORRECTION_ADMIN', %s, %s)
+                        (client_id, sale_id, versement_operation_id, amount, used_amount,
+                         payment_type, document_type, receipt_sequence, receipt_number, notes, user_id)
+                        VALUES (%s, %s, %s, %s, %s, 'CORRECTION_ADMIN', %s, %s, %s, %s, %s)
                     """, (
                         client_id,
                         sale_id,
                         operation_id,
                         money_difference,
                         money_difference,
+                        document_type,
+                        receipt_sequence,
+                        receipt_number,
                         f"Correction Admin: {reason}",
                         operator_id,
                     ))

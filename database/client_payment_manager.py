@@ -10,11 +10,20 @@ from datetime import datetime
 from .system_logger import active_user_id, log_methods
 from .versement_operations import (
     attach_source_payment_to_operation,
-    fetch_manual_receipt_number,
+    classify_payment_document_type,
+    ensure_client_payment_receipt,
+    ensure_versement_number,
     ensure_versement_operation,
-    format_versement_operation_number,
-    set_manual_receipt_number,
+    normalize_client_payment_number,
+    normalize_document_number,
+    PAIEMENT_VERSEMENT,
+    VERSEMENT_LIBRE,
+    VERSEMENT_POIDS,
+    VERSEMENT_PRODUIT,
 )
+
+PRODUCT_PAYMENT_TYPE = 'ACOMPTE_PRODUIT'
+VERSEMENT_DOCUMENT_TYPES = {VERSEMENT_PRODUIT, VERSEMENT_POIDS, VERSEMENT_LIBRE}
 
 @log_methods("ClientPaymentManager")
 class ClientPaymentManager:
@@ -25,26 +34,465 @@ class ClientPaymentManager:
     def __init__(self, db_instance):
         self.db = db_instance
 
-    def update_versement_manual_receipt_number(self, versement_operation_id: int, manual_receipt_number: str) -> bool:
+    @staticmethod
+    def _effective_payment_type(payment_type: str = VERSEMENT_LIBRE,
+                                sale_id: Optional[int] = None,
+                                inventory_id: Optional[int] = None) -> str:
+        """Keep free balances and product payments distinct at the manager boundary."""
+        raw_type = str(payment_type or "").strip()
+        normalized_type = raw_type.upper()
+        if (sale_id or inventory_id) and normalized_type in {"", VERSEMENT_LIBRE}:
+            return PRODUCT_PAYMENT_TYPE
+        return raw_type or VERSEMENT_LIBRE
+
+    @staticmethod
+    def _positive_payment_id(payment_id: Optional[int]) -> Optional[int]:
+        try:
+            payment_id = int(payment_id or 0)
+        except (TypeError, ValueError):
+            return None
+        return payment_id if payment_id > 0 else None
+
+    @staticmethod
+    def _row_value(row, key: str, index: int, default=None):
+        if not row:
+            return default
+        if isinstance(row, dict):
+            return row.get(key, default)
+        try:
+            return row[index]
+        except (IndexError, TypeError):
+            return default
+
+    @staticmethod
+    def _money(value) -> Decimal:
+        return Decimal(str(value or 0)).quantize(Decimal("0.01"))
+
+    @staticmethod
+    def _weight(value) -> Decimal:
+        return Decimal(str(value or 0)).quantize(Decimal("0.001"))
+
+    @staticmethod
+    def _normalize_versement_type(versement_type: str) -> str:
+        dtype = str(versement_type or "").strip().upper()
+        aliases = {
+            "PRODUCT": VERSEMENT_PRODUIT,
+            "PRODUIT": VERSEMENT_PRODUIT,
+            "POIDS": VERSEMENT_POIDS,
+            "WEIGHT": VERSEMENT_POIDS,
+            "FREE": VERSEMENT_LIBRE,
+            "LIBRE": VERSEMENT_LIBRE,
+        }
+        dtype = aliases.get(dtype, dtype)
+        if dtype not in VERSEMENT_DOCUMENT_TYPES:
+            raise ValueError(f"Unsupported versement type: {versement_type}")
+        return dtype
+
+    def create_versement(self, client_id: int, versement_type: str = VERSEMENT_PRODUIT,
+                         total_amount: float = 0.0, total_weight: float = 0.0,
+                         items: Optional[List[Dict]] = None,
+                         initial_payment_amount: float = 0.0,
+                         initial_paid_weight: float = 0.0,
+                         currency_id: int = 1, user_id: Optional[int] = None,
+                         notes: str = "", metal_type_id: Optional[int] = None,
+                         metal_purity: float = 0.0,
+                         metal_rate_reference: float = 0.0,
+                         cash_transaction: Optional[Dict] = None,
+                         source_free_versement_id: Optional[int] = None) -> Optional[int]:
+        """Create a top-level VERSEMENT document with optional first internal payment."""
+        conn = None
+        try:
+            dtype = self._normalize_versement_type(versement_type)
+            total_amount_dec = self._money(total_amount)
+            initial_payment_dec = self._money(initial_payment_amount)
+            if dtype == VERSEMENT_LIBRE and total_amount_dec <= 0 and initial_payment_dec > 0:
+                total_amount_dec = initial_payment_dec
+            if total_amount_dec <= 0 and self._weight(total_weight) <= 0:
+                logging.warning("Rejected versement without amount or weight for client %s.", client_id)
+                return None
+            if initial_payment_dec < 0:
+                return None
+
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+            sequence, versement_number = ensure_versement_number(cursor, document_type=dtype)
+            cursor.execute("""
+                INSERT INTO ClientVersements
+                (versement_sequence, versement_number, client_id, versement_type, status,
+                 currency_id, total_amount, paid_amount, used_amount, total_weight,
+                 paid_weight, metal_type_id, metal_purity, metal_rate_reference,
+                 source_free_versement_id, notes, user_id, opened_at, created_at, updated_at)
+                VALUES (%s, %s, %s, %s, 'OPEN', %s, %s, 0, 0, %s, 0, %s, %s, %s, %s, %s, %s, NOW(), NOW(), NOW())
+            """, (
+                sequence,
+                versement_number,
+                client_id,
+                dtype,
+                currency_id or 1,
+                float(total_amount_dec),
+                float(self._weight(total_weight)),
+                metal_type_id,
+                float(Decimal(str(metal_purity or 0))),
+                float(self._money(metal_rate_reference)),
+                source_free_versement_id,
+                notes,
+                user_id,
+            ))
+            versement_id = cursor.lastrowid
+
+            for item in items or []:
+                self._insert_versement_item(cursor, versement_id, item)
+
+            if initial_payment_dec > 0:
+                self._insert_versement_payment(
+                    cursor,
+                    versement_id,
+                    float(initial_payment_dec),
+                    paid_weight=float(self._weight(initial_paid_weight)),
+                    currency_id=currency_id,
+                    user_id=user_id,
+                    notes=notes,
+                    cash_transaction=cash_transaction,
+                    source_free_versement_id=source_free_versement_id,
+                )
+            elif dtype == VERSEMENT_LIBRE:
+                cursor.execute("""
+                    UPDATE ClientVersements
+                    SET status = 'PAID', completed_at = NOW(), updated_at = NOW()
+                    WHERE id = %s
+                """, (versement_id,))
+
+            conn.commit()
+            return versement_id
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            logging.error(f"Error creating client versement for client {client_id}: {exc}")
+            return None
+        finally:
+            if conn:
+                conn.close()
+
+    def create_free_versement(self, client_id: int, amount: float,
+                              user_id: Optional[int] = None, notes: str = "",
+                              currency_id: int = 1,
+                              cash_transaction: Optional[Dict] = None) -> Optional[int]:
+        """Create a printable top-level VERSEMENT_LIBRE document."""
+        return self.create_versement(
+            client_id=client_id,
+            versement_type=VERSEMENT_LIBRE,
+            total_amount=amount,
+            initial_payment_amount=amount,
+            currency_id=currency_id,
+            user_id=user_id,
+            notes=notes,
+            cash_transaction=cash_transaction,
+        )
+
+    def add_versement_payment(self, versement_id: int, amount: float,
+                              paid_weight: float = 0.0, currency_id: int = 1,
+                              user_id: Optional[int] = None, notes: str = "",
+                              cash_transaction: Optional[Dict] = None,
+                              source_free_versement_id: Optional[int] = None,
+                              source_client_payment_id: Optional[int] = None,
+                              payment_method: Optional[str] = None) -> Optional[int]:
+        """Add an internal PAIEMENT_VERSEMENT to an existing top-level VERSEMENT."""
+        conn = None
+        try:
+            amount_dec = self._money(amount)
+            if amount_dec <= 0:
+                return None
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+            payment_id = self._insert_versement_payment(
+                cursor,
+                versement_id,
+                float(amount_dec),
+                paid_weight=float(self._weight(paid_weight)),
+                currency_id=currency_id,
+                user_id=user_id,
+                notes=notes,
+                cash_transaction=cash_transaction,
+                source_free_versement_id=source_free_versement_id,
+                source_client_payment_id=source_client_payment_id,
+                payment_method=payment_method,
+            )
+            conn.commit()
+            return payment_id
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            logging.error(f"Error adding versement payment {versement_id}: {exc}")
+            return None
+        finally:
+            if conn:
+                conn.close()
+
+    def get_available_free_versements(self, client_id: int) -> List[Dict]:
+        """Return only available top-level VERSEMENT_LIBRE balances."""
         try:
             with self.db.get_db_connection() as conn:
-                cursor = conn.cursor()
-                if not set_manual_receipt_number(cursor, versement_operation_id, manual_receipt_number):
-                    return False
-                conn.commit()
-                return True
-        except Exception as e:
-            logging.error(f"Error updating manual receipt number for versement {versement_operation_id}: {e}")
+                cursor = conn.cursor(dictionary=True)
+                cursor.execute("""
+                    SELECT
+                        v.*,
+                        'VERSEMENT' AS document_type,
+                        v.versement_sequence AS document_sequence,
+                        v.versement_number AS document_number,
+                        v.available_amount AS remaining_amount
+                    FROM ClientVersements v
+                    WHERE v.client_id = %s
+                      AND v.versement_type = 'VERSEMENT_LIBRE'
+                      AND v.status IN ('OPEN', 'PAID')
+                      AND v.available_amount > 0.05
+                    ORDER BY v.opened_at ASC, v.id ASC
+                """, (client_id,))
+                rows = cursor.fetchall()
+                for row in rows or []:
+                    row["display_number"] = normalize_document_number(
+                        row.get("document_type", ""),
+                        row.get("document_sequence"),
+                        row.get("document_number", ""),
+                        row.get("id"),
+                    )
+                    if row.get("display_number"):
+                        row["document_number"] = row["display_number"]
+                return rows
+        except Exception as exc:
+            logging.error(f"Error retrieving free versements for client {client_id}: {exc}")
+            return []
+
+    def consume_free_versement(self, versement_id: int, amount_to_use: float) -> bool:
+        conn = None
+        try:
+            amount_dec = self._money(amount_to_use)
+            if amount_dec <= 0:
+                return False
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+            if not self._reserve_source_free_versement(cursor, versement_id, float(amount_dec)):
+                conn.rollback()
+                return False
+            conn.commit()
+            return True
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            logging.error(f"Error consuming free versement {versement_id}: {exc}")
+            return False
+        finally:
+            if conn:
+                conn.close()
+
+    @classmethod
+    def _reserve_source_free_versement(cls, cursor, versement_id: Optional[int],
+                                       amount_to_use: float) -> bool:
+        versement_id = cls._positive_payment_id(versement_id)
+        if not versement_id:
+            return True
+        amount_needed = Decimal(str(amount_to_use or 0))
+        if amount_needed <= Decimal("0"):
+            return False
+        cursor.execute("""
+            SELECT id, versement_type, total_amount, used_amount, status
+            FROM ClientVersements
+            WHERE id = %s
+            FOR UPDATE
+        """, (versement_id,))
+        source = cursor.fetchone()
+        if not source or str(source.get("versement_type") or "").upper() != VERSEMENT_LIBRE:
+            return False
+        total_amount = Decimal(str(source.get("total_amount") or 0))
+        used_amount = Decimal(str(source.get("used_amount") or 0))
+        available = total_amount - used_amount
+        if available <= Decimal("0") or available < (amount_needed - Decimal("0.05")):
+            return False
+        cursor.execute("""
+            UPDATE ClientVersements
+            SET used_amount = used_amount + %s,
+                updated_at = NOW()
+            WHERE id = %s
+        """, (float(min(amount_needed, available)), versement_id))
+        return True
+
+    def _insert_versement_payment(self, cursor, versement_id: int, amount: float,
+                                  paid_weight: float = 0.0, currency_id: int = 1,
+                                  user_id: Optional[int] = None, notes: str = "",
+                                  cash_transaction: Optional[Dict] = None,
+                                  source_free_versement_id: Optional[int] = None,
+                                  source_client_payment_id: Optional[int] = None,
+                                  payment_method: Optional[str] = None) -> int:
+        amount_dec = self._money(amount)
+        paid_weight_dec = self._weight(paid_weight)
+        cursor.execute("""
+            SELECT id, client_id, versement_type, status, total_amount, paid_amount, total_weight, paid_weight
+            FROM ClientVersements
+            WHERE id = %s
+            FOR UPDATE
+        """, (versement_id,))
+        versement = cursor.fetchone()
+        if not versement:
+            raise ValueError(f"Versement not found: {versement_id}")
+        if str(versement.get("status") or "").upper() in {"CANCELLED", "ABANDONED", "INVOICED"}:
+            raise ValueError(f"Versement is not payable: {versement_id}")
+        source_free_versement_id = self._positive_payment_id(source_free_versement_id)
+        if source_free_versement_id and not self._reserve_source_free_versement(
+            cursor,
+            source_free_versement_id,
+            float(amount_dec),
+        ):
+            raise ValueError(f"Free versement balance is not available: {source_free_versement_id}")
+
+        source_type = "VERSEMENT_LIBRE" if source_free_versement_id else "CASH"
+        cursor.execute("""
+            INSERT INTO ClientVersementPayments
+            (versement_id, payment_date, amount, currency_id, exchange_rate_at_time,
+             amount_base, paid_weight, payment_method, source_type,
+             source_free_versement_id, source_client_payment_id, notes, user_id,
+             created_at, updated_at)
+            VALUES (%s, NOW(), %s, %s, 1.0000, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
+        """, (
+            versement_id,
+            float(amount_dec),
+            currency_id or 1,
+            float(amount_dec),
+            float(paid_weight_dec),
+            payment_method,
+            source_type,
+            source_free_versement_id,
+            source_client_payment_id,
+            notes,
+            user_id,
+        ))
+        payment_id = cursor.lastrowid
+        new_paid_amount = Decimal(str(versement.get("paid_amount") or 0)) + amount_dec
+        new_paid_weight = Decimal(str(versement.get("paid_weight") or 0)) + paid_weight_dec
+        total_amount = Decimal(str(versement.get("total_amount") or 0))
+        total_weight = Decimal(str(versement.get("total_weight") or 0))
+        complete_by_amount = total_amount <= 0 or new_paid_amount >= (total_amount - Decimal("0.05"))
+        complete_by_weight = total_weight <= 0 or new_paid_weight >= (total_weight - Decimal("0.005"))
+        status = "PAID" if complete_by_amount and complete_by_weight else "OPEN"
+        cursor.execute("""
+            UPDATE ClientVersements
+            SET paid_amount = %s,
+                paid_weight = %s,
+                status = %s,
+                completed_at = IF(%s = 'PAID', COALESCE(completed_at, NOW()), completed_at),
+                updated_at = NOW()
+            WHERE id = %s
+        """, (
+            float(new_paid_amount),
+            float(new_paid_weight),
+            status,
+            status,
+            versement_id,
+        ))
+
+        if cash_transaction is not None:
+            location_id = cash_transaction.get("location_id")
+            if not location_id:
+                raise ValueError("Cash-linked versement payment requires location_id")
+            cursor.execute("""
+                INSERT INTO MoneyTransactions
+                (transaction_date, location_id, currency_id, amount, transaction_type,
+                 client_operation_type, description, session_id, related_client_versement_id,
+                 related_client_versement_payment_id, client_id, user_id)
+                VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """, (
+                location_id,
+                cash_transaction.get("currency_id") or currency_id or 1,
+                float(amount_dec),
+                cash_transaction.get("transaction_type") or "VERSEMENT_PAYMENT",
+                versement.get("versement_type"),
+                cash_transaction.get("description") or f"Paiement versement #{versement_id}",
+                cash_transaction.get("session_id"),
+                versement_id,
+                payment_id,
+                versement.get("client_id"),
+                user_id,
+            ))
+            money_transaction_id = cursor.lastrowid
+            cursor.execute("""
+                UPDATE ClientVersementPayments
+                SET money_transaction_id = %s
+                WHERE id = %s
+            """, (money_transaction_id, payment_id))
+        return payment_id
+
+    @staticmethod
+    def _insert_versement_item(cursor, versement_id: int, item: Dict) -> None:
+        item_kind = str(item.get("item_kind") or item.get("type") or "PRODUCT").upper()
+        if item_kind not in {"PRODUCT", "WEIGHT", "FREE"}:
+            item_kind = "PRODUCT"
+        cursor.execute("""
+            INSERT INTO ClientVersementItems
+            (versement_id, inventory_id, item_kind, description, total_amount,
+             total_weight, paid_weight, metal_type_id, metal_purity,
+             metal_rate_reference, status, notes, created_at, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, 0, %s, %s, %s, 'OPEN', %s, NOW(), NOW())
+        """, (
+            versement_id,
+            item.get("inventory_id") or item.get("id"),
+            item_kind,
+            item.get("description") or item.get("name") or item.get("product_name"),
+            float(Decimal(str(item.get("total_amount") or item.get("sold_price") or item.get("selling_price") or 0))),
+            float(Decimal(str(item.get("total_weight") or item.get("sold_weight") or item.get("weight") or 0))),
+            item.get("metal_type_id"),
+            float(Decimal(str(item.get("metal_purity") or item.get("purity") or 0))),
+            float(Decimal(str(item.get("metal_rate_reference") or item.get("metal_rate") or 0))),
+            item.get("notes"),
+        ))
+
+    @classmethod
+    def _reserve_source_free_payment(cls, cursor, source_payment_id: Optional[int],
+                                     amount_to_use: float) -> bool:
+        """Consume a free versement that is being converted into a product payment."""
+        source_payment_id = cls._positive_payment_id(source_payment_id)
+        if not source_payment_id:
+            return True
+
+        amount_needed = Decimal(str(amount_to_use or 0))
+        if amount_needed <= Decimal('0'):
             return False
 
-    def get_versement_manual_receipt_number(self, versement_operation_id: int) -> str:
-        try:
-            with self.db.get_db_connection() as conn:
-                cursor = conn.cursor()
-                return fetch_manual_receipt_number(cursor, versement_operation_id)
-        except Exception as e:
-            logging.error(f"Error reading manual receipt number for versement {versement_operation_id}: {e}")
-            return ""
+        cursor.execute("""
+            SELECT amount, used_amount, payment_type, document_type, sale_id, inventory_id
+            FROM ClientPayments
+            WHERE id = %s
+            FOR UPDATE
+        """, (source_payment_id,))
+        source = cursor.fetchone()
+        if not source:
+            return False
+
+        payment_type = str(cls._row_value(source, "payment_type", 2, "") or "").upper()
+        document_type = str(cls._row_value(source, "document_type", 3, "") or "").upper()
+        source_sale_id = cls._row_value(source, "sale_id", 4)
+        source_inventory_id = cls._row_value(source, "inventory_id", 5)
+        is_free_source = (
+            not source_sale_id
+            and not source_inventory_id
+            and payment_type in ("", VERSEMENT_LIBRE)
+            and document_type in ("", VERSEMENT_LIBRE)
+        )
+        if not is_free_source:
+            return False
+
+        amount_total = Decimal(str(cls._row_value(source, "amount", 0, 0) or 0))
+        used_so_far = Decimal(str(cls._row_value(source, "used_amount", 1, 0) or 0))
+        remaining = amount_total - used_so_far
+        if remaining <= Decimal('0') or remaining < (amount_needed - Decimal('0.05')):
+            return False
+
+        cursor.execute("""
+            UPDATE ClientPayments
+            SET used_amount = used_amount + %s
+            WHERE id = %s
+        """, (float(min(amount_needed, remaining)), source_payment_id))
+        return True
 
     def add_payment(self, client_id: int, amount: float, payment_type: str = 'VERSEMENT_LIBRE', 
                     sale_id: Optional[int] = None, inventory_id: Optional[int] = None, 
@@ -52,31 +500,65 @@ class ClientPaymentManager:
                     metal_rate_at_payment: float = 0.0, purchased_weight: float = 0.0,
                     metal_purity_at_payment: float = 0.0,
                     source_payment_id: Optional[int] = None,
-                    versement_operation_id: Optional[int] = None) -> Optional[int]:
+                    versement_operation_id: Optional[int] = None,
+                    client_versement_id: Optional[int] = None,
+                    source_free_versement_id: Optional[int] = None) -> Optional[int]:
         try:
             amount = float(amount or 0)
             if amount <= 0:
                 logging.warning(f"Rejected non-positive payment for client {client_id}: {amount}")
                 return None
+            if client_versement_id:
+                return self.add_versement_payment(
+                    client_versement_id,
+                    amount,
+                    paid_weight=purchased_weight,
+                    user_id=user_id,
+                    notes=notes,
+                    source_free_versement_id=source_free_versement_id,
+                    source_client_payment_id=source_payment_id,
+                )
 
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor()
+                effective_payment_type = self._effective_payment_type(
+                    payment_type,
+                    sale_id=sale_id,
+                    inventory_id=inventory_id,
+                )
+                source_payment_id = self._positive_payment_id(source_payment_id)
+                if source_payment_id and not self._reserve_source_free_payment(
+                    cursor,
+                    source_payment_id,
+                    amount,
+                ):
+                    conn.rollback()
+                    logging.warning(
+                        "Unable to reserve source free payment %s for product payment of %s.",
+                        source_payment_id,
+                        amount,
+                    )
+                    return None
                 operation_id = ensure_versement_operation(
                     cursor,
                     client_id=client_id,
                     sale_id=sale_id,
-                    payment_type=payment_type,
+                    payment_type=effective_payment_type,
                     source_payment_id=source_payment_id,
                     versement_operation_id=versement_operation_id,
                 )
+                document_type = classify_payment_document_type(effective_payment_type, sale_id=sale_id)
+                receipt_sequence, receipt_number = ensure_client_payment_receipt(cursor, document_type)
                 query = """
                     INSERT INTO ClientPayments 
-                    (client_id, sale_id, versement_operation_id, inventory_id, amount, payment_type, user_id, notes,
+                    (client_id, sale_id, versement_operation_id, inventory_id, amount,
+                     payment_type, document_type, receipt_sequence, receipt_number, user_id, notes,
                      metal_rate_at_payment, purchased_weight, metal_purity_at_payment, source_payment_id)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """
                 cursor.execute(query, (
-                    client_id, sale_id, operation_id, inventory_id, amount, payment_type,
+                    client_id, sale_id, operation_id, inventory_id, amount,
+                    effective_payment_type, document_type, receipt_sequence, receipt_number,
                     user_id, notes, metal_rate_at_payment, purchased_weight,
                     metal_purity_at_payment, source_payment_id
                 ))
@@ -84,7 +566,7 @@ class ClientPaymentManager:
                 attach_source_payment_to_operation(cursor, operation_id, new_id)
                 conn.commit()
                 
-                logging.info(f"Payment of {amount} ({payment_type}) added for client {client_id} (ID: {new_id}).")
+                logging.info(f"Payment of {amount} ({effective_payment_type}) added for client {client_id} (ID: {new_id}).")
                 return new_id
         except mysql.connector.Error as e:
             logging.error(f"Error adding payment for client {client_id}: {e}")
@@ -125,13 +607,17 @@ class ClientPaymentManager:
                 conn.rollback()
                 logging.error(f"Unable to create versement operation for free deposit of client {client_id}.")
                 return None
+            document_type = VERSEMENT_LIBRE
+            receipt_sequence, receipt_number = ensure_client_payment_receipt(cursor, document_type)
             cursor.execute("""
                 INSERT INTO ClientPayments
-                (client_id, versement_operation_id, amount, payment_type, user_id, notes,
+                (client_id, versement_operation_id, amount, payment_type, document_type,
+                 receipt_sequence, receipt_number, user_id, notes,
                  metal_rate_at_payment, purchased_weight, metal_purity_at_payment)
-                VALUES (%s, %s, %s, 'VERSEMENT_LIBRE', %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, 'VERSEMENT_LIBRE', %s, %s, %s, %s, %s, %s, %s, %s)
             """, (
-                client_id, operation_id, amount, user_id, notes,
+                client_id, operation_id, amount, document_type,
+                receipt_sequence, receipt_number, user_id, notes,
                 metal_rate_at_payment, purchased_weight, metal_purity_at_payment
             ))
             payment_id = cursor.lastrowid
@@ -140,14 +626,15 @@ class ClientPaymentManager:
             if cash_transaction is not None:
                 cursor.execute("""
                     INSERT INTO MoneyTransactions
-                    (transaction_date, location_id, currency_id, amount, transaction_type,
+                    (transaction_date, location_id, currency_id, amount, transaction_type, client_operation_type,
                      description, session_id, related_payment_id, client_id, user_id)
-                    VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """, (
                     cash_transaction['location_id'],
                     cash_transaction.get('currency_id') or 1,
                     amount,
                     cash_transaction.get('transaction_type') or 'PAYMENT',
+                    document_type,
                     cash_transaction.get('description') or f"Versement Libre | {notes}",
                     cash_transaction.get('session_id'),
                     payment_id,
@@ -299,16 +786,21 @@ class ClientPaymentManager:
                     return None
                 seen_payment_ids.add(payment_id)
                 cursor.execute("""
-                    SELECT client_id, amount, used_amount, payment_type
+                    SELECT client_id, sale_id, inventory_id, amount, used_amount,
+                           payment_type, document_type
                     FROM ClientPayments
                     WHERE id = %s
                     FOR UPDATE
                 """, (payment_id,))
                 payment = cursor.fetchone()
+                document_type = str(payment.get('document_type') or '').upper() if payment else ''
                 if (
                     not payment
                     or payment.get('client_id') != client_id
                     or payment.get('payment_type') != 'VERSEMENT_LIBRE'
+                    or (document_type and document_type != VERSEMENT_LIBRE)
+                    or payment.get('sale_id')
+                    or payment.get('inventory_id')
                 ):
                     conn.rollback()
                     return None
@@ -330,8 +822,8 @@ class ClientPaymentManager:
             withdrawal_amount = float(consumed_total)
             cursor.execute("""
                 INSERT INTO ClientPayments
-                (client_id, amount, used_amount, payment_type, user_id, notes)
-                VALUES (%s, %s, %s, 'WALLET_USE', %s, %s)
+                (client_id, amount, used_amount, payment_type, document_type, user_id, notes)
+                VALUES (%s, %s, %s, 'WALLET_USE', 'WALLET_USE', %s, %s)
             """, (
                 client_id,
                 withdrawal_amount,
@@ -344,9 +836,9 @@ class ClientPaymentManager:
             if cash_transaction is not None:
                 cursor.execute("""
                     INSERT INTO MoneyTransactions
-                    (transaction_date, location_id, currency_id, amount, transaction_type,
+                    (transaction_date, location_id, currency_id, amount, transaction_type, client_operation_type,
                      description, session_id, related_payment_id, client_id, user_id)
-                    VALUES (NOW(), %s, %s, %s, 'WITHDRAWAL', %s, %s, %s, %s, %s)
+                    VALUES (NOW(), %s, %s, %s, 'WITHDRAWAL', 'WALLET_USE', %s, %s, %s, %s, %s)
                 """, (
                     cash_transaction['location_id'],
                     cash_transaction.get('currency_id') or 1,
@@ -376,7 +868,7 @@ class ClientPaymentManager:
                 
                 query_cp = """
                     SELECT cp.*, i.name as product_name,
-                           vo.operation_number, vo.manual_receipt_number,
+                           vo.operation_number,
                            vo.id as versement_operation_id
                     FROM ClientPayments cp
                     LEFT JOIN Inventory i ON cp.inventory_id = i.id
@@ -384,6 +876,13 @@ class ClientPaymentManager:
                     WHERE cp.client_id = %s 
                     AND cp.payment_state IN ('UNUSED', 'PARTIALLY_USED')
                     AND cp.payment_type = 'VERSEMENT_LIBRE'
+                    AND cp.sale_id IS NULL
+                    AND cp.inventory_id IS NULL
+                    AND (
+                        cp.document_type = 'VERSEMENT_LIBRE'
+                        OR cp.document_type IS NULL
+                        OR cp.document_type = ''
+                    )
                     ORDER BY cp.payment_date ASC
                 """
                 cursor.execute(query_cp, (client_id,))
@@ -414,7 +913,6 @@ class ClientPaymentManager:
                         'source_payment_id': None,
                         'versement_operation_id': None,
                         'operation_number': '',
-                        'manual_receipt_number': '',
                         'payment_type': 'VERSEMENT_LIBRE',
                         'payment_date': datetime.now(),
                         'product_name': 'Solde Portefeuille (Amanat)',
@@ -437,8 +935,22 @@ class ClientPaymentManager:
                         i.barcode,
                         s.id as sale_id,
                         vo.operation_number,
-                        vo.manual_receipt_number,
                         vo.id as versement_operation_id,
+                        'VERSEMENT_PRODUIT' as document_type,
+                        (SELECT cp_last.receipt_sequence
+                         FROM ClientPayments cp_last
+                         WHERE cp_last.sale_id = s.id
+                           AND (cp_last.inventory_id = i.id OR cp_last.inventory_id IS NULL)
+                           AND cp_last.document_type = 'VERSEMENT_PRODUIT'
+                         ORDER BY cp_last.payment_date DESC, cp_last.id DESC
+                         LIMIT 1) as receipt_sequence,
+                        (SELECT cp_last.receipt_number
+                         FROM ClientPayments cp_last
+                         WHERE cp_last.sale_id = s.id
+                           AND (cp_last.inventory_id = i.id OR cp_last.inventory_id IS NULL)
+                           AND cp_last.document_type = 'VERSEMENT_PRODUIT'
+                         ORDER BY cp_last.payment_date DESC, cp_last.id DESC
+                         LIMIT 1) as receipt_number,
                         si.item_paid_weight as purchased_weight,
                         si.sold_price,
                         si.sold_weight,
@@ -491,7 +1003,8 @@ class ClientPaymentManager:
                 query = """
                     SELECT 
                         cp.id, cp.sale_id, cp.versement_operation_id,
-                        vo.operation_number, vo.manual_receipt_number,
+                        vo.operation_number,
+                        cp.document_type, cp.receipt_sequence, cp.receipt_number,
                         cp.inventory_id, cp.amount, cp.payment_type, cp.notes,
                         cp.payment_date, cp.used_amount, cp.remaining_amount,
                         cp.metal_rate_at_payment, cp.purchased_weight,
@@ -509,7 +1022,13 @@ class ClientPaymentManager:
                         NULL as sale_id, 
                         NULL as versement_operation_id,
                         '' as operation_number,
-                        '' as manual_receipt_number,
+                        CASE
+                            WHEN cwt.transaction_type = 'DEPOSIT' THEN 'VERSEMENT_LIBRE'
+                            WHEN cwt.transaction_type = 'WITHDRAWAL' THEN 'WALLET_USE'
+                            ELSE cwt.transaction_type
+                        END as document_type,
+                        NULL as receipt_sequence,
+                        '' as receipt_number,
                         NULL as inventory_id,
                         cwt.amount, 
                         CASE 
@@ -538,7 +1057,9 @@ class ClientPaymentManager:
                         s.id as sale_id,
                         NULL as versement_operation_id,
                         '' as operation_number,
-                        '' as manual_receipt_number,
+                        'CREDIT_CLIENT' as document_type,
+                        NULL as receipt_sequence,
+                        '' as receipt_number,
                         NULL as inventory_id,
                         COALESCE(NULLIF(s.final_amount, 0), NULLIF(s.total_amount, 0), NULLIF(s.total_facon, 0), s.remaining_amount, 0) as amount,
                         CASE
@@ -576,7 +1097,7 @@ class ClientPaymentManager:
                 cursor = conn.cursor(dictionary=True)
                 query = """
                     SELECT cp.*, c.name as client_name, i.name as product_name,
-                           vo.operation_number, vo.manual_receipt_number
+                           vo.operation_number
                     FROM ClientPayments cp
                     JOIN Clients c ON cp.client_id = c.id
                     LEFT JOIN Inventory i ON cp.inventory_id = i.id
@@ -596,11 +1117,7 @@ class ClientPaymentManager:
     @staticmethod
     def _normalize_operation_numbers(rows):
         for row in rows or []:
-            operation_id = row.get('versement_operation_id')
-            row['operation_number'] = format_versement_operation_number(
-                operation_id,
-                row.get('operation_number', ''),
-            )
+            normalize_client_payment_number(row)
         return rows
 
     def delete_payment(self, payment_id: int, manual_refund: Optional[Dict] = None) -> bool:

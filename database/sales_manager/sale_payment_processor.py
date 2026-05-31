@@ -10,7 +10,15 @@ database/sales_manager/sale_payment_processor.py
 
 import logging
 from decimal import Decimal, ROUND_HALF_UP
-from database.versement_operations import ensure_versement_operation
+from typing import Optional
+from database.versement_operations import (
+    CREDIT_CLIENT,
+    VERSEMENT_LIBRE,
+    VERSEMENT_PRODUIT,
+    classify_payment_document_type,
+    ensure_client_payment_receipt,
+    ensure_versement_operation,
+)
 
 logger = logging.getLogger("JEWELLERY_SYS")
 
@@ -18,6 +26,27 @@ logger = logging.getLogger("JEWELLERY_SYS")
 class SalePaymentProcessor:
     def __init__(self, db):
         self.db = db
+
+    def add_versement_payment(self, versement_id: int, amount: float,
+                              paid_weight: float = 0.0, current_gold_rate: float = None,
+                              notes: str = "", cash_transaction: dict = None,
+                              user_id: int = None, source_free_versement_id: int = None) -> Optional[int]:
+        """Add a payment inside an existing top-level VERSEMENT document."""
+        from database.client_payment_manager import ClientPaymentManager
+
+        payment_method = None
+        if cash_transaction:
+            payment_method = cash_transaction.get("payment_method") or cash_transaction.get("transaction_type")
+        return ClientPaymentManager(self.db).add_versement_payment(
+            versement_id,
+            amount,
+            paid_weight=paid_weight,
+            user_id=user_id,
+            notes=notes,
+            cash_transaction=cash_transaction,
+            source_free_versement_id=source_free_versement_id,
+            payment_method=payment_method,
+        )
 
     @staticmethod
     def _sync_sale_item_paid_weights(cursor, sale_id: int, total_remaining_weight: float) -> None:
@@ -88,6 +117,71 @@ class SalePaymentProcessor:
     def _legacy_remaining_amount(paid_amount: float, remaining_weight: float, rate: float) -> float:
         return round(float(paid_amount or 0) + max(0.0, remaining_weight) * max(0.0, rate), 2)
 
+    @staticmethod
+    def _positive_payment_id(payment_id) -> int:
+        try:
+            payment_id = int(payment_id or 0)
+        except (TypeError, ValueError):
+            return 0
+        return payment_id if payment_id > 0 else 0
+
+    @staticmethod
+    def _row_value(row, key: str, index: int, default=None):
+        if not row:
+            return default
+        if isinstance(row, dict):
+            return row.get(key, default)
+        try:
+            return row[index]
+        except (IndexError, TypeError):
+            return default
+
+    @classmethod
+    def _reserve_source_free_payment(cls, cursor, source_payment_id: int, amount_to_use: float) -> bool:
+        source_payment_id = cls._positive_payment_id(source_payment_id)
+        if not source_payment_id:
+            return True
+
+        amount_needed = Decimal(str(amount_to_use or 0))
+        if amount_needed <= Decimal('0'):
+            return False
+
+        cursor.execute("""
+            SELECT amount, used_amount, payment_type, document_type, sale_id, inventory_id
+            FROM ClientPayments
+            WHERE id = %s
+            FOR UPDATE
+        """, (source_payment_id,))
+        source = cursor.fetchone()
+        if not source:
+            return False
+
+        payment_type = str(cls._row_value(source, "payment_type", 2, "") or "").upper()
+        document_type = str(cls._row_value(source, "document_type", 3, "") or "").upper()
+        source_sale_id = cls._row_value(source, "sale_id", 4)
+        source_inventory_id = cls._row_value(source, "inventory_id", 5)
+        is_free_source = (
+            not source_sale_id
+            and not source_inventory_id
+            and payment_type in ("", VERSEMENT_LIBRE)
+            and document_type in ("", VERSEMENT_LIBRE)
+        )
+        if not is_free_source:
+            return False
+
+        amount_total = Decimal(str(cls._row_value(source, "amount", 0, 0) or 0))
+        used_so_far = Decimal(str(cls._row_value(source, "used_amount", 1, 0) or 0))
+        remaining = amount_total - used_so_far
+        if remaining <= Decimal('0') or remaining < (amount_needed - Decimal('0.05')):
+            return False
+
+        cursor.execute("""
+            UPDATE ClientPayments
+            SET used_amount = used_amount + %s
+            WHERE id = %s
+        """, (float(min(amount_needed, remaining)), source_payment_id))
+        return True
+
     # ══════════════════════════════════════════════════════════════
     # دفعة عادية على فاتورة واحدة
     # ══════════════════════════════════════════════════════════════
@@ -106,7 +200,7 @@ class SalePaymentProcessor:
 
             cursor.execute("""
                 SELECT id, client_id, final_amount, paid_amount, total_weight,
-                       remaining_weight, paid_weight, source_type
+                       remaining_weight, paid_weight, payment_status, source_type
                 FROM Sales WHERE id = %s FOR UPDATE
             """, (sale_id,))
             sale = cursor.fetchone()
@@ -117,15 +211,29 @@ class SalePaymentProcessor:
             final_price     = round(float(sale.get('final_amount') or 0), 2)
             current_paid    = round(float(sale.get('paid_amount') or 0), 2)
             current_paid_w  = round(float(sale.get('paid_weight') or 0), 3)
+            current_remaining_w = round(float(sale.get('remaining_weight') or 0), 3)
+            legacy_credit = str(sale.get('source_type') or '').upper() == 'LEGACY_CLIENT_CREDIT'
+            if not legacy_credit:
+                outstanding_amount = max(0.0, round(final_price - current_paid, 2))
+                already_paid = (
+                    str(sale.get('payment_status') or '').lower() == 'paid'
+                    or (outstanding_amount <= 0.05 and current_remaining_w <= 0.005)
+                )
+                if already_paid:
+                    conn.rollback()
+                    return False
+                amount = min(amount, outstanding_amount) if outstanding_amount > 0 else amount
+                if amount <= 0.05:
+                    conn.rollback()
+                    return False
             new_paid_amount = round(current_paid + amount, 2)
             total_weight    = round(float(sale.get('total_weight') or 0), 3)
             if total_weight <= 0:
-                total_weight = round(current_paid_w + float(sale.get('remaining_weight') or 0), 3)
-            legacy_credit = str(sale.get('source_type') or '').upper() == 'LEGACY_CLIENT_CREDIT'
+                total_weight = round(current_paid_w + current_remaining_w, 3)
 
             if legacy_credit:
                 effective_rate = self._legacy_payment_rate(sale, current_gold_rate or 0)
-                current_remaining_w = max(0.0, round(float(sale.get('remaining_weight') or 0), 3))
+                current_remaining_w = max(0.0, current_remaining_w)
                 if current_remaining_w <= 0 and total_weight > 0:
                     current_remaining_w = max(0.0, round(total_weight - current_paid_w, 3))
                 if current_remaining_w <= 0.005:
@@ -171,18 +279,27 @@ class SalePaymentProcessor:
             rate_note = f" | Taux: {effective_rate} DA/g" if effective_rate else ""
             purchased_weight = max(0.0, round(new_paid_weight - current_paid_w, 3))
             payment_type = 'PAIEMENT_FACTURE' if new_status == 'Paid' else 'ACOMPTE_PRODUIT'
+            document_type = classify_payment_document_type(
+                payment_type,
+                sale_id=sale_id,
+                sale_source_type=sale.get('source_type'),
+            )
+            receipt_sequence, receipt_number = ensure_client_payment_receipt(cursor, document_type)
             operation_id = ensure_versement_operation(
                 cursor,
                 client_id=sale['client_id'],
                 sale_id=sale_id,
                 payment_type=payment_type,
+                sale_source_type=sale.get('source_type'),
             )
             cursor.execute("""
                 INSERT INTO ClientPayments
-                (client_id, sale_id, versement_operation_id, payment_date, amount, used_amount, payment_type,
+                (client_id, sale_id, versement_operation_id, payment_date, amount, used_amount,
+                 payment_type, document_type, receipt_sequence, receipt_number,
                  notes, metal_rate_at_payment, purchased_weight, user_id)
-                VALUES (%s, %s, %s, NOW(), %s, %s, %s, %s, %s, %s, %s)
-            """, (sale['client_id'], sale_id, operation_id, amount, amount, payment_type,
+                VALUES (%s, %s, %s, NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """, (sale['client_id'], sale_id, operation_id, amount, amount,
+                  payment_type, document_type, receipt_sequence, receipt_number,
                   f"Reglement Vente #{sale_id}{rate_note}. {notes}",
                   effective_rate, purchased_weight, user_id))
             payment_id = cursor.lastrowid
@@ -194,14 +311,15 @@ class SalePaymentProcessor:
                     return False
                 cursor.execute("""
                     INSERT INTO MoneyTransactions
-                    (transaction_date, location_id, currency_id, amount, transaction_type,
+                    (transaction_date, location_id, currency_id, amount, transaction_type, client_operation_type,
                      description, session_id, related_sale_id, related_payment_id, client_id, user_id)
-                    VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """, (
                     location_id,
                     cash_transaction.get('currency_id') or 1,
                     amount,
                     cash_transaction.get('transaction_type') or 'DEBT_PAYMENT',
+                    document_type,
                     cash_transaction.get('description') or f"Versement facture #{sale_id}",
                     cash_transaction.get('session_id'),
                     sale_id,
@@ -233,6 +351,7 @@ class SalePaymentProcessor:
                 current_gold_rate_dec   = Decimal(str(current_gold_rate)) if current_gold_rate > 0 else Decimal('0')
                 total_allocated_to_sales = Decimal('0')
                 sale_ids_to_recalculate = []
+                batch_document_types = set()
 
                 for alloc in allocations:
                     sale_id          = alloc['sale_id']
@@ -245,11 +364,30 @@ class SalePaymentProcessor:
 
                     cursor.execute("""
                         SELECT total_amount, final_amount, total_weight, paid_amount,
-                               paid_weight, remaining_weight, source_type
+                               paid_weight, remaining_weight, payment_status, source_type
                         FROM Sales WHERE id = %s
                     """, (sale_id,))
                     sale_info      = cursor.fetchone() or {}
                     legacy_credit = str(sale_info.get('source_type') or '').upper() == 'LEGACY_CLIENT_CREDIT'
+                    if not legacy_credit:
+                        outstanding_amount = max(
+                            Decimal('0'),
+                            Decimal(str(sale_info.get('final_amount') or 0))
+                            - Decimal(str(sale_info.get('paid_amount') or 0)),
+                        )
+                        current_remaining_w = Decimal(str(sale_info.get('remaining_weight') or 0))
+                        already_paid = (
+                            str(sale_info.get('payment_status') or '').lower() == 'paid'
+                            or (
+                                outstanding_amount <= Decimal('0.05')
+                                and current_remaining_w <= Decimal('0.005')
+                            )
+                        )
+                        if already_paid:
+                            continue
+                        amount_allocated = min(amount_allocated, outstanding_amount)
+                        if amount_allocated <= Decimal('0.01'):
+                            continue
                     sale_price = Decimal(str(self._legacy_payment_rate(sale_info, current_gold_rate)))
                     effective_rate = (
                         sale_price
@@ -372,19 +510,26 @@ class SalePaymentProcessor:
                     )
                     p_type  = 'PAIEMENT_FACTURE' if is_paid else 'ACOMPTE_PRODUIT'
                     note_txt = "Règlement final de la facture" if is_paid else "Versement sur produit (Acompte)"
+                    document_type = CREDIT_CLIENT if legacy_credit else VERSEMENT_PRODUIT
+                    receipt_sequence, receipt_number = ensure_client_payment_receipt(cursor, document_type)
+                    batch_document_types.add(document_type)
                     operation_id = ensure_versement_operation(
                         cursor,
                         client_id=client_id,
                         sale_id=sale_id,
                         payment_type=p_type,
+                        sale_source_type=sale_info.get('source_type'),
                     )
 
                     cursor.execute("""
                         INSERT INTO ClientPayments
-                        (client_id, sale_id, versement_operation_id, inventory_id, amount, used_amount, payment_type, user_id, notes, metal_rate_at_payment, purchased_weight)
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        (client_id, sale_id, versement_operation_id, inventory_id, amount, used_amount,
+                         payment_type, document_type, receipt_sequence, receipt_number,
+                         user_id, notes, metal_rate_at_payment, purchased_weight)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                     """, (client_id, sale_id, operation_id, first_inv_id, float(amount_allocated), float(amount_allocated),
-                          p_type, user_id, note_txt, float(effective_rate), float(purchased_w)))
+                          p_type, document_type, receipt_sequence, receipt_number,
+                          user_id, note_txt, float(effective_rate), float(purchased_w)))
                     sale_ids_to_recalculate.append(sale_id)
 
                 remaining_unallocated = total_paid_dec - total_allocated_to_sales
@@ -395,11 +540,14 @@ class SalePaymentProcessor:
                         VALUES (%s, 1, 'DEPOSIT', %s, 'Versement Libre (Avance non alloué)', %s, NOW())
                     """, (client_id, float(remaining_unallocated), user_id))
 
+                money_document_type = next(iter(batch_document_types)) if len(batch_document_types) == 1 else None
                 cursor.execute("""
                     INSERT INTO MoneyTransactions
-                    (location_id, currency_id, amount, transaction_type, description, session_id, user_id)
-                    VALUES ((SELECT location_id FROM RegisterSessions WHERE id = %s), 1, %s, 'VERSEMENT_CLIENT', %s, %s, %s)
-                """, (session_id, float(total_paid_dec), f"Versement client ID: {client_id}", session_id, user_id))
+                    (location_id, currency_id, amount, transaction_type, client_operation_type,
+                     description, session_id, user_id)
+                    VALUES ((SELECT location_id FROM RegisterSessions WHERE id = %s), 1, %s, 'VERSEMENT_CLIENT', %s, %s, %s, %s)
+                """, (session_id, float(total_paid_dec), money_document_type,
+                      f"Versement client ID: {client_id}", session_id, user_id))
 
                 conn.commit()
                 for recalculation_sale_id in set(sale_ids_to_recalculate):
@@ -422,9 +570,21 @@ class SalePaymentProcessor:
                                       metal_purity_at_payment: float = 0.0) -> bool:
         conn = None
         try:
+            amount_paid = float(amount_paid or 0)
+            if amount_paid <= 0.005:
+                return False
+            source_payment_id = self._positive_payment_id(source_payment_id)
             conn = self.db.get_raw_connection()
             conn.start_transaction()
             cursor = conn.cursor(dictionary=True)
+            document_type = VERSEMENT_PRODUIT
+            if source_payment_id and not self._reserve_source_free_payment(
+                cursor,
+                source_payment_id,
+                amount_paid,
+            ):
+                conn.rollback()
+                return False
             operation_id = ensure_versement_operation(
                 cursor,
                 client_id=client_id,
@@ -432,14 +592,20 @@ class SalePaymentProcessor:
                 payment_type='ACOMPTE_PRODUIT',
                 source_payment_id=source_payment_id,
             )
+            if not operation_id:
+                conn.rollback()
+                return False
+            receipt_sequence, receipt_number = ensure_client_payment_receipt(cursor, document_type)
 
             cursor.execute("""
                 INSERT INTO ClientPayments
-                (client_id, sale_id, versement_operation_id, inventory_id, amount, used_amount, payment_type,
+                (client_id, sale_id, versement_operation_id, inventory_id, amount, used_amount,
+                 payment_type, document_type, receipt_sequence, receipt_number,
                  user_id, notes, metal_rate_at_payment, purchased_weight,
                  metal_purity_at_payment, source_payment_id)
-                VALUES (%s, %s, %s, %s, %s, %s, 'ACOMPTE_PRODUIT', %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, 'ACOMPTE_PRODUIT', %s, %s, %s, %s, %s, %s, %s, %s, %s)
             """, (client_id, old_sale_id, operation_id, inventory_id, amount_paid, amount_paid,
+                  document_type, receipt_sequence, receipt_number,
                   user_id, f"Complément acompte sur: {item_name}", metal_rate, paid_weight,
                   metal_purity_at_payment, source_payment_id))
 

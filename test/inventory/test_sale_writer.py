@@ -207,6 +207,10 @@ class SaleWriterTransactionTests(unittest.TestCase):
         cursor = ScriptedCursor(
             responses=[
                 [],
+                None,
+                [],
+                {"facture_sequence": 3},
+                [],
                 [],
                 {"remaining_weight": 2, "remaining_quantity": 1},
                 [],
@@ -225,32 +229,31 @@ class SaleWriterTransactionTests(unittest.TestCase):
         self.assertEqual(writer.create_sale_transaction(2, [item], 0, 200), (True, 30))
         sale_params = cursor.executed[0][1]
         self.assertEqual(sale_params, (2, 2.0, 120.0, 200.0, 0.0, 100.0, 200.0, 200.0, 2.0, 0.0, "Paid"))
-        self.assertEqual(cursor.executed[3][1][0:3], (0.0, 0, "Sold"))
+        self.assertEqual(cursor.executed[7][1][0:3], (0.0, 0, "Sold"))
         self.assertFalse(any("ClientWalletTransactions" in query for query, _params in cursor.executed))
+        self.assertFalse(any("ClientPayments" in query for query, _params in cursor.executed))
+        self.assertFalse(any("VersementOperations" in query for query, _params in cursor.executed))
         self.assertEqual(conn.commits, 1)
         self.assertTrue(conn.closed)
 
-    def test_partial_sale_uses_explicit_paid_weight_for_remaining_stock(self):
-        cursor = ScriptedCursor(
-            responses=[[], [], {"remaining_weight": 10, "remaining_quantity": 1}, [], [], []],
-            lastrowid=31,
-        )
-        writer = SaleWriter(FakeDB(FakeConnection(cursor)))
+    def test_partial_sale_is_rejected_as_facture(self):
+        cursor = ScriptedCursor(lastrowid=31)
+        conn = FakeConnection(cursor)
+        writer = SaleWriter(FakeDB(conn))
         item = {
             "id": 8, "item_type": "WEIGHT", "selling_price": 100, "weight": 10,
             "allocated_payment": 20, "allocated_paid_weight": 3,
             "metal_cost_per_gram": 5, "labor_cost_per_gram": 0,
         }
-        ok, sale_id = writer.create_sale_transaction(2, [item], 0, 20)
-        self.assertTrue(ok)
-        self.assertEqual(sale_id, 31)
-        self.assertEqual(cursor.executed[1][1][6], 3.0)
-        self.assertEqual(cursor.executed[3][1][0:3], (7.0, 1, "Partially_Sold"))
-        self.assertEqual(cursor.executed[4][1], (20.0, 3.0, 7.0, "Partial", 31))
+        ok, message = writer.create_sale_transaction(2, [item], 0, 20)
+        self.assertFalse(ok)
+        self.assertIn("VERSEMENT", message)
+        self.assertEqual(cursor.executed, [])
+        self.assertEqual(conn.rollbacks, 1)
 
     def test_piece_sale_cost_is_proportional_to_selected_quantity(self):
         cursor = ScriptedCursor(
-            responses=[[], [], {"remaining_weight": 0, "remaining_quantity": 3}, [], []],
+            responses=[[], None, [], {"facture_sequence": 4}, [], [], {"remaining_weight": 0, "remaining_quantity": 3}, [], []],
             lastrowid=41,
         )
         writer = SaleWriter(FakeDB(FakeConnection(cursor)))
@@ -260,7 +263,7 @@ class SaleWriterTransactionTests(unittest.TestCase):
         }
         self.assertTrue(writer.create_sale_transaction(1, [item], 0, 200)[0])
         self.assertEqual(cursor.executed[0][1][2], 200.0)
-        self.assertEqual(cursor.executed[3][1][1], 1)
+        self.assertEqual(cursor.executed[7][1][1], 1)
 
     def test_delete_missing_sale_returns_false_and_closes_raw_connection(self):
         cursor = ScriptedCursor(responses=[None])

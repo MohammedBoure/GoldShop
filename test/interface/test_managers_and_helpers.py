@@ -74,9 +74,73 @@ class CashBoxManagerTests(unittest.TestCase):
         self.assertEqual(trans_id, 22)
         self.assertEqual(
             cursor.executed[0][1],
-            (2, 1, 150, "DEBT_PAYMENT", "Aya", 3, 5, 6, 7, 8, 9, 10),
+            (
+                2, 1, 150, "DEBT_PAYMENT", "VERSEMENT_PRODUIT", "Aya",
+                3, 5, 6, None, None, 7, 8, 9, 10,
+            ),
         )
         self.assertEqual(conn.commits, 1)
+
+    def test_add_transaction_can_link_new_versement_payment_without_numbering(self):
+        cursor = ScriptedCursor(lastrowid=33)
+        conn = FakeConnection(cursor)
+        manager = CashBoxManager(FakeDB(conn))
+
+        trans_id = manager.add_transaction(
+            2, 1, 175, "VERSEMENT_PAYMENT", "Paiement versement",
+            related_client_versement_id=11,
+            related_client_versement_payment_id=12,
+            client_id=10,
+            client_operation_type="VERSEMENT_PRODUIT",
+        )
+
+        self.assertEqual(trans_id, 33)
+        self.assertEqual(cursor.executed[0][1][9], 11)
+        self.assertEqual(cursor.executed[0][1][10], 12)
+        self.assertEqual(len(cursor.executed), 1)
+        self.assertNotIn("ClientVersementDocumentSequence", cursor.executed[0][0])
+
+    def test_add_transaction_classifies_sales_without_numbering_side_effects(self):
+        cursor = ScriptedCursor(lastrowid=23)
+        conn = FakeConnection(cursor)
+        manager = CashBoxManager(FakeDB(conn))
+
+        trans_id = manager.add_transaction(
+            2, 1, 90, "SALE", "Vente #4",
+            session_id=3, related_sale_id=4, client_id=8,
+        )
+
+        self.assertEqual(trans_id, 23)
+        self.assertEqual(cursor.executed[0][1][4], "FACTURE_VENTE")
+        self.assertEqual(cursor.executed[0][1][5], "Vente #4")
+        self.assertEqual(len(cursor.executed), 1)
+        self.assertNotIn("VersementOperations", cursor.executed[0][0])
+        self.assertNotIn("ClientVersementReceiptSequence", cursor.executed[0][0])
+
+    def test_add_transaction_keeps_free_and_credit_document_types_separate(self):
+        cursor = ScriptedCursor(lastrowid=24)
+        conn = FakeConnection(cursor)
+        manager = CashBoxManager(FakeDB(conn))
+
+        manager.add_transaction(
+            2, 1, 50, "PAYMENT", "Versement libre",
+            related_payment_id=7, client_id=8,
+            client_operation_type="VERSEMENT_LIBRE",
+        )
+        manager.add_transaction(
+            2, 1, 60, "FREE_DEPOSIT", "Versement libre direct",
+            related_payment_id=8, client_id=8,
+        )
+        manager.add_transaction(
+            2, 1, 25, "CREDIT_CLIENT", "Credit client",
+            related_sale_id=9, client_id=8,
+        )
+        manager.add_transaction(2, 1, 10, "DEPOSIT", "Depot manuel", client_id=8)
+
+        self.assertEqual(cursor.executed[0][1][4], "VERSEMENT_LIBRE")
+        self.assertEqual(cursor.executed[1][1][4], "VERSEMENT_LIBRE")
+        self.assertEqual(cursor.executed[2][1][4], "CREDIT_CLIENT")
+        self.assertIsNone(cursor.executed[3][1][4])
 
     def test_balance_wrapper_reads_selected_location_and_currency(self):
         cursor = ScriptedCursor(responses=[(415.5,)])

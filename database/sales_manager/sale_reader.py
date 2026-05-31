@@ -11,6 +11,7 @@ database/sales_manager/sale_reader.py
 """
 
 import logging
+from database.versement_operations import normalize_client_payment_number, normalize_document_number
 
 logger = logging.getLogger("JEWELLERY_SYS")
 
@@ -78,7 +79,9 @@ class SaleReader:
                 # 🟢 التعديل هنا: جلب المعرف (id) والوزن المكتسب (purchased_weight)
                 cursor.execute("""
                     SELECT cp.id, cp.versement_operation_id,
-                           vo.operation_number, vo.manual_receipt_number,
+                           vo.operation_number,
+                           cp.document_type, cp.receipt_sequence, cp.receipt_number,
+                           cp.payment_type,
                            cp.payment_date, cp.amount, cp.notes as note,
                            cp.purchased_weight as weight
                     FROM ClientPayments cp
@@ -96,10 +99,150 @@ class SaleReader:
     @staticmethod
     def _normalize_operation_numbers(rows):
         for row in rows or []:
-            operation_id = row.get('versement_operation_id')
-            if operation_id and not row.get('operation_number'):
-                row['operation_number'] = f"VRS-{int(operation_id):06d}"
+            normalize_client_payment_number(row)
         return rows
+
+    @staticmethod
+    def _normalize_document_numbers(rows):
+        for row in rows or []:
+            if not isinstance(row, dict):
+                continue
+            display_number = normalize_document_number(
+                row.get("document_type", ""),
+                row.get("document_sequence"),
+                row.get("document_number", ""),
+                row.get("source_id"),
+            )
+            if display_number:
+                row["document_number"] = display_number
+                row["display_number"] = display_number
+        return rows
+
+    def get_versement_details(self, versement_id: int) -> dict:
+        """Return one top-level VERSEMENT document with its internal payments."""
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                cursor.execute("""
+                    SELECT
+                        v.*,
+                        'VERSEMENT' AS document_type,
+                        v.versement_sequence AS document_sequence,
+                        v.versement_number AS document_number,
+                        c.name AS client_name,
+                        c.phone AS client_phone,
+                        s.facture_number,
+                        s.id AS sale_id
+                    FROM ClientVersements v
+                    LEFT JOIN Clients c ON c.id = v.client_id
+                    LEFT JOIN Sales s ON s.id = v.linked_sale_id
+                    WHERE v.id = %s
+                """, (versement_id,))
+                versement = cursor.fetchone()
+                if not versement:
+                    return None
+                self._normalize_document_numbers([versement])
+
+                cursor.execute("""
+                    SELECT *
+                    FROM ClientVersementItems
+                    WHERE versement_id = %s
+                    ORDER BY id ASC
+                """, (versement_id,))
+                versement["items"] = cursor.fetchall()
+
+                cursor.execute("""
+                    SELECT
+                        cvp.*,
+                        'PAIEMENT_VERSEMENT' AS payment_document_type,
+                        mt.id AS cash_transaction_id,
+                        mt.transaction_type AS cash_transaction_type
+                    FROM ClientVersementPayments cvp
+                    LEFT JOIN MoneyTransactions mt ON mt.id = cvp.money_transaction_id
+                    WHERE cvp.versement_id = %s
+                    ORDER BY cvp.payment_date ASC, cvp.id ASC
+                """, (versement_id,))
+                versement["payments_history"] = cursor.fetchall()
+                return versement
+        except Exception as e:
+            logger.error(f"Erreur get_versement_details: {e}")
+            return None
+
+    def get_client_versements(self, client_id: int, versement_type: str = None,
+                              status: str = None) -> list:
+        """Read top-level VERSEMENT documents without mixing them with factures."""
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                filters = ["v.client_id = %s"]
+                params = [client_id]
+                if versement_type:
+                    filters.append("v.versement_type = %s")
+                    params.append(str(versement_type).upper())
+                if status:
+                    filters.append("v.status = %s")
+                    params.append(str(status).upper())
+                query = f"""
+                    SELECT
+                        v.*,
+                        'VERSEMENT' AS document_type,
+                        v.versement_sequence AS document_sequence,
+                        v.versement_number AS document_number,
+                        c.name AS client_name,
+                        s.facture_number,
+                        s.id AS sale_id
+                    FROM ClientVersements v
+                    LEFT JOIN Clients c ON c.id = v.client_id
+                    LEFT JOIN Sales s ON s.id = v.linked_sale_id
+                    WHERE {' AND '.join(filters)}
+                    ORDER BY v.opened_at DESC, v.id DESC
+                """
+                cursor.execute(query, tuple(params))
+                return self._normalize_document_numbers(cursor.fetchall())
+        except Exception as e:
+            logger.error(f"Erreur get_client_versements: {e}")
+            return []
+
+    def get_client_documents(self, client_id: int = None, document_type: str = "ALL",
+                             search_text: str = "", limit: int = 100, offset: int = 0) -> list:
+        """Read FACTURE and VERSEMENT top-level documents from the unified view."""
+        try:
+            limit = max(1, min(int(limit), 500))
+            offset = max(0, int(offset))
+            document_type = str(document_type or "ALL").upper()
+            filters = []
+            params = []
+            if client_id:
+                filters.append("client_id = %s")
+                params.append(client_id)
+            if document_type in {"FACTURE", "VERSEMENT", "CREDIT_CLIENT"}:
+                filters.append("document_type = %s")
+                params.append(document_type)
+            if search_text:
+                search_value = f"%{search_text}%"
+                filters.append("""
+                    (
+                        document_number LIKE %s
+                        OR client_name LIKE %s
+                        OR CAST(source_id AS CHAR) LIKE %s
+                    )
+                """)
+                params.extend([search_value, search_value, search_value])
+            where_clause = "WHERE " + " AND ".join(filters) if filters else ""
+            query = f"""
+                SELECT *
+                FROM ClientDocumentsView
+                {where_clause}
+                ORDER BY document_date DESC, source_id DESC
+                LIMIT {limit} OFFSET {offset}
+            """
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                cursor.execute(query, tuple(params))
+                return self._normalize_document_numbers(cursor.fetchall())
+        except Exception as e:
+            logger.error(f"Erreur get_client_documents: {e}")
+            return []
 
     def get_unpaid_items_for_client(self, client_id: int) -> list:
         try:
@@ -202,6 +345,7 @@ class SaleReader:
         try:
             limit = max(1, min(int(limit), 500))
             offset = max(0, int(offset))
+            payment_type = str(payment_type or "ALL").upper()
             source_filter = str(source_filter or "ALL").upper()
             if source_filter not in {"ALL", "NORMAL", "LEGACY_CLIENT_CREDIT"}:
                 source_filter = "ALL"
@@ -257,6 +401,33 @@ class SaleReader:
                     if has_sale_source_fields
                     else "COALESCE(MAX(s.remaining_weight), 0.0)"
                 )
+                sale_client_document_type = (
+                    "CASE\n"
+                    "                                WHEN COALESCE(s.source_type, 'NORMAL') IN ('LEGACY_CLIENT_CREDIT', 'LEGACY_OPENING_BALANCE')\n"
+                    "                                    THEN 'CREDIT_CLIENT'\n"
+                    "                                ELSE 'FACTURE_VENTE'\n"
+                    "                            END"
+                    if has_sale_source_fields
+                    else "'FACTURE_VENTE'"
+                )
+                payment_client_document_type = (
+                    "CASE\n"
+                    "                                WHEN MAX(COALESCE(cp.document_type, '')) = 'CREDIT_CLIENT'\n"
+                    "                                    THEN 'CREDIT_CLIENT'\n"
+                    "                                WHEN COALESCE(MAX(s.source_type), 'NORMAL') IN ('LEGACY_CLIENT_CREDIT', 'LEGACY_OPENING_BALANCE')\n"
+                    "                                    THEN 'CREDIT_CLIENT'\n"
+                    "                                WHEN MAX(NULLIF(cp.document_type, '')) IS NOT NULL\n"
+                    "                                    THEN MAX(NULLIF(cp.document_type, ''))\n"
+                    "                                WHEN cp.sale_id IS NULL THEN 'VERSEMENT_LIBRE'\n"
+                    "                                ELSE 'VERSEMENT_PRODUIT'\n"
+                    "                            END"
+                    if has_sale_source_fields
+                    else
+                    "COALESCE(\n"
+                    "                                MAX(NULLIF(cp.document_type, '')),\n"
+                    "                                CASE WHEN cp.sale_id IS NULL THEN 'VERSEMENT_LIBRE' ELSE 'VERSEMENT_PRODUIT' END\n"
+                    "                            )"
+                )
 
                 if search_text:
                     search_value = f"%{search_text}%"
@@ -269,12 +440,6 @@ class SaleReader:
                                 JOIN Inventory inv_search ON si_search.inventory_id = inv_search.id
                                 WHERE si_search.sale_id = s.id AND inv_search.name LIKE %s
                             )
-                            OR EXISTS (
-                                SELECT 1
-                                FROM VersementOperations vo_search
-                                WHERE vo_search.sale_id = s.id
-                                  AND vo_search.operation_number LIKE %s
-                            )
                             {legacy_sale_search}
                         )""".format(
                             legacy_sale_search=(
@@ -286,6 +451,7 @@ class SaleReader:
                     payment_filters.append(
                         """(
                             c.name LIKE %s OR LPAD(cp.sale_id, 5, '0') LIKE %s
+                            OR cp.receipt_number LIKE %s
                             OR vo.operation_number LIKE %s
                             OR EXISTS (
                                 SELECT 1
@@ -301,8 +467,8 @@ class SaleReader:
                             )
                         )
                     )
-                    sale_params.extend([search_value] * (6 if has_sale_source_fields else 4))
-                    payment_params.extend([search_value] * (6 if has_sale_source_fields else 4))
+                    sale_params.extend([search_value] * (5 if has_sale_source_fields else 3))
+                    payment_params.extend([search_value] * (7 if has_sale_source_fields else 5))
 
                 if start_date and end_date:
                     sale_filters.append(
@@ -325,11 +491,14 @@ class SaleReader:
                             LPAD(s.id, 5, '0') AS NO,
                             'SALE' AS record_type,
                             'FACTURE' AS document_type,
+                            {sale_client_document_type} AS client_document_type,
                             NULL AS versement_type,
                             s.id AS sale_id,
                             LPAD(s.id, 5, '0') AS facture_number,
                             NULL AS payment_id,
                             NULL AS operation_number,
+                            NULL AS receipt_number,
+                            NULL AS receipt_sequence,
                             c.id AS client_id,
                             c.name AS Nom,
                             s.sale_date AS Dates,
@@ -365,25 +534,39 @@ class SaleReader:
                         -- 2. One row per numbered versement document
                         SELECT
                             COALESCE(
+                                MAX(NULLIF(cp.receipt_number, '')),
                                 MAX(NULLIF(vo.operation_number, '')),
                                 CONCAT('VRS-', LPAD(MAX(cp.versement_operation_id), 6, '0')),
                                 CONCAT('PAY-', LPAD(MIN(cp.id), 6, '0'))
                             ) AS NO,
                             'PAYMENT' AS record_type,
-                            'VERSEMENT' AS document_type,
-                            CASE WHEN cp.sale_id IS NULL THEN 'LIBRE' ELSE 'FACTURE' END AS versement_type,
+                            CASE
+                                WHEN {payment_client_document_type} = 'CREDIT_CLIENT'
+                                    THEN 'CREDIT_CLIENT'
+                                ELSE 'VERSEMENT'
+                            END AS document_type,
+                            {payment_client_document_type} AS client_document_type,
+                            CASE
+                                WHEN {payment_client_document_type} = 'CREDIT_CLIENT' THEN 'CREDIT_CLIENT'
+                                WHEN cp.sale_id IS NULL THEN 'LIBRE'
+                                ELSE 'FACTURE'
+                            END AS versement_type,
                             cp.sale_id AS sale_id,
                             CASE WHEN cp.sale_id IS NULL THEN NULL ELSE LPAD(cp.sale_id, 5, '0') END AS facture_number,
                             MIN(cp.id) AS payment_id,
                             COALESCE(
+                                MAX(NULLIF(cp.receipt_number, '')),
                                 MAX(NULLIF(vo.operation_number, '')),
                                 CONCAT('VRS-', LPAD(MAX(cp.versement_operation_id), 6, '0')),
                                 CONCAT('PAY-', LPAD(MIN(cp.id), 6, '0'))
                             ) AS operation_number,
+                            MAX(cp.receipt_number) AS receipt_number,
+                            MAX(cp.receipt_sequence) AS receipt_sequence,
                             cp.client_id AS client_id,
                             c.name AS Nom,
                             COALESCE(MAX(vo.created_at), MIN(cp.payment_date)) AS Dates,
                             CASE
+                                WHEN {payment_client_document_type} = 'CREDIT_CLIENT' THEN 'Credit client'
                                 WHEN cp.sale_id IS NULL THEN 'Versement libre'
                                 ELSE CONCAT(
                                     'Facture N° ', LPAD(cp.sale_id, 5, '0'), ' - ',
@@ -411,6 +594,7 @@ class SaleReader:
                             SUM(cp.amount) AS Vers,
                             CASE
                                 WHEN cp.sale_id IS NULL
+                                    AND {payment_client_document_type} = 'VERSEMENT_LIBRE'
                                     THEN SUM(COALESCE(cp.remaining_amount, cp.amount))
                                 ELSE 0.0
                             END AS Disponible,
@@ -453,14 +637,16 @@ class SaleReader:
                 elif debt_status == "CONSUMED":
                     query += " AND document_type = 'VERSEMENT' AND versement_type = 'LIBRE' AND Disponible <= 0.05"
 
-                if payment_type == "INVOICE":
+                if payment_type in {"INVOICE", "FACTURE", "FACTURE_VENTE"}:
                     query += " AND document_type = 'FACTURE'"
                 elif payment_type == "VERSEMENT":
                     query += " AND document_type = 'VERSEMENT'"
-                elif payment_type == "PRODUCT":
-                    query += " AND document_type = 'VERSEMENT' AND versement_type = 'FACTURE'"
-                elif payment_type == "FREE":
-                    query += " AND document_type = 'VERSEMENT' AND versement_type = 'LIBRE'"
+                elif payment_type in {"PRODUCT", "VERSEMENT_PRODUIT"}:
+                    query += " AND document_type = 'VERSEMENT' AND client_document_type = 'VERSEMENT_PRODUIT'"
+                elif payment_type in {"FREE", "VERSEMENT_LIBRE"}:
+                    query += " AND document_type = 'VERSEMENT' AND client_document_type = 'VERSEMENT_LIBRE' AND versement_type = 'LIBRE'"
+                elif payment_type == "CREDIT_CLIENT":
+                    query += " AND client_document_type = 'CREDIT_CLIENT'"
 
                 if source_filter == "LEGACY_CLIENT_CREDIT":
                     if not has_sale_source_fields:
@@ -468,7 +654,7 @@ class SaleReader:
                     query += " AND source_type = %s"
                     params.append("LEGACY_CLIENT_CREDIT")
                 elif source_filter == "NORMAL":
-                    query += " AND COALESCE(source_type, 'NORMAL') = %s"
+                    query += " AND COALESCE(source_type, 'NORMAL') = %s AND client_document_type <> 'CREDIT_CLIENT'"
                     params.append("NORMAL")
 
                 query += f" ORDER BY Dates DESC LIMIT {limit} OFFSET {offset}"
