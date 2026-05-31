@@ -5,9 +5,6 @@ schema/tables.py
 كل قائمة مستقلة بحيث يسهل إضافة جداول جديدة أو تعديل الموجودة.
 """
 
-# ============================================================
-# 1. جداول المراجع الثابتة (Lookup / Reference Tables)
-# ============================================================
 REFERENCE_TABLE_QUERIES = [
     """CREATE USER IF NOT EXISTS 'root'@'%' IDENTIFIED BY 'root';""",
     """GRANT ALL PRIVILEGES ON jewellerydb.* TO 'root'@'%';""",
@@ -668,6 +665,8 @@ INVENTORY_SALES_TABLE_QUERIES = [
         discount DECIMAL(15, 2) DEFAULT 0,
         total_facon DECIMAL(15, 2) DEFAULT 0,
         final_amount DECIMAL(15, 2) NOT NULL,
+        facture_sequence INT NULL,
+        facture_number VARCHAR(30) NULL,
         paid_amount DECIMAL(15, 2) DEFAULT 0,
         remaining_amount DECIMAL(15, 2) GENERATED ALWAYS AS (final_amount - paid_amount) STORED,
         paid_weight DECIMAL(10, 3) DEFAULT 0,
@@ -679,9 +678,12 @@ INVENTORY_SALES_TABLE_QUERIES = [
         legacy_source_ref VARCHAR(255) NULL,
         legacy_description TEXT NULL,
         legacy_imported_at DATETIME NULL,
+        source_versement_id INT NULL,
         FOREIGN KEY (client_id) REFERENCES Clients(id) ON DELETE SET NULL,
         FOREIGN KEY (currency_id) REFERENCES Currencies(id)
     );""",
+    """ALTER TABLE Sales ADD COLUMN facture_sequence INT NULL AFTER final_amount;""",
+    """ALTER TABLE Sales ADD COLUMN facture_number VARCHAR(30) NULL AFTER facture_sequence;""",
     """ALTER TABLE Sales ADD COLUMN source_type
         ENUM('NORMAL', 'LEGACY_CLIENT_CREDIT', 'LEGACY_OPENING_BALANCE') NOT NULL DEFAULT 'NORMAL';""",
     """ALTER TABLE Sales ADD COLUMN legacy_import_batch_id BIGINT NULL;""",
@@ -689,8 +691,12 @@ INVENTORY_SALES_TABLE_QUERIES = [
     """ALTER TABLE Sales ADD COLUMN legacy_source_ref VARCHAR(255) NULL;""",
     """ALTER TABLE Sales ADD COLUMN legacy_description TEXT NULL;""",
     """ALTER TABLE Sales ADD COLUMN legacy_imported_at DATETIME NULL;""",
+    """ALTER TABLE Sales ADD COLUMN source_versement_id INT NULL;""",
+    """ALTER TABLE Sales ADD UNIQUE KEY uq_sales_facture_sequence (facture_sequence);""",
+    """ALTER TABLE Sales ADD UNIQUE KEY uq_sales_facture_number (facture_number);""",
     """ALTER TABLE Sales ADD INDEX idx_sales_source_date (source_type, sale_date);""",
     """ALTER TABLE Sales ADD INDEX idx_sales_legacy_import_batch (legacy_import_batch_id);""",
+    """ALTER TABLE Sales ADD INDEX idx_sales_source_versement (source_versement_id);""",
 
     """CREATE TABLE IF NOT EXISTS SaleItems (
         id INT PRIMARY KEY AUTO_INCREMENT,
@@ -720,7 +726,6 @@ PAYMENT_TABLE_QUERIES = [
     """CREATE TABLE IF NOT EXISTS VersementOperations (
         id INT PRIMARY KEY AUTO_INCREMENT,
         operation_number VARCHAR(30) UNIQUE,
-        manual_receipt_number VARCHAR(80) NULL,
         client_id INT NOT NULL,
         sale_id INT NULL,
         source_payment_id INT NULL,
@@ -735,7 +740,6 @@ PAYMENT_TABLE_QUERIES = [
         INDEX idx_versement_operation_number (operation_number)
     );""",
     """ALTER TABLE VersementOperations ADD COLUMN operation_number VARCHAR(30) UNIQUE AFTER id;""",
-    """ALTER TABLE VersementOperations ADD COLUMN manual_receipt_number VARCHAR(80) NULL AFTER operation_number;""",
     """ALTER TABLE VersementOperations ADD COLUMN sale_id INT NULL AFTER client_id;""",
     """ALTER TABLE VersementOperations ADD COLUMN source_payment_id INT NULL AFTER sale_id;""",
     """ALTER TABLE VersementOperations ADD COLUMN operation_type ENUM('PRODUCT', 'FREE', 'GENERAL') DEFAULT 'GENERAL' AFTER source_payment_id;""",
@@ -743,6 +747,177 @@ PAYMENT_TABLE_QUERIES = [
     """ALTER TABLE VersementOperations ADD COLUMN updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP AFTER created_at;""",
     """ALTER TABLE VersementOperations ADD UNIQUE KEY uq_versement_operation_client_sale (client_id, sale_id);""",
     """ALTER TABLE VersementOperations ADD UNIQUE KEY uq_versement_operation_source_payment (source_payment_id);""",
+
+    """CREATE TABLE IF NOT EXISTS ClientFactureDocumentSequence (
+        id TINYINT PRIMARY KEY,
+        last_value INT NOT NULL DEFAULT 0,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    );""",
+    """INSERT IGNORE INTO ClientFactureDocumentSequence (id, last_value)
+       VALUES (1, 0);""",
+
+    """CREATE TABLE IF NOT EXISTS ClientVersementDocumentSequence (
+        id TINYINT PRIMARY KEY,
+        last_value INT NOT NULL DEFAULT 0,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    );""",
+    """INSERT IGNORE INTO ClientVersementDocumentSequence (id, last_value)
+       VALUES (1, 0);""",
+
+    """CREATE TABLE IF NOT EXISTS ClientVersements (
+        id INT PRIMARY KEY AUTO_INCREMENT,
+        versement_sequence INT NULL,
+        versement_number VARCHAR(30) NULL,
+        client_id INT NOT NULL,
+        versement_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_POIDS', 'VERSEMENT_LIBRE') NOT NULL DEFAULT 'VERSEMENT_PRODUIT',
+        status ENUM('OPEN', 'PAID', 'CANCELLED', 'ABANDONED', 'INVOICED') NOT NULL DEFAULT 'OPEN',
+        opened_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        completed_at DATETIME NULL,
+        cancelled_at DATETIME NULL,
+        invoiced_at DATETIME NULL,
+        currency_id INT NOT NULL DEFAULT 1,
+        total_amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
+        paid_amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
+        used_amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
+        remaining_amount DECIMAL(15, 2) GENERATED ALWAYS AS (GREATEST(total_amount - paid_amount, 0)) STORED,
+        available_amount DECIMAL(15, 2) GENERATED ALWAYS AS (GREATEST(total_amount - used_amount, 0)) STORED,
+        total_weight DECIMAL(10, 3) NOT NULL DEFAULT 0,
+        paid_weight DECIMAL(10, 3) NOT NULL DEFAULT 0,
+        remaining_weight DECIMAL(10, 3) GENERATED ALWAYS AS (GREATEST(total_weight - paid_weight, 0)) STORED,
+        metal_type_id INT NULL,
+        metal_purity DECIMAL(7, 2) DEFAULT 0,
+        metal_rate_reference DECIMAL(15, 2) DEFAULT 0,
+        linked_sale_id INT NULL,
+        source_free_versement_id INT NULL,
+        legacy_versement_operation_id INT NULL,
+        notes TEXT,
+        user_id INT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_client_versements_sequence (versement_sequence),
+        UNIQUE KEY uq_client_versements_number (versement_number),
+        UNIQUE KEY uq_client_versements_linked_sale (linked_sale_id),
+        INDEX idx_client_versements_client_status (client_id, status),
+        INDEX idx_client_versements_type_status (versement_type, status),
+        INDEX idx_client_versements_opened_at (opened_at),
+        INDEX idx_client_versements_source_free (source_free_versement_id),
+        INDEX idx_client_versements_legacy_operation (legacy_versement_operation_id),
+        FOREIGN KEY (client_id) REFERENCES Clients(id) ON DELETE CASCADE,
+        FOREIGN KEY (currency_id) REFERENCES Currencies(id),
+        FOREIGN KEY (metal_type_id) REFERENCES MetalTypes(id) ON DELETE SET NULL,
+        FOREIGN KEY (linked_sale_id) REFERENCES Sales(id) ON DELETE SET NULL,
+        FOREIGN KEY (source_free_versement_id) REFERENCES ClientVersements(id) ON DELETE SET NULL,
+        FOREIGN KEY (legacy_versement_operation_id) REFERENCES VersementOperations(id) ON DELETE SET NULL,
+        FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE SET NULL
+    );""",
+    """ALTER TABLE ClientVersements ADD COLUMN versement_sequence INT NULL AFTER id;""",
+    """ALTER TABLE ClientVersements ADD COLUMN versement_number VARCHAR(30) NULL AFTER versement_sequence;""",
+    """ALTER TABLE ClientVersements ADD COLUMN versement_type ENUM('VERSEMENT_PRODUIT', 'VERSEMENT_POIDS', 'VERSEMENT_LIBRE') NOT NULL DEFAULT 'VERSEMENT_PRODUIT' AFTER client_id;""",
+    """ALTER TABLE ClientVersements ADD COLUMN status ENUM('OPEN', 'PAID', 'CANCELLED', 'ABANDONED', 'INVOICED') NOT NULL DEFAULT 'OPEN' AFTER versement_type;""",
+    """ALTER TABLE ClientVersements ADD COLUMN opened_at DATETIME DEFAULT CURRENT_TIMESTAMP AFTER status;""",
+    """ALTER TABLE ClientVersements ADD COLUMN completed_at DATETIME NULL AFTER opened_at;""",
+    """ALTER TABLE ClientVersements ADD COLUMN cancelled_at DATETIME NULL AFTER completed_at;""",
+    """ALTER TABLE ClientVersements ADD COLUMN invoiced_at DATETIME NULL AFTER cancelled_at;""",
+    """ALTER TABLE ClientVersements ADD COLUMN currency_id INT NOT NULL DEFAULT 1 AFTER invoiced_at;""",
+    """ALTER TABLE ClientVersements ADD COLUMN total_amount DECIMAL(15, 2) NOT NULL DEFAULT 0 AFTER currency_id;""",
+    """ALTER TABLE ClientVersements ADD COLUMN paid_amount DECIMAL(15, 2) NOT NULL DEFAULT 0 AFTER total_amount;""",
+    """ALTER TABLE ClientVersements ADD COLUMN used_amount DECIMAL(15, 2) NOT NULL DEFAULT 0 AFTER paid_amount;""",
+    """ALTER TABLE ClientVersements ADD COLUMN remaining_amount DECIMAL(15, 2) GENERATED ALWAYS AS (GREATEST(total_amount - paid_amount, 0)) STORED AFTER used_amount;""",
+    """ALTER TABLE ClientVersements ADD COLUMN available_amount DECIMAL(15, 2) GENERATED ALWAYS AS (GREATEST(total_amount - used_amount, 0)) STORED AFTER remaining_amount;""",
+    """ALTER TABLE ClientVersements ADD COLUMN total_weight DECIMAL(10, 3) NOT NULL DEFAULT 0 AFTER available_amount;""",
+    """ALTER TABLE ClientVersements ADD COLUMN paid_weight DECIMAL(10, 3) NOT NULL DEFAULT 0 AFTER total_weight;""",
+    """ALTER TABLE ClientVersements ADD COLUMN remaining_weight DECIMAL(10, 3) GENERATED ALWAYS AS (GREATEST(total_weight - paid_weight, 0)) STORED AFTER paid_weight;""",
+    """ALTER TABLE ClientVersements ADD COLUMN metal_type_id INT NULL AFTER remaining_weight;""",
+    """ALTER TABLE ClientVersements ADD COLUMN metal_purity DECIMAL(7, 2) DEFAULT 0 AFTER metal_type_id;""",
+    """ALTER TABLE ClientVersements ADD COLUMN metal_rate_reference DECIMAL(15, 2) DEFAULT 0 AFTER metal_purity;""",
+    """ALTER TABLE ClientVersements ADD COLUMN linked_sale_id INT NULL AFTER metal_rate_reference;""",
+    """ALTER TABLE ClientVersements ADD COLUMN source_free_versement_id INT NULL AFTER linked_sale_id;""",
+    """ALTER TABLE ClientVersements ADD COLUMN legacy_versement_operation_id INT NULL AFTER source_free_versement_id;""",
+    """ALTER TABLE ClientVersements ADD COLUMN notes TEXT AFTER legacy_versement_operation_id;""",
+    """ALTER TABLE ClientVersements ADD COLUMN user_id INT NULL AFTER notes;""",
+    """ALTER TABLE ClientVersements ADD COLUMN created_at DATETIME DEFAULT CURRENT_TIMESTAMP AFTER user_id;""",
+    """ALTER TABLE ClientVersements ADD COLUMN updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP AFTER created_at;""",
+    """ALTER TABLE ClientVersements ADD UNIQUE KEY uq_client_versements_sequence (versement_sequence);""",
+    """ALTER TABLE ClientVersements ADD UNIQUE KEY uq_client_versements_number (versement_number);""",
+    """ALTER TABLE ClientVersements ADD UNIQUE KEY uq_client_versements_linked_sale (linked_sale_id);""",
+    """ALTER TABLE ClientVersements ADD INDEX idx_client_versements_client_status (client_id, status);""",
+    """ALTER TABLE ClientVersements ADD INDEX idx_client_versements_type_status (versement_type, status);""",
+    """ALTER TABLE ClientVersements ADD INDEX idx_client_versements_opened_at (opened_at);""",
+    """ALTER TABLE ClientVersements ADD INDEX idx_client_versements_source_free (source_free_versement_id);""",
+    """ALTER TABLE ClientVersements ADD INDEX idx_client_versements_legacy_operation (legacy_versement_operation_id);""",
+    """ALTER TABLE ClientVersements ADD CONSTRAINT fk_client_versements_client FOREIGN KEY (client_id) REFERENCES Clients(id) ON DELETE CASCADE;""",
+    """ALTER TABLE ClientVersements ADD CONSTRAINT fk_client_versements_currency FOREIGN KEY (currency_id) REFERENCES Currencies(id);""",
+    """ALTER TABLE ClientVersements ADD CONSTRAINT fk_client_versements_metal_type FOREIGN KEY (metal_type_id) REFERENCES MetalTypes(id) ON DELETE SET NULL;""",
+    """ALTER TABLE ClientVersements ADD CONSTRAINT fk_client_versements_linked_sale FOREIGN KEY (linked_sale_id) REFERENCES Sales(id) ON DELETE SET NULL;""",
+    """ALTER TABLE ClientVersements ADD CONSTRAINT fk_client_versements_source_free FOREIGN KEY (source_free_versement_id) REFERENCES ClientVersements(id) ON DELETE SET NULL;""",
+    """ALTER TABLE ClientVersements ADD CONSTRAINT fk_client_versements_legacy_operation FOREIGN KEY (legacy_versement_operation_id) REFERENCES VersementOperations(id) ON DELETE SET NULL;""",
+    """ALTER TABLE ClientVersements ADD CONSTRAINT fk_client_versements_user FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE SET NULL;""",
+    """ALTER TABLE Sales ADD CONSTRAINT fk_sales_source_client_versement FOREIGN KEY (source_versement_id) REFERENCES ClientVersements(id) ON DELETE SET NULL;""",
+
+    """CREATE TABLE IF NOT EXISTS ClientVersementItems (
+        id INT PRIMARY KEY AUTO_INCREMENT,
+        versement_id INT NOT NULL,
+        inventory_id INT NULL,
+        sale_item_id INT NULL,
+        item_kind ENUM('PRODUCT', 'WEIGHT', 'FREE') NOT NULL DEFAULT 'PRODUCT',
+        description VARCHAR(255) NULL,
+        total_amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
+        total_weight DECIMAL(10, 3) NOT NULL DEFAULT 0,
+        paid_weight DECIMAL(10, 3) NOT NULL DEFAULT 0,
+        remaining_weight DECIMAL(10, 3) GENERATED ALWAYS AS (GREATEST(total_weight - paid_weight, 0)) STORED,
+        metal_type_id INT NULL,
+        metal_purity DECIMAL(7, 2) DEFAULT 0,
+        metal_rate_reference DECIMAL(15, 2) DEFAULT 0,
+        status ENUM('OPEN', 'PAID', 'DELIVERED', 'CANCELLED') NOT NULL DEFAULT 'OPEN',
+        notes TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_client_versement_items_versement (versement_id),
+        INDEX idx_client_versement_items_inventory (inventory_id),
+        INDEX idx_client_versement_items_status (status),
+        FOREIGN KEY (versement_id) REFERENCES ClientVersements(id) ON DELETE CASCADE,
+        FOREIGN KEY (inventory_id) REFERENCES Inventory(id) ON DELETE SET NULL,
+        FOREIGN KEY (sale_item_id) REFERENCES SaleItems(id) ON DELETE SET NULL,
+        FOREIGN KEY (metal_type_id) REFERENCES MetalTypes(id) ON DELETE SET NULL
+    );""",
+    """ALTER TABLE ClientVersementItems ADD COLUMN inventory_id INT NULL AFTER versement_id;""",
+    """ALTER TABLE ClientVersementItems ADD COLUMN sale_item_id INT NULL AFTER inventory_id;""",
+    """ALTER TABLE ClientVersementItems ADD COLUMN item_kind ENUM('PRODUCT', 'WEIGHT', 'FREE') NOT NULL DEFAULT 'PRODUCT' AFTER sale_item_id;""",
+    """ALTER TABLE ClientVersementItems ADD COLUMN description VARCHAR(255) NULL AFTER item_kind;""",
+    """ALTER TABLE ClientVersementItems ADD COLUMN total_amount DECIMAL(15, 2) NOT NULL DEFAULT 0 AFTER description;""",
+    """ALTER TABLE ClientVersementItems ADD COLUMN total_weight DECIMAL(10, 3) NOT NULL DEFAULT 0 AFTER total_amount;""",
+    """ALTER TABLE ClientVersementItems ADD COLUMN paid_weight DECIMAL(10, 3) NOT NULL DEFAULT 0 AFTER total_weight;""",
+    """ALTER TABLE ClientVersementItems ADD COLUMN remaining_weight DECIMAL(10, 3) GENERATED ALWAYS AS (GREATEST(total_weight - paid_weight, 0)) STORED AFTER paid_weight;""",
+    """ALTER TABLE ClientVersementItems ADD COLUMN metal_type_id INT NULL AFTER remaining_weight;""",
+    """ALTER TABLE ClientVersementItems ADD COLUMN metal_purity DECIMAL(7, 2) DEFAULT 0 AFTER metal_type_id;""",
+    """ALTER TABLE ClientVersementItems ADD COLUMN metal_rate_reference DECIMAL(15, 2) DEFAULT 0 AFTER metal_purity;""",
+    """ALTER TABLE ClientVersementItems ADD COLUMN status ENUM('OPEN', 'PAID', 'DELIVERED', 'CANCELLED') NOT NULL DEFAULT 'OPEN' AFTER metal_rate_reference;""",
+    """ALTER TABLE ClientVersementItems ADD COLUMN notes TEXT AFTER status;""",
+    """ALTER TABLE ClientVersementItems ADD COLUMN created_at DATETIME DEFAULT CURRENT_TIMESTAMP AFTER notes;""",
+    """ALTER TABLE ClientVersementItems ADD COLUMN updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP AFTER created_at;""",
+    """ALTER TABLE ClientVersementItems ADD INDEX idx_client_versement_items_versement (versement_id);""",
+    """ALTER TABLE ClientVersementItems ADD INDEX idx_client_versement_items_inventory (inventory_id);""",
+    """ALTER TABLE ClientVersementItems ADD INDEX idx_client_versement_items_status (status);""",
+    """ALTER TABLE ClientVersementItems ADD CONSTRAINT fk_client_versement_items_versement FOREIGN KEY (versement_id) REFERENCES ClientVersements(id) ON DELETE CASCADE;""",
+    """ALTER TABLE ClientVersementItems ADD CONSTRAINT fk_client_versement_items_inventory FOREIGN KEY (inventory_id) REFERENCES Inventory(id) ON DELETE SET NULL;""",
+    """ALTER TABLE ClientVersementItems ADD CONSTRAINT fk_client_versement_items_sale_item FOREIGN KEY (sale_item_id) REFERENCES SaleItems(id) ON DELETE SET NULL;""",
+    """ALTER TABLE ClientVersementItems ADD CONSTRAINT fk_client_versement_items_metal_type FOREIGN KEY (metal_type_id) REFERENCES MetalTypes(id) ON DELETE SET NULL;""",
+
+    """CREATE TABLE IF NOT EXISTS ClientVersementReceiptSequence (
+        id TINYINT PRIMARY KEY,
+        last_value INT NOT NULL DEFAULT 0,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    );""",
+    """INSERT IGNORE INTO ClientVersementReceiptSequence (id, last_value)
+       VALUES (1, 0);""",
+
+    """CREATE TABLE IF NOT EXISTS ClientCreditReceiptSequence (
+        id TINYINT PRIMARY KEY,
+        last_value INT NOT NULL DEFAULT 0,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    );""",
+    """INSERT IGNORE INTO ClientCreditReceiptSequence (id, last_value)
+       VALUES (1, 0);""",
 
     """CREATE TABLE IF NOT EXISTS ClientPayments (
         id INT PRIMARY KEY AUTO_INCREMENT,
@@ -755,6 +930,9 @@ PAYMENT_TABLE_QUERIES = [
         used_amount DECIMAL(15, 2) DEFAULT 0,
         remaining_amount DECIMAL(15, 2) GENERATED ALWAYS AS (amount - used_amount) STORED,
         payment_type VARCHAR(50) DEFAULT 'VERSEMENT_LIBRE',
+        document_type VARCHAR(40) NULL,
+        receipt_sequence INT NULL,
+        receipt_number VARCHAR(30) NULL,
         payment_state ENUM('UNUSED', 'PARTIALLY_USED', 'FULLY_USED') GENERATED ALWAYS AS (
             CASE
                 WHEN used_amount = 0 THEN 'UNUSED'
@@ -777,9 +955,15 @@ PAYMENT_TABLE_QUERIES = [
         INDEX (client_id),
         INDEX (versement_operation_id),
         INDEX (payment_state),
-        INDEX (payment_date)
+        INDEX (payment_date),
+        UNIQUE KEY uq_client_payments_receipt_number (receipt_number),
+        INDEX idx_client_payments_document_type (document_type),
+        INDEX idx_client_payments_receipt_sequence (receipt_sequence)
     );""",
     """ALTER TABLE ClientPayments ADD COLUMN payment_type VARCHAR(50) DEFAULT 'VERSEMENT_LIBRE';""",
+    """ALTER TABLE ClientPayments ADD COLUMN document_type VARCHAR(40) NULL AFTER payment_type;""",
+    """ALTER TABLE ClientPayments ADD COLUMN receipt_sequence INT NULL AFTER document_type;""",
+    """ALTER TABLE ClientPayments ADD COLUMN receipt_number VARCHAR(30) NULL AFTER receipt_sequence;""",
     """ALTER TABLE ClientPayments ADD COLUMN sale_id INT NULL AFTER client_id;""",
     """ALTER TABLE ClientPayments ADD COLUMN versement_operation_id INT NULL AFTER sale_id;""",
     """ALTER TABLE ClientPayments ADD COLUMN inventory_id INT NULL AFTER sale_id;""",
@@ -805,12 +989,115 @@ PAYMENT_TABLE_QUERIES = [
     """ALTER TABLE ClientPayments ADD INDEX idx_client_payments_source (source_payment_id);""",
     """ALTER TABLE ClientPayments ADD INDEX idx_client_payments_versement_operation (versement_operation_id);""",
     """ALTER TABLE ClientPayments ADD INDEX idx_payment_date (payment_date);""",
+    """ALTER TABLE ClientPayments ADD UNIQUE KEY uq_client_payments_receipt_number (receipt_number);""",
+    """ALTER TABLE ClientPayments ADD INDEX idx_client_payments_document_type (document_type);""",
+    """ALTER TABLE ClientPayments ADD INDEX idx_client_payments_receipt_sequence (receipt_sequence);""",
+
+    """CREATE TABLE IF NOT EXISTS ClientVersementPayments (
+        id INT PRIMARY KEY AUTO_INCREMENT,
+        versement_id INT NOT NULL,
+        payment_date DATETIME DEFAULT CURRENT_TIMESTAMP,
+        amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
+        currency_id INT NOT NULL DEFAULT 1,
+        exchange_rate_at_time DECIMAL(15, 4) NOT NULL DEFAULT 1.0000,
+        amount_base DECIMAL(15, 2) NOT NULL DEFAULT 0,
+        paid_weight DECIMAL(10, 3) NOT NULL DEFAULT 0,
+        payment_method VARCHAR(50) NULL,
+        source_type ENUM('CASH', 'MULTI_CURRENCY', 'VERSEMENT_LIBRE', 'CORRECTION', 'LEGACY', 'OTHER') NOT NULL DEFAULT 'CASH',
+        source_free_versement_id INT NULL,
+        source_client_payment_id INT NULL,
+        legacy_client_payment_id INT NULL,
+        money_transaction_id INT NULL,
+        notes TEXT,
+        user_id INT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_client_versement_payments_versement (versement_id, payment_date),
+        INDEX idx_client_versement_payments_source_free (source_free_versement_id),
+        INDEX idx_client_versement_payments_money_transaction (money_transaction_id),
+        INDEX idx_client_versement_payments_legacy_client_payment (legacy_client_payment_id),
+        FOREIGN KEY (versement_id) REFERENCES ClientVersements(id) ON DELETE CASCADE,
+        FOREIGN KEY (currency_id) REFERENCES Currencies(id),
+        FOREIGN KEY (source_free_versement_id) REFERENCES ClientVersements(id) ON DELETE SET NULL,
+        FOREIGN KEY (source_client_payment_id) REFERENCES ClientPayments(id) ON DELETE SET NULL,
+        FOREIGN KEY (legacy_client_payment_id) REFERENCES ClientPayments(id) ON DELETE SET NULL,
+        FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE SET NULL
+    );""",
+    """ALTER TABLE ClientVersementPayments ADD COLUMN payment_date DATETIME DEFAULT CURRENT_TIMESTAMP AFTER versement_id;""",
+    """ALTER TABLE ClientVersementPayments ADD COLUMN amount DECIMAL(15, 2) NOT NULL DEFAULT 0 AFTER payment_date;""",
+    """ALTER TABLE ClientVersementPayments ADD COLUMN currency_id INT NOT NULL DEFAULT 1 AFTER amount;""",
+    """ALTER TABLE ClientVersementPayments ADD COLUMN exchange_rate_at_time DECIMAL(15, 4) NOT NULL DEFAULT 1.0000 AFTER currency_id;""",
+    """ALTER TABLE ClientVersementPayments ADD COLUMN amount_base DECIMAL(15, 2) NOT NULL DEFAULT 0 AFTER exchange_rate_at_time;""",
+    """ALTER TABLE ClientVersementPayments ADD COLUMN paid_weight DECIMAL(10, 3) NOT NULL DEFAULT 0 AFTER amount_base;""",
+    """ALTER TABLE ClientVersementPayments ADD COLUMN payment_method VARCHAR(50) NULL AFTER paid_weight;""",
+    """ALTER TABLE ClientVersementPayments ADD COLUMN source_type ENUM('CASH', 'MULTI_CURRENCY', 'VERSEMENT_LIBRE', 'CORRECTION', 'LEGACY', 'OTHER') NOT NULL DEFAULT 'CASH' AFTER payment_method;""",
+    """ALTER TABLE ClientVersementPayments ADD COLUMN source_free_versement_id INT NULL AFTER source_type;""",
+    """ALTER TABLE ClientVersementPayments ADD COLUMN source_client_payment_id INT NULL AFTER source_free_versement_id;""",
+    """ALTER TABLE ClientVersementPayments ADD COLUMN legacy_client_payment_id INT NULL AFTER source_client_payment_id;""",
+    """ALTER TABLE ClientVersementPayments ADD COLUMN money_transaction_id INT NULL AFTER legacy_client_payment_id;""",
+    """ALTER TABLE ClientVersementPayments ADD COLUMN notes TEXT AFTER money_transaction_id;""",
+    """ALTER TABLE ClientVersementPayments ADD COLUMN user_id INT NULL AFTER notes;""",
+    """ALTER TABLE ClientVersementPayments ADD COLUMN created_at DATETIME DEFAULT CURRENT_TIMESTAMP AFTER user_id;""",
+    """ALTER TABLE ClientVersementPayments ADD COLUMN updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP AFTER created_at;""",
+    """ALTER TABLE ClientVersementPayments ADD INDEX idx_client_versement_payments_versement (versement_id, payment_date);""",
+    """ALTER TABLE ClientVersementPayments ADD INDEX idx_client_versement_payments_source_free (source_free_versement_id);""",
+    """ALTER TABLE ClientVersementPayments ADD INDEX idx_client_versement_payments_money_transaction (money_transaction_id);""",
+    """ALTER TABLE ClientVersementPayments ADD INDEX idx_client_versement_payments_legacy_client_payment (legacy_client_payment_id);""",
+    """ALTER TABLE ClientVersementPayments ADD CONSTRAINT fk_client_versement_payments_versement FOREIGN KEY (versement_id) REFERENCES ClientVersements(id) ON DELETE CASCADE;""",
+    """ALTER TABLE ClientVersementPayments ADD CONSTRAINT fk_client_versement_payments_currency FOREIGN KEY (currency_id) REFERENCES Currencies(id);""",
+    """ALTER TABLE ClientVersementPayments ADD CONSTRAINT fk_client_versement_payments_source_free FOREIGN KEY (source_free_versement_id) REFERENCES ClientVersements(id) ON DELETE SET NULL;""",
+    """ALTER TABLE ClientVersementPayments ADD CONSTRAINT fk_client_versement_payments_source_client_payment FOREIGN KEY (source_client_payment_id) REFERENCES ClientPayments(id) ON DELETE SET NULL;""",
+    """ALTER TABLE ClientVersementPayments ADD CONSTRAINT fk_client_versement_payments_legacy_client_payment FOREIGN KEY (legacy_client_payment_id) REFERENCES ClientPayments(id) ON DELETE SET NULL;""",
+    """ALTER TABLE ClientVersementPayments ADD CONSTRAINT fk_client_versement_payments_user FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE SET NULL;""",
+
+    """UPDATE ClientPayments cp
+       LEFT JOIN Sales s ON cp.sale_id = s.id
+       SET cp.document_type = CASE
+           WHEN COALESCE(s.source_type, '') IN ('LEGACY_CLIENT_CREDIT', 'LEGACY_OPENING_BALANCE')
+                OR cp.payment_type IN ('LEGACY_CLIENT_CREDIT', 'LEGACY_OPENING_BALANCE', 'LEGACY_CLIENT_CREDIT_PAYMENT')
+               THEN 'CREDIT_CLIENT'
+           WHEN cp.sale_id IS NULL AND COALESCE(cp.payment_type, 'VERSEMENT_LIBRE') = 'VERSEMENT_LIBRE'
+               THEN 'VERSEMENT_LIBRE'
+           WHEN cp.sale_id IS NOT NULL
+                OR cp.payment_type IN ('ACOMPTE_PRODUIT', 'PAIEMENT_FACTURE', 'CORRECTION_ADMIN')
+               THEN 'VERSEMENT_PRODUIT'
+           ELSE COALESCE(NULLIF(cp.payment_type, ''), 'VERSEMENT_LIBRE')
+       END
+       WHERE cp.document_type IS NULL OR cp.document_type = '';""",
+
+    """UPDATE ClientVersementReceiptSequence
+       SET last_value = GREATEST(
+           last_value,
+           COALESCE((
+               SELECT MAX(receipt_sequence)
+               FROM ClientPayments
+               WHERE document_type IN ('VERSEMENT_LIBRE', 'VERSEMENT_PRODUIT')
+           ), 0)
+       )
+       WHERE id = 1;""",
+
+    """UPDATE ClientCreditReceiptSequence
+       SET last_value = GREATEST(
+           last_value,
+           COALESCE((
+               SELECT MAX(receipt_sequence)
+               FROM ClientPayments
+               WHERE document_type = 'CREDIT_CLIENT'
+           ), 0),
+           COALESCE((
+               SELECT MAX(id)
+               FROM ClientPayments
+               WHERE document_type = 'CREDIT_CLIENT'
+           ), 0)
+       )
+       WHERE id = 1;""",
 
     """INSERT IGNORE INTO VersementOperations
         (client_id, sale_id, operation_type, created_at, updated_at)
        SELECT client_id, sale_id, 'PRODUCT', MIN(payment_date), MAX(payment_date)
        FROM ClientPayments
        WHERE sale_id IS NOT NULL
+         AND document_type = 'VERSEMENT_PRODUIT'
        GROUP BY client_id, sale_id;""",
 
     """INSERT IGNORE INTO VersementOperations
@@ -818,6 +1105,7 @@ PAYMENT_TABLE_QUERIES = [
        SELECT client_id, id, 'FREE', payment_date, payment_date
        FROM ClientPayments
        WHERE sale_id IS NULL
+         AND document_type = 'VERSEMENT_LIBRE'
          AND (payment_type IS NULL OR payment_type = 'VERSEMENT_LIBRE');""",
 
     """UPDATE VersementOperations
@@ -830,7 +1118,8 @@ PAYMENT_TABLE_QUERIES = [
         AND vo.sale_id = cp.sale_id
        SET cp.versement_operation_id = vo.id
        WHERE cp.versement_operation_id IS NULL
-         AND cp.sale_id IS NOT NULL;""",
+         AND cp.sale_id IS NOT NULL
+         AND cp.document_type = 'VERSEMENT_PRODUIT';""",
 
     """UPDATE ClientPayments cp
        JOIN VersementOperations vo
@@ -838,6 +1127,7 @@ PAYMENT_TABLE_QUERIES = [
        SET cp.versement_operation_id = vo.id
        WHERE cp.versement_operation_id IS NULL
          AND cp.sale_id IS NULL
+         AND cp.document_type = 'VERSEMENT_LIBRE'
          AND (cp.payment_type IS NULL OR cp.payment_type = 'VERSEMENT_LIBRE');""",
 
     """CREATE TABLE IF NOT EXISTS ClientWalletTransactions (
@@ -929,6 +1219,7 @@ FINANCIAL_TABLE_QUERIES = [
         currency_id INT NOT NULL DEFAULT 1,
         amount DECIMAL(15, 3) NOT NULL,
         transaction_type VARCHAR(50) NOT NULL,
+        client_operation_type VARCHAR(40) NULL,
         description TEXT,
         session_id INT,
         related_sale_id INT,
@@ -936,6 +1227,8 @@ FINANCIAL_TABLE_QUERIES = [
         related_supplier_transaction_id INT,
         supplier_operation_id INT NULL,
         related_payment_id INT,
+        related_client_versement_id INT NULL,
+        related_client_versement_payment_id INT NULL,
         transfer_related_id INT,
         user_id INT,
         FOREIGN KEY (location_id) REFERENCES TreasuryLocations(id),
@@ -946,19 +1239,48 @@ FINANCIAL_TABLE_QUERIES = [
         FOREIGN KEY (related_supplier_transaction_id) REFERENCES SupplierTransactions(id) ON DELETE SET NULL,
         FOREIGN KEY (supplier_operation_id) REFERENCES SupplierOperations(id) ON DELETE SET NULL,
         CONSTRAINT fk_money_transactions_payment FOREIGN KEY (related_payment_id) REFERENCES ClientPayments(id) ON DELETE SET NULL,
+        CONSTRAINT fk_money_transactions_client_versement FOREIGN KEY (related_client_versement_id) REFERENCES ClientVersements(id) ON DELETE SET NULL,
+        CONSTRAINT fk_money_transactions_client_versement_payment FOREIGN KEY (related_client_versement_payment_id) REFERENCES ClientVersementPayments(id) ON DELETE SET NULL,
         FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE SET NULL,
         FOREIGN KEY (client_id) REFERENCES Clients(id) ON DELETE SET NULL
     );""",
     """ALTER TABLE MoneyTransactions ADD COLUMN client_id INT NULL AFTER transaction_date;""",
+    """ALTER TABLE MoneyTransactions ADD COLUMN client_operation_type VARCHAR(40) NULL AFTER transaction_type;""",
     """ALTER TABLE MoneyTransactions ADD COLUMN related_payment_id INT NULL AFTER related_supplier_transaction_id;""",
     """ALTER TABLE MoneyTransactions ADD COLUMN supplier_operation_id INT NULL AFTER related_supplier_transaction_id;""",
+    """ALTER TABLE MoneyTransactions ADD COLUMN related_client_versement_id INT NULL AFTER related_payment_id;""",
+    """ALTER TABLE MoneyTransactions ADD COLUMN related_client_versement_payment_id INT NULL AFTER related_client_versement_id;""",
     """ALTER TABLE MoneyTransactions ADD CONSTRAINT fk_money_transactions_client FOREIGN KEY (client_id) REFERENCES Clients(id) ON DELETE SET NULL;""",
     """ALTER TABLE MoneyTransactions ADD CONSTRAINT fk_money_transactions_payment FOREIGN KEY (related_payment_id) REFERENCES ClientPayments(id) ON DELETE SET NULL;""",
+    """ALTER TABLE MoneyTransactions ADD CONSTRAINT fk_money_transactions_client_versement FOREIGN KEY (related_client_versement_id) REFERENCES ClientVersements(id) ON DELETE SET NULL;""",
+    """ALTER TABLE MoneyTransactions ADD CONSTRAINT fk_money_transactions_client_versement_payment FOREIGN KEY (related_client_versement_payment_id) REFERENCES ClientVersementPayments(id) ON DELETE SET NULL;""",
+    """ALTER TABLE ClientVersementPayments ADD CONSTRAINT fk_client_versement_payments_money_transaction FOREIGN KEY (money_transaction_id) REFERENCES MoneyTransactions(id) ON DELETE SET NULL;""",
     """ALTER TABLE MoneyTransactions
        ADD CONSTRAINT fk_money_transactions_supplier_operation
        FOREIGN KEY (supplier_operation_id) REFERENCES SupplierOperations(id) ON DELETE SET NULL;""",
     """ALTER TABLE MoneyTransactions ADD INDEX idx_money_transactions_payment (related_payment_id);""",
+    """ALTER TABLE MoneyTransactions ADD INDEX idx_money_transactions_client_versement (related_client_versement_id);""",
+    """ALTER TABLE MoneyTransactions ADD INDEX idx_money_transactions_client_versement_payment (related_client_versement_payment_id);""",
     """ALTER TABLE MoneyTransactions ADD INDEX idx_money_transactions_supplier_operation (supplier_operation_id);""",
+    """ALTER TABLE MoneyTransactions ADD INDEX idx_money_transactions_client_operation_type (client_operation_type);""",
+    """UPDATE MoneyTransactions mt
+       LEFT JOIN ClientPayments cp ON mt.related_payment_id = cp.id
+       LEFT JOIN ClientVersementPayments cvp ON mt.related_client_versement_payment_id = cvp.id
+       LEFT JOIN ClientVersements cv ON cv.id = COALESCE(mt.related_client_versement_id, cvp.versement_id)
+       LEFT JOIN Sales s ON mt.related_sale_id = s.id
+       SET mt.client_operation_type = CASE
+           WHEN mt.transaction_type = 'SALE' THEN 'FACTURE_VENTE'
+           WHEN cv.id IS NOT NULL THEN cv.versement_type
+           WHEN cp.document_type IN ('VERSEMENT_LIBRE', 'VERSEMENT_PRODUIT', 'CREDIT_CLIENT')
+               THEN cp.document_type
+           WHEN COALESCE(s.source_type, '') IN ('LEGACY_CLIENT_CREDIT', 'LEGACY_OPENING_BALANCE')
+               THEN 'CREDIT_CLIENT'
+           WHEN mt.transaction_type IN ('DEBT_PAYMENT', 'VERSEMENT_CLIENT')
+                AND mt.related_sale_id IS NOT NULL
+               THEN 'VERSEMENT_PRODUIT'
+           ELSE mt.client_operation_type
+       END
+       WHERE mt.client_operation_type IS NULL OR mt.client_operation_type = '';""",
 ]
 
 # ============================================================

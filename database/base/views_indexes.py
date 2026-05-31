@@ -147,9 +147,65 @@ VIEW_QUERIES = [
         ) AS silver_balance_grams
     FROM Suppliers s;""",
 
+    """CREATE OR REPLACE VIEW ClientDocumentsView AS
+    SELECT
+        CONCAT('FACTURE:', s.id) AS document_uid,
+        'FACTURE' AS document_type,
+        NULL AS versement_type,
+        s.id AS source_id,
+        s.facture_sequence AS document_sequence,
+        s.facture_number AS document_number,
+        s.client_id,
+        c.name AS client_name,
+        s.sale_date AS document_date,
+        s.final_amount AS total_amount,
+        s.paid_amount AS paid_amount,
+        s.remaining_amount AS remaining_amount,
+        s.payment_status AS document_status,
+        s.source_versement_id AS source_versement_id,
+        NULL AS linked_sale_id
+    FROM Sales s
+    LEFT JOIN Clients c ON c.id = s.client_id
+
+    UNION ALL
+
+    SELECT
+        CONCAT('VERSEMENT:', v.id) AS document_uid,
+        'VERSEMENT' AS document_type,
+        v.versement_type AS versement_type,
+        v.id AS source_id,
+        v.versement_sequence AS document_sequence,
+        v.versement_number AS document_number,
+        v.client_id,
+        c.name AS client_name,
+        v.opened_at AS document_date,
+        v.total_amount AS total_amount,
+        v.paid_amount AS paid_amount,
+        v.remaining_amount AS remaining_amount,
+        v.status AS document_status,
+        v.source_free_versement_id AS source_versement_id,
+        v.linked_sale_id AS linked_sale_id
+    FROM ClientVersements v
+    LEFT JOIN Clients c ON c.id = v.client_id;""",
+
     """CREATE OR REPLACE VIEW ZakatEstimationView AS
     SELECT
-        (SELECT COALESCE(SUM(weight), 0) FROM Inventory WHERE status = 'Available') AS total_gold_weight,
+        (
+            SELECT COALESCE(SUM(
+                CASE
+                    WHEN item_type = 'WEIGHT' THEN COALESCE(remaining_weight, 0)
+                    WHEN item_type = 'PIECE' THEN COALESCE(weight, 0) * COALESCE(remaining_quantity, 0)
+                    ELSE 0
+                END
+            ), 0)
+            FROM Inventory
+            WHERE status IN ('Available', 'Partially_Sold')
+              AND (
+                  (item_type = 'WEIGHT' AND COALESCE(remaining_weight, 0) > 0)
+                  OR
+                  (item_type = 'PIECE' AND COALESCE(remaining_quantity, 0) > 0)
+              )
+        ) AS total_gold_weight,
         (SELECT COALESCE(SUM(amount), 0) FROM MoneyTransactions WHERE currency_id = 1) AS cash_balance_dzd,
         (SELECT COALESCE(SUM(remaining_amount), 0) FROM Sales WHERE payment_status != 'Paid') AS receivables_clients,
         (SELECT SUM(money_balance_dzd) FROM SupplierBalanceView WHERE money_balance_dzd > 0) AS payables_suppliers_money;""",
@@ -161,6 +217,11 @@ VIEW_QUERIES = [
 INDEX_QUERIES = [
     "CREATE INDEX idx_inv_barcode ON Inventory(barcode);",
     "CREATE INDEX idx_inv_status ON Inventory(status);",
+    "CREATE INDEX idx_inv_real_stock_weight ON Inventory(status, item_type, remaining_weight, id);",
+    "CREATE INDEX idx_inv_real_stock_piece ON Inventory(status, item_type, remaining_quantity, id);",
+    "CREATE INDEX idx_inv_category_status ON Inventory(category_id, status, item_type);",
+    "CREATE INDEX idx_inv_metal_status ON Inventory(metal_type_id, status, item_type);",
+    "CREATE INDEX idx_inv_location_status ON Inventory(location_id, status, item_type);",
     "CREATE INDEX idx_sales_date ON Sales(sale_date);",
     "CREATE INDEX idx_supplier_trans_date ON SupplierTransactions(transaction_date);",
     "CREATE INDEX idx_supplier_trans_supplier_date ON SupplierTransactions(supplier_id, transaction_date);",
