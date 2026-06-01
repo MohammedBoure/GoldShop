@@ -99,6 +99,19 @@ PERMISSION_TREE = [
         ],
     },
     {
+        "key": "nav_client_commands",
+        "label": "Commandes client",
+        "icon": "fa5s.clipboard-list",
+        "children": [
+            {"key": "client_command_view", "label": "Consulter commandes client", "icon": "fa5s.eye"},
+            {"key": "client_command_create", "label": "Creer commande client", "icon": "fa5s.plus-circle"},
+            {"key": "client_command_payment", "label": "Ajouter paiement commande", "icon": "fa5s.hand-holding-usd"},
+            {"key": "client_command_update", "label": "Changer etat commande", "icon": "fa5s.edit"},
+            {"key": "client_command_inventory", "label": "Creer produit stock depuis commande", "icon": "fa5s.box-open"},
+            {"key": "client_command_cancel", "label": "Annuler commande client", "icon": "fa5s.times-circle"},
+        ],
+    },
+    {
         "key": "nav_partners",
         "label": "Partenaires",
         "icon": "fa5s.users",

@@ -263,6 +263,15 @@ class MainWindowPagesMixin:
                 "Versements & Dettes",
             )
 
+        elif page_id == 12:
+            from ui.widgets.client_commands import ClientCommandsView
+
+            widget = self._scope_widget(
+                ClientCommandsView(self.data_manager),
+                "nav_client_commands",
+                "Commandes Client",
+            )
+
         if widget:
             page_scope = self._page_permission_key(page_id)
             if isinstance(widget, QTabWidget):
@@ -294,6 +303,7 @@ class MainWindowPagesMixin:
             9: "nav_history",
             10: "nav_market",
             11: "nav_versement",
+            12: "nav_client_commands",
         }.get(page_id)
 
         if required_perm and not self.has_permission(required_perm):

@@ -209,6 +209,7 @@ class MainWindowPermissionsMixin:
             9: "nav_history",
             10: "nav_market",
             11: "nav_versement",
+            12: "nav_client_commands",
         }.get(page_id)
 
     def _page_permission_label(self, page_id):
@@ -225,6 +226,7 @@ class MainWindowPermissionsMixin:
             9: "Tracabilite",
             10: "Marche",
             11: "Versements & Dettes",
+            12: "Commandes Client",
         }.get(page_id)
 
     def _open_first_available_page(self):
