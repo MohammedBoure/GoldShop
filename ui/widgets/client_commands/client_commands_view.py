@@ -345,6 +345,7 @@ class ClientCommandEditorDialog(QDialog):
             spin.valueChanged.connect(self.calculate_totals)
         self.margin_type.currentIndexChanged.connect(self._on_margin_type_changed)
         self.payment_method.currentIndexChanged.connect(self._on_payment_method_changed)
+        self.initial_payment.valueChanged.connect(self._on_initial_payment_changed)
         self.client_combo.currentIndexChanged.connect(self._load_free_sources)
         self.btn_pay_all.clicked.connect(lambda: self.initial_payment.setValue(self.selling_price.value()))
 
@@ -691,6 +692,26 @@ class ClientCommandEditorDialog(QDialog):
         self.payment_location.setEnabled(method in {"CASH", "TPE"})
         if method == "NONE":
             self.initial_payment.setValue(0)
+        elif method in {"CASH", "TPE"}:
+            self._select_single_payment_location()
+
+    def _on_initial_payment_changed(self, value):
+        if value > 0 and self.payment_method.currentData() == "NONE":
+            self._set_payment_method("CASH")
+            self._select_single_payment_location()
+        elif value <= 0 and self.payment_method.currentData() != "NONE":
+            self._set_payment_method("NONE")
+
+    def _set_payment_method(self, method):
+        index = self.payment_method.findData(method)
+        if index >= 0 and self.payment_method.currentIndex() != index:
+            self.payment_method.setCurrentIndex(index)
+
+    def _select_single_payment_location(self):
+        if self.payment_location.currentData():
+            return
+        if self.payment_location.count() == 2:
+            self.payment_location.setCurrentIndex(1)
 
     def calculate_totals(self):
         weight = self.weight.value()

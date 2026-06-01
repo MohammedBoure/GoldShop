@@ -198,8 +198,8 @@ class ClientCommandsUiAccessTests(unittest.TestCase):
             dialog.selling_price.setValue(10000)
             dialog.initial_payment.setValue(5000)
 
-            dialog.payment_method.setCurrentIndex(dialog.payment_method.findData("CASH"))
-            dialog.payment_location.setCurrentIndex(1)
+            self.assertEqual(dialog.payment_method.currentData(), "CASH")
+            self.assertEqual(dialog.payment_location.currentData(), 5)
             cash_payload = dialog.get_payload()
             self.assertEqual(cash_payload["cash_transaction"]["location_id"], 5)
 
