@@ -144,7 +144,7 @@ class POSClientManager:
         except Exception:
             currs = [{'id': 1, 'code': 'DZD', 'symbol': 'DA', 'exchange_rate': 1.0}]
 
-        dlg = TransactionDialog('DEPOSIT', locs, currs, parent=self)
+        dlg = TransactionDialog('DEPOSIT', locs, currs, parent=self, allow_weight_deposit=False)
         if not dlg.exec():
             return
 
@@ -177,20 +177,11 @@ class POSClientManager:
                 QMessageBox.warning(self, "Erreur", "Impossible d'enregistrer l'opération et son mouvement de caisse.")
             return
 
-        metal_rate = float(data.get('metal_rate_at_payment') or 0)
-        metal_purity = float(data.get('metal_purity_at_payment') or 0)
-        purchased_weight = float(data.get('purchased_weight') or 0)
-        if data.get('track_weight') and (metal_rate <= 0 or metal_purity <= 0 or purchased_weight <= 0):
-            QMessageBox.warning(self, "Erreur", "Prix/g ou titre invalide pour le versement par poids.")
-            return
+        metal_rate = 0.0
+        metal_purity = 0.0
+        purchased_weight = 0.0
 
         notes = data['notes'] or "Depot d'acompte / Versement"
-        if purchased_weight > 0:
-            weight_note = (
-                f"Poids acquis: {purchased_weight:.3f} g "
-                f"@ {metal_rate:,.2f} DA/g [{metal_purity:.0f}‰]"
-            )
-            notes = f"{notes} | {weight_note}"
 
         cash_transaction = None
         if data['apply_caisse']:
@@ -214,8 +205,6 @@ class POSClientManager:
         )
         if payment_id:
             msg = f"Versement de {amount:,.2f} DA enregistre avec succes."
-            if purchased_weight > 0:
-                msg += f"\nPoids acquis: {purchased_weight:.3f} g"
             QMessageBox.information(self, "Succes", msg)
             self.set_current_client(client_id)
         else:

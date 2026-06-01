@@ -447,11 +447,20 @@ class LegacyPaymentRefundDialog(QDialog):
 # ─────────────────────────────────────────────────────────
 
 class TransactionDialog(QDialog):
-    def __init__(self, action_type, locations, currencies, available_deposits=None, parent=None):
+    def __init__(
+        self,
+        action_type,
+        locations,
+        currencies,
+        available_deposits=None,
+        parent=None,
+        allow_weight_deposit=True,
+    ):
         super().__init__(parent)
         self.action_type        = action_type
         self.available_deposits = available_deposits or []
         self.currencies         = currencies or []
+        self.allow_weight_deposit = bool(allow_weight_deposit)
 
         if action_type == 'DEPOSIT':
             self.setWindowTitle("Nouveau Versement / Dépôt")
@@ -632,7 +641,11 @@ class TransactionDialog(QDialog):
 
     def _toggle_mode(self):
         is_dzd_w = (self.action_type == 'WITHDRAWAL' and self.combo_currency.currentText() == 'DZD')
-        is_weight_deposit = (self.action_type == 'DEPOSIT' and self.combo_currency.currentText() == 'DZD')
+        is_weight_deposit = (
+            self.allow_weight_deposit
+            and self.action_type == 'DEPOSIT'
+            and self.combo_currency.currentText() == 'DZD'
+        )
         if is_dzd_w:
             self.amt_widget.hide()
             self.wdz_container.show()
@@ -774,7 +787,8 @@ class TransactionDialog(QDialog):
         else:
             amount = self._to_float(self.inp_amount.text())
         track_weight = (
-            self.action_type == 'DEPOSIT'
+            self.allow_weight_deposit
+            and self.action_type == 'DEPOSIT'
             and self.combo_currency.currentText() == 'DZD'
             and self.chk_weight.isChecked()
         )

@@ -862,6 +862,23 @@ class CustomerMiniDialogsTests(QtWidgetTestCase):
         self.assertEqual(dialog.result(), QDialog.Accepted)
         self.assertIn("Montant: 1,200.00", question.call_args.args[2])
 
+    def test_transaction_dialog_can_hide_weightless_product_option(self):
+        locations = [{"id": 3, "name": "Caisse", "type": "REGISTER"}]
+        currencies = [{"id": 1, "code": "DZD"}, {"id": 2, "code": "OR", "exchange_rate": 9000, "symbol": "g"}]
+        dialog = TransactionDialog("DEPOSIT", locations, currencies, allow_weight_deposit=False)
+        self.addCleanup(dialog.close)
+
+        self.assertTrue(dialog.chk_weight.isHidden())
+        self.assertTrue(dialog.weight_fields.isHidden())
+        dialog.chk_weight.setChecked(True)
+        dialog.inp_amount.setText("1200")
+
+        data = dialog.get_data()
+        self.assertFalse(data["track_weight"])
+        self.assertEqual(data["metal_rate_at_payment"], 0.0)
+        self.assertEqual(data["metal_purity_at_payment"], 0.0)
+        self.assertEqual(data["purchased_weight"], 0.0)
+
 
 class TillAuditAndCloseDialogTests(QtWidgetTestCase):
     def _manager(self):
