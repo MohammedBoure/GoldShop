@@ -79,7 +79,7 @@ class InventoryCountUiAccessTests(unittest.TestCase):
 
         view = InventoryCountView(manager, {"id": 7, "role": "Admin"})
         try:
-            self.assertEqual(view.sessions_table.columnCount(), 6)
+            self.assertEqual(view.sessions_table.columnCount(), 10)
             self.assertEqual(view.items_table.columnCount(), 10)
             self.assertEqual(view.extras_table.columnCount(), 9)
             self.assertEqual(view.adjustments_table.columnCount(), 8)
@@ -90,6 +90,9 @@ class InventoryCountUiAccessTests(unittest.TestCase):
             view.refresh_data()
             self.assertEqual(view.sessions_table.rowCount(), 1)
             self.assertIn("INV-CNT-000001", view.lbl_session.text())
+            self.assertEqual(view.stack.currentIndex(), 0)
+            view.open_selected_session()
+            self.assertEqual(view.stack.currentIndex(), 1)
         finally:
             view.deleteLater()
 
@@ -138,13 +141,16 @@ class InventoryCountUiAccessTests(unittest.TestCase):
         view = InventoryCountView(manager, {"id": 7, "role": "Admin"})
         try:
             view.refresh_data()
+            view.open_selected_session()
             view.barcode_input.setText("ABC-001")
             view.count_barcode()
 
+            self.assertEqual(view.stack.currentIndex(), 1)
             self.assertIn("ABC-001", view.lbl_scan_status.text())
             self.assertIn("Bracelet test", view.lbl_scan_product.text())
             self.assertIn("5.000 g", view.lbl_scan_expected.text())
             self.assertEqual(view.items_table.currentRow(), 0)
+            self.assertIn("#9", view.lbl_scan_inventory.text())
         finally:
             view.deleteLater()
 

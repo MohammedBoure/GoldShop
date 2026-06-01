@@ -4,6 +4,7 @@ from typing import Any, Dict, Optional
 
 import qtawesome as qta
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -23,7 +24,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSpinBox,
-    QSplitter,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -311,6 +312,22 @@ class InventoryCountView(QWidget):
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(10)
 
+        self.stack = QStackedWidget()
+        layout.addWidget(self.stack, 1)
+
+        self.stack.addWidget(self._build_overview_page())
+        self.stack.addWidget(self._build_counting_page())
+
+        self._connect_signals()
+        self._clear_scan_result()
+        self._update_actions()
+
+    def _build_overview_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+
         header = QHBoxLayout()
         title = QLabel("Inventaire physique")
         title.setObjectName("pageTitle")
@@ -319,14 +336,34 @@ class InventoryCountView(QWidget):
 
         self.btn_new = self._button("Nouvelle session", "fa5s.plus-circle", "inventory_count_create", primary=True)
         self.btn_refresh = self._button("Actualiser", "fa5s.sync-alt", "inventory_count_view")
+        self.btn_open_session = self._button("Entrer session", "fa5s.sign-in-alt", "inventory_count_view", primary=True)
+        header.addWidget(self.btn_new)
+        header.addWidget(self.btn_refresh)
+        header.addWidget(self.btn_open_session)
+        layout.addLayout(header)
+
+        layout.addWidget(self._build_sessions_panel(), 1)
+        return page
+
+    def _build_counting_page(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+
+        header = QHBoxLayout()
+        self.btn_back_sessions = self._button("Sessions", "fa5s.arrow-left", "inventory_count_view")
         self.btn_start = self._button("Demarrer", "fa5s.play", "inventory_count_count")
         self.btn_review = self._button("Revue", "fa5s.tasks", "inventory_count_review")
         self.btn_close = self._button("Cloturer", "fa5s.check-circle", "inventory_count_close")
         self.btn_cancel = self._button("Annuler", "fa5s.times-circle", "inventory_count_close", danger=True)
         self.btn_delete = self._button("Supprimer brouillon", "fa5s.trash", "inventory_count_delete", danger=True)
+        self.detail_title = QLabel("Session de comptage")
+        self.detail_title.setObjectName("pageTitle")
+        header.addWidget(self.btn_back_sessions)
+        header.addWidget(self.detail_title)
+        header.addStretch()
         for button in (
-            self.btn_new,
-            self.btn_refresh,
             self.btn_start,
             self.btn_review,
             self.btn_close,
@@ -336,9 +373,14 @@ class InventoryCountView(QWidget):
             header.addWidget(button)
         layout.addLayout(header)
 
-        summary_panel = QFrame()
-        summary_panel.setObjectName("panel")
-        summary_layout = QGridLayout(summary_panel)
+        layout.addWidget(self._build_summary_panel())
+        layout.addWidget(self._build_detail_panel(), 1)
+        return page
+
+    def _build_summary_panel(self):
+        panel = QFrame()
+        panel.setObjectName("panel")
+        summary_layout = QGridLayout(panel)
         summary_layout.setContentsMargins(10, 10, 10, 10)
         summary_layout.setHorizontalSpacing(12)
         summary_layout.setVerticalSpacing(8)
@@ -370,16 +412,7 @@ class InventoryCountView(QWidget):
         summary_layout.addWidget(self.lbl_extra, 1, 1)
         summary_layout.addWidget(self.lbl_weight, 1, 2, 1, 2)
         summary_layout.addWidget(self.progress, 1, 4)
-        layout.addWidget(summary_panel)
-
-        splitter = QSplitter(Qt.Horizontal)
-        splitter.addWidget(self._build_sessions_panel())
-        splitter.addWidget(self._build_detail_panel())
-        splitter.setSizes([360, 1000])
-        layout.addWidget(splitter, 1)
-
-        self._connect_signals()
-        self._update_actions()
+        return panel
 
     @staticmethod
     def _metric_label(text):
@@ -417,8 +450,19 @@ class InventoryCountView(QWidget):
         filter_layout.addWidget(self.session_search)
         layout.addWidget(filters)
 
-        self.sessions_table = QTableWidget(0, 6)
-        self.sessions_table.setHorizontalHeaderLabels(["ID", "Numero", "Etat", "Debut", "Prog.", "Ecarts"])
+        self.sessions_table = QTableWidget(0, 10)
+        self.sessions_table.setHorizontalHeaderLabels([
+            "ID",
+            "Numero",
+            "Etat",
+            "Debut",
+            "Attendus",
+            "Comptes",
+            "Manquants",
+            "Differents",
+            "En trop",
+            "Poids",
+        ])
         self.sessions_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.sessions_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         self.sessions_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
@@ -463,7 +507,7 @@ class InventoryCountView(QWidget):
         layout.addWidget(barcode_panel)
 
         self.scan_panel = QFrame()
-        self.scan_panel.setObjectName("panel")
+        self.scan_panel.setObjectName("scan_result_panel")
         scan_layout = QGridLayout(self.scan_panel)
         scan_layout.setContentsMargins(10, 10, 10, 10)
         scan_layout.setHorizontalSpacing(12)
@@ -710,6 +754,8 @@ class InventoryCountView(QWidget):
     def _connect_signals(self):
         self.btn_new.clicked.connect(self.new_session)
         self.btn_refresh.clicked.connect(self.refresh_data)
+        self.btn_open_session.clicked.connect(self.open_selected_session)
+        self.btn_back_sessions.clicked.connect(self.back_to_sessions)
         self.btn_start.clicked.connect(self.start_session)
         self.btn_review.clicked.connect(self.send_to_review)
         self.btn_close.clicked.connect(self.close_session)
@@ -783,24 +829,24 @@ class InventoryCountView(QWidget):
         self.sessions_table.insertRow(row)
         expected = _as_int(session.get("expected_item_count"))
         counted = _as_int(session.get("counted_item_count"))
-        progress = f"{counted}/{expected}" if expected else "0/0"
-        diffs = (
-            _as_int(session.get("missing_item_count"))
-            + _as_int(session.get("different_item_count"))
-            + _as_int(session.get("extra_item_count"))
-        )
         values = [
             session.get("id"),
             session.get("display_number") or session.get("count_number") or "",
             SESSION_STATUS_LABELS.get(str(session.get("status") or ""), str(session.get("status") or "")),
             str(session.get("started_at") or "")[:16],
-            progress,
-            str(diffs),
+            expected,
+            counted,
+            _as_int(session.get("missing_item_count")),
+            _as_int(session.get("different_item_count")),
+            _as_int(session.get("extra_item_count")),
+            f"{_fmt_weight(session.get('counted_weight'))} / {_fmt_weight(session.get('expected_weight'))}",
         ]
         for column, value in enumerate(values):
             item = QTableWidgetItem(str(value or ""))
             if column == 0:
                 item.setData(Qt.UserRole, session)
+            if column >= 4:
+                item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             self.sessions_table.setItem(row, column, item)
         return row
 
@@ -818,10 +864,30 @@ class InventoryCountView(QWidget):
         session = self._selected_session()
         if not session:
             self.current_session = {}
-            self._clear_details()
+            if self.stack.currentIndex() == 1:
+                self._clear_details()
+            self._update_actions()
             return
         self.current_session = dict(session)
+        if self.stack.currentIndex() == 1:
+            self._load_session_details(int(session["id"]))
+        else:
+            self._update_summary()
+            self._update_actions()
+
+    def open_selected_session(self):
+        session = self._selected_session() or self.current_session
+        if not session:
+            QMessageBox.warning(self, "Inventaire physique", "Veuillez selectionner une session.")
+            return
+        self.current_session = dict(session)
+        self.stack.setCurrentIndex(1)
         self._load_session_details(int(session["id"]))
+        self.barcode_input.setFocus()
+
+    def back_to_sessions(self):
+        self.stack.setCurrentIndex(0)
+        self.refresh_data()
 
     def _selected_session(self):
         row = self.sessions_table.currentRow()
@@ -876,12 +942,35 @@ class InventoryCountView(QWidget):
     def _clear_scan_result(self):
         if not hasattr(self, "lbl_scan_status"):
             return
+        self._set_scan_state("neutral")
         self.lbl_scan_status.setText("Derniere lecture: -")
         self.lbl_scan_product.setText("Produit: -")
         self.lbl_scan_expected.setText("Attendu: -")
         self.lbl_scan_counted.setText("Compte: -")
         self.lbl_scan_difference.setText("Ecart: -")
         self.lbl_scan_inventory.setText("Stock: -")
+
+    def _set_scan_state(self, state: str):
+        palette = {
+            "ok": ("#dff7e8", "#1f8f61", "#14532d"),
+            "warning": ("#fff4d6", "#d88a21", "#7a4a00"),
+            "error": ("#fde8e4", "#b42318", "#7f1d1d"),
+            "neutral": ("#eef3f7", "#d9e1e8", "#1f2933"),
+        }
+        background, border, text = palette.get(state, palette["neutral"])
+        self.scan_panel.setStyleSheet(
+            f"""
+            QFrame#scan_result_panel {{
+                background: {background};
+                border: 2px solid {border};
+                border-radius: 6px;
+            }}
+            QFrame#scan_result_panel QLabel {{
+                color: {text};
+                font-weight: 800;
+            }}
+            """
+        )
 
     def refresh_items(self):
         session_id = self.current_session_id()
@@ -929,14 +1018,30 @@ class InventoryCountView(QWidget):
             item_data.get("location_name") or item_data.get("snapshot_location_id") or "",
             item_data.get("inventory_id") or "",
         ]
+        row_color = self._row_color_for_item(item_data)
         for column, value in enumerate(values):
             cell = QTableWidgetItem(str(value or ""))
+            if row_color is not None:
+                cell.setBackground(row_color)
             if column == 0:
                 cell.setData(Qt.UserRole, item_data)
             if column in {4, 5, 6}:
                 cell.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             table.setItem(row, column, cell)
         return row
+
+    @staticmethod
+    def _row_color_for_item(item_data: Dict[str, Any]):
+        status = str(item_data.get("count_status") or "").upper()
+        if status == "FOUND":
+            return QColor("#dff7e8")
+        if status == "DIFFERENT":
+            return QColor("#fff4d6")
+        if status == "MISSING":
+            return QColor("#fde8e4")
+        if status == "IGNORED":
+            return QColor("#eef3f7")
+        return None
 
     def refresh_extras(self):
         session_id = self.current_session_id()
@@ -968,8 +1073,10 @@ class InventoryCountView(QWidget):
             extra.get("linked_inventory_id") or "",
             extra.get("notes") or "",
         ]
+        row_color = QColor("#fde8e4") if str(extra.get("status") or "").upper() == "NEW" else QColor("#eef3f7")
         for column, value in enumerate(values):
             cell = QTableWidgetItem(str(value or ""))
+            cell.setBackground(row_color)
             if column == 0:
                 cell.setData(Qt.UserRole, extra)
             if column in {4, 5}:
@@ -1009,6 +1116,8 @@ class InventoryCountView(QWidget):
             status = ITEM_STATUS_LABELS.get(str(item.get("count_status") or ""), item.get("count_status") or "")
             inventory = item.get("inventory_id") or "-"
             location = item.get("location_name") or item.get("snapshot_location_id") or "-"
+            raw_status = str(item.get("count_status") or "").upper()
+            self._set_scan_state("ok" if raw_status == "FOUND" else "warning")
             self.lbl_scan_status.setText(f"Derniere lecture: {barcode} | {status}")
             self.lbl_scan_product.setText(f"Produit: {product}")
             self.lbl_scan_expected.setText(f"Attendu: {expected}")
@@ -1018,6 +1127,7 @@ class InventoryCountView(QWidget):
             return
 
         if extra:
+            self._set_scan_state("error")
             item_type = str(extra.get("observed_item_type") or "WEIGHT").upper()
             measure = _fmt_qty(extra.get("observed_quantity")) if item_type == "PIECE" else _fmt_weight(extra.get("observed_weight"))
             product = extra.get("observed_name") or "-"
@@ -1031,6 +1141,7 @@ class InventoryCountView(QWidget):
             self.lbl_scan_inventory.setText(f"Stock lie: #{linked} | Etat: {status}")
             return
 
+        self._set_scan_state("error")
         self.lbl_scan_status.setText(f"Derniere lecture: {barcode} | {result or 'Non traite'}")
         self.lbl_scan_product.setText("Produit: introuvable")
         self.lbl_scan_expected.setText("Attendu: -")
@@ -1148,7 +1259,10 @@ class InventoryCountView(QWidget):
                 "Impossible de creer la session. Une session ouverte existe peut-etre deja.",
             )
             return
+        session = service.get_session(count_id) if hasattr(service, "get_session") else {"id": count_id}
+        self.current_session = dict(session or {"id": count_id})
         self.refresh_data()
+        self.open_selected_session()
 
     def start_session(self):
         self._call_session_action("start_session", "Demarrer cette session ?")
@@ -1181,7 +1295,14 @@ class InventoryCountView(QWidget):
         if not ok:
             QMessageBox.critical(self, "Inventaire physique", "Operation impossible.")
             return
+        if method_name in {"close_session", "cancel_session", "delete_draft_session"}:
+            self.stack.setCurrentIndex(0)
+            if method_name == "delete_draft_session":
+                self.current_session = {}
         self.refresh_data()
+        if self.stack.currentIndex() == 1:
+            self._load_session_details(session_id)
+            self.barcode_input.setFocus()
 
     def count_barcode(self):
         session_id = self.current_session_id()
@@ -1190,7 +1311,9 @@ class InventoryCountView(QWidget):
             return
         result = self._service().count_barcode(session_id, barcode, user_id=self._user_id())
         if not result:
-            QMessageBox.warning(self, "Inventaire physique", "Code non traite.")
+            self._show_scan_result("Erreur lecture", barcode)
+            self.barcode_input.clear()
+            self.barcode_input.setFocus()
             return
         item, extra = self._fetch_scan_record(session_id, barcode, result)
         if result == "EXTRA":
@@ -1202,6 +1325,7 @@ class InventoryCountView(QWidget):
         self._load_session_details(session_id)
         self._show_scan_result(result, barcode, item=item, extra=extra)
         self._select_barcode_row(barcode, result)
+        self.barcode_input.setFocus()
 
     def count_selected_item(self):
         item = self._active_count_item()
@@ -1365,6 +1489,7 @@ class InventoryCountView(QWidget):
         has_item = bool(self._active_count_item())
         has_extra = bool(self._selected_extra())
 
+        self.btn_open_session.setEnabled(has_session)
         self.btn_start.setEnabled(has_session and is_draft)
         self.btn_review.setEnabled(has_session and status in {"DRAFT", "COUNTING"})
         self.btn_close.setEnabled(has_session and status in {"DRAFT", "COUNTING", "REVIEW"})
