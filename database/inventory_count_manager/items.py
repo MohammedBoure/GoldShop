@@ -102,9 +102,11 @@ class InventoryCountItemMixin:
         offset: int = 0,
         include_statuses: Optional[Sequence[str]] = None,
     ) -> List[Dict[str, Any]]:
-        """List current stock rows that have not been scanned in this count session."""
+        """List not-counted snapshot rows plus current stock rows not yet scanned."""
         statuses = tuple(include_statuses or EXPECTED_STOCK_STATUSES)
-        filters = [
+        snapshot_filters = ["ici.count_id = %s", "ici.count_status = 'NOT_COUNTED'"]
+        snapshot_params: List[Any] = [count_id]
+        inventory_filters = [
             """
             NOT EXISTS (
                 SELECT 1
@@ -113,70 +115,126 @@ class InventoryCountItemMixin:
             )
             """
         ]
-        params: List[Any] = [count_id]
+        inventory_params: List[Any] = [count_id]
         if statuses:
             placeholders = ", ".join(["%s"] * len(statuses))
-            filters.append(f"i.status IN ({placeholders})")
-            params.extend(statuses)
+            inventory_filters.append(f"i.status IN ({placeholders})")
+            inventory_params.extend(statuses)
         search_text = str(search_text or "").strip()
         if search_text:
             like = f"%{search_text}%"
-            filters.append("(i.barcode LIKE %s OR i.name LIKE %s OR s.name LIKE %s)")
-            params.extend([like, like, like])
+            snapshot_filters.append("(ici.snapshot_barcode LIKE %s OR ici.snapshot_name LIKE %s OR s.name LIKE %s)")
+            snapshot_params.extend([like, like, like])
+            inventory_filters.append("(i.barcode LIKE %s OR i.name LIKE %s OR s.name LIKE %s)")
+            inventory_params.extend([like, like, like])
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
                 cursor.execute(
                     f"""
-                    SELECT NULL AS id,
-                           %s AS count_id,
-                           i.id AS inventory_id,
-                           i.barcode AS snapshot_barcode,
-                           i.name AS snapshot_name,
-                           i.status AS snapshot_status,
-                           COALESCE(i.item_type, 'WEIGHT') AS snapshot_item_type,
-                           i.category_id AS snapshot_category_id,
-                           i.metal_type_id AS snapshot_metal_type_id,
-                           i.location_id AS snapshot_location_id,
-                           COALESCE(i.weight, 0) AS expected_weight,
-                           COALESCE(i.quantity, 0) AS expected_quantity,
-                           CASE WHEN COALESCE(i.item_type, 'WEIGHT') = 'WEIGHT'
-                                THEN COALESCE(i.remaining_weight, i.weight, 0) ELSE 0 END AS expected_remaining_weight,
-                           CASE WHEN COALESCE(i.item_type, 'WEIGHT') = 'PIECE'
-                                THEN COALESCE(i.remaining_quantity, i.quantity, 0) ELSE 0 END AS expected_remaining_quantity,
-                           'NOT_COUNTED' AS count_status,
-                           NULL AS counted_weight,
-                           NULL AS counted_quantity,
-                           CASE WHEN COALESCE(i.item_type, 'WEIGHT') = 'WEIGHT'
-                                THEN -COALESCE(i.remaining_weight, i.weight, 0) ELSE 0 END AS difference_weight,
-                           CASE WHEN COALESCE(i.item_type, 'WEIGHT') = 'PIECE'
-                                THEN -COALESCE(i.remaining_quantity, i.quantity, 0) ELSE 0 END AS difference_quantity,
-                           i.status AS current_inventory_status,
-                           i.remaining_weight AS current_remaining_weight,
-                           i.remaining_quantity AS current_remaining_quantity,
-                           i.supplier_id,
-                           i.metal_cost_per_gram,
-                           i.labor_cost_per_gram,
-                           i.profit_margin,
-                           i.margin_type,
-                           i.total_cost,
-                           i.selling_price,
-                           c.name AS category_name,
-                           mt.name AS metal_type_name,
-                           mt.purity_value AS metal_purity_value,
-                           s.name AS supplier_name,
-                           l.name AS location_name,
-                           NULL AS counted_by_username
-                    FROM Inventory i
-                    LEFT JOIN Categories c ON c.id = i.category_id
-                    LEFT JOIN MetalTypes mt ON mt.id = i.metal_type_id
-                    LEFT JOIN Suppliers s ON s.id = i.supplier_id
-                    LEFT JOIN StorageLocations l ON l.id = i.location_id
-                    WHERE {" AND ".join(filters)}
-                    ORDER BY i.name ASC, i.id ASC
+                    SELECT *
+                    FROM (
+                        SELECT ici.id,
+                               ici.count_id,
+                               ici.inventory_id,
+                               ici.snapshot_barcode,
+                               ici.snapshot_name,
+                               ici.snapshot_status,
+                               ici.snapshot_item_type,
+                               ici.snapshot_category_id,
+                               ici.snapshot_metal_type_id,
+                               ici.snapshot_location_id,
+                               ici.expected_weight,
+                               ici.expected_quantity,
+                               ici.expected_remaining_weight,
+                               ici.expected_remaining_quantity,
+                               ici.count_status,
+                               ici.counted_weight,
+                               ici.counted_quantity,
+                               ici.difference_weight,
+                               ici.difference_quantity,
+                               i.status AS current_inventory_status,
+                               i.remaining_weight AS current_remaining_weight,
+                               i.remaining_quantity AS current_remaining_quantity,
+                               i.supplier_id,
+                               i.metal_cost_per_gram,
+                               i.labor_cost_per_gram,
+                               i.profit_margin,
+                               i.margin_type,
+                               i.total_cost,
+                               i.selling_price,
+                               c.name AS category_name,
+                               mt.name AS metal_type_name,
+                               mt.purity_value AS metal_purity_value,
+                               s.name AS supplier_name,
+                               l.name AS location_name,
+                               u.username AS counted_by_username
+                        FROM InventoryCountItems ici
+                        LEFT JOIN Inventory i ON i.id = ici.inventory_id
+                        LEFT JOIN Categories c ON c.id = ici.snapshot_category_id
+                        LEFT JOIN MetalTypes mt ON mt.id = ici.snapshot_metal_type_id
+                        LEFT JOIN Suppliers s ON s.id = i.supplier_id
+                        LEFT JOIN StorageLocations l ON l.id = ici.snapshot_location_id
+                        LEFT JOIN Users u ON u.id = ici.counted_by_user_id
+                        WHERE {" AND ".join(snapshot_filters)}
+
+                        UNION ALL
+
+                        SELECT NULL AS id,
+                               %s AS count_id,
+                               i.id AS inventory_id,
+                               i.barcode AS snapshot_barcode,
+                               i.name AS snapshot_name,
+                               i.status AS snapshot_status,
+                               COALESCE(i.item_type, 'WEIGHT') AS snapshot_item_type,
+                               i.category_id AS snapshot_category_id,
+                               i.metal_type_id AS snapshot_metal_type_id,
+                               i.location_id AS snapshot_location_id,
+                               COALESCE(i.weight, 0) AS expected_weight,
+                               COALESCE(i.quantity, 0) AS expected_quantity,
+                               CASE WHEN COALESCE(i.item_type, 'WEIGHT') = 'WEIGHT'
+                                    THEN COALESCE(i.remaining_weight, i.weight, 0) ELSE 0 END AS expected_remaining_weight,
+                               CASE WHEN COALESCE(i.item_type, 'WEIGHT') = 'PIECE'
+                                    THEN COALESCE(i.remaining_quantity, i.quantity, 0) ELSE 0 END AS expected_remaining_quantity,
+                               'NOT_COUNTED' AS count_status,
+                               NULL AS counted_weight,
+                               NULL AS counted_quantity,
+                               CASE WHEN COALESCE(i.item_type, 'WEIGHT') = 'WEIGHT'
+                                    THEN -COALESCE(i.remaining_weight, i.weight, 0) ELSE 0 END AS difference_weight,
+                               CASE WHEN COALESCE(i.item_type, 'WEIGHT') = 'PIECE'
+                                    THEN -COALESCE(i.remaining_quantity, i.quantity, 0) ELSE 0 END AS difference_quantity,
+                               i.status AS current_inventory_status,
+                               i.remaining_weight AS current_remaining_weight,
+                               i.remaining_quantity AS current_remaining_quantity,
+                               i.supplier_id,
+                               i.metal_cost_per_gram,
+                               i.labor_cost_per_gram,
+                               i.profit_margin,
+                               i.margin_type,
+                               i.total_cost,
+                               i.selling_price,
+                               c.name AS category_name,
+                               mt.name AS metal_type_name,
+                               mt.purity_value AS metal_purity_value,
+                               s.name AS supplier_name,
+                               l.name AS location_name,
+                               NULL AS counted_by_username
+                        FROM Inventory i
+                        LEFT JOIN Categories c ON c.id = i.category_id
+                        LEFT JOIN MetalTypes mt ON mt.id = i.metal_type_id
+                        LEFT JOIN Suppliers s ON s.id = i.supplier_id
+                        LEFT JOIN StorageLocations l ON l.id = i.location_id
+                        WHERE {" AND ".join(inventory_filters)}
+                    ) remaining
+                    ORDER BY snapshot_name ASC, inventory_id ASC
                     LIMIT %s OFFSET %s
                     """,
-                    tuple([count_id] + params + [int(limit), int(offset)]),
+                    tuple(
+                        snapshot_params
+                        + [count_id]
+                        + inventory_params
+                        + [int(limit), int(offset)]
+                    ),
                 )
                 return cursor.fetchall() or []
         except Exception as exc:

@@ -111,6 +111,8 @@ class InventoryCountManagerTests(unittest.TestCase):
 
         queries = self._queries(cursor)
         self.assertEqual(rows, expected)
+        self.assertIn("ici.count_status = 'NOT_COUNTED'", queries)
+        self.assertIn("UNION ALL", queries)
         self.assertIn("FROM Inventory i", queries)
         self.assertIn("NOT EXISTS", queries)
         self.assertIn("InventoryCountItems ici", queries)
