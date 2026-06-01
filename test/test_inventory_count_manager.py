@@ -77,6 +77,44 @@ class InventoryCountManagerTests(unittest.TestCase):
         self.assertIn("UPDATE InventoryCountSessions", queries)
         self.assertEqual(conn.commits, 1)
 
+    def test_count_barcode_lazily_inserts_existing_inventory_item(self):
+        row = {
+            "id": 77,
+            "count_id": 8,
+            "inventory_id": 12,
+            "snapshot_barcode": "STK-012",
+            "snapshot_name": "Bague stock",
+            "snapshot_item_type": "WEIGHT",
+            "expected_remaining_weight": 4.25,
+            "expected_remaining_quantity": 0,
+        }
+        cursor = ScriptedCursor(responses=[[], [], row])
+        conn = FakeConnection(cursor)
+        manager = InventoryCountManager(FakeDB(conn))
+
+        result = manager.count_barcode(8, "STK-012", user_id=3)
+
+        queries = self._queries(cursor)
+        self.assertEqual(result, "COUNTED")
+        self.assertIn("INSERT INTO InventoryCountItems", queries)
+        self.assertNotIn("INSERT INTO InventoryCountExtraItems", queries)
+        self.assertIn("UPDATE InventoryCountItems", queries)
+        self.assertEqual(conn.commits, 1)
+
+    def test_remaining_inventory_items_excludes_already_scanned_stock(self):
+        expected = [{"inventory_id": 12, "snapshot_barcode": "STK-012"}]
+        cursor = ScriptedCursor(responses=[expected])
+        conn = FakeConnection(cursor)
+        manager = InventoryCountManager(FakeDB(conn))
+
+        rows = manager.get_remaining_inventory_items(8, limit=25, offset=50)
+
+        queries = self._queries(cursor)
+        self.assertEqual(rows, expected)
+        self.assertIn("FROM Inventory i", queries)
+        self.assertIn("NOT EXISTS", queries)
+        self.assertIn("InventoryCountItems ici", queries)
+
     def test_apply_mark_lost_updates_inventory_and_records_adjustment(self):
         cursor = ScriptedCursor(
             responses=[

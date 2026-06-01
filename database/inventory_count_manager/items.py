@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional, Sequence
 
+from .base import EXPECTED_STOCK_STATUSES
+
 
 class InventoryCountItemMixin:
     def snapshot_inventory(
@@ -34,8 +36,16 @@ class InventoryCountItemMixin:
         filters = ["ici.count_id = %s"]
         params: List[Any] = [count_id]
         if status:
-            filters.append("ici.count_status = %s")
-            params.append(self._normalize_item_status(status))
+            if str(status or "").upper() == "__CHECKED__":
+                filters.append("ici.count_status IN ('FOUND', 'MISSING', 'DIFFERENT', 'IGNORED')")
+            elif isinstance(status, (list, tuple, set)):
+                values = [self._normalize_item_status(value) for value in status]
+                placeholders = ", ".join(["%s"] * len(values))
+                filters.append(f"ici.count_status IN ({placeholders})")
+                params.extend(values)
+            else:
+                filters.append("ici.count_status = %s")
+                params.append(self._normalize_item_status(status))
         search_text = str(search_text or "").strip()
         if search_text:
             like = f"%{search_text}%"
@@ -70,7 +80,11 @@ class InventoryCountItemMixin:
                     LEFT JOIN StorageLocations l ON l.id = ici.snapshot_location_id
                     LEFT JOIN Users u ON u.id = ici.counted_by_user_id
                     WHERE {" AND ".join(filters)}
-                    ORDER BY ici.count_status ASC, ici.snapshot_name ASC, ici.id ASC
+                    ORDER BY
+                        CASE WHEN ici.count_status = 'NOT_COUNTED' THEN 1 ELSE 0 END ASC,
+                        COALESCE(ici.counted_at, ici.updated_at, ici.created_at) DESC,
+                        ici.snapshot_name ASC,
+                        ici.id DESC
                     LIMIT %s OFFSET %s
                     """,
                     tuple(params + [int(limit), int(offset)]),
@@ -78,6 +92,95 @@ class InventoryCountItemMixin:
                 return cursor.fetchall() or []
         except Exception as exc:
             logging.error("Error listing inventory count items %s: %s", count_id, exc)
+            return []
+
+    def get_remaining_inventory_items(
+        self,
+        count_id: int,
+        search_text: str = "",
+        limit: int = 500,
+        offset: int = 0,
+        include_statuses: Optional[Sequence[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        """List current stock rows that have not been scanned in this count session."""
+        statuses = tuple(include_statuses or EXPECTED_STOCK_STATUSES)
+        filters = [
+            """
+            NOT EXISTS (
+                SELECT 1
+                FROM InventoryCountItems ici
+                WHERE ici.count_id = %s AND ici.inventory_id = i.id
+            )
+            """
+        ]
+        params: List[Any] = [count_id]
+        if statuses:
+            placeholders = ", ".join(["%s"] * len(statuses))
+            filters.append(f"i.status IN ({placeholders})")
+            params.extend(statuses)
+        search_text = str(search_text or "").strip()
+        if search_text:
+            like = f"%{search_text}%"
+            filters.append("(i.barcode LIKE %s OR i.name LIKE %s OR s.name LIKE %s)")
+            params.extend([like, like, like])
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                cursor.execute(
+                    f"""
+                    SELECT NULL AS id,
+                           %s AS count_id,
+                           i.id AS inventory_id,
+                           i.barcode AS snapshot_barcode,
+                           i.name AS snapshot_name,
+                           i.status AS snapshot_status,
+                           COALESCE(i.item_type, 'WEIGHT') AS snapshot_item_type,
+                           i.category_id AS snapshot_category_id,
+                           i.metal_type_id AS snapshot_metal_type_id,
+                           i.location_id AS snapshot_location_id,
+                           COALESCE(i.weight, 0) AS expected_weight,
+                           COALESCE(i.quantity, 0) AS expected_quantity,
+                           CASE WHEN COALESCE(i.item_type, 'WEIGHT') = 'WEIGHT'
+                                THEN COALESCE(i.remaining_weight, i.weight, 0) ELSE 0 END AS expected_remaining_weight,
+                           CASE WHEN COALESCE(i.item_type, 'WEIGHT') = 'PIECE'
+                                THEN COALESCE(i.remaining_quantity, i.quantity, 0) ELSE 0 END AS expected_remaining_quantity,
+                           'NOT_COUNTED' AS count_status,
+                           NULL AS counted_weight,
+                           NULL AS counted_quantity,
+                           CASE WHEN COALESCE(i.item_type, 'WEIGHT') = 'WEIGHT'
+                                THEN -COALESCE(i.remaining_weight, i.weight, 0) ELSE 0 END AS difference_weight,
+                           CASE WHEN COALESCE(i.item_type, 'WEIGHT') = 'PIECE'
+                                THEN -COALESCE(i.remaining_quantity, i.quantity, 0) ELSE 0 END AS difference_quantity,
+                           i.status AS current_inventory_status,
+                           i.remaining_weight AS current_remaining_weight,
+                           i.remaining_quantity AS current_remaining_quantity,
+                           i.supplier_id,
+                           i.metal_cost_per_gram,
+                           i.labor_cost_per_gram,
+                           i.profit_margin,
+                           i.margin_type,
+                           i.total_cost,
+                           i.selling_price,
+                           c.name AS category_name,
+                           mt.name AS metal_type_name,
+                           mt.purity_value AS metal_purity_value,
+                           s.name AS supplier_name,
+                           l.name AS location_name,
+                           NULL AS counted_by_username
+                    FROM Inventory i
+                    LEFT JOIN Categories c ON c.id = i.category_id
+                    LEFT JOIN MetalTypes mt ON mt.id = i.metal_type_id
+                    LEFT JOIN Suppliers s ON s.id = i.supplier_id
+                    LEFT JOIN StorageLocations l ON l.id = i.location_id
+                    WHERE {" AND ".join(filters)}
+                    ORDER BY i.name ASC, i.id ASC
+                    LIMIT %s OFFSET %s
+                    """,
+                    tuple([count_id] + params + [int(limit), int(offset)]),
+                )
+                return cursor.fetchall() or []
+        except Exception as exc:
+            logging.error("Error listing remaining inventory count items %s: %s", count_id, exc)
             return []
 
     def get_count_item(self, count_item_id: int) -> Optional[Dict[str, Any]]:
@@ -206,7 +309,7 @@ class InventoryCountItemMixin:
         create_extra: bool = True,
         observed_name: Optional[str] = None,
     ) -> Optional[str]:
-        """Count an expected barcode, or record it as an extra physical item."""
+        """Count a stock barcode, creating the count row lazily when needed."""
         conn = None
         try:
             barcode = str(barcode or "").strip()
@@ -225,6 +328,18 @@ class InventoryCountItemMixin:
                 (count_id, barcode),
             )
             row = cursor.fetchone()
+            if not row:
+                self._insert_count_item_from_inventory_barcode(cursor, count_id, barcode)
+                cursor.execute(
+                    """
+                    SELECT *
+                    FROM InventoryCountItems
+                    WHERE count_id = %s AND snapshot_barcode = %s
+                    FOR UPDATE
+                    """,
+                    (count_id, barcode),
+                )
+                row = cursor.fetchone()
             if row:
                 self._count_item_with_cursor(
                     cursor,
@@ -277,6 +392,47 @@ class InventoryCountItemMixin:
         finally:
             if conn:
                 conn.close()
+
+    def _insert_count_item_from_inventory_barcode(self, cursor, count_id: int, barcode: str) -> None:
+        statuses = tuple(EXPECTED_STOCK_STATUSES)
+        placeholders = ", ".join(["%s"] * len(statuses))
+        cursor.execute(
+            f"""
+            INSERT INTO InventoryCountItems
+            (count_id, inventory_id, snapshot_barcode, snapshot_name, snapshot_status,
+             snapshot_item_type, snapshot_category_id, snapshot_metal_type_id,
+             snapshot_location_id, expected_weight, expected_quantity,
+             expected_remaining_weight, expected_remaining_quantity, count_status,
+             created_at, updated_at)
+            SELECT %s, i.id, i.barcode, i.name, i.status,
+                   COALESCE(i.item_type, 'WEIGHT'), i.category_id, i.metal_type_id,
+                   i.location_id, COALESCE(i.weight, 0), COALESCE(i.quantity, 0),
+                   CASE WHEN COALESCE(i.item_type, 'WEIGHT') = 'WEIGHT'
+                        THEN COALESCE(i.remaining_weight, i.weight, 0) ELSE 0 END,
+                   CASE WHEN COALESCE(i.item_type, 'WEIGHT') = 'PIECE'
+                        THEN COALESCE(i.remaining_quantity, i.quantity, 0) ELSE 0 END,
+                   'NOT_COUNTED', NOW(), NOW()
+            FROM Inventory i
+            WHERE i.barcode = %s
+              AND i.status IN ({placeholders})
+            LIMIT 1
+            ON DUPLICATE KEY UPDATE
+                snapshot_barcode = VALUES(snapshot_barcode),
+                snapshot_name = VALUES(snapshot_name),
+                snapshot_status = VALUES(snapshot_status),
+                snapshot_item_type = VALUES(snapshot_item_type),
+                snapshot_category_id = VALUES(snapshot_category_id),
+                snapshot_metal_type_id = VALUES(snapshot_metal_type_id),
+                snapshot_location_id = VALUES(snapshot_location_id),
+                expected_weight = VALUES(expected_weight),
+                expected_quantity = VALUES(expected_quantity),
+                expected_remaining_weight = VALUES(expected_remaining_weight),
+                expected_remaining_quantity = VALUES(expected_remaining_quantity),
+                updated_at = NOW(),
+                id = LAST_INSERT_ID(id)
+            """,
+            tuple([count_id, barcode] + list(statuses)),
+        )
 
     def mark_item_missing(self, count_item_id: int, user_id: Optional[int] = None, notes: Optional[str] = None) -> bool:
         return self._set_count_item_status(

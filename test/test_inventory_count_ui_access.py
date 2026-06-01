@@ -104,7 +104,7 @@ class InventoryCountUiAccessTests(unittest.TestCase):
         finally:
             view.deleteLater()
 
-    def test_counting_tab_splits_checked_remaining_and_all_items(self):
+    def test_counting_tab_splits_checked_and_remaining_items(self):
         from ui.widgets.inventory_count import InventoryCountView
 
         session = {
@@ -164,12 +164,13 @@ class InventoryCountUiAccessTests(unittest.TestCase):
 
         def get_count_items(*_args, **kwargs):
             calls.append(kwargs)
-            return [checked_item, remaining_item]
+            return [checked_item]
 
         inventory_counts = SimpleNamespace(
             list_sessions=lambda **_kwargs: [session],
             get_session=lambda _count_id: session,
             get_count_items=get_count_items,
+            get_remaining_inventory_items=lambda *_args, **_kwargs: [remaining_item],
             get_extra_items=lambda *_args, **_kwargs: [],
             get_adjustments=lambda *_args, **_kwargs: [],
         )
@@ -183,7 +184,7 @@ class InventoryCountUiAccessTests(unittest.TestCase):
             view.refresh_data()
             view.open_selected_session()
 
-            self.assertTrue(all(call.get("status") is None for call in calls))
+            self.assertTrue(any(call.get("status") == "__CHECKED__" for call in calls))
             self.assertEqual(view.checked_items_table.rowCount(), 1)
             self.assertEqual(view.remaining_items_table.rowCount(), 1)
             self.assertEqual(view.count_lists_tabs.tabText(0), "Produits scannes")
@@ -192,6 +193,58 @@ class InventoryCountUiAccessTests(unittest.TestCase):
             self.assertIn("Imp 750", view.checked_items_table.item(0, 4).text())
             self.assertIn("15.00 %", view.checked_items_table.item(0, 11).text())
             self.assertIn("Fournisseur test", view.remaining_items_table.item(0, 5).text())
+        finally:
+            view.deleteLater()
+
+    def test_new_session_creates_empty_session_directly(self):
+        from ui.widgets.inventory_count import InventoryCountView
+
+        session = {
+            "id": 91,
+            "display_number": "INV-CNT-000091",
+            "status": "DRAFT",
+            "expected_item_count": 0,
+            "counted_item_count": 0,
+            "missing_item_count": 0,
+            "different_item_count": 0,
+            "extra_item_count": 0,
+            "expected_weight": 0,
+            "counted_weight": 0,
+            "started_at": "2026-06-01 10:00",
+        }
+        calls = []
+
+        def create_session(**kwargs):
+            calls.append(kwargs)
+            return 91
+
+        inventory_counts = SimpleNamespace(
+            list_sessions=lambda **_kwargs: [session],
+            get_session=lambda _count_id: session,
+            create_session=create_session,
+            get_count_items=lambda *_args, **_kwargs: [],
+            get_remaining_inventory_items=lambda *_args, **_kwargs: [],
+            get_extra_items=lambda *_args, **_kwargs: [],
+            get_adjustments=lambda *_args, **_kwargs: [],
+        )
+        manager = SimpleNamespace(
+            inventory_counts=inventory_counts,
+            storage_locations=SimpleNamespace(get_all_locations=lambda: []),
+        )
+
+        view = InventoryCountView(manager, {"id": 7, "role": "Admin"})
+        try:
+            view.new_session()
+
+            self.assertEqual(calls, [{
+                "user_id": 7,
+                "notes": "",
+                "auto_snapshot": False,
+                "allow_parallel": False,
+            }])
+            self.assertEqual(view.stack.currentIndex(), 1)
+            self.assertIn("INV-CNT-000091", view.detail_title.text())
+            self.assertEqual(view.checked_items_table.rowCount(), 0)
         finally:
             view.deleteLater()
 

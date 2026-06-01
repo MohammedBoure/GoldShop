@@ -333,6 +333,12 @@ class InventoryCountView(QWidget):
         self.current_user = current_user or {}
         self.current_session: Dict[str, Any] = {}
         self._barcode_processing = False
+        self._item_page_size = 150
+        self._checked_offset = 0
+        self._remaining_offset = 0
+        self._checked_has_more = True
+        self._remaining_has_more = True
+        self._items_loading = False
         self._barcode_scan_timer = QTimer(self)
         self._barcode_scan_timer.setSingleShot(True)
         self._barcode_scan_timer.setInterval(450)
@@ -781,6 +787,12 @@ class InventoryCountView(QWidget):
         self.barcode_input.textChanged.connect(self._on_barcode_text_changed)
         self.checked_items_table.itemSelectionChanged.connect(self._on_count_item_selected)
         self.remaining_items_table.itemSelectionChanged.connect(self._on_count_item_selected)
+        self.checked_items_table.verticalScrollBar().valueChanged.connect(
+            lambda value: self._maybe_load_more_items("checked", value)
+        )
+        self.remaining_items_table.verticalScrollBar().valueChanged.connect(
+            lambda value: self._maybe_load_more_items("remaining", value)
+        )
         self.count_lists_tabs.currentChanged.connect(self._update_actions)
 
     def _service(self):
@@ -1011,31 +1023,93 @@ class InventoryCountView(QWidget):
             self.checked_items_table.setRowCount(0)
             self.remaining_items_table.setRowCount(0)
             return
+        self._items_loading = True
+        try:
+            self.checked_items_table.setRowCount(0)
+            self.remaining_items_table.setRowCount(0)
+            self._checked_offset = 0
+            self._remaining_offset = 0
+            self._checked_has_more = True
+            self._remaining_has_more = True
+        finally:
+            self._items_loading = False
+        self._load_checked_items_page()
+        self._load_remaining_items_page()
+        self._update_actions()
+
+    def _maybe_load_more_items(self, table_kind: str, value: int):
+        if self._items_loading:
+            return
+        table = self.checked_items_table if table_kind == "checked" else self.remaining_items_table
+        scrollbar = table.verticalScrollBar()
+        if value < scrollbar.maximum() - 3:
+            return
+        if table_kind == "checked":
+            self._load_checked_items_page()
+        else:
+            self._load_remaining_items_page()
+
+    def _load_checked_items_page(self):
+        session_id = self.current_session_id()
+        if not session_id or not self._checked_has_more or self._items_loading:
+            return
         service = self._service()
+        self._items_loading = True
         try:
             rows = service.get_count_items(
                 session_id,
-                status=None,
+                status="__CHECKED__",
                 search_text="",
-                limit=1000,
+                limit=self._item_page_size,
+                offset=self._checked_offset,
             )
-            extras = service.get_extra_items(session_id, status=None, limit=1000)
+            for row_data in rows or []:
+                if self._is_checked_item_status(row_data.get("count_status")):
+                    self._append_count_item(self.checked_items_table, row_data)
+            if self._checked_offset == 0:
+                extras = service.get_extra_items(session_id, status=None, limit=self._item_page_size)
+                for extra in extras or []:
+                    if str(extra.get("status") or "").upper() != "IGNORED":
+                        self._append_extra_item(self.checked_items_table, extra)
+            self._checked_offset += len(rows or [])
+            self._checked_has_more = len(rows or []) >= self._item_page_size
         except Exception as exc:
+            self._checked_has_more = False
             QMessageBox.critical(self, "Inventaire physique", str(exc))
-            rows = []
-            extras = []
-        self.checked_items_table.setRowCount(0)
-        self.remaining_items_table.setRowCount(0)
-        for row_data in rows:
-            status = str(row_data.get("count_status") or "").upper()
-            if self._is_checked_item_status(status):
-                self._append_count_item(self.checked_items_table, row_data)
-            if status == "NOT_COUNTED":
+        finally:
+            self._items_loading = False
+
+    def _load_remaining_items_page(self):
+        session_id = self.current_session_id()
+        if not session_id or not self._remaining_has_more or self._items_loading:
+            return
+        service = self._service()
+        self._items_loading = True
+        try:
+            if hasattr(service, "get_remaining_inventory_items"):
+                rows = service.get_remaining_inventory_items(
+                    session_id,
+                    search_text="",
+                    limit=self._item_page_size,
+                    offset=self._remaining_offset,
+                )
+            else:
+                rows = service.get_count_items(
+                    session_id,
+                    status="NOT_COUNTED",
+                    search_text="",
+                    limit=self._item_page_size,
+                    offset=self._remaining_offset,
+            )
+            for row_data in rows or []:
                 self._append_count_item(self.remaining_items_table, row_data)
-        for extra in extras or []:
-            if str(extra.get("status") or "").upper() != "IGNORED":
-                self._append_extra_item(self.checked_items_table, extra)
-        self._update_actions()
+            self._remaining_offset += len(rows or [])
+            self._remaining_has_more = len(rows or []) >= self._item_page_size
+        except Exception as exc:
+            self._remaining_has_more = False
+            QMessageBox.critical(self, "Inventaire physique", str(exc))
+        finally:
+            self._items_loading = False
 
     @staticmethod
     def _is_checked_item_status(status: str) -> bool:
@@ -1371,12 +1445,13 @@ class InventoryCountView(QWidget):
             self.counted_quantity.setValue(0)
 
     def new_session(self):
-        dialog = self._bind_dialog(NewInventoryCountDialog(self), "inventory_count_create", "Nouvel inventaire")
-        if dialog.exec() != QDialog.Accepted:
-            return
         service = self._service()
-        payload = dialog.payload()
-        count_id = service.create_session(user_id=self._user_id(), **payload)
+        count_id = service.create_session(
+            user_id=self._user_id(),
+            notes="",
+            auto_snapshot=False,
+            allow_parallel=False,
+        )
         if not count_id:
             QMessageBox.warning(
                 self,

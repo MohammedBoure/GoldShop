@@ -259,6 +259,7 @@ class InventoryCountSessionMixin:
             conn.start_transaction()
             cursor = conn.cursor()
             if mark_unscanned_missing:
+                self._insert_inventory_snapshot(cursor, count_id)
                 cursor.execute(
                     """
                     UPDATE InventoryCountItems
@@ -331,11 +332,15 @@ class InventoryCountSessionMixin:
         )
 
     def _refresh_session_summary(self, cursor, count_id: int) -> None:
+        statuses = tuple(EXPECTED_STOCK_STATUSES)
+        placeholders = ", ".join(["%s"] * len(statuses))
         cursor.execute(
-            """
+            f"""
             UPDATE InventoryCountSessions s
             SET expected_item_count = (
-                    SELECT COUNT(*) FROM InventoryCountItems i WHERE i.count_id = s.id
+                    SELECT COUNT(*)
+                    FROM Inventory inv
+                    WHERE inv.status IN ({placeholders})
                 ),
                 counted_item_count = (
                     SELECT COUNT(*) FROM InventoryCountItems i
@@ -358,9 +363,15 @@ class InventoryCountSessionMixin:
                     WHERE e.count_id = s.id AND e.status = 'NEW'
                 ),
                 expected_weight = COALESCE((
-                    SELECT SUM(i.expected_remaining_weight)
-                    FROM InventoryCountItems i
-                    WHERE i.count_id = s.id AND i.snapshot_item_type = 'WEIGHT'
+                    SELECT SUM(
+                        CASE
+                            WHEN COALESCE(inv.item_type, 'WEIGHT') = 'WEIGHT'
+                                THEN COALESCE(inv.remaining_weight, inv.weight, 0)
+                            ELSE 0
+                        END
+                    )
+                    FROM Inventory inv
+                    WHERE inv.status IN ({placeholders})
                 ), 0),
                 counted_weight = COALESCE((
                     SELECT SUM(
@@ -387,5 +398,5 @@ class InventoryCountSessionMixin:
                 updated_at = NOW()
             WHERE s.id = %s
             """,
-            (count_id,),
+            tuple(list(statuses) + list(statuses) + [count_id]),
         )
