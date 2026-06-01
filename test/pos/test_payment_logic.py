@@ -117,6 +117,39 @@ class MultiCurrencyPaymentDialogTests(unittest.TestCase):
         self.assertEqual(item["allocated_paid_weight"], 0.0)
         self.assertEqual(item["remaining_weight"], 10.0)
 
+    def test_single_item_partial_cash_checkout_confirms_product_versement(self):
+        manager = SimpleNamespace(
+            currencies=SimpleNamespace(update_exchange_rate=MagicMock()),
+        )
+        item = {
+            "id": 12,
+            "name": "Bague",
+            "item_type": "WEIGHT",
+            "cart_line_total": 1000.0,
+            "cart_sold_weight": 10.0,
+        }
+        dialog = MultiCurrencyPaymentDialog(
+            net_to_pay_base=1000.0,
+            discount_base=0.0,
+            currencies=[{"id": 1, "code": "DZD", "exchange_rate": 1.0, "is_base": True}],
+            manager=manager,
+            client_id=7,
+            cart_items=[item],
+        )
+        self.addCleanup(dialog.close)
+        dialog.table.cellWidget(0, 2).setValue(400)
+
+        with patch(
+            "ui.widgets.sales.multi_currency_dialog.multi_currency_payment_dialog.QMessageBox.question",
+            return_value=QMessageBox.Yes,
+        ):
+            dialog.handle_finish()
+
+        self.assertEqual(dialog.result(), QDialog.Accepted)
+        self.assertEqual(item["allocated_payment"], 400.0)
+        self.assertEqual(item["allocated_paid_weight"], 4.0)
+        self.assertEqual(item["remaining_weight"], 6.0)
+
 
 class CheckoutLogicHarness(POSCheckoutManager):
     def __init__(self):

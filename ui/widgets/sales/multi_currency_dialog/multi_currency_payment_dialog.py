@@ -545,9 +545,13 @@ class MultiCurrencyPaymentDialog(QDialog):
             self.btn_force_paid.hide()
 
     def _prepare_cart_allocations(self, total_value: float, extra_discount: float, remaining: float) -> bool:
+        total_brut = self.net_to_pay_base + self.discount_base
+        final_net = max(0.0, self.net_to_pay_base - float(extra_discount or 0))
+        discount_ratio = (final_net / total_brut) if total_brut > 0 else 1.0
+
         if self.is_forced_paid or remaining <= self.calculator.tolerance:
             for item in self.cart_items:
-                price = float(item.get('cart_line_total', 0))
+                price = float(item.get('cart_line_total', 0)) * discount_ratio
                 is_weight = item.get('item_type', 'WEIGHT') == 'WEIGHT'
                 item['allocated_payment'] = price
                 item['item_status'] = "LIVRÉ"
@@ -556,9 +560,6 @@ class MultiCurrencyPaymentDialog(QDialog):
                 )
                 item['remaining_weight'] = 0.0
             return True
-
-        total_brut = self.net_to_pay_base + self.discount_base
-        discount_ratio = (self.net_to_pay_base / total_brut) if total_brut > 0 else 1.0
 
         for item in self.cart_items:
             if 'original_cart_line_total' not in item:
@@ -571,10 +572,13 @@ class MultiCurrencyPaymentDialog(QDialog):
             from ui.widgets.sales.payment_distribution_dialog import PaymentDistributionDialog
 
         if not PaymentDistributionDialog.requires_distribution(self.cart_items, total_value):
+            if total_value > 0.05:
+                self._apply_direct_cart_allocation(total_value)
+            else:
+                self._prepare_zero_payment_allocations()
             for item in self.cart_items:
                 item['cart_line_total'] = item['original_cart_line_total']
-            MultiCurrencyPaymentDialog._prepare_zero_payment_allocations(self)
-            return total_value > 0.05
+            return True
 
         dist = PaymentDistributionDialog(self.cart_items, total_value, self)
         if dist.exec() != QDialog.Accepted:
@@ -585,6 +589,27 @@ class MultiCurrencyPaymentDialog(QDialog):
         for item in self.cart_items:
             item['cart_line_total'] = item['original_cart_line_total']
         return True
+
+    def _apply_direct_cart_allocation(self, total_value: float):
+        remaining_value = max(0.0, float(total_value or 0))
+        for item in self.cart_items:
+            price = float(item.get('cart_line_total') or 0)
+            payment_amount = min(price, remaining_value)
+            remaining_value = max(0.0, remaining_value - payment_amount)
+
+            item['allocated_payment'] = payment_amount
+            is_weight = item.get('item_type', 'WEIGHT') == 'WEIGHT'
+            if is_weight:
+                weight = float(item.get('cart_sold_weight') or 0.0)
+                item_rate = (price / weight) if weight > 0 else 0.0
+                paid_weight = (payment_amount / item_rate) if item_rate > 0 else 0.0
+                item['allocated_paid_weight'] = round(min(weight, paid_weight), 3)
+                item['remaining_weight'] = round(max(0.0, weight - item['allocated_paid_weight']), 3)
+            else:
+                item['allocated_paid_weight'] = 0.0
+                item['remaining_weight'] = 0.0
+
+            item['item_status'] = "LIVRÉ" if (price - payment_amount) <= 0.05 else "RÉSERVÉ"
 
     def _prepare_zero_payment_allocations(self):
         for item in self.cart_items:
@@ -715,52 +740,8 @@ class MultiCurrencyPaymentDialog(QDialog):
         total_value = self.total_paid_dzd + self.wallet_used
         remaining = self.net_to_pay_base - (total_value + extra_discount)
 
-        if self.is_forced_paid or remaining <= self.calculator.tolerance:
-            for item in self.cart_items:
-                price    = float(item.get('cart_line_total', 0))
-                is_weight = item.get('item_type', 'WEIGHT') == 'WEIGHT'
-                item['allocated_payment']  = price
-                item['item_status']        = "LIVRÉ"
-                item['allocated_paid_weight'] = float(item.get('cart_sold_weight', 0)) if is_weight else 0.0
-                item['remaining_weight']   = 0.0
-        else:
-            # ---------------------------------------------------------
-            # 🟢 التعديل الجديد: تطبيق التخفيض مؤقتاً لواجهة التوزيع
-            # ---------------------------------------------------------
-            total_brut = self.net_to_pay_base + self.discount_base
-            discount_ratio = (self.net_to_pay_base / total_brut) if total_brut > 0 else 1.0
-
-            # 1. نحفظ السعر الأصلي ونطبق السعر الصافي
-            for item in self.cart_items:
-                if 'original_cart_line_total' not in item:
-                    item['original_cart_line_total'] = float(item.get('cart_line_total', 0))
-                item['cart_line_total'] = float(item['original_cart_line_total']) * discount_ratio
-
-            try:
-                from ..payment_distribution_dialog import PaymentDistributionDialog
-            except ImportError:
-                from ui.widgets.sales.payment_distribution_dialog import PaymentDistributionDialog
-
-            needs_distribution = PaymentDistributionDialog.requires_distribution(self.cart_items, total_value)
-            if not needs_distribution:
-                for item in self.cart_items:
-                    item['cart_line_total'] = item['original_cart_line_total']
-                self._prepare_zero_payment_allocations()
-
-            # 2. نفتح واجهة التوزيع (الآن ستقرأ الأسعار المخفضة بشكل صحيح)
-            dist = PaymentDistributionDialog(self.cart_items, total_value, self) if needs_distribution else None
-            
-            if dist is not None and dist.exec() != QDialog.Accepted:
-                # 3. إذا ألغى المستخدم التوزيع، نسترجع الأسعار الأصلية
-                for item in self.cart_items:
-                    item['cart_line_total'] = item['original_cart_line_total']
-                return
-            
-            # 4. إذا تمت الموافقة، نسترجع الأسعار الأصلية أيضاً
-            # لمنع حدوث "تخفيض مزدوج" لاحقاً في pos_checkout_manager
-            for item in self.cart_items:
-                item['cart_line_total'] = item['original_cart_line_total']
-            # ---------------------------------------------------------
+        if not self._prepare_cart_allocations(total_value, extra_discount, remaining):
+            return
 
         if not self._ensure_weighted_wallet_conversion():
             return

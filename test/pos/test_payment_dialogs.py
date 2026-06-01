@@ -73,6 +73,7 @@ class PaymentDistributionLogicTests(unittest.TestCase):
         self.assertTrue(PaymentDistributionDialog.requires_distribution(items, 80))
         self.assertFalse(PaymentDistributionDialog.requires_distribution(items, 150))
         self.assertFalse(PaymentDistributionDialog.requires_distribution(items, 0))
+        self.assertFalse(PaymentDistributionDialog.requires_distribution([items[0]], 80))
 
     def test_fill_remaining_stops_at_selected_item_price(self):
         dialog = DistributionHarness(
@@ -238,6 +239,8 @@ class MultiPaymentHarness:
     _update_weight_label = MultiCurrencyPaymentDialog._update_weight_label
     _update_action_button = MultiCurrencyPaymentDialog._update_action_button
     _prepare_cart_allocations = MultiCurrencyPaymentDialog._prepare_cart_allocations
+    _apply_direct_cart_allocation = MultiCurrencyPaymentDialog._apply_direct_cart_allocation
+    _prepare_zero_payment_allocations = MultiCurrencyPaymentDialog._prepare_zero_payment_allocations
     _ensure_weighted_wallet_conversion = MultiCurrencyPaymentDialog._ensure_weighted_wallet_conversion
     _confirm_final_payment = MultiCurrencyPaymentDialog._confirm_final_payment
     get_result = MultiCurrencyPaymentDialog.get_result
@@ -453,6 +456,24 @@ class MultiCurrencyPaymentDialogTests(unittest.TestCase):
         self.assertEqual(dialog.cart_items[0]["allocated_paid_weight"], 4.0)
         self.assertEqual(dialog.cart_items[1]["allocated_paid_weight"], 0.0)
 
+    def test_single_item_partial_payment_allocates_without_distribution_dialog(self):
+        dialog = MultiPaymentHarness()
+        dialog.cart_items = [{
+            "cart_line_total": 100,
+            "item_type": "WEIGHT",
+            "cart_sold_weight": 5,
+        }]
+
+        with patch("ui.widgets.sales.payment_distribution_dialog.PaymentDistributionDialog") as distribution:
+            distribution.requires_distribution.return_value = False
+            result = dialog._prepare_cart_allocations(40, 0, remaining=60)
+
+        self.assertTrue(result)
+        distribution.assert_not_called()
+        self.assertEqual(dialog.cart_items[0]["allocated_payment"], 40)
+        self.assertEqual(dialog.cart_items[0]["allocated_paid_weight"], 2.0)
+        self.assertEqual(dialog.cart_items[0]["remaining_weight"], 3.0)
+
     def test_zero_payment_does_not_open_distribution_dialog(self):
         dialog = MultiPaymentHarness()
         dialog.cart_items = [{"cart_line_total": 100, "item_type": "WEIGHT", "cart_sold_weight": 3}]
@@ -461,8 +482,10 @@ class MultiCurrencyPaymentDialogTests(unittest.TestCase):
             distribution.requires_distribution.return_value = False
             result = dialog._prepare_cart_allocations(0, 0, remaining=100)
 
-        self.assertFalse(result)
+        self.assertTrue(result)
         distribution.assert_not_called()
+        self.assertEqual(dialog.cart_items[0]["allocated_payment"], 0.0)
+        self.assertEqual(dialog.cart_items[0]["remaining_weight"], 3.0)
 
     def test_cancelled_partial_distribution_restores_original_cart_prices(self):
         dialog = MultiPaymentHarness()

@@ -19,7 +19,13 @@ class PaymentDistributionDialog(QDialog):
     @staticmethod
     def requires_distribution(cart_items, total_paid, tolerance: float = 0.05) -> bool:
         total_paid = float(total_paid or 0)
-        total_cart_price = sum(float(item.get('cart_line_total', 0)) for item in (cart_items or []))
+        payable_items = [
+            item for item in (cart_items or [])
+            if float(item.get('cart_line_total', 0)) > tolerance
+        ]
+        if len(payable_items) <= 1:
+            return False
+        total_cart_price = sum(float(item.get('cart_line_total', 0)) for item in payable_items)
         if total_paid <= tolerance:
             return False
         return total_paid < (total_cart_price - tolerance)
