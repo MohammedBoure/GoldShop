@@ -63,6 +63,10 @@ class WalletSourceSelectionDialog(QDialog):
         rate = float(dep.get("metal_rate_at_payment") or 0.0)
         if rate > 0:
             return rate
+        remaining = WalletSourceSelectionDialog._remaining_amount(dep)
+        available_weight = float(dep.get("available_weight") or 0.0)
+        if remaining > 0 and available_weight > 0:
+            return remaining / available_weight
         amount = float(dep.get("amount") or dep.get("total_amount") or 0.0)
         weight = float(dep.get("purchased_weight") or dep.get("total_weight") or 0.0)
         if amount > 0 and weight > 0:
@@ -71,6 +75,9 @@ class WalletSourceSelectionDialog(QDialog):
 
     @classmethod
     def _available_weight(cls, dep):
+        explicit_weight = float(dep.get("available_weight") or 0.0)
+        if explicit_weight > 0:
+            return explicit_weight
         remaining = cls._remaining_amount(dep)
         rate = cls._source_rate(dep)
         if remaining > 0 and rate > 0:
@@ -93,11 +100,11 @@ class WalletSourceSelectionDialog(QDialog):
         if dep.get("parent_free_versement_id"):
             return False
         versement_type = str(dep.get("versement_type") or "").strip().upper()
-        if versement_type and versement_type != "VERSEMENT_LIBRE":
+        if versement_type and versement_type not in {"VERSEMENT_LIBRE", "VERSEMENT_POIDS"}:
             return False
         source_kind = str(dep.get("source_kind") or "").strip().upper()
         payment_type = str(dep.get("payment_type") or "").strip().upper()
-        if source_kind == "CLIENT_VERSEMENT" and payment_type and payment_type != "VERSEMENT_LIBRE":
+        if source_kind == "CLIENT_VERSEMENT" and payment_type and payment_type not in {"VERSEMENT_LIBRE", "VERSEMENT_POIDS"}:
             return False
         return True
 
@@ -449,6 +456,7 @@ class WalletSourceSelectionDialog(QDialog):
                 "source_free_versement_id": source_free_versement_id,
                 "amount": amount,
                 "source_weight": source_weight,
+                "source_amount": amount,
                 "source_rate": float(data["rate"] or dep.get("metal_rate_at_payment") or 0.0),
                 "source_purity": float(dep.get("metal_purity_at_payment") or 0.0),
                 "is_weighted": source_weight > 0.0005,

@@ -567,7 +567,8 @@ class SalePaymentProcessor:
                                       metal_rate: float, user_id: int,
                                       item_name: str,
                                       source_payment_id: int = None,
-                                      metal_purity_at_payment: float = 0.0) -> bool:
+                                      metal_purity_at_payment: float = 0.0,
+                                      source_amount_to_use: float = None) -> bool:
         conn = None
         try:
             amount_paid = float(amount_paid or 0)
@@ -581,7 +582,7 @@ class SalePaymentProcessor:
             if source_payment_id and not self._reserve_source_free_payment(
                 cursor,
                 source_payment_id,
-                amount_paid,
+                float(Decimal(str(source_amount_to_use or amount_paid))),
             ):
                 conn.rollback()
                 return False

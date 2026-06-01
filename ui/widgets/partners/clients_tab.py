@@ -96,7 +96,7 @@ class ClientsTab(QWidget):
         # مربع البحث الذكي
         search_row = QHBoxLayout()
         self.inp_search = QLineEdit()
-        self.inp_search.setPlaceholderText("🔍 Rechercher client: nom, téléphone, facture, versement ou crédit...")
+        self.inp_search.setPlaceholderText("🔍 Rechercher client: nom, téléphone, facture, VRS/versement ou crédit...")
         apply_touch_input_defaults(self.inp_search)
         self.inp_search.setStyleSheet("font-size: 15px; padding: 8px; border: 1px solid #bdc3c7; border-radius: 5px;")
         self.inp_search.textChanged.connect(self.on_search_text_changed)

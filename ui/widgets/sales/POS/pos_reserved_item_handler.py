@@ -28,7 +28,8 @@ class POSReservedItemHandler:
     def _record_reserved_product_payment(self, client_id, inventory_id, old_sale_id,
                                          amount_paid, applied_discount, paid_weight,
                                          metal_rate, item, source_payment_id=None,
-                                         source_free_versement_id=None):
+                                         source_free_versement_id=None,
+                                         source_amount_to_use=None):
         amount_paid = float(amount_paid or 0)
         if amount_paid <= 0.005:
             return True
@@ -54,17 +55,20 @@ class POSReservedItemHandler:
                 notes=f"Ajouter un paiement au versement: {item.get('name', 'Article')}",
                 source_client_payment_id=self._positive_source_payment_id(source_payment_id),
                 source_free_versement_id=self._positive_source_payment_id(source_free_versement_id),
+                source_amount_to_use=source_amount_to_use,
                 cash_transaction=cash_transaction,
                 inventory_id=inventory_id,
             )
             if payment_id and (source_payment_id or source_free_versement_id):
                 source_payment_id = self._positive_source_payment_id(source_payment_id)
+                source_amount = float(source_amount_to_use or amount_paid)
                 if source_payment_id:
-                    self.manager.client_payments.consume_payment(source_payment_id, amount_paid)
+                    self.manager.client_payments.consume_payment(source_payment_id, source_amount)
                 item.setdefault('_converted_source_payments', []).append({
                     'source_payment_id': source_payment_id,
                     'source_free_versement_id': self._positive_source_payment_id(source_free_versement_id),
                     'amount': amount_paid,
+                    'source_amount': source_amount,
                 })
             return bool(payment_id)
 
@@ -80,6 +84,7 @@ class POSReservedItemHandler:
             item_name=item.get('name', 'Article'),
             source_payment_id=self._positive_source_payment_id(source_payment_id),
             metal_purity_at_payment=float(item.get('metal_purity_at_sale') or 0),
+            source_amount_to_use=source_amount_to_use,
         )
 
     def _offer_facture_for_completed_versement(self, versement_id):
@@ -159,10 +164,14 @@ class POSReservedItemHandler:
                 for app in applications:
                     remaining_to_apply = max(0.0, amount_paid - total_app_amount)
                     raw_app_amount = float(app.get('amount') or 0)
+                    raw_source_amount = float(app.get('source_amount') or raw_app_amount)
                     app_amount = min(raw_app_amount, remaining_to_apply)
+                    app_source_amount = raw_source_amount
                     app_weight = float(app.get('applied_weight') or 0)
                     if raw_app_amount > 0 and app_amount < raw_app_amount:
-                        app_weight = app_weight * (app_amount / raw_app_amount)
+                        ratio = app_amount / raw_app_amount
+                        app_weight = app_weight * ratio
+                        app_source_amount = raw_source_amount * ratio
                     if app_amount <= 0:
                         continue
                     app_discount = (
@@ -175,6 +184,7 @@ class POSReservedItemHandler:
                         app_amount, app_discount, app_weight, app_rate, item,
                         source_payment_id=app.get('source_payment_id'),
                         source_free_versement_id=app.get('source_free_versement_id'),
+                        source_amount_to_use=app_source_amount,
                     )
                     all_success = all_success and ok
                     if ok:

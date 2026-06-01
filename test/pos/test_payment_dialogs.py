@@ -335,12 +335,13 @@ class MultiCurrencyPaymentDialogTests(unittest.TestCase):
 
     def test_wallet_weight_balance_supports_rate_and_legacy_purchase_ratio(self):
         weight = MultiCurrencyPaymentDialog._wallet_weight_balance([
+            {"remaining_amount": 90, "available_weight": 1.5, "metal_rate_at_payment": 0},
             {"remaining_amount": 40, "metal_rate_at_payment": 20},
             {"remaining_amount": 50, "amount": 100, "purchased_weight": 4},
             {"remaining_amount": 10},
         ])
 
-        self.assertEqual(weight, 4.0)
+        self.assertEqual(weight, 5.5)
 
     def test_wallet_plan_consumes_positive_deposits_in_order(self):
         dialog = MultiPaymentHarness()
@@ -418,6 +419,27 @@ class MultiCurrencyPaymentDialogTests(unittest.TestCase):
         self.assertFalse(plan["entries"][0]["is_weighted"])
         self.assertTrue(plan["entries"][1]["is_weighted"])
         self.assertEqual(plan["entries"][1]["source_free_versement_id"], 22)
+        self.assertEqual(plan["weighted_weight"], 0.5)
+
+    def test_wallet_source_selection_dialog_uses_explicit_available_weight(self):
+        dialog = WalletSourceSelectionDialog(
+            [{
+                "id": 1,
+                "source_free_versement_id": 22,
+                "remaining_amount": 5000,
+                "available_weight": 1.0,
+                "versement_type": "VERSEMENT_POIDS",
+            }],
+            max_amount=5000,
+        )
+        self.addCleanup(dialog.close)
+
+        dialog.rows[0]["weight_spin"].setValue(0.5)
+        plan = dialog.get_plan()
+
+        self.assertTrue(plan["entries"][0]["is_weighted"])
+        self.assertEqual(plan["entries"][0]["amount"], 2500.0)
+        self.assertEqual(plan["entries"][0]["source_weight"], 0.5)
         self.assertEqual(plan["weighted_weight"], 0.5)
 
     def test_wallet_source_selection_dialog_filters_unavailable_linked_sources(self):

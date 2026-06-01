@@ -148,6 +148,8 @@ class VersementBackendManagerTests(unittest.TestCase):
         query = cursor.executed[0][0]
         self.assertIn("v.linked_sale_id IS NULL", query)
         self.assertIn("v.source_free_versement_id IS NULL", query)
+        self.assertIn("v.versement_type IN ('VERSEMENT_LIBRE', 'VERSEMENT_POIDS')", query)
+        self.assertIn("available_weight", query)
         self.assertIn("v.available_amount > 0.05", query)
 
     def test_create_sale_transaction_rejects_partial_purchase_as_facture(self):

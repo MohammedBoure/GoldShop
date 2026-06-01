@@ -22,7 +22,8 @@ class ClientPaymentWriteMixin:
                     source_payment_id: Optional[int] = None,
                     versement_operation_id: Optional[int] = None,
                     client_versement_id: Optional[int] = None,
-                    source_free_versement_id: Optional[int] = None) -> Optional[int]:
+                    source_free_versement_id: Optional[int] = None,
+                    source_amount_to_use: Optional[float] = None) -> Optional[int]:
         try:
             amount = float(amount or 0)
             if amount <= 0:
@@ -37,6 +38,7 @@ class ClientPaymentWriteMixin:
                     notes=notes,
                     source_free_versement_id=source_free_versement_id,
                     source_client_payment_id=source_payment_id,
+                    source_amount_to_use=source_amount_to_use,
                 )
 
             with self.db.get_db_connection() as conn:
@@ -47,10 +49,11 @@ class ClientPaymentWriteMixin:
                     inventory_id=inventory_id,
                 )
                 source_payment_id = self._positive_payment_id(source_payment_id)
+                source_amount_dec = self._money(source_amount_to_use) if source_amount_to_use is not None else Decimal(str(amount))
                 if source_payment_id and not self._reserve_source_free_payment(
                     cursor,
                     source_payment_id,
-                    amount,
+                    float(source_amount_dec),
                 ):
                     conn.rollback()
                     logging.warning(

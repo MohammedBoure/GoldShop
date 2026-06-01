@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Dict, List, Optional
 
 from .operations import ensure_versement_number, normalize_document_number
-from .operations import VERSEMENT_LIBRE, VERSEMENT_PRODUIT
+from .operations import VERSEMENT_LIBRE, VERSEMENT_POIDS, VERSEMENT_PRODUIT
 
 
 class ClientVersementWorkflowMixin:
@@ -116,7 +116,8 @@ class ClientVersementWorkflowMixin:
                               source_free_versement_id: Optional[int] = None,
                               source_client_payment_id: Optional[int] = None,
                               payment_method: Optional[str] = None,
-                              inventory_id: Optional[int] = None) -> Optional[int]:
+                              inventory_id: Optional[int] = None,
+                              source_amount_to_use: Optional[float] = None) -> Optional[int]:
         """Add an internal PAIEMENT_VERSEMENT to an existing top-level VERSEMENT."""
         conn = None
         try:
@@ -139,6 +140,7 @@ class ClientVersementWorkflowMixin:
                 source_client_payment_id=source_client_payment_id,
                 payment_method=payment_method,
                 inventory_id=inventory_id,
+                source_amount_to_use=source_amount_to_use,
             )
             conn.commit()
             return payment_id
@@ -207,7 +209,7 @@ class ClientVersementWorkflowMixin:
             return None
 
     def get_available_free_versements(self, client_id: int) -> List[Dict]:
-        """Return only available top-level VERSEMENT_LIBRE balances."""
+        """Return available top-level free money and weight balances."""
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
@@ -218,10 +220,17 @@ class ClientVersementWorkflowMixin:
                         v.versement_sequence AS document_sequence,
                         v.versement_number AS document_number,
                         v.source_free_versement_id AS parent_free_versement_id,
-                        v.available_amount AS remaining_amount
+                        v.available_amount AS remaining_amount,
+                        CASE
+                            WHEN COALESCE(v.total_weight, 0) > 0
+                                 AND COALESCE(v.total_amount, 0) > 0
+                                 AND COALESCE(v.available_amount, 0) > 0
+                            THEN ROUND(v.total_weight * (v.available_amount / v.total_amount), 3)
+                            ELSE 0
+                        END AS available_weight
                     FROM ClientVersements v
                     WHERE v.client_id = %s
-                      AND v.versement_type = 'VERSEMENT_LIBRE'
+                      AND v.versement_type IN ('VERSEMENT_LIBRE', 'VERSEMENT_POIDS')
                       AND v.status IN ('OPEN', 'PAID')
                       AND v.linked_sale_id IS NULL
                       AND v.source_free_versement_id IS NULL
@@ -282,7 +291,7 @@ class ClientVersementWorkflowMixin:
             FOR UPDATE
         """, (versement_id,))
         source = cursor.fetchone()
-        if not source or str(source.get("versement_type") or "").upper() != VERSEMENT_LIBRE:
+        if not source or str(source.get("versement_type") or "").upper() not in {VERSEMENT_LIBRE, VERSEMENT_POIDS}:
             return False
         total_amount = Decimal(str(source.get("total_amount") or 0))
         used_amount = Decimal(str(source.get("used_amount") or 0))
@@ -304,8 +313,13 @@ class ClientVersementWorkflowMixin:
                                   source_free_versement_id: Optional[int] = None,
                                   source_client_payment_id: Optional[int] = None,
                                   payment_method: Optional[str] = None,
-                                  inventory_id: Optional[int] = None) -> int:
+                                  inventory_id: Optional[int] = None,
+                                  source_amount_to_use: Optional[float] = None) -> int:
         amount_dec = self._money(amount)
+        source_amount_dec = (
+            self._money(source_amount_to_use)
+            if source_amount_to_use is not None else amount_dec
+        )
         paid_weight_dec = self._weight(paid_weight)
         cursor.execute("""
             SELECT id, client_id, versement_type, status, total_amount, paid_amount, total_weight, paid_weight
@@ -322,7 +336,7 @@ class ClientVersementWorkflowMixin:
         if source_free_versement_id and not self._reserve_source_free_versement(
             cursor,
             source_free_versement_id,
-            float(amount_dec),
+            float(source_amount_dec),
         ):
             raise ValueError(f"Free versement balance is not available: {source_free_versement_id}")
 

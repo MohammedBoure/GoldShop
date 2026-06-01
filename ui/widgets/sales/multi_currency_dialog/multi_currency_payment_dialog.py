@@ -94,9 +94,12 @@ class MultiCurrencyPaymentDialog(QDialog):
         for dep in deposits or []:
             amount = float(dep.get('amount') or 0)
             remaining = float(dep.get('remaining_amount') or 0)
+            available_weight = float(dep.get('available_weight') or 0)
             rate = float(dep.get('metal_rate_at_payment') or 0)
             purchased_weight = float(dep.get('purchased_weight') or 0)
-            if rate > 0:
+            if available_weight > 0:
+                total_weight += available_weight
+            elif rate > 0:
                 total_weight += remaining / rate
             elif purchased_weight > 0 and amount > 0:
                 total_weight += purchased_weight * (remaining / amount)
@@ -217,6 +220,10 @@ class MultiCurrencyPaymentDialog(QDialog):
     def _deposit_weight_for_amount(dep, amount_to_use: float) -> float:
         if amount_to_use <= 0:
             return 0.0
+        available = MultiCurrencyPaymentDialog._deposit_remaining_amount(dep)
+        available_weight = float(dep.get('available_weight') or 0)
+        if available > 0 and available_weight > 0:
+            return available_weight * (min(amount_to_use, available) / available)
         rate = float(dep.get('metal_rate_at_payment') or 0)
         if rate > 0:
             return amount_to_use / rate
@@ -245,12 +252,16 @@ class MultiCurrencyPaymentDialog(QDialog):
             amount_to_use = min(available, remaining)
             weight_to_use = self._deposit_weight_for_amount(dep, amount_to_use)
             source_free_versement_id = dep.get('source_free_versement_id')
+            source_rate = float(dep.get('metal_rate_at_payment') or 0)
+            if source_rate <= 0 and amount_to_use > 0 and weight_to_use > 0:
+                source_rate = amount_to_use / weight_to_use
             entry = {
                 'source_payment_id': None if source_free_versement_id else dep.get('id'),
                 'source_free_versement_id': source_free_versement_id,
                 'amount': round(amount_to_use, 2),
+                'source_amount': round(amount_to_use, 2),
                 'source_weight': round(weight_to_use, 3),
-                'source_rate': float(dep.get('metal_rate_at_payment') or 0),
+                'source_rate': source_rate,
                 'source_purity': float(dep.get('metal_purity_at_payment') or 0),
                 'is_weighted': weight_to_use > 0,
             }

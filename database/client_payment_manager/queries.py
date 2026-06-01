@@ -14,7 +14,14 @@ class ClientPaymentReadMixin:
                 query_cp = """
                     SELECT cp.*, i.name as product_name,
                            vo.operation_number,
-                           vo.id as versement_operation_id
+                           vo.id as versement_operation_id,
+                           CASE
+                               WHEN COALESCE(cp.purchased_weight, 0) > 0
+                                    AND COALESCE(cp.amount, 0) > 0
+                                    AND COALESCE(cp.remaining_amount, 0) > 0
+                               THEN ROUND(cp.purchased_weight * (cp.remaining_amount / cp.amount), 3)
+                               ELSE 0
+                           END as available_weight
                     FROM ClientPayments cp
                     LEFT JOIN Inventory i ON cp.inventory_id = i.id
                     LEFT JOIN VersementOperations vo ON cp.versement_operation_id = vo.id

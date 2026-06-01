@@ -362,6 +362,10 @@ class POSCheckoutHelperTests(unittest.TestCase):
         self.assertEqual(MultiCurrencyPaymentDialog._deposit_remaining_amount({"remaining_amount": 70}), 70.0)
         self.assertEqual(POSCheckoutManager._deposit_remaining_amount({"amount": 100, "used_amount": 30}), 70.0)
         self.assertEqual(
+            POSCheckoutManager._deposit_weight_for_amount({"remaining_amount": 100, "available_weight": 2}, 25),
+            0.5,
+        )
+        self.assertEqual(
             POSCheckoutManager._deposit_weight_for_amount({"metal_rate_at_payment": 10}, 25),
             2.5,
         )
@@ -387,6 +391,21 @@ class POSCheckoutHelperTests(unittest.TestCase):
         self.assertEqual(plan["weighted_weight"], 2.0)
         self.assertTrue(plan["entries"][0]["is_weighted"])
         self.assertFalse(plan["entries"][1]["is_weighted"])
+
+    def test_wallet_plan_consumption_sources_preserve_manual_source_amount(self):
+        plan = {
+            "entries": [
+                {"source_payment_id": 7, "amount": 120, "source_amount": 100},
+                {"source_free_versement_id": 12, "amount": 60, "source_amount": 50},
+            ]
+        }
+
+        sources = POSCheckoutManager._wallet_plan_consumption_sources(plan)
+
+        self.assertEqual(sources[0]["id"], 7)
+        self.assertEqual(sources[0]["remaining_amount"], 100.0)
+        self.assertEqual(sources[1]["source_free_versement_id"], 12)
+        self.assertEqual(sources[1]["remaining_amount"], 50.0)
 
     def test_item_purity_uses_first_valid_purity_or_standard_gold(self):
         self.assertEqual(POSCheckoutManager._item_purity({"metal_purity": "875"}), 875.0)
@@ -415,6 +434,36 @@ class POSCheckoutHelperTests(unittest.TestCase):
         self.assertEqual(items[0]["weighted_wallet_amount"], 30.0)
         self.assertEqual(items[0]["wallet_source_applications"][0]["source_payment_id"], 41)
         self.assertEqual(items[0]["wallet_source_applications"][0]["applied_weight"], 3.0)
+
+    def test_weighted_wallet_conversion_values_source_weight_at_product_rate(self):
+        harness = CheckoutLogicHarness()
+        items = [{
+            "cart_sold_weight": 1,
+            "cart_line_total": 120,
+            "allocated_payment": 100,
+            "item_discount_ratio": 1,
+            "metal_purity": 750,
+            "item_status": "RESERVED",
+        }]
+        plan = {
+            "entries": [{
+                "source_payment_id": 41, "amount": 100, "source_amount": 100,
+                "source_weight": 1, "source_purity": 750, "source_rate": 100,
+                "is_weighted": True,
+            }]
+        }
+
+        harness._apply_weighted_wallet_conversion_result(
+            items, plan, [{"item_index": 0, "weighted_amount": 100, "product_weight": 1, "source_weight": 1}]
+        )
+
+        app = items[0]["wallet_source_applications"][0]
+        self.assertEqual(items[0]["allocated_payment"], 120.0)
+        self.assertEqual(items[0]["allocated_paid_weight"], 1.0)
+        self.assertEqual(items[0]["weighted_wallet_amount"], 120.0)
+        self.assertEqual(items[0]["weighted_wallet_source_amount"], 100.0)
+        self.assertEqual(app["amount"], 120.0)
+        self.assertEqual(app["source_amount"], 100.0)
 
     def test_weighted_wallet_legacy_distribution_ignores_piece_items(self):
         harness = CheckoutLogicHarness()
