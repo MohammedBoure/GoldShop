@@ -1,0 +1,113 @@
+import unittest
+from unittest.mock import MagicMock
+
+from database import LabDataManager
+import database.inventory_count_manager as count_module
+from database.inventory_count_manager import InventoryCountManager
+from test.support import FakeConnection, FakeDB, ScriptedCursor
+
+
+class InventoryCountManagerTests(unittest.TestCase):
+    def _queries(self, cursor):
+        return "\n".join(query for query, _params in cursor.executed)
+
+    def test_create_session_reserves_number_snapshots_inventory_and_updates_summary(self):
+        cursor = ScriptedCursor(
+            responses=[
+                [],
+                [],
+                {"count_sequence": 5},
+            ],
+            lastrowid=31,
+        )
+        conn = FakeConnection(cursor)
+        manager = InventoryCountManager(FakeDB(conn))
+
+        count_id = manager.create_session(user_id=4, notes="Inventaire general")
+
+        queries = self._queries(cursor)
+        self.assertEqual(count_id, 31)
+        self.assertIn("InventoryCountDocumentSequence", queries)
+        self.assertIn("INSERT INTO InventoryCountSessions", queries)
+        self.assertIn("INSERT IGNORE INTO InventoryCountItems", queries)
+        self.assertIn("UPDATE InventoryCountSessions", queries)
+        self.assertEqual(conn.transactions, 1)
+        self.assertEqual(conn.commits, 1)
+
+    def test_count_inventory_item_marks_difference_and_refreshes_summary(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "id": 11,
+                    "count_id": 3,
+                    "inventory_id": 7,
+                    "snapshot_item_type": "WEIGHT",
+                    "expected_remaining_weight": 5,
+                    "expected_remaining_quantity": 0,
+                }
+            ]
+        )
+        conn = FakeConnection(cursor)
+        manager = InventoryCountManager(FakeDB(conn))
+
+        ok = manager.count_inventory_item(3, 7, counted_weight=4.5, user_id=2)
+
+        updates = [
+            (query, params)
+            for query, params in cursor.executed
+            if "UPDATE InventoryCountItems" in query and "count_status = %s" in query
+        ]
+        self.assertTrue(ok)
+        self.assertEqual(updates[0][1][0], "DIFFERENT")
+        self.assertEqual(updates[0][1][1], 4.5)
+        self.assertEqual(updates[0][1][3], "MANUAL")
+        self.assertEqual(conn.commits, 1)
+
+    def test_count_unknown_barcode_records_extra_physical_item(self):
+        cursor = ScriptedCursor(responses=[[], []], lastrowid=99)
+        conn = FakeConnection(cursor)
+        manager = InventoryCountManager(FakeDB(conn))
+
+        result = manager.count_barcode(8, "NEW-001", counted_weight=2.75, observed_name="Piece inconnue")
+
+        queries = self._queries(cursor)
+        self.assertEqual(result, "EXTRA")
+        self.assertIn("SELECT *\n                FROM InventoryCountItems", queries)
+        self.assertIn("INSERT INTO InventoryCountExtraItems", queries)
+        self.assertIn("UPDATE InventoryCountSessions", queries)
+        self.assertEqual(conn.commits, 1)
+
+    def test_apply_mark_lost_updates_inventory_and_records_adjustment(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {"id": 44, "count_id": 6, "inventory_id": 12},
+                {"id": 12, "barcode": "A12", "name": "Bague", "status": "Available"},
+            ],
+            lastrowid=501,
+        )
+        conn = FakeConnection(cursor)
+        manager = InventoryCountManager(FakeDB(conn))
+
+        adjustment_id = manager.apply_adjustment(
+            6,
+            "MARK_LOST",
+            count_item_id=44,
+            user_id=3,
+            notes="Absent physiquement",
+        )
+
+        queries = self._queries(cursor)
+        self.assertEqual(adjustment_id, 501)
+        self.assertIn("UPDATE Inventory", queries)
+        self.assertIn("status = 'Lost'", queries)
+        self.assertIn("INSERT INTO InventoryCountAdjustments", queries)
+        self.assertEqual(conn.commits, 1)
+
+    def test_lab_data_manager_exposes_inventory_counts_manager(self):
+        manager = LabDataManager(MagicMock())
+
+        self.assertIsInstance(manager.inventory_counts, count_module.InventoryCountManager)
+
+
+if __name__ == "__main__":
+    unittest.main()
