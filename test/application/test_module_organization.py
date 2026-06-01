@@ -10,6 +10,8 @@ from flask import Flask
 
 import database.base as database_base
 import database.client_manager as client_module
+import database.client_command_payments_manager as command_payments_module
+import database.client_commands_manager as commands_module
 import database.client_payment_manager as payment_module
 import database.client_versement_items_manager as versement_items_module
 import database.client_versement_payments_manager as versement_payments_module
@@ -87,6 +89,12 @@ class CompatibilityAliasTests(unittest.TestCase):
             versements_module.ClientVersementsManager,
         ))
 
+    def test_table_aligned_command_managers_keep_shared_implementation(self):
+        self.assertTrue(issubclass(
+            command_payments_module.ClientCommandPaymentsManager,
+            commands_module.ClientCommandsManager,
+        ))
+
     def test_lab_data_manager_exposes_table_aligned_versement_accessors(self):
         from database import LabDataManager
 
@@ -99,6 +107,11 @@ class CompatibilityAliasTests(unittest.TestCase):
         self.assertIsInstance(
             manager.client_versement_payments,
             versement_payments_module.ClientVersementPaymentsManager,
+        )
+        self.assertIsInstance(manager.client_commands, commands_module.ClientCommandsManager)
+        self.assertIsInstance(
+            manager.client_command_payments,
+            command_payments_module.ClientCommandPaymentsManager,
         )
 
 

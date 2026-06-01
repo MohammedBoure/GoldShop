@@ -15,6 +15,9 @@ from .versement_operations import (
 )
 
 
+CLIENT_COMMAND = "CLIENT_COMMAND"
+
+
 CLIENT_OPERATION_ALIASES = {
     "FACTURE": FACTURE_VENTE,
     "FACTURE_VENTE": FACTURE_VENTE,
@@ -28,6 +31,9 @@ CLIENT_OPERATION_ALIASES = {
     "CREDIT_CLIENT": CREDIT_CLIENT,
     "LEGACY_CLIENT_CREDIT": CREDIT_CLIENT,
     "CREDIT_CLIENT_PAYMENT": CREDIT_CLIENT,
+    "CLIENT_COMMAND": CLIENT_COMMAND,
+    "COMMANDE_CLIENT": CLIENT_COMMAND,
+    "COMMAND": CLIENT_COMMAND,
 }
 
 
@@ -42,6 +48,9 @@ DEFAULT_CLIENT_OPERATION_BY_TRANSACTION = {
     "CREDIT_CLIENT": CREDIT_CLIENT,
     "LEGACY_CLIENT_CREDIT": CREDIT_CLIENT,
     "CREDIT_CLIENT_PAYMENT": CREDIT_CLIENT,
+    "CLIENT_COMMAND": CLIENT_COMMAND,
+    "CLIENT_COMMAND_PAYMENT": CLIENT_COMMAND,
+    "COMMANDE_CLIENT": CLIENT_COMMAND,
 }
 
 
@@ -90,6 +99,8 @@ class CashBoxManager:
                         related_payment_id: int = None,
                         related_client_versement_id: int = None,
                         related_client_versement_payment_id: int = None,
+                        related_client_command_id: int = None,
+                        related_client_command_payment_id: int = None,
                         related_expense_id: int = None,
                         related_supplier_transaction_id: int = None,
                         transfer_related_id: int = None,
@@ -112,12 +123,14 @@ class CashBoxManager:
                     (transaction_date, location_id, currency_id, amount, transaction_type, client_operation_type,
                      description, session_id, related_sale_id, related_payment_id,
                      related_client_versement_id, related_client_versement_payment_id,
+                     related_client_command_id, related_client_command_payment_id,
                      related_expense_id, related_supplier_transaction_id, transfer_related_id, client_id)
-                    VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    VALUES (NOW(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """
                 params = (location_id, currency_id, amount, transaction_type, 
                           client_operation_type, description, session_id, related_sale_id, related_payment_id,
                           related_client_versement_id, related_client_versement_payment_id,
+                          related_client_command_id, related_client_command_payment_id,
                           related_expense_id, related_supplier_transaction_id, transfer_related_id, client_id)
                 
                 cursor.execute(query, params)
@@ -277,6 +290,22 @@ class CashBoxManager:
             related_client_versement_payment_id=versement_payment_id,
             client_id=client_id,
             client_operation_type=client_operation_type,
+        )
+
+    def register_client_command_payment(self, location_id: int, currency_id: int, amount: float,
+                                        command_id: int, command_payment_id: int,
+                                        client_id: int = None):
+        """Encaissement d'un paiement de commande client."""
+        return self.add_transaction(
+            location_id,
+            currency_id,
+            abs(amount),
+            'CLIENT_COMMAND_PAYMENT',
+            f"Paiement commande client #{command_id}",
+            related_client_command_id=command_id,
+            related_client_command_payment_id=command_payment_id,
+            client_id=client_id,
+            client_operation_type=CLIENT_COMMAND,
         )
 
     def register_expense(self, location_id: int, currency_id: int, amount: float, 
