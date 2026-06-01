@@ -85,6 +85,8 @@ class InventoryCountUiAccessTests(unittest.TestCase):
             self.assertEqual(view.items_table.columnCount(), 10)
             self.assertEqual(view.extras_table.columnCount(), 9)
             self.assertEqual(view.adjustments_table.columnCount(), 8)
+            self.assertFalse(hasattr(view, "item_search"))
+            self.assertFalse(hasattr(view, "extra_barcode"))
             self.assertEqual(view.btn_new.property("permission_key"), "inventory_count_create")
             self.assertEqual(view.btn_scan.property("permission_key"), "inventory_count_count")
             self.assertEqual(view.btn_create_from_extra.property("permission_key"), "inventory_count_adjust")

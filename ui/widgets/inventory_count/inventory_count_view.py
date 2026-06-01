@@ -550,8 +550,6 @@ class InventoryCountView(QWidget):
         self.item_status = QComboBox()
         for label, value in ITEM_STATUSES:
             self.item_status.addItem(label, value)
-        self.item_search = QLineEdit()
-        self.item_search.setPlaceholderText("Chercher article, barcode...")
         self.counted_weight = self._double_spin(" g", maximum=999999)
         self.counted_quantity = QSpinBox()
         self.counted_quantity.setRange(0, 999999)
@@ -559,12 +557,10 @@ class InventoryCountView(QWidget):
         self.btn_missing = self._button("Manquant", "fa5s.question-circle", "inventory_count_count")
         self.btn_ignore_item = self._button("Ignorer", "fa5s.ban", "inventory_count_count")
         self.btn_reset_item = self._button("Reset", "fa5s.undo", "inventory_count_count")
-        for widget in (self.item_status, self.item_search, self.counted_weight, self.counted_quantity):
+        for widget in (self.item_status, self.counted_weight, self.counted_quantity):
             apply_touch_input_defaults(widget)
         action_layout.addWidget(QLabel("Filtre:"), 0, 0)
-        action_layout.addWidget(self.item_status, 0, 1)
-        action_layout.addWidget(QLabel("Recherche:"), 0, 2)
-        action_layout.addWidget(self.item_search, 0, 3, 1, 3)
+        action_layout.addWidget(self.item_status, 0, 1, 1, 3)
         action_layout.addWidget(QLabel("Poids:"), 1, 0)
         action_layout.addWidget(wrap_with_numpad(self, self.counted_weight, "Poids compte", allow_decimal=True), 1, 1)
         action_layout.addWidget(QLabel("Quantite:"), 1, 2)
@@ -655,7 +651,6 @@ class InventoryCountView(QWidget):
         self.extra_status = QComboBox()
         for label, value in EXTRA_STATUSES:
             self.extra_status.addItem(label, value)
-        self.extra_barcode = QLineEdit()
         self.extra_name = QLineEdit()
         self.extra_type = QComboBox()
         self.extra_type.addItem("Poids", "WEIGHT")
@@ -667,7 +662,6 @@ class InventoryCountView(QWidget):
         self.btn_add_extra = self._button("Ajouter element", "fa5s.plus", "inventory_count_extra", primary=True)
         for widget in (
             self.extra_status,
-            self.extra_barcode,
             self.extra_name,
             self.extra_type,
             self.extra_weight,
@@ -676,10 +670,8 @@ class InventoryCountView(QWidget):
             apply_touch_input_defaults(widget)
         form.addWidget(QLabel("Filtre:"), 0, 0)
         form.addWidget(self.extra_status, 0, 1)
-        form.addWidget(QLabel("Barcode:"), 0, 2)
-        form.addWidget(self.extra_barcode, 0, 3)
-        form.addWidget(QLabel("Nom:"), 0, 4)
-        form.addWidget(self.extra_name, 0, 5)
+        form.addWidget(QLabel("Nom:"), 0, 2)
+        form.addWidget(self.extra_name, 0, 3, 1, 3)
         form.addWidget(QLabel("Type:"), 1, 0)
         form.addWidget(self.extra_type, 1, 1)
         form.addWidget(QLabel("Poids:"), 1, 2)
@@ -786,7 +778,6 @@ class InventoryCountView(QWidget):
         self.barcode_input.returnPressed.connect(self.count_barcode)
         self.barcode_input.textChanged.connect(self._on_barcode_text_changed)
         self.item_status.currentIndexChanged.connect(self.refresh_items)
-        self.item_search.returnPressed.connect(self.refresh_items)
         self.checked_items_table.itemSelectionChanged.connect(self._on_count_item_selected)
         self.remaining_items_table.itemSelectionChanged.connect(self._on_count_item_selected)
         self.items_table.itemSelectionChanged.connect(self._on_count_item_selected)
@@ -1031,7 +1022,7 @@ class InventoryCountView(QWidget):
             rows = service.get_count_items(
                 session_id,
                 status=None,
-                search_text=self.item_search.text().strip(),
+                search_text="",
                 limit=1000,
             )
         except Exception as exc:
@@ -1419,7 +1410,6 @@ class InventoryCountView(QWidget):
                 self.extra_status.setCurrentIndex(0)
             else:
                 self.item_status.setCurrentIndex(0)
-                self.item_search.clear()
             self.barcode_input.clear()
             self._load_session_details(session_id)
             self._show_scan_result(result, barcode, item=item, extra=extra)
@@ -1465,7 +1455,7 @@ class InventoryCountView(QWidget):
             return
         extra_id = self._service().add_extra_item(
             session_id,
-            observed_barcode=self.extra_barcode.text().strip() or None,
+            observed_barcode=None,
             observed_name=self.extra_name.text().strip() or None,
             observed_item_type=self.extra_type.currentData(),
             observed_weight=self.extra_weight.value(),
@@ -1475,7 +1465,6 @@ class InventoryCountView(QWidget):
         if not extra_id:
             QMessageBox.critical(self, "Inventaire physique", "Impossible d'ajouter l'element en trop.")
             return
-        self.extra_barcode.clear()
         self.extra_name.clear()
         self.extra_weight.setValue(0)
         self.extra_quantity.setValue(1)
