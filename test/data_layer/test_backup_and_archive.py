@@ -481,6 +481,48 @@ class ClientCreditSchemaTests(unittest.TestCase):
         self.assertIn("ALTER TABLE LegacySupplierCreditRows ADD COLUMN ledger_domain", statements)
 
 
+class ClientCommandSchemaTests(unittest.TestCase):
+    def test_schema_defines_client_commands_for_future_product_orders(self):
+        sales_sql = "\n".join(INVENTORY_SALES_TABLE_QUERIES)
+
+        self.assertIn("CREATE TABLE IF NOT EXISTS ClientCommandDocumentSequence", sales_sql)
+        self.assertIn("CREATE TABLE IF NOT EXISTS ClientCommands", sales_sql)
+        for column in (
+            "client_id INT NOT NULL",
+            "command_date DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP",
+            "expected_delivery_date DATE NULL",
+            "status ENUM('PENDING', 'CONFIRMED', 'IN_PROGRESS', 'READY', 'DELIVERED', 'CANCELLED')",
+            "total_amount DECIMAL(15, 2) NOT NULL DEFAULT 0",
+            "paid_amount DECIMAL(15, 2) NOT NULL DEFAULT 0",
+            "remaining_amount DECIMAL(15, 2)",
+            "payment_status ENUM('UNPAID', 'PARTIAL', 'PAID')",
+            "product_name VARCHAR(200) NOT NULL",
+            "item_type ENUM('WEIGHT', 'PIECE') NOT NULL DEFAULT 'WEIGHT'",
+            "metal_cost_per_gram DECIMAL(10, 2) DEFAULT 0",
+            "labor_cost_per_gram DECIMAL(10, 2) DEFAULT 0",
+            "profit_margin DECIMAL(10, 2) DEFAULT 0",
+            "margin_type ENUM('FIXED', 'PERCENTAGE') DEFAULT 'FIXED'",
+            "selling_price DECIMAL(15, 2) DEFAULT 0",
+            "product_payload_json JSON NULL",
+            "linked_inventory_id INT NULL",
+            "linked_sale_id INT NULL",
+        ):
+            self.assertIn(column, sales_sql)
+
+        self.assertIn("FOREIGN KEY (client_id) REFERENCES Clients(id) ON DELETE CASCADE", sales_sql)
+        self.assertIn("FOREIGN KEY (linked_inventory_id) REFERENCES Inventory(id) ON DELETE SET NULL", sales_sql)
+        self.assertIn("FOREIGN KEY (linked_sale_id) REFERENCES Sales(id) ON DELETE SET NULL", sales_sql)
+        self.assertIn("idx_client_commands_client_status", sales_sql)
+        self.assertIn("idx_client_commands_expected_delivery", sales_sql)
+        self.assertIn("ALTER TABLE ClientCommands ADD COLUMN product_payload_json", sales_sql)
+
+    def test_backup_restore_order_keeps_client_commands_after_sales_entities(self):
+        self.assertLess(TABLE_IMPORT_ORDER.index("Clients"), TABLE_IMPORT_ORDER.index("ClientCommands"))
+        self.assertLess(TABLE_IMPORT_ORDER.index("Inventory"), TABLE_IMPORT_ORDER.index("ClientCommands"))
+        self.assertLess(TABLE_IMPORT_ORDER.index("Sales"), TABLE_IMPORT_ORDER.index("ClientCommands"))
+        self.assertLess(TABLE_IMPORT_ORDER.index("ClientCommands"), TABLE_IMPORT_ORDER.index("VersementOperations"))
+
+
 class SupplierOperationLedgerSchemaTests(unittest.TestCase):
     def test_schema_defines_account_operation_lines_and_non_destructive_transaction_links(self):
         partner_sql = "\n".join(PARTNER_TABLE_QUERIES)

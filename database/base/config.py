@@ -63,7 +63,8 @@ TABLE_IMPORT_ORDER = [
     'PartnerInitialBalances',
     'SupplierOperations', 'SupplierOperationLines', 'TreasuryMetals',
     'RegisterSessions', 'SessionAudits', 'SessionAuditDetails', 'SessionReconciliations',
-    'Inventory', 'Sales', 'SaleItems', 'VersementOperations', 'ClientPayments', 'ClientWalletTransactions',
+    'Inventory', 'Sales', 'SaleItems', 'ClientCommands',
+    'VersementOperations', 'ClientPayments', 'ClientWalletTransactions',
     'Repairs', 'SupplierTransactions', 'Expenses', 'MoneyTransactions',
     'ClientGoldDeposits', 'ProductHistory', 'SystemLogs', 'BlackMarketRates'
 ]
