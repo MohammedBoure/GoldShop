@@ -23,10 +23,13 @@ _COLUMN_ORDER_RESTORED_KEY_PROP = "_goldshop_table_column_order_restored_key"
 _COLUMN_ORDER_KEY_PROP = "_goldshop_table_column_order_key"
 _MODEL_ID_PROP = "_goldshop_full_table_display_model_id"
 _RESIZE_PENDING_PROP = "_goldshop_full_table_display_resize_pending"
+_RESIZE_SIGNATURE_PROP = "_goldshop_full_table_display_resize_signature"
 _OPT_OUT_PROP = "goldshop_table_auto_width_disabled"
 _SCROLL_OPT_OUT_PROP = "goldshop_table_touch_scroll_disabled"
 _COLUMN_ORDER_OPT_OUT_PROP = "goldshop_table_column_order_disabled"
 _COLUMN_ORDER_KEY_OVERRIDE_PROP = "goldshop_table_layout_key"
+_RESIZE_DELAY_MS = 120
+_RESIZE_CONTENTS_PRECISION = 80
 
 _RUNTIME_DIR = "runtime"
 _SETTINGS_FILE = os.path.join(_RUNTIME_DIR, "table_layouts.ini")
@@ -50,6 +53,8 @@ def configure_table_display(table: QTableView) -> None:
     if table.property(_OPT_OUT_PROP):
         return
 
+    first_configure = not bool(table.property(_CONFIGURED_PROP))
+
     table.setWordWrap(False)
     table.setTextElideMode(Qt.ElideNone)
     table.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
@@ -60,14 +65,15 @@ def configure_table_display(table: QTableView) -> None:
         header.setStretchLastSection(False)
         header.setDefaultSectionSize(max(header.defaultSectionSize(), 110))
         header.setMinimumSectionSize(max(header.minimumSectionSize(), 70))
-        header.setResizeContentsPrecision(-1)
-        header.setSectionResizeMode(QHeaderView.ResizeToContents)
+        header.setResizeContentsPrecision(_RESIZE_CONTENTS_PRECISION)
+        header.setSectionResizeMode(QHeaderView.Interactive)
 
-    if not table.property(_CONFIGURED_PROP):
+    if first_configure:
         table.setProperty(_CONFIGURED_PROP, True)
 
-    _connect_model_signals(table)
-    schedule_table_resize(table)
+    model_changed = _connect_model_signals(table)
+    if first_configure or model_changed:
+        schedule_table_resize(table)
 
 
 def configure_table_column_order(table: QTableView) -> None:
@@ -276,20 +282,22 @@ def _object_path(obj: QObject) -> str:
     return ">".join(reversed(parts))
 
 
-def _connect_model_signals(table: QTableView) -> None:
+def _connect_model_signals(table: QTableView) -> bool:
     model = table.model()
     if model is None:
-        return
+        return False
 
     model_id = str(id(model))
     if table.property(_MODEL_ID_PROP) == model_id:
-        return
+        return False
 
     table.setProperty(_MODEL_ID_PROP, model_id)
+    table.setProperty(_RESIZE_SIGNATURE_PROP, "")
     for signal_name in ("columnsInserted", "columnsRemoved", "headerDataChanged", "modelReset", "layoutChanged"):
         signal = getattr(model, signal_name, None)
         if signal is not None:
             signal.connect(lambda *_, table=table: _handle_table_structure_changed(table))
+    return True
 
 
 def _handle_table_structure_changed(table: QTableView) -> None:
@@ -307,7 +315,7 @@ def schedule_table_resize(table: QTableView) -> None:
             return
 
         table.setProperty(_RESIZE_PENDING_PROP, True)
-        QTimer.singleShot(0, lambda table=table: _resize_table_columns(table))
+        QTimer.singleShot(_RESIZE_DELAY_MS, lambda table=table: _resize_table_columns(table))
     except RuntimeError:
         pass
 
@@ -318,10 +326,31 @@ def _resize_table_columns(table: QTableView) -> None:
         if table.property(_OPT_OUT_PROP):
             return
 
+        signature = _table_resize_signature(table)
+        if table.property(_RESIZE_SIGNATURE_PROP) == signature:
+            return
+
         header = table.horizontalHeader()
         if header:
             header.setStretchLastSection(False)
+            header.setResizeContentsPrecision(_RESIZE_CONTENTS_PRECISION)
             header.setSectionResizeMode(QHeaderView.ResizeToContents)
         table.resizeColumnsToContents()
+        if header:
+            header.setSectionResizeMode(QHeaderView.Interactive)
+        table.setProperty(_RESIZE_SIGNATURE_PROP, signature)
     except RuntimeError:
         pass
+
+
+def _table_resize_signature(table: QTableView) -> str:
+    model = table.model()
+    if model is None:
+        return "no-model"
+    try:
+        rows = model.rowCount()
+        columns = model.columnCount()
+    except RuntimeError:
+        rows = 0
+        columns = 0
+    return f"{id(model)}:{rows}:{columns}:{_table_column_signature(table)}"

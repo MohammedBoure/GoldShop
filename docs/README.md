@@ -1,8 +1,8 @@
 # وثائق GoldShop
 
 هذا المجلد هو المرجع التشغيلي والتقني لتطبيق GoldShop. توثق الملفات
-السلوك الموجود في الكود بتاريخ **2026-05-26**، وتفصل بين الوظائف المنفذة
-والتوصيات اللازمة قبل التشغيل التجاري.
+السلوك الموجود في الكود، وتفصل بين الوظائف المنفذة والتصاميم المطلوبة قبل
+التشغيل التجاري. آخر تحديث لتصميم `VERSEMENT` المطلوب: **2026-06-01**.
 
 ## مسار القراءة
 
@@ -19,7 +19,9 @@
 | --- | --- |
 | [installation-and-configuration.md](installation-and-configuration.md) | تثبيت البيئة، إعداد MySQL، `config.json`، الطابعات وبناء الإصدار التنفيذي |
 | [user-guide.md](user-guide.md) | شرح أقسام الواجهة وسير العمل اليومي في المحل |
-| [sales-and-versements.md](sales-and-versements.md) | المعنى المحاسبي للمبيعات والدفعات والوثائق والأرقام |
+| [sales-and-versements.md](sales-and-versements.md) | التصميم المطلوب لفصل `FACTURE` عن عملية `VERSEMENT` ودفعاتها الداخلية |
+| [versement-numbering-policy.md](versement-numbering-policy.md) | السياسة الجديدة المطلوبة لترقيم `FACTURE` و`VERSEMENT` كسلاسل مستقلة |
+| [versement-ui-correction-plan.md](versement-ui-correction-plan.md) | خطة الواجهات المطلوبة لعرض `FACTURE`, `VERSEMENT`, و`PAIEMENT_VERSEMENT` بدون خلط |
 | [excel-complete-replacement-prompts.md](excel-complete-replacement-prompts.md) | Prompts وخطة قبول لجعل GoldShop بديلا كاملا لكل ملفات Excel داخل `exel/` |
 | [credit-client-2026-coverage-plan.md](credit-client-2026-coverage-plan.md) | خطة إضافة تغطية كاملة لملف `Credit Client 2026.xls`: قاعدة البيانات، الاستيراد، المطابقة، الواجهة، التقارير والقطع عن Excel |
 | [touch-ux-completion-prompts.md](touch-ux-completion-prompts.md) | Prompts لإكمال تجربة البرنامج على شاشة لمس مع حوارات كبيرة وكيبورد/نمباد داخل الحوارات |
@@ -57,7 +59,7 @@
 | إعدادات ملف JSON | `config.py`, `ui/widgets/settings/settings_tab.py` |
 | اتصال MySQL وتهيئة المخطط | `database/base/connection.py`, `database/base/schema_initializer.py` |
 | المبيعات | `database/sales_manager/` |
-| الدفعات وترقيم VRS | `database/client_payment_manager.py`, `database/versement_operations.py` |
+| الدفعات وترقيم الوثائق | `database/client_payment_manager.py`, `database/versement_operations.py` |
 | الطباعة وPDF | `ui/tools/invoice_generator.py`, `ui/tools/print_functions.py` |
 | الصلاحيات | `permissions_catalog.py`, `permission_profiles.py` |
 | النسخ الاحتياطي | `database/base/backup_manager.py`, `database/auto_backup_worker.py` |

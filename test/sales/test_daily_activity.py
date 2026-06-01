@@ -1,6 +1,7 @@
 import sys
 import types
 import unittest
+import datetime
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -45,13 +46,120 @@ class DailySalesActivityTests(unittest.TestCase):
         self.assertNotIn("DATE(s.sale_date)", query)
         self.assertNotIn("DATE(payment_date)", query)
         self.assertNotIn("DATE(transaction_date)", query)
-        self.assertIn("COALESCE(c.name, 'Passager') LIKE %s", query)
+        self.assertIn("COALESCE(client_name, 'Passager') LIKE %s", query)
         self.assertIn("COALESCE(s.source_type, 'NORMAL') = 'NORMAL'", query)
-        self.assertIn("'DEBT_PAYMENT'", query)
+        self.assertIn("'VERSEMENT_PRODUIT'", query)
+        self.assertNotIn("'DEBT_PAYMENT'", query)
         self.assertIn("LIMIT %s OFFSET %s", query)
         self.assertEqual(params[-3:], ("%Aya%", 51, 50))
         self.assertTrue(rows[0]["is_payment_activity"])
         self.assertEqual(rows[0]["display_paid_amount"], 15)
+
+    def test_cash_only_rows_are_not_promoted_to_versement_activity(self):
+        cursor = ScriptedCursor(
+            responses=[[
+                {
+                    "id": 7,
+                    "original_sale_in_range": 0,
+                    "activity_document_type": "FACTURE",
+                    "period_paid_amount": 0,
+                    "period_cash_amount": 15000,
+                    "activity_date": "2026-05-24 10:05:00",
+                    "sale_date": "2026-05-01 12:00:00",
+                    "paid_amount": 0,
+                    "product_versement_count": 0,
+                }
+            ]]
+        )
+        actions = DailySalesActions()
+        actions.manager = SimpleNamespace(sales=SimpleNamespace(db=FakeDB(FakeConnection(cursor))))
+
+        rows = actions._fetch_sales_activity(
+            "2026-05-24 08:00:00",
+            "2026-05-24 18:30:00",
+        )
+
+        self.assertFalse(rows[0]["is_payment_activity"])
+        self.assertEqual(rows[0]["activity_document_type"], "FACTURE")
+        self.assertEqual(rows[0]["display_paid_amount"], 0)
+
+    def test_free_versements_are_included_as_distinct_daily_activity(self):
+        cursor = ScriptedCursor(
+            responses=[
+                [{
+                    "id": 7,
+                    "original_sale_in_range": 1,
+                    "activity_document_type": "FACTURE",
+                    "period_paid_amount": 0,
+                    "activity_date": "2026-05-24 09:00:00",
+                    "sale_date": "2026-05-24 09:00:00",
+                    "paid_amount": 12000,
+                    "product_versement_count": 0,
+                }],
+                [{
+                    "id": 11,
+                    "payment_id": 11,
+                    "client_id": 4,
+                    "client_name": "Aya",
+                    "activity_date": datetime.datetime(2026, 5, 24, 10, 0),
+                    "sale_date": datetime.datetime(2026, 5, 24, 10, 0),
+                    "amount": 7000,
+                    "paid_amount": 7000,
+                    "remaining_amount": 5000,
+                    "payment_type": "VERSEMENT_LIBRE",
+                    "document_type": "VERSEMENT_LIBRE",
+                    "receipt_sequence": 12,
+                    "receipt_number": "",
+                    "versement_operation_id": None,
+                    "operation_number": "",
+                }],
+            ]
+        )
+        actions = DailySalesActions()
+        actions.manager = SimpleNamespace(sales=SimpleNamespace(db=FakeDB(FakeConnection(cursor))))
+
+        rows = actions._fetch_sales_activity(
+            "2026-05-24 08:00:00",
+            "2026-05-24 18:30:00",
+            client_filter="Aya",
+            limit=51,
+            offset=0,
+        )
+
+        self.assertEqual(rows[0]["activity_document_type"], "VERSEMENT_LIBRE")
+        self.assertTrue(rows[0]["is_free_versement_activity"])
+        self.assertEqual(rows[0]["operation_number"], "VL-000012")
+        self.assertEqual(rows[0]["remaining_amount"], 5000)
+        self.assertFalse(rows[0]["has_product_versement"])
+
+        free_query, free_params = cursor.executed[1]
+        self.assertIn("cp.payment_date AS payment_date", free_query)
+        self.assertIn("cp.amount AS amount", free_query)
+        self.assertIn("cp.sale_id IS NULL", free_query)
+        self.assertIn("cp.inventory_id IS NULL", free_query)
+        self.assertIn("cp.payment_type = 'VERSEMENT_LIBRE'", free_query)
+        self.assertIn("cp.document_type = 'VERSEMENT_LIBRE'", free_query)
+        self.assertEqual(free_params, (
+            "2026-05-24 08:00:00",
+            "2026-05-24 18:30:00",
+            "%Aya%",
+            51,
+            0,
+        ))
+
+    def test_product_versement_helpers_ignore_free_and_credit_payments(self):
+        payments = [
+            {"id": 1, "document_type": "VERSEMENT_PRODUIT", "amount": 1000},
+            {"id": 2, "document_type": "VERSEMENT_LIBRE", "payment_type": "VERSEMENT_LIBRE", "amount": 2000},
+            {"id": 3, "document_type": "CREDIT_CLIENT", "payment_type": "LEGACY_CLIENT_CREDIT", "amount": 3000},
+            {"id": 4, "versement_operation_id": 9, "operation_number": "VRS-000009", "amount": 4000},
+        ]
+
+        product_payments = DailySalesActions._product_versement_history(payments)
+
+        self.assertEqual([payment["id"] for payment in product_payments], [1, 4])
+        self.assertFalse(DailySalesActions._sale_row_has_product_versement({"product_versement_count": 0}))
+        self.assertTrue(DailySalesActions._sale_row_has_product_versement({"product_versement_count": 1}))
 
     def test_activity_query_clamps_excessive_page_size_and_negative_offset(self):
         cursor = ScriptedCursor(responses=[[]])

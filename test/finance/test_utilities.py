@@ -9,9 +9,18 @@ from database.market_rates_manager import MarketRatesManager
 from database.supplier_transaction_manager import SupplierTransactionManager
 from database.system_logger import active_user_id
 from database.versement_operations import (
+    CREDIT_CLIENT,
+    FACTURE_VENTE,
+    VERSEMENT_LIBRE,
+    VERSEMENT_PRODUIT,
     attach_source_payment_to_operation,
+    classify_payment_document_type,
+    ensure_client_payment_receipt,
     ensure_versement_operation,
+    format_client_payment_receipt_number,
+    format_credit_client_receipt_number,
     format_versement_operation_number,
+    normalize_client_payment_number,
 )
 from test.support import FakeConnection, FakeDB, ScriptedCursor
 
@@ -25,6 +34,42 @@ class VersementOperationTests(unittest.TestCase):
 
     def test_invalid_id_without_existing_number_is_empty(self):
         self.assertEqual(format_versement_operation_number("not-an-id"), "")
+
+    def test_payment_document_classification_keeps_factures_and_credit_out_of_versements(self):
+        self.assertEqual(classify_payment_document_type("FACTURE_VENTE", sale_id=8), FACTURE_VENTE)
+        self.assertEqual(classify_payment_document_type("SALE", sale_id=8), FACTURE_VENTE)
+        self.assertEqual(classify_payment_document_type("LEGACY_CLIENT_CREDIT", sale_id=8), CREDIT_CLIENT)
+        self.assertEqual(
+            classify_payment_document_type("ACOMPTE_PRODUIT", sale_id=8),
+            VERSEMENT_PRODUIT,
+        )
+        self.assertEqual(classify_payment_document_type(VERSEMENT_LIBRE), VERSEMENT_LIBRE)
+
+    def test_receipt_sequence_is_reserved_only_for_regular_versements(self):
+        cursor = ScriptedCursor(responses=[None, {"receipt_sequence": 9}])
+
+        self.assertEqual(ensure_client_payment_receipt(cursor, VERSEMENT_PRODUIT), (9, "VP-000009"))
+        self.assertEqual(ensure_client_payment_receipt(cursor, FACTURE_VENTE), (None, ""))
+        self.assertEqual(ensure_client_payment_receipt(cursor, CREDIT_CLIENT), (None, ""))
+        self.assertEqual(len(cursor.executed), 2)
+
+    def test_credit_receipt_format_uses_separate_prefix_without_vl_vp_sequence(self):
+        self.assertEqual(format_client_payment_receipt_number(CREDIT_CLIENT, 7), "CC-000007")
+        self.assertEqual(format_credit_client_receipt_number(fallback_id=12), "CC-000012")
+        self.assertEqual(
+            format_credit_client_receipt_number(receipt_number="VL-000099", fallback_id=12),
+            "CC-000012",
+        )
+
+    def test_credit_normalization_does_not_fall_back_to_vrs_numbers(self):
+        row = {
+            "id": 42,
+            "document_type": CREDIT_CLIENT,
+            "versement_operation_id": 77,
+            "operation_number": "VRS-000077",
+        }
+
+        self.assertEqual(normalize_client_payment_number(row)["operation_number"], "CC-000042")
 
     def test_explicit_operation_id_is_returned_without_queries(self):
         cursor = ScriptedCursor()
@@ -41,6 +86,24 @@ class VersementOperationTests(unittest.TestCase):
         self.assertEqual(ensure_versement_operation(cursor, 3, sale_id=8), 27)
         self.assertEqual(cursor.executed[1][1], (3, 8, "PRODUCT"))
         self.assertEqual(cursor.executed[2][1], ("VRS-000027", 27))
+
+    def test_facture_payment_does_not_create_versement_operation(self):
+        cursor = ScriptedCursor()
+        self.assertIsNone(ensure_versement_operation(cursor, 3, sale_id=8, payment_type=FACTURE_VENTE))
+        self.assertEqual(cursor.executed, [])
+
+    def test_credit_payment_does_not_create_versement_operation(self):
+        cursor = ScriptedCursor()
+        self.assertIsNone(
+            ensure_versement_operation(
+                cursor,
+                3,
+                sale_id=8,
+                payment_type="PAIEMENT_FACTURE",
+                sale_source_type="LEGACY_CLIENT_CREDIT",
+            )
+        )
+        self.assertEqual(cursor.executed, [])
 
     def test_free_versement_creates_a_free_operation(self):
         cursor = ScriptedCursor(lastrowid=31)

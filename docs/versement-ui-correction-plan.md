@@ -86,6 +86,26 @@
 
 ## الأولوية الثانية: سجل المبيعات والـ versements
 
+الحالة: `قيد التنفيذ`.
+
+تم إنجازه في هذه المرحلة:
+
+- مصدر سجل المبيعات أصبح يميز بين صف `FACTURE` وصف `VERSEMENT` كوثائق كبيرة.
+- `VERSEMENT_PRODUIT` و`VERSEMENT_POIDS` و`VERSEMENT_LIBRE` تظهر كصفوف
+  versement مستقلة، وليست كدفعات داخلية.
+- أضيف فلتر نوع الوثيقة: factures، versements produit، versements poids،
+  versements libres، وcredit client كمسار مستقل.
+- `Bon de Versement` صار مرتبطا بصفوف `VERSEMENT`، بينما `PDF Facture` يبقى
+  مرتبطا بصفوف `FACTURE`.
+- نافذة history تقبل `versement_id` وتعرض `PAIEMENT_VERSEMENT` داخل
+  `VERSEMENT` بدل إنشاء history وهمي للفاتورة.
+
+المتبقي:
+
+- مراجعة بصرية داخل التطبيق الحقيقي بعد تشغيله على بيانات حقيقية.
+- توسيع شاشة تفاصيل `VERSEMENT` إن احتجنا أزرار إلغاء/تخلي أكثر تفصيلا من
+  التخلي عن الرصيد الحر المتاح.
+
 الملفات المرشحة:
 
 - `ui/widgets/sales/sales/daily_sales_actions.py`

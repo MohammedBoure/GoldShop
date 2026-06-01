@@ -86,6 +86,33 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertTrue(os.path.basename(output_path).endswith("_Facture_N00007.pdf"))
         self.assertEqual(result, output_path)
 
+    def test_fully_paid_facture_ignores_versement_history_numbers(self):
+        html, output_path, _result = self._capture_html(
+            lambda _directory: invoice_generator.generate_invoice_pdf(
+                sale_id=7,
+                client_name="Aya",
+                items=[],
+                total_brut=100,
+                discount=0,
+                net=100,
+                paid=100,
+                remainder=0,
+                payments_history=[
+                    {
+                        "payment_date": "2026-05-24",
+                        "amount": 100,
+                        "operation_number": "VRS-000099",
+                    }
+                ],
+            )
+        )
+
+        self.assertIn("FACTURE", html)
+        self.assertIn("[DOC:7]", html)
+        self.assertNotIn("VRS-000099", html)
+        self.assertNotIn("BON DE VERSEMENT", html)
+        self.assertTrue(os.path.basename(output_path).endswith("_Facture_N00007.pdf"))
+
     def test_product_versement_uses_its_number_and_shows_facture_reference(self):
         data = {
             "customer_name": "Aya",
@@ -109,14 +136,14 @@ class InvoicePdfIdentityTests(unittest.TestCase):
             )
         )
 
-        self.assertIn("BON DE VERSEMENT", html)
+        self.assertIn("BON DE VERSEMENT SUR PRODUIT", html)
         self.assertIn("[DOC:VRS-000004]", html)
         self.assertEqual(html.count("VRS-000004"), 1)
         self.assertNotIn("[DOC:7]", html)
         self.assertNotIn("Versement N", html)
         self.assertIn("Facture N&deg;: 00007", html)
 
-    def test_product_versement_shows_manual_number_next_to_vrs(self):
+    def test_product_versement_uses_only_system_operation_number(self):
         html, _output_path, _result = self._capture_html(
             lambda directory: invoice_generator.ReceiptGenerator.generate_product_versement_receipt(
                 {
@@ -131,7 +158,6 @@ class InvoicePdfIdentityTests(unittest.TestCase):
                             "amount": 20,
                             "weight": 0,
                             "operation_number": "VRS-000004",
-                            "manual_receipt_number": "REF-77",
                         }
                     ],
                 },
@@ -139,7 +165,7 @@ class InvoicePdfIdentityTests(unittest.TestCase):
             )
         )
 
-        self.assertIn("[DOC:VRS-000004 / REF-77]", html)
+        self.assertIn("[DOC:VRS-000004]", html)
         self.assertEqual(html.count("VRS-000004"), 1)
         self.assertIn("Facture N&deg;: 00007", html)
 
@@ -201,10 +227,58 @@ class InvoicePdfIdentityTests(unittest.TestCase):
             )
         )
 
+        self.assertIn("BON DE VERSEMENT LIBRE", html)
         self.assertIn("[DOC:VRS-000001]", html)
         self.assertEqual(html.count("VRS-000001"), 1)
         self.assertNotIn("Versement N", html)
         self.assertNotIn("Facture N&deg;", html)
+
+    def test_free_versement_pdf_accepts_daily_activity_row_shape(self):
+        html, _output_path, _result = self._capture_html(
+            lambda directory: invoice_generator.ReceiptGenerator.generate_global_versement_receipt(
+                {
+                    "customer_name": "Aya",
+                    "versements": [
+                        {
+                            "id": 11,
+                            "activity_date": "2026-05-24 10:00:00",
+                            "paid_amount": 7000,
+                            "total_amount": 7000,
+                            "operation_number": "VL-000012",
+                            "document_type": "VERSEMENT_LIBRE",
+                            "payment_type": "VERSEMENT_LIBRE",
+                        }
+                    ],
+                },
+                os.path.join(directory, "free.pdf"),
+            )
+        )
+
+        self.assertIn("BON DE VERSEMENT LIBRE", html)
+        self.assertIn("[DOC:VL-000012]", html)
+        self.assertIn("7,000.00 DA", html)
+        self.assertIn("2026-05-24 10:00:00", html)
+
+    def test_ordinary_versement_generators_reject_credit_client_documents(self):
+        credit_data = {
+            "customer_name": "Aya",
+            "document_type": "CREDIT_CLIENT",
+            "versements": [
+                {
+                    "payment_date": "2026-05-24",
+                    "amount": 50,
+                    "remaining_amount": 50,
+                    "used_amount": 0,
+                    "document_type": "CREDIT_CLIENT",
+                    "payment_type": "LEGACY_CLIENT_CREDIT",
+                }
+            ],
+        }
+
+        with self.assertRaises(ValueError):
+            invoice_generator.ReceiptGenerator.generate_global_versement_receipt(credit_data, "x.pdf")
+        with self.assertRaises(ValueError):
+            invoice_generator.ReceiptGenerator.generate_product_versement_receipt(credit_data, "x.pdf")
 
     def test_receipt_rows_only_show_other_versement_document_numbers(self):
         self.assertEqual(
@@ -223,14 +297,12 @@ class InvoicePdfIdentityTests(unittest.TestCase):
                 "VRS-000004",
             ),
         )
-        self.assertIn(
-            "REF-5",
-            invoice_generator._payment_operation_prefix(
-                {"operation_number": "VRS-000005", "manual_receipt_number": "REF-5"},
-                12,
-                "VRS-000004",
-            ),
+        prefix = invoice_generator._payment_operation_prefix(
+            {"operation_number": "VRS-000005"},
+            12,
+            "VRS-000004",
         )
+        self.assertIn("VRS-000005", prefix)
 
 
 class PdfHelperTests(unittest.TestCase):
@@ -282,13 +354,29 @@ class VersementDocumentNumberTests(unittest.TestCase):
         )
         self.assertEqual(
             filename,
-            "2026-05-24_19-00-00_Versement_VRS-000003_Facture_N00025.pdf",
+            "2026-05-24_19-00-00_Versement_Produit_VRS-000003_Facture_N00025.pdf",
         )
         self.assertEqual(
             invoice_generator.build_product_versement_filename(
                 {"versements": [{"operation_number": "VRS-000003"}]}
             ),
-            "Versement_VRS-000003.pdf",
+            "Versement_Produit_VRS-000003.pdf",
+        )
+
+    def test_free_and_credit_filenames_use_dedicated_prefixes(self):
+        self.assertEqual(
+            invoice_generator.build_free_versement_filename(
+                {"versements": [{"operation_number": "VRS-000005"}]},
+                "2026-05-24_19-00-00",
+            ),
+            "2026-05-24_19-00-00_Versement_Libre_VRS-000005.pdf",
+        )
+        self.assertEqual(
+            invoice_generator.build_credit_client_filename(
+                {"receipt_number": "CC-000008"},
+                "2026-05-24_19-00-00",
+            ),
+            "2026-05-24_19-00-00_Credit_Client_CC-000008.pdf",
         )
 
     def test_thermal_versement_primary_number_is_not_the_facture_number(self):
@@ -304,6 +392,76 @@ class VersementDocumentNumberTests(unittest.TestCase):
             print_functions._thermal_document_numbers({"sale_id": 25}, "Facture")[0],
             "00025",
         )
+
+    def test_thermal_facture_numbers_ignore_any_versement_reference(self):
+        numbers = print_functions._thermal_document_numbers(
+            {
+                "sale_id": 25,
+                "operation_number": "VRS-000099",
+                "versements": [{"operation_number": "VRS-000099"}],
+            },
+            "Facture",
+        )
+
+        self.assertEqual(numbers, ("00025", "", ""))
+
+    def test_thermal_versement_kind_and_validation_follow_document_policy(self):
+        self.assertEqual(
+            print_functions._thermal_versement_kind(
+                {"sale_id": 25, "versements": [{"operation_number": "VRS-000003"}]}
+            ),
+            "VERSEMENT_PRODUIT",
+        )
+        self.assertEqual(
+            print_functions._thermal_versement_kind(
+                {"versements": [{"sale_id": 25, "operation_number": "VRS-000003"}]}
+            ),
+            "VERSEMENT_PRODUIT",
+        )
+        self.assertEqual(
+            print_functions._thermal_document_numbers(
+                {"versements": [{"sale_id": 25, "operation_number": "VRS-000003"}]},
+                "Versement",
+            ),
+            ("VRS-000003", "00025", "VRS-000003"),
+        )
+        self.assertEqual(
+            print_functions._thermal_versement_kind(
+                {"versements": [{"operation_number": "VRS-000004", "document_type": "VERSEMENT_LIBRE"}]}
+            ),
+            "VERSEMENT_LIBRE",
+        )
+        with self.assertRaises(ValueError):
+            print_functions._validate_thermal_versement_payload(
+                {
+                    "document_type": "CREDIT_CLIENT",
+                    "versements": [{"payment_type": "LEGACY_CLIENT_CREDIT"}],
+                }
+            )
+        with self.assertRaises(ValueError):
+            print_functions._validate_thermal_versement_payload({"sale_id": 25})
+
+    def test_thermal_print_routes_credit_to_dedicated_template(self):
+        with patch.object(print_functions, "_execute_qpainter_print", return_value=1) as execute:
+            self.assertEqual(
+                print_functions.print_thermal_bon_versement(
+                    {"sale_id": 25, "versements": [{"operation_number": "VRS-000003"}]}
+                ),
+                1,
+            )
+            execute.assert_called_once_with(
+                {"sale_id": 25, "versements": [{"operation_number": "VRS-000003"}]},
+                "Versement",
+            )
+
+        with self.assertRaises(ValueError):
+            print_functions.print_thermal_bon_versement(
+                {"document_type": "CREDIT_CLIENT", "versements": [{"payment_type": "LEGACY_CLIENT_CREDIT"}]}
+            )
+
+        with patch.object(print_functions, "_execute_qpainter_print", return_value=1) as execute:
+            self.assertEqual(print_functions.print_thermal_credit_client({"receipt_number": "CC-000008"}), 1)
+            execute.assert_called_once_with({"receipt_number": "CC-000008"}, "CreditClient")
 
     def test_versement_number_helpers_fall_back_to_nested_history_and_sale_number(self):
         self.assertEqual(

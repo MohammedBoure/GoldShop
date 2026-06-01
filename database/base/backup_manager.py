@@ -11,12 +11,20 @@ import logging
 import zipfile
 from datetime import date, timedelta
 
-import numpy as np
-import pandas as pd
 import sqlalchemy
 from sqlalchemy import text
 
 from .config import TABLE_IMPORT_ORDER, ARCHIVE_VIEW_FLAG_FILE
+
+
+def _load_pandas():
+    import pandas as pd
+    return pd
+
+
+def _load_numpy():
+    import numpy as np
+    return np
 
 
 class BackupManager:
@@ -44,6 +52,7 @@ class BackupManager:
         temp_dir = os.path.abspath('temp_backup_csv')
         conn_sa = None
         try:
+            pd = _load_pandas()
             if os.path.exists(temp_dir):
                 shutil.rmtree(temp_dir)
             os.makedirs(temp_dir, exist_ok=True)
@@ -94,6 +103,8 @@ class BackupManager:
         temp_dir = 'temp_restore_csv'
         conn = None
         try:
+            pd = _load_pandas()
+            np = _load_numpy()
             if os.path.exists(temp_dir):
                 shutil.rmtree(temp_dir)
             os.makedirs(temp_dir)
@@ -209,6 +220,7 @@ class BackupManager:
     def export_to_excel(self, output_zip_path: str):
         temp_dir = 'temp_backup_excel'
         try:
+            pd = _load_pandas()
             if os.path.exists(temp_dir):
                 shutil.rmtree(temp_dir)
             os.makedirs(temp_dir)
@@ -242,6 +254,7 @@ class BackupManager:
         temp_dir = 'temp_restore_excel'
         conn = None
         try:
+            pd = _load_pandas()
             if os.path.exists(temp_dir):
                 shutil.rmtree(temp_dir)
             os.makedirs(temp_dir)
@@ -314,6 +327,7 @@ class BackupManager:
         temp_dir = 'temp_archive_logs'
 
         try:
+            pd = _load_pandas()
             if os.path.exists(temp_dir):
                 shutil.rmtree(temp_dir)
             os.makedirs(temp_dir)
@@ -354,6 +368,7 @@ class BackupManager:
     # ─── Single Table Restore ─────────────────────────────────────────────────
     def restore_table_from_file(self, table_name: str, file_path: str) -> bool:
         try:
+            pd = _load_pandas()
             if file_path.endswith('.csv'):
                 df = pd.read_csv(file_path)
             else:
@@ -407,6 +422,7 @@ class BackupManager:
             if os.path.exists(temp_dir):
                 shutil.rmtree(temp_dir)
             os.makedirs(temp_dir)
+            pd = _load_pandas()
 
             with self._db.engine.connect() as conn_sa:
                 inspector = sqlalchemy.inspect(self._db.engine)

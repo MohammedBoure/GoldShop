@@ -12,6 +12,26 @@ import qtawesome as qta
 from ui.deferred_loading import defer_initial_load
 
 SORT_VALUE_ROLE = Qt.UserRole + 1000
+CREDIT_CLIENT_MARKERS = {
+    "CREDIT_CLIENT",
+    "LEGACY_CLIENT_CREDIT",
+    "LEGACY_OPENING_BALANCE",
+}
+FREE_VERSEMENT_MARKERS = {
+    "LIBRE",
+    "VERSEMENT_LIBRE",
+}
+PRODUCT_VERSEMENT_MARKERS = {
+    "FACTURE",
+    "PRODUIT",
+    "VERSEMENT_PRODUIT",
+    "ACOMPTE_PRODUIT",
+    "PAIEMENT_FACTURE",
+}
+
+
+def _code(value):
+    return str(value or "").strip().upper()
 
 
 class SortableTableWidgetItem(QTableWidgetItem):
@@ -105,7 +125,7 @@ class ClientExcelTab(QWidget):
         top_bar = QHBoxLayout()
         
         self.search_bar = QLineEdit()
-        self.search_bar.setPlaceholderText("🔍 Rechercher par nom, facture, VRS ou référence crédit...")
+        self.search_bar.setPlaceholderText("🔍 Rechercher par client, N° facture, N° versement ou N° crédit...")
         self.search_bar.setFixedHeight(45)
         self.search_bar.setStyleSheet("font-size: 15px; padding: 5px 10px; border: 1px solid #bdc3c7; border-radius: 6px;")
         self.search_bar.textChanged.connect(lambda: self.search_timer.start())
@@ -117,8 +137,8 @@ class ClientExcelTab(QWidget):
             "Tous les états",
             "Factures avec dette",
             "Factures soldées",
-            "Versements libres disponibles",
-            "Versements libres utilisés",
+            "Solde libre disponible",
+            "Solde libre utilisé",
         ])
         self.combo_debt.setStyleSheet("font-size: 14px; font-weight: bold; border: 1px solid #bdc3c7; border-radius: 6px; padding: 5px;")
         self.combo_debt.currentIndexChanged.connect(lambda: self.load_excel_data(reset=True))
@@ -129,9 +149,10 @@ class ClientExcelTab(QWidget):
         self.combo_type.addItems([
             "Tous les documents",
             "Factures",
-            "Tous les versements",
-            "Versements liés à facture",
+            "Versements VL/VP",
+            "Versements sur produit",
             "Versements libres",
+            "Crédit client",
         ])
         self.combo_type.setStyleSheet("font-size: 14px; font-weight: bold; border: 1px solid #bdc3c7; border-radius: 6px; padding: 5px;")
         self.combo_type.currentIndexChanged.connect(lambda: self.load_excel_data(reset=True))
@@ -140,9 +161,9 @@ class ClientExcelTab(QWidget):
         self.combo_source = QComboBox()
         self.combo_source.setFixedHeight(45)
         self.combo_source.addItems([
-            "Tous les crédits",
-            "Ventes normales",
-            "Crédit client",
+            "Toutes les origines",
+            "Documents normaux",
+            "Origine crédit client",
         ])
         self.combo_source.setStyleSheet("font-size: 14px; font-weight: bold; border: 1px solid #bdc3c7; border-radius: 6px; padding: 5px;")
         self.combo_source.currentIndexChanged.connect(lambda: self.load_excel_data(reset=True))
@@ -160,7 +181,7 @@ class ClientExcelTab(QWidget):
         self.btn_details.clicked.connect(self._open_selected_client_details)
         top_bar.addWidget(self.btn_details)
 
-        self.btn_sale_payments = QPushButton(" Facture / Versements")
+        self.btn_sale_payments = QPushButton(" Facture / Paiements")
         self.btn_sale_payments.setFixedHeight(45)
         self.btn_sale_payments.setStyleSheet("""
             QPushButton { background-color: #0f8f83; color: white; font-weight: bold; border-radius: 6px; padding: 0 15px; font-size: 14px;}
@@ -238,7 +259,7 @@ class ClientExcelTab(QWidget):
         self.tbl.setHorizontalHeaderLabels([
             "N° Document", "Nature", "Facture liée", "Client", "Date / Heure",
             "Objet", "Poids (g)", "Montant facture", "Montant versé",
-            "Disponible", "Dette (DA)", "Dette (g)", "État", "Observation"
+            "Solde libre", "Dette (DA)", "Dette (g)", "État", "Observation"
         ])
         
         self._configure_register_table_widths()
@@ -353,7 +374,8 @@ class ClientExcelTab(QWidget):
             action_source_info = menu.addAction(qta.icon("fa5s.archive", color="#8e44ad"), "Voir origine crédit")
         action_sale_payments = None
         if sale_id:
-            action_sale_payments = menu.addAction(qta.icon("fa5s.list-ul", color="#0f8f83"), "Voir facture et versements")
+            action_label = "Voir règlements crédit" if is_legacy_credit else "Voir facture et paiements"
+            action_sale_payments = menu.addAction(qta.icon("fa5s.list-ul", color="#0f8f83"), action_label)
         action_correct = None
         if self.can_correct_sales and sale_id and not is_legacy_credit:
             menu.addSeparator()
@@ -425,6 +447,7 @@ class ClientExcelTab(QWidget):
             2: "VERSEMENT",
             3: "PRODUCT",
             4: "FREE",
+            5: "CREDIT_CLIENT",
         }
         source_map = {
             0: "ALL",
@@ -496,15 +519,58 @@ class ClientExcelTab(QWidget):
         )
 
     @staticmethod
-    def _is_legacy_credit(transaction):
-        source_type = str(transaction.get('source_type') or '').upper()
-        if source_type == 'LEGACY_CLIENT_CREDIT':
+    def _is_credit_document(transaction):
+        if _code(transaction.get('client_document_type')) == "CREDIT_CLIENT":
+            return True
+        if _code(transaction.get('document_type')) == "CREDIT_CLIENT":
+            return True
+        if _code(transaction.get('payment_type')) in CREDIT_CLIENT_MARKERS:
+            return True
+        if _code(transaction.get('source_type')) == "LEGACY_CLIENT_CREDIT":
             return True
 
         raw_flag = transaction.get('is_legacy_credit')
         if isinstance(raw_flag, str):
             return raw_flag.strip().lower() in {'1', 'true', 'yes', 'y'}
         return bool(raw_flag)
+
+    @staticmethod
+    def _is_free_versement(transaction):
+        if ClientExcelTab._is_credit_document(transaction):
+            return False
+        document_type = _code(transaction.get('document_type'))
+        client_document_type = _code(transaction.get('client_document_type'))
+        versement_type = _code(transaction.get('versement_type'))
+        payment_type = _code(transaction.get('payment_type'))
+        return (
+            document_type == "VERSEMENT"
+            and (
+                client_document_type == "VERSEMENT_LIBRE"
+                or versement_type in FREE_VERSEMENT_MARKERS
+                or payment_type == "VERSEMENT_LIBRE"
+            )
+        )
+
+    @staticmethod
+    def _is_product_versement(transaction):
+        if ClientExcelTab._is_credit_document(transaction):
+            return False
+        document_type = _code(transaction.get('document_type'))
+        client_document_type = _code(transaction.get('client_document_type'))
+        versement_type = _code(transaction.get('versement_type'))
+        payment_type = _code(transaction.get('payment_type'))
+        return (
+            document_type == "VERSEMENT"
+            and (
+                client_document_type == "VERSEMENT_PRODUIT"
+                or versement_type in PRODUCT_VERSEMENT_MARKERS
+                or payment_type in PRODUCT_VERSEMENT_MARKERS
+            )
+        )
+
+    @staticmethod
+    def _is_legacy_credit(transaction):
+        return ClientExcelTab._is_credit_document(transaction)
 
     @staticmethod
     def _legacy_observation(transaction):
@@ -547,11 +613,16 @@ class ClientExcelTab(QWidget):
             row = start_row + i
             
             record_type = t.get('record_type') or 'SALE'
-            is_legacy_credit = self._is_legacy_credit(t)
+            document_type = _code(t.get('document_type'))
+            versement_type = _code(t.get('versement_type'))
+            is_credit_document = self._is_credit_document(t)
+            is_free_versement = self._is_free_versement(t)
+            is_product_versement = self._is_product_versement(t)
+            is_legacy_credit = is_credit_document
             source_badge = self._source_badge(t)
             is_opening_balance = str(t.get('source_type') or '').upper() == 'LEGACY_OPENING_BALANCE'
             sale_id = t.get('sale_id')
-            if record_type == 'SALE' and not sale_id and not is_legacy_credit:
+            if record_type == 'SALE' and not sale_id and not is_credit_document:
                 sale_id = t.get('NO')
 
             it_no = _register_item(t.get('NO', ''))
@@ -565,27 +636,34 @@ class ClientExcelTab(QWidget):
             it_no.setData(self.ROLE_LEGACY_DESCRIPTION, t.get('legacy_description'))
             self.tbl.setItem(row, 0, it_no)
 
-            versement_type = t.get('versement_type')
             payment_count = int(t.get('payment_count') or 0)
-            if record_type == 'SALE':
+            if is_credit_document:
+                type_text = "Règlement crédit client" if record_type != 'SALE' else "Crédit client"
+                if is_opening_balance:
+                    type_text += "\nBalance initiale"
+            elif record_type == 'SALE' or document_type == 'FACTURE':
                 type_text = "Facture"
-            elif versement_type == 'LIBRE':
+            elif is_free_versement:
                 type_text = "Versement libre"
+            elif is_product_versement:
+                type_text = "Versement sur produit"
             else:
-                type_text = "Versement facture"
+                type_text = "Versement"
             if record_type != 'SALE' and payment_count > 1:
                 type_text += f"\n{payment_count} paiements"
-            if is_legacy_credit:
-                type_text = "Crédit client" if record_type == 'SALE' else f"{type_text}\nCrédit client"
-            elif is_opening_balance:
+            if not is_credit_document and is_opening_balance:
                 type_text = "Balance initiale" if record_type == 'SALE' else f"{type_text}\nBalance initiale"
             it_type = _register_item(type_text)
             it_type.setTextAlignment(Qt.AlignCenter)
             it_type.setFont(QFont("", -1, QFont.Bold))
-            if is_legacy_credit:
+            if is_credit_document:
                 nature_color = "#8e44ad"
             elif is_opening_balance:
                 nature_color = "#b9770e"
+            elif is_product_versement:
+                nature_color = "#d35400"
+            elif is_free_versement:
+                nature_color = "#0f8f83"
             else:
                 nature_color = "#2980b9" if record_type == 'SALE' else "#0f8f83"
             it_type.setForeground(QColor(nature_color))
@@ -621,8 +699,8 @@ class ClientExcelTab(QWidget):
             self.tbl.setItem(row, 8, it_vers)
 
             available = float(t.get('Disponible') or 0.0)
-            available_text = f"{available:,.2f}" if versement_type == 'LIBRE' else "-"
-            it_available = _register_item(available_text, available if versement_type == 'LIBRE' else -1.0)
+            available_text = f"{available:,.2f}" if is_free_versement else "-"
+            it_available = _register_item(available_text, available if is_free_versement else -1.0)
             it_available.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             it_available.setForeground(QColor("#27ae60") if available > 0.05 else QColor("#7f8c8d"))
             it_available.setFont(QFont("", -1, QFont.Bold))
@@ -649,9 +727,9 @@ class ClientExcelTab(QWidget):
                 "Paid": "Soldée",
                 "Partial": "Partielle",
                 "Unpaid": "Impayée",
-                "UNUSED": "Disponible",
-                "PARTIALLY_USED": "Partiellement utilisé",
-                "FULLY_USED": "Utilisé",
+                "UNUSED": "Solde libre",
+                "PARTIALLY_USED": "Solde partiellement utilisé",
+                "FULLY_USED": "Solde utilisé",
             }
             it_state = _register_item(state_labels.get(etat, etat))
             it_state.setTextAlignment(Qt.AlignCenter)
@@ -660,7 +738,7 @@ class ClientExcelTab(QWidget):
             it_state.setForeground(QColor(state_color))
             self.tbl.setItem(row, 12, it_state)
 
-            if is_legacy_credit:
+            if is_credit_document:
                 observation = self._legacy_observation(t)
             else:
                 raw_observation = str(t.get('Observation') or '').strip()
@@ -673,12 +751,12 @@ class ClientExcelTab(QWidget):
                     observation = raw_observation
             self.tbl.setItem(row, 13, _register_item(observation))
 
-            if is_legacy_credit or is_opening_balance:
+            if is_credit_document or is_opening_balance:
                 tooltip = (
-                    "Crédit client publié"
-                    if is_legacy_credit else "Balance initiale publiée"
+                    "Crédit client"
+                    if is_credit_document else "Balance initiale publiée"
                 )
-                background = "#f7f0fb" if is_legacy_credit else "#fff8e1"
+                background = "#f7f0fb" if is_credit_document else "#fff8e1"
                 for column in range(self.tbl.columnCount()):
                     item = self.tbl.item(row, column)
                     if item is not None:
@@ -716,37 +794,44 @@ class ClientExcelTab(QWidget):
             seen_keys.add(key)
             unique_documents.append(row)
 
-        factures = sum(1 for row in unique_documents if row.get('document_type') == 'FACTURE')
-        versements = sum(1 for row in unique_documents if row.get('document_type') == 'VERSEMENT')
+        factures = sum(
+            1
+            for row in unique_documents
+            if _code(row.get('document_type')) == 'FACTURE' and not self._is_credit_document(row)
+        )
+        free_versements = sum(1 for row in unique_documents if self._is_free_versement(row))
+        product_versements = sum(1 for row in unique_documents if self._is_product_versement(row))
         available = sum(
             float(row.get('Disponible') or 0)
             for row in unique_documents
-            if row.get('versement_type') == 'LIBRE'
+            if self._is_free_versement(row)
         )
         debt = sum(
             float(row.get('Reste_DA') or 0)
             for row in unique_documents
-            if row.get('document_type') == 'FACTURE'
+            if _code(row.get('document_type')) == 'FACTURE' and not self._is_credit_document(row)
         )
-        legacy_factures = [
+        credit_documents = [
             row for row in unique_documents
-            if row.get('document_type') == 'FACTURE' and self._is_legacy_credit(row)
+            if self._is_credit_document(row)
+            and _code(row.get('record_type')) == 'SALE'
         ]
-        legacy_count = len(legacy_factures)
-        legacy_debt = sum(float(row.get('Reste_DA') or row.get('reste_da') or 0) for row in legacy_factures)
-        legacy_weight = sum(float(row.get('Reste_g') or row.get('reste_g') or 0) for row in legacy_factures)
+        credit_count = len(credit_documents)
+        credit_debt = sum(float(row.get('Reste_DA') or row.get('reste_da') or 0) for row in credit_documents)
+        credit_weight = sum(float(row.get('Reste_g') or row.get('reste_g') or 0) for row in credit_documents)
         summary = (
             f"Résultats chargés : {len(unique_documents)} document(s)  |  "
-            f"Factures : {factures}  |  Versements : {versements}  |  "
-            f"Disponible libre : {available:,.2f} DA  |  Dette factures : {debt:,.2f} DA"
+            f"Factures : {factures}  |  VL libres : {free_versements}  |  "
+            f"VP produits : {product_versements}  |  "
+            f"Solde libre disponible : {available:,.2f} DA  |  Dette factures : {debt:,.2f} DA"
         )
-        if legacy_count:
+        if credit_count:
             summary += (
-                f"  |  Crédit client : {legacy_count}"
-                f"  |  Solde Crédit client : {legacy_debt:,.2f} DA"
+                f"  |  Crédit client : {credit_count}"
+                f"  |  Solde Crédit client : {credit_debt:,.2f} DA"
             )
-            if legacy_weight > 0.005:
-                summary += f"  |  Poids Crédit client : {legacy_weight:.2f} g"
+            if credit_weight > 0.005:
+                summary += f"  |  Poids Crédit client : {credit_weight:.2f} g"
         self.lbl_summary.setText(summary)
 
     def _on_selection_changed(self):

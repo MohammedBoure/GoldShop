@@ -14,10 +14,10 @@ from utils import calculate_and_print
 from ui.tools.print_functions import print_thermal_facture, print_thermal_bon_versement
 from ui.tools.invoice_generator import (
     ReceiptGenerator,
+    build_free_versement_filename,
     build_product_versement_filename,
     generate_invoice_pdf,
 )
-from ui.tools.versement_receipt_numbers import prompt_manual_receipt_number_for_pdf
 from .dialogs import PrintChoiceDialog, InvoiceItemsDialog
 
 
@@ -52,21 +52,22 @@ class PrintHandler:
 
         cfg       = self.get_config()
         cust_name = d.customer['name']
-        safe      = re.sub(r'[\\/*?:"<>|]', "", cust_name).strip() or "Client_Inconnu"
-        client_dir = os.path.join(cfg.get("invoice_path", "./factures"), safe)
-        os.makedirs(client_dir, exist_ok=True)
-        pdf_path = os.path.abspath(os.path.join(
-            client_dir,
-            f"{datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}_Bon_Versement_Global.pdf"
-        ))
         try:
             data_pkg = {
                 'customer_name': cust_name,
                 'phone': d.customer.get('phone', ''),
                 'versements': self._versements_with_print_weight(d.current_available_versements),
             }
-            if not prompt_manual_receipt_number_for_pdf(d, d.manager, data_pkg):
-                return
+            safe      = re.sub(r'[\\/*?:"<>|]', "", cust_name).strip() or "Client_Inconnu"
+            client_dir = os.path.join(cfg.get("invoice_path", "./factures"), safe)
+            os.makedirs(client_dir, exist_ok=True)
+            pdf_path = os.path.abspath(os.path.join(
+                client_dir,
+                build_free_versement_filename(
+                    data_pkg,
+                    datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S'),
+                ),
+            ))
             final = ReceiptGenerator.generate_global_versement_receipt(
                 data_pkg,
                 pdf_path
@@ -162,7 +163,6 @@ class PrintHandler:
                 [{'id': abs(int(p.get('id', 0))) if p.get('id') else 'N/A',
                   'operation_number': p.get('operation_number', ''),
                   'versement_operation_id': p.get('versement_operation_id'),
-                  'manual_receipt_number': p.get('manual_receipt_number', ''),
                   'payment_date': p['payment_date'],
                   'amount': p['amount'],
                   'weight': p.get('purchased_weight', 0)}
@@ -203,13 +203,17 @@ class PrintHandler:
                 except Exception as e:
                     QMessageBox.warning(d, "Erreur Impression", str(e))
             else:
-                if not prompt_manual_receipt_number_for_pdf(d, d.manager, data_pkg):
-                    return
                 invoice_dir = cfg.get("invoice_path", "./factures")
                 safe        = re.sub(r'[\\/*?:"<>|]', "", d.customer['name']).strip() or "Client"
                 client_dir  = os.path.join(invoice_dir, safe)
                 os.makedirs(client_dir, exist_ok=True)
-                pdf_path = os.path.abspath(os.path.join(client_dir, "Etat_Global_Acomptes.pdf"))
+                pdf_path = os.path.abspath(os.path.join(
+                    client_dir,
+                    build_product_versement_filename(
+                        data_pkg,
+                        datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S'),
+                    ),
+                ))
                 final    = ReceiptGenerator.generate_product_versement_receipt(data_pkg, pdf_path)
                 QDesktopServices.openUrl(QUrl.fromLocalFile(final))
 
@@ -384,7 +388,6 @@ class PrintHandler:
                 'id': pay_id,
                 'operation_number': p.get('operation_number', ''),
                 'versement_operation_id': p.get('versement_operation_id'),
-                'manual_receipt_number': p.get('manual_receipt_number', ''),
                 'payment_date': p['payment_date'],
                 'amount': amt,
                 'weight': pg
@@ -410,8 +413,6 @@ class PrintHandler:
                 'remaining_quantity': 0.0,
                 'exact_paid_weight': exact_paid_weight,
             }
-            if not prompt_manual_receipt_number_for_pdf(d, d.manager, data_pkg):
-                return
             invoice_dir = cfg.get("invoice_path", "./factures")
             safe        = re.sub(r'[\\/*?:"<>|]', "", cust_name).strip() or "Client_Inconnu"
             client_dir  = os.path.join(invoice_dir, safe)

@@ -11,6 +11,91 @@ from PySide6.QtPrintSupport import QPrinterInfo, QPrinter
 
 logger = logging.getLogger(__name__)
 
+CREDIT_CLIENT_MARKERS = {
+    "CREDIT_CLIENT",
+    "LEGACY_CLIENT_CREDIT",
+    "LEGACY_CLIENT_CREDIT_PAYMENT",
+    "LEGACY_OPENING_BALANCE",
+}
+VERSEMENT_LIBRE_MARKERS = {"VERSEMENT_LIBRE", "LIBRE"}
+VERSEMENT_PRODUIT_MARKERS = {
+    "VERSEMENT_PRODUIT",
+    "ACOMPTE_PRODUIT",
+    "PAIEMENT_FACTURE",
+    "PRODUIT",
+    "FACTURE",
+}
+
+
+def _thermal_code(value):
+    return str(value or "").strip().upper()
+
+
+def _thermal_is_credit_client_entry(entry):
+    return (
+        _thermal_code(entry.get("document_type")) in CREDIT_CLIENT_MARKERS
+        or _thermal_code(entry.get("client_document_type")) in CREDIT_CLIENT_MARKERS
+        or _thermal_code(entry.get("payment_type")) in CREDIT_CLIENT_MARKERS
+        or _thermal_code(entry.get("source_type")) in {"LEGACY_CLIENT_CREDIT", "LEGACY_OPENING_BALANCE"}
+    )
+
+
+def _thermal_payment_entries(data):
+    return data.get("versements") or data.get("payments_history") or data.get("payments") or []
+
+
+def _thermal_contains_credit_client(data):
+    if _thermal_is_credit_client_entry(data):
+        return True
+    return any(_thermal_is_credit_client_entry(payment) for payment in _thermal_payment_entries(data))
+
+
+def _thermal_is_product_versement_entry(entry):
+    document_type = _thermal_code(entry.get("document_type") or entry.get("client_document_type"))
+    payment_type = _thermal_code(entry.get("payment_type"))
+    return bool(
+        entry.get("sale_id")
+        or entry.get("invoice_id")
+        or entry.get("facture_id")
+        or document_type in VERSEMENT_PRODUIT_MARKERS
+        or payment_type in VERSEMENT_PRODUIT_MARKERS
+    )
+
+
+def _thermal_sale_reference(data):
+    sale_id = data.get("sale_id") or data.get("invoice_id") or data.get("facture_id")
+    if sale_id:
+        return _thermal_display_number(sale_id)
+    for payment in _thermal_payment_entries(data):
+        sale_id = payment.get("sale_id") or payment.get("invoice_id") or payment.get("facture_id")
+        if sale_id:
+            return _thermal_display_number(sale_id)
+    return ""
+
+
+def _thermal_versement_kind(data):
+    if _thermal_contains_credit_client(data):
+        return "CREDIT_CLIENT"
+
+    if _thermal_is_product_versement_entry(data) or any(
+        _thermal_is_product_versement_entry(payment) for payment in _thermal_payment_entries(data)
+    ):
+        return "VERSEMENT_PRODUIT"
+    return "VERSEMENT_LIBRE"
+
+
+def _validate_thermal_versement_payload(data):
+    kind = _thermal_versement_kind(data)
+    if kind == "CREDIT_CLIENT":
+        raise ValueError("Credit client requires a dedicated thermal credit template.")
+
+    versement_number = _thermal_versement_operation_number(data)
+    if kind == "VERSEMENT_PRODUIT" and not versement_number:
+        raise ValueError("A product versement thermal receipt requires a versement number.")
+    if kind == "VERSEMENT_LIBRE" and not (versement_number or data.get("id") or data.get("receipt_id") or data.get("versements")):
+        raise ValueError("A free versement thermal receipt requires a real free versement.")
+    return kind
+
 # =========================================================================
 # 🟢 دوال مساعدة لتوليد الصور (QR و Barcode) 🟢
 # =========================================================================
@@ -67,12 +152,26 @@ def _thermal_display_number(number):
 
 def _thermal_document_numbers(data, doc_type):
     """Return the printed number, linked sale reference, and versement number."""
-    versement_number = _thermal_versement_operation_number(data)
-    sale_reference = _thermal_display_number(data.get('sale_id')) if data.get('sale_id') else ""
-    if doc_type == "Versement":
-        primary_number = versement_number or data.get('sale_id') or data.get('id', '0')
-    else:
+    if doc_type == "Facture":
         primary_number = data.get('sale_id', data.get('id', '0'))
+        return _thermal_display_number(primary_number), "", ""
+
+    if doc_type == "CreditClient":
+        primary_number = (
+            data.get("credit_number")
+            or data.get("receipt_number")
+            or data.get("operation_number")
+            or data.get("sale_id")
+            or data.get("id")
+            or "0"
+        )
+        return _thermal_display_number(primary_number), "", ""
+
+    versement_number = _thermal_versement_operation_number(data)
+    sale_reference = _thermal_sale_reference(data)
+    primary_number = versement_number or data.get('receipt_id') or data.get('id', '0')
+    if (not primary_number or primary_number == "0") and data.get("versements"):
+        primary_number = data["versements"][0].get("id", "0")
     return _thermal_display_number(primary_number), sale_reference, versement_number
 
 # =========================================================================
@@ -212,6 +311,7 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
 
     # --- 3. BARCODE (التصحيح هنا) ---
     inv_str, sale_reference, versement_number = _thermal_document_numbers(data, doc_type)
+    versement_kind = _thermal_versement_kind(data) if doc_type == "Versement" else ""
     has_sale_number = bool(sale_reference)
     primary_number_visible = False
     
@@ -225,7 +325,16 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
             primary_number_visible = True
             y += 5
         
-    doc_title = "FACTURE" if doc_type == "Facture" else ("BON DE VERSEMENT" if doc_type == "Versement" else "TICKET")
+    if doc_type == "Facture":
+        doc_title = "FACTURE"
+    elif doc_type == "CreditClient":
+        doc_title = "REGLEMENT CREDIT CLIENT"
+    elif versement_kind == "VERSEMENT_PRODUIT":
+        doc_title = "BON DE VERSEMENT PRODUIT"
+    elif versement_kind == "VERSEMENT_LIBRE":
+        doc_title = "BON DE VERSEMENT LIBRE"
+    else:
+        doc_title = "TICKET"
     draw_text_center(doc_title, f_norm, bold=True); y += 15
 
     # --- 4. DOC INFO ---
@@ -237,6 +346,8 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
             draw_text_absolute(f"Versement N° : {versement_number}", m, y, f_small, bold=True)
         elif not primary_number_visible and not has_sale_number:
             draw_text_absolute(f"Versement N° : {inv_str}", m, y, f_small, bold=True)
+    elif doc_type == "CreditClient":
+        draw_text_absolute(f"Credit client N° : {inv_str}", m, y, f_small, bold=True)
     else:
         draw_text_absolute(f"Facture N° : {inv_str}", m, y, f_small, bold=True)
     date_val = data.get('date', datetime.datetime.now().strftime('%Y-%m-%d %H:%M'))
@@ -299,7 +410,7 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
         history = data.get('payments_history', [])
         if tc.get("show_history", True) and history:
             painter.drawLine(m, y, width - m, y); y += 10
-            draw_text_center("Historique des Paiements", f_norm, bold=True)
+            draw_text_center("Historique des versements sur produit", f_norm, bold=True)
             for p in history:
                 d_str = str(p.get('payment_date', ''))[:10]
                 amt = float(p.get('amount', 0))
@@ -317,7 +428,8 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
         for v in data.get('versements', []):
             d_str = str(v.get('payment_date', ''))[:10]
             op_num = str(v.get('operation_number') or v.get('versement_operation_number') or '').strip()
-            op = f"Versement {op_num}" if op_num else "Versement"
+            label = "Versement sur produit" if versement_kind == "VERSEMENT_PRODUIT" else "Versement libre"
+            op = f"{label} {op_num}" if op_num else label
             w = float(v.get('weight', v.get('purchased_weight', 0)))
             w_str = f"+{w:.2f} Gr" if w > 0 else "-"
             amt = f"{float(v.get('amount', 0)):,.2f} {currency}"
@@ -332,6 +444,32 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
             tot_paid = float(data.get('total_paid', 0))
             draw_text_absolute("Total Payé :", totals_x, y, f_norm)
             draw_text_absolute(f"{tot_paid:,.2f} {currency}", totals_x, y, f_norm, align_right=True, limit=totals_w); y += f_norm + 15
+
+    elif doc_type == "CreditClient":
+        headers = ["Date", "Opération", "Reste", "Montant"]
+        ratios = [0.25, 0.35, 0.15, 0.25]
+        rows = []
+        for v in data.get('payments') or data.get('versements') or []:
+            d_str = str(v.get('payment_date') or v.get('date') or '')[:10]
+            amount = float(v.get('amount', 0))
+            remaining = float(v.get('remaining_amount', v.get('reste', 0)) or 0)
+            note = str(v.get('note') or v.get('notes') or '')
+            rows.append([
+                d_str,
+                "Reglement credit client",
+                f"{remaining:,.2f}",
+                f"{amount:,.2f} {currency}",
+                note,
+            ])
+        if rows:
+            draw_table(headers, ratios, rows)
+        else:
+            amount = float(data.get('amount', 0))
+            remaining = float(data.get('remaining_amount', data.get('reste', 0)) or 0)
+            draw_text_absolute("Montant credit :", totals_x, y, f_norm)
+            draw_text_absolute(f"{amount:,.2f} {currency}", totals_x, y, f_norm, align_right=True, limit=totals_w); y += f_norm + 10
+            draw_text_absolute("Reste credit :", totals_x, y, f_norm)
+            draw_text_absolute(f"{remaining:,.2f} {currency}", totals_x, y, f_norm, align_right=True, limit=totals_w); y += f_norm + 15
 
     elif doc_type == "Rapide":
         draw_text_absolute("Opération:", m, y, f_norm); draw_text_absolute(str(data.get('operationType', '')), m+100, y, f_norm, bold=True); y += f_norm + 5
@@ -377,7 +515,12 @@ def print_thermal_facture(data, calculate_only=False, hDC=None, theme='default',
 
 def print_thermal_bon_versement(data, calculate_only=False, hDC=None, theme='default', language='ar'):
     if calculate_only: return 0
+    _validate_thermal_versement_payload(data)
     return _execute_qpainter_print(data, "Versement")
+
+def print_thermal_credit_client(data, calculate_only=False, hDC=None, theme='default', language='ar'):
+    if calculate_only: return 0
+    return _execute_qpainter_print(data, "CreditClient")
 
 def print_jewelry_transaction(data, calculate_only=False, hDC=None, theme='default', language='ar'):
     if calculate_only: return 0

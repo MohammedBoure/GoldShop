@@ -16,16 +16,16 @@
     "dark": "Sombre"
   },
   "auth": {
-    "title": "Connexion securisee",
-    "subtitle": "Entrez le mot de passe Web defini dans les parametres du programme.",
+    "title": "Acces aux donnees",
+    "subtitle": "Entrez le mot de passe defini dans les parametres du programme pour communiquer avec le serveur.",
     "password": "Mot de passe Web",
-    "login": "Se connecter",
-    "logout": "Se deconnecter",
-    "required": "Une connexion est requise pour acceder a ces donnees.",
-    "not_configured": "L'acces Web est bloque. Definissez d'abord un mot de passe Web depuis les parametres du programme.",
+    "connect": "Valider",
+    "forget": "Oublier le mot de passe enregistre",
+    "local_storage_notice": "Le mot de passe sera conserve sur cet appareil pour les prochaines connexions. Utilisez HTTPS en acces distant.",
+    "required": "Un mot de passe est requis pour acceder a ces donnees.",
+    "not_configured": "L'API est bloquee. Definissez d'abord un mot de passe Web depuis les parametres du programme.",
     "invalid_password": "Mot de passe Web incorrect.",
-    "rate_limited": "Trop de tentatives. Reessayez dans quelques minutes.",
-    "invalid_request": "La session ou la requete de securite n'est plus valide. Reconnectez-vous."
+    "rate_limited": "Trop de tentatives. Reessayez dans quelques minutes."
   },
   "nav": {
     "main": "Navigation principale",
@@ -87,12 +87,15 @@
     "paid_filter": "Payé",
     "loaded_count": "Lignes chargées",
     "invoices_total": "Total factures",
-    "payments_total": "Total versements",
+    "payments_total": "Total versements sur produit",
     "gold_remaining": "Reste en or",
-    "payment_badge": "Versement",
+    "payment_badge": "Versement sur produit",
     "invoice_badge": "Facture",
-    "paid_badge": "Payé",
+    "full_paid_invoice_badge": "Facture payee",
+    "paid_badge": "Facture payee",
     "debt_badge": "Reste",
+    "wallet_used_badge": "Solde client utilise",
+    "wallet_used_for_product": "Solde client utilise pour un produit",
     "empty": "Aucune vente correspondante.",
     "load_error": "Impossible de charger les ventes.",
     "end": "Fin des ventes"
@@ -100,13 +103,16 @@
   "payments": {
     "title": "Journal des versements",
     "page_title": "Versements - Gestion de bijouterie",
-    "subtitle": "Consultation des versements et acomptes via l'API en lecture seule avec des filtres rapides.",
+    "subtitle": "Consultation des versements libres, des versements sur produit et des credits client via l'API en lecture seule.",
     "filters_aria": "Filtres des versements",
     "summary_aria": "Résumé des versements",
     "table_aria": "Tableau des versements",
     "mobile_aria": "Liste des versements mobile",
     "search_placeholder": "Nom du client, produit ou note",
-    "payment_type": "Type de versement",
+    "payment_type": "Type de document",
+    "free_payment_filter": "Versements libres",
+    "product_payment_filter": "Versements sur produit",
+    "credit_client_filter": "Credits client",
     "loaded_count": "Lignes chargées",
     "total_amount": "Montant total",
     "purchased_weight": "Poids acheté",
@@ -115,12 +121,33 @@
     "load_error": "Impossible de charger les versements.",
     "end": "Fin des versements"
   },
+  "document_types": {
+    "FACTURE": "Facture",
+    "FACTURE_VENTE": "Facture payee",
+    "FACTURE_PAYEE": "Facture payee",
+    "VERSEMENT": "Versement",
+    "VERSEMENT_LIBRE": "Versement libre",
+    "VERSEMENT_PRODUIT": "Versement sur produit",
+    "ACOMPTE_PRODUIT": "Versement sur produit",
+    "PAIEMENT_FACTURE": "Versement sur produit",
+    "CREDIT_CLIENT": "Credit client",
+    "SOLDE_CLIENT_PRODUIT": "Solde client utilise pour un produit"
+  },
   "payment_types": {
     "VERSEMENT_LIBRE": "Versement libre",
-    "ACOMPTE_PRODUIT": "Acompte produit",
-    "PAIEMENT_FACTURE": "Paiement facture",
-    "libre": "Libre",
-    "acompte": "Acompte"
+    "VERSEMENT_PRODUIT": "Versement sur produit",
+    "ACOMPTE_PRODUIT": "Versement sur produit",
+    "PAIEMENT_FACTURE": "Versement sur produit",
+    "FACTURE_VENTE": "Facture payee",
+    "CREDIT_CLIENT": "Credit client",
+    "SOLDE_CLIENT_PRODUIT": "Solde client utilise pour un produit",
+    "libre": "Versement libre",
+    "product": "Versement sur produit",
+    "acompte": "Versement sur produit",
+    "paid_invoice": "Facture payee",
+    "credit_client": "Credit client",
+    "wallet_to_product": "Solde client utilise pour un produit",
+    "wallet_to_product_hint": "Le montant quitte le solde libre et devient lie au produit."
   },
   "inventory": {
     "title": "Produits en stock",
@@ -220,7 +247,7 @@
   "api": {
     "mode": {
       "read_only": "lecture seule",
-      "authenticated": "acces authentifie aux donnees et mise a jour du cours"
+      "password_protected": "API protegee par mot de passe pour lecture et mise a jour du cours"
     },
     "errors": {
       "read_only": "Cette API est en lecture seule. Utilisez des requêtes GET pour afficher les données.",

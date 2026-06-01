@@ -1,12 +1,19 @@
 import copy
 import json
 import logging
+import sys
 from pathlib import Path
 
 
 logger = logging.getLogger(__name__)
 
-BASE_DIR = Path(__file__).resolve().parent
+def _app_root() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
+BASE_DIR = _app_root()
 CONFIG_FILE = BASE_DIR / "config.json"
 
 DEFAULT_PRINT_SETTINGS = {

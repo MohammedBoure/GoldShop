@@ -18,8 +18,6 @@ from ui.touch_design import (
     apply_touch_table_defaults,
 )
 
-# استيراد نافذة التفاصيل (تأكد من صحة المسار حسب مشروعك)
-
 class ClientsTab(QWidget):
     def __init__(self, manager):
         super().__init__()
@@ -98,7 +96,7 @@ class ClientsTab(QWidget):
         # مربع البحث الذكي
         search_row = QHBoxLayout()
         self.inp_search = QLineEdit()
-        self.inp_search.setPlaceholderText("🔍 Rechercher client: nom, téléphone, facture ou VRS...")
+        self.inp_search.setPlaceholderText("🔍 Rechercher client: nom, téléphone, facture, versement ou crédit...")
         apply_touch_input_defaults(self.inp_search)
         self.inp_search.setStyleSheet("font-size: 15px; padding: 8px; border: 1px solid #bdc3c7; border-radius: 5px;")
         self.inp_search.textChanged.connect(self.on_search_text_changed)
@@ -193,7 +191,7 @@ class ClientsTab(QWidget):
         self.btn_credit_ready = QPushButton("Marquer À vérifier")
         self.btn_credit_publish = QPushButton("Publier")
         self.btn_credit_view_client = QPushButton("Voir client")
-        self.btn_credit_view_payments = QPushButton("Voir versements")
+        self.btn_credit_view_payments = QPushButton("Voir règlements")
         self.btn_credit_refresh = QPushButton("Actualiser")
         self.btn_credit_new.setProperty("permission_key", "client_credit_create")
         self.btn_credit_edit.setProperty("permission_key", "client_credit_update")
@@ -554,7 +552,7 @@ class ClientsTab(QWidget):
         reply = QMessageBox.question(
             self,
             "Publier crédit client",
-            "Publier ce Crédit client dans les dettes et versements ? Cette action crée la dette officielle et ne pourra pas être supprimée directement.",
+            "Publier ce Crédit client dans son registre dédié ? Cette action crée la dette officielle et ne pourra pas être supprimée directement.",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
         )
@@ -583,7 +581,7 @@ class ClientsTab(QWidget):
         credit = self._selected_credit_row()
         sale_id = credit.get("published_sale_id") if credit else None
         if not sale_id:
-            QMessageBox.information(self, "Crédit client", "Publiez ce crédit avant d'ouvrir ses versements.")
+            QMessageBox.information(self, "Crédit client", "Publiez ce crédit avant d'ouvrir ses règlements.")
             return
         from ui.widgets.sales.sales.payment_history_dialog import PaymentHistoryDialog
         PaymentHistoryDialog(int(sale_id), self.manager, parent=self).exec()

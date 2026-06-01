@@ -10,9 +10,12 @@ import shutil
 import logging
 import zipfile
 
-import pandas as pd
-
 from .config import ARCHIVE_VIEW_FLAG_FILE
+
+
+def _load_pandas():
+    import pandas as pd
+    return pd
 
 
 class ArchiveViewManager:
@@ -38,6 +41,7 @@ class ArchiveViewManager:
         temp_dir = 'temp_view_archive'
 
         try:
+            pd = _load_pandas()
             if self.is_archive_mode:
                 return False, "Archive mode already active."
 

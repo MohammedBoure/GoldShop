@@ -28,12 +28,104 @@ from ui.widgets.partners.client_credit_dialog import ClientCreditEditorDialog
 from ui.widgets.partners.clients_tab import ClientsTab
 from ui.widgets.partners.supplier_ledger_dialogs import SupplierCreditDialog
 from ui.widgets.partners.suppliers_view import SuppliersView
+from database.sales_manager.sale_reader import SaleReader
+from database.versement_operations import (
+    CREDIT_CLIENT,
+    VERSEMENT_LIBRE,
+    VERSEMENT_PRODUIT,
+    ensure_client_payment_receipt,
+    format_credit_client_receipt_number,
+    normalize_client_payment_number,
+)
 
 
 ADMIN = {"id": 9, "role": "Admin", "is_active": True, "permissions": "[]"}
+LEGACY_SALES_COLUMNS = [
+    {"Field": "source_type"},
+    {"Field": "legacy_source_ref"},
+    {"Field": "legacy_import_batch_id"},
+    {"Field": "legacy_description"},
+]
 
 
 class LegacyCreditDatabaseAcceptanceTests(unittest.TestCase):
+    def test_credit_client_receipt_numbering_is_separate_from_vl_vp_sequence(self):
+        cursor = ScriptedCursor(responses=[None, {"receipt_sequence": 4}])
+
+        self.assertEqual(ensure_client_payment_receipt(cursor, CREDIT_CLIENT), (None, ""))
+        self.assertEqual(ensure_client_payment_receipt(cursor, VERSEMENT_LIBRE), (4, "VL-000004"))
+
+        self.assertEqual(len(cursor.executed), 2)
+        self.assertIn("ClientVersementReceiptSequence", cursor.executed[0][0])
+        self.assertIn("LAST_INSERT_ID", cursor.executed[1][0])
+
+        credit_number = format_credit_client_receipt_number(fallback_id=18)
+        self.assertEqual(credit_number, "CC-000018")
+        self.assertFalse(credit_number.startswith(("VL-", "VP-", "VRS-")))
+
+    def test_credit_client_normalization_keeps_legacy_rows_without_vl_vp_renumbering(self):
+        legacy_credit = {
+            "id": 18,
+            "document_type": CREDIT_CLIENT,
+            "receipt_number": "Credit-ancien-18",
+            "operation_number": "VRS-000077",
+            "versement_operation_id": 77,
+        }
+
+        normalized = normalize_client_payment_number(legacy_credit)
+
+        self.assertEqual(normalized["receipt_number"], "Credit-ancien-18")
+        self.assertEqual(normalized["operation_number"], "Credit-ancien-18")
+        self.assertFalse(normalized["operation_number"].startswith(("VL-", "VP-", "VRS-")))
+
+    def test_credit_client_appears_as_independent_document_in_transaction_reader(self):
+        credit_row = {
+            "NO": "CC-000018",
+            "record_type": "PAYMENT",
+            "document_type": "CREDIT_CLIENT",
+            "client_document_type": "CREDIT_CLIENT",
+            "versement_type": "CREDIT_CLIENT",
+            "operation_number": "CC-000018",
+            "Objets": "Credit client",
+        }
+        cursor = ScriptedCursor(responses=[LEGACY_SALES_COLUMNS, [credit_row]])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        rows = reader.get_excel_style_transactions_paginated(payment_type="CREDIT_CLIENT")
+
+        self.assertEqual(rows, [credit_row])
+        query, _params = cursor.executed[-1]
+        self.assertIn("THEN 'CREDIT_CLIENT'", query)
+        self.assertIn("CASE", query)
+        self.assertIn("WHEN", query)
+        self.assertIn("THEN 'Credit client'", query)
+        self.assertIn("AND client_document_type = 'CREDIT_CLIENT'", query)
+
+    def test_regular_versement_filters_do_not_select_credit_client_documents(self):
+        for payment_filter, expected_filter in (
+            ("VERSEMENT", "AND document_type = 'VERSEMENT'"),
+            ("VERSEMENT_LIBRE", "AND document_type = 'VERSEMENT' AND client_document_type = 'VERSEMENT_LIBRE'"),
+            ("VERSEMENT_PRODUIT", "AND document_type = 'VERSEMENT' AND client_document_type = 'VERSEMENT_PRODUIT'"),
+        ):
+            cursor = ScriptedCursor(responses=[LEGACY_SALES_COLUMNS, []])
+            reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+            rows = reader.get_excel_style_transactions_paginated(payment_type=payment_filter)
+
+            self.assertEqual(rows, [])
+            query, _params = cursor.executed[-1]
+            self.assertIn("THEN 'CREDIT_CLIENT'", query)
+            self.assertIn("ELSE 'VERSEMENT'", query)
+            self.assertIn(expected_filter, query)
+            self.assertNotIn("AND client_document_type = 'CREDIT_CLIENT'", query)
+
+        normal_cursor = ScriptedCursor(responses=[LEGACY_SALES_COLUMNS, []])
+        reader = SaleReader(FakeDB(FakeConnection(normal_cursor)))
+        reader.get_excel_style_transactions_paginated(source_filter="NORMAL")
+        normal_query, normal_params = normal_cursor.executed[-1]
+        self.assertIn("client_document_type <> 'CREDIT_CLIENT'", normal_query)
+        self.assertEqual(normal_params[-1], "NORMAL")
+
     def test_client_credit_can_be_staged_then_published_to_sales(self):
         stage_cursor = ScriptedCursor(responses=[ADMIN], lastrowid=73)
         stage_conn = FakeConnection(stage_cursor)

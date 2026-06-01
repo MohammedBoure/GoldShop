@@ -315,7 +315,6 @@ class LegacySchemaUpgradeTests(unittest.TestCase):
         statements = "\n".join(query for query, _params in cursor.executed)
         self.assertIn("CREATE TABLE IF NOT EXISTS VersementOperations", statements)
         self.assertIn("ALTER TABLE VersementOperations ADD COLUMN operation_number", statements)
-        self.assertIn("manual_receipt_number VARCHAR(80)", statements)
         self.assertIn("uq_versement_operation_source_payment", statements)
         self.assertIn("INSERT IGNORE INTO VersementOperations", statements)
         self.assertIn("SET cp.versement_operation_id = vo.id", statements)
@@ -348,6 +347,16 @@ class LegacySchemaUpgradeTests(unittest.TestCase):
         self.assertNotIn("DELETE FROM ClientPayments", payment_sql)
         self.assertIn("related_payment_id", financial_sql)
         self.assertIn("REFERENCES ClientPayments", financial_sql)
+
+    def test_client_credit_receipt_sequence_is_separate_from_versement_sequence(self):
+        payment_sql = "\n".join(PAYMENT_TABLE_QUERIES)
+
+        self.assertIn("CREATE TABLE IF NOT EXISTS ClientVersementReceiptSequence", payment_sql)
+        self.assertIn("CREATE TABLE IF NOT EXISTS ClientCreditReceiptSequence", payment_sql)
+        self.assertIn("INSERT IGNORE INTO ClientCreditReceiptSequence", payment_sql)
+        self.assertIn("document_type IN ('VERSEMENT_LIBRE', 'VERSEMENT_PRODUIT')", payment_sql)
+        self.assertIn("document_type = 'CREDIT_CLIENT'", payment_sql)
+        self.assertIn("AND document_type = 'VERSEMENT_PRODUIT'", payment_sql)
 
 
 class ClientCreditSchemaTests(unittest.TestCase):

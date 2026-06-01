@@ -234,13 +234,14 @@ class CustomerDataLoaderTests(QtWidgetTestCase):
             {"sale_id": None, "amount": 25},
         ]
 
-        grouped, free = DataLoader._group_payments(rows)
+        grouped, free, credit = DataLoader._group_payments(rows)
 
         self.assertEqual(grouped["3_7"]["total_amount"], 30.0)
         self.assertEqual(len(grouped["3_7"]["payments"]), 2)
         self.assertEqual(free, [{"sale_id": None, "amount": 25}])
+        self.assertEqual(credit, [])
 
-    def test_history_filter_selects_matching_product_but_retains_free_rows(self):
+    def test_history_filter_selects_matching_product_without_free_balance_rows(self):
         rows = [
             {"sale_id": 3, "inventory_id": 7, "amount": 10},
             {"sale_id": 3, "inventory_id": 8, "amount": 20},
@@ -249,7 +250,35 @@ class CustomerDataLoaderTests(QtWidgetTestCase):
 
         filtered = DataLoader._filter_payments(rows, "3_7")
 
-        self.assertEqual(filtered, [rows[0], rows[2]])
+        self.assertEqual(filtered, [rows[0]])
+
+    def test_history_grouping_keeps_credit_client_separate_from_product_payments(self):
+        rows = [
+            {
+                "sale_id": 3,
+                "document_type": "CREDIT_CLIENT",
+                "payment_type": "LEGACY_CLIENT_CREDIT",
+                "amount": 150,
+            },
+            {
+                "sale_id": 3,
+                "document_type": "VERSEMENT_PRODUIT",
+                "payment_type": "ACOMPTE_PRODUIT",
+                "amount": 20,
+            },
+            {
+                "sale_id": None,
+                "document_type": "VERSEMENT_LIBRE",
+                "payment_type": "VERSEMENT_LIBRE",
+                "amount": 25,
+            },
+        ]
+
+        grouped, free, credit = DataLoader._group_payments(rows)
+
+        self.assertEqual(len(grouped["3"]["payments"]), 1)
+        self.assertEqual(free, [rows[2]])
+        self.assertEqual(credit, [rows[0]])
 
 
 class CustomerActionWorkflowTests(unittest.TestCase):

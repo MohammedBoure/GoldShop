@@ -197,9 +197,8 @@ class PrintHandlerWorkflowTests(QtWidgetTestCase):
         self.assertIn(os.path.join("Aya", ""), output)
         open_url.assert_called_once()
 
-    def test_global_pdf_prompts_and_saves_manual_versement_number(self):
+    def test_global_pdf_generates_without_manual_versement_number_prompt(self):
         manager = customer_manager()
-        manager.client_payments.update_versement_manual_receipt_number.return_value = True
         dialog = payment_dialog(manager)
         dialog.current_available_versements = [
             {
@@ -214,21 +213,15 @@ class PrintHandlerWorkflowTests(QtWidgetTestCase):
         handler = PrintHandler(dialog)
         with tempfile.TemporaryDirectory() as directory, patch.object(
             handler, "get_config", return_value={"invoice_path": directory}
-        ), patch(
-            "ui.tools.versement_receipt_numbers.ManualReceiptNumberDialog",
-        ) as number_dialog, patch.object(
+        ), patch.object(
             print_module.ReceiptGenerator,
             "generate_global_versement_receipt",
             return_value=str(Path(directory) / "receipt.pdf"),
         ) as generate, patch.object(print_module.QDesktopServices, "openUrl"):
-            number_dialog.return_value.exec.return_value = QDialog.Accepted
-            number_dialog.return_value.manual_number.return_value = "REF-11"
             handler.print_global_versement()
 
-        manager.client_payments.update_versement_manual_receipt_number.assert_called_once_with(11, "REF-11")
         data = generate.call_args.args[0]
-        self.assertEqual(data["manual_receipt_number"], "REF-11")
-        self.assertEqual(data["versements"][0]["manual_receipt_number"], "REF-11")
+        self.assertEqual(data["versements"][0]["operation_number"], "VRS-000011")
 
     def test_global_thermal_print_includes_numbered_versements_and_theme(self):
         dialog = payment_dialog()
@@ -446,6 +439,7 @@ class ClientExcelTabTests(QtWidgetTestCase):
                 "NO": "VRS-000004",
                 "record_type": "PAYMENT",
                 "document_type": "VERSEMENT",
+                "client_document_type": "VERSEMENT_PRODUIT",
                 "versement_type": "FACTURE",
                 "sale_id": 321,
                 "facture_number": "00321",
@@ -464,6 +458,7 @@ class ClientExcelTabTests(QtWidgetTestCase):
                 "NO": "VRS-000005",
                 "record_type": "PAYMENT",
                 "document_type": "VERSEMENT",
+                "client_document_type": "VERSEMENT_LIBRE",
                 "versement_type": "LIBRE",
                 "client_id": 8,
                 "Nom": "Aya",
@@ -556,15 +551,40 @@ class ClientExcelTabTests(QtWidgetTestCase):
         self.assertEqual(tab.tbl.item(1, 2).text(), "00321")
         self.assertEqual(tab.tbl.item(2, 2).text(), "-")
         self.assertIn("Factures : 1", tab.lbl_summary.text())
-        self.assertIn("Versements : 2", tab.lbl_summary.text())
+        self.assertIn("VL libres : 1", tab.lbl_summary.text())
+        self.assertIn("VP produits : 1", tab.lbl_summary.text())
         self.assertIn("60.00 DA", tab.lbl_summary.text())
+
+    def test_register_labels_free_product_and_credit_documents_separately(self):
+        tab, _manager = self.make_tab()
+        product, free = self.rows()[1], self.rows()[2]
+        credit = dict(
+            product,
+            NO="CC-000001",
+            record_type="PAYMENT",
+            document_type="CREDIT_CLIENT",
+            client_document_type="CREDIT_CLIENT",
+            versement_type="CREDIT_CLIENT",
+            payment_type="CREDIT_CLIENT",
+            Disponible=500,
+        )
+
+        tab.tbl.setSortingEnabled(False)
+        tab._append_data_to_table([product, free, credit])
+
+        self.assertEqual(tab.tbl.item(0, 1).text(), "Versement sur produit")
+        self.assertEqual(tab.tbl.item(0, 9).text(), "-")
+        self.assertEqual(tab.tbl.item(1, 1).text(), "Versement libre")
+        self.assertIn("60.00", tab.tbl.item(1, 9).text())
+        self.assertEqual(tab.tbl.item(2, 1).text(), "Règlement crédit client")
+        self.assertEqual(tab.tbl.item(2, 9).text(), "-")
 
     def test_source_filter_forwards_legacy_credit_choice(self):
         tab, manager = self.make_tab()
         manager.sales.get_excel_style_transactions_paginated.return_value = []
-        self.assertEqual(tab.combo_source.itemText(0), "Tous les crédits")
-        self.assertEqual(tab.combo_source.itemText(1), "Ventes normales")
-        self.assertEqual(tab.combo_source.itemText(2), "Crédit client")
+        self.assertEqual(tab.combo_source.itemText(0), "Toutes les origines")
+        self.assertEqual(tab.combo_source.itemText(1), "Documents normaux")
+        self.assertEqual(tab.combo_source.itemText(2), "Origine crédit client")
         tab.combo_source.blockSignals(True)
         tab.combo_source.setCurrentIndex(2)
         tab.combo_source.blockSignals(False)
@@ -587,7 +607,8 @@ class ClientExcelTabTests(QtWidgetTestCase):
         self.assertFalse(tab.btn_details.isEnabled())
         self.assertFalse(tab.btn_sale_payments.isEnabled())
         self.assertIn("Factures : 0", tab.lbl_summary.text())
-        self.assertIn("Versements : 0", tab.lbl_summary.text())
+        self.assertIn("VL libres : 0", tab.lbl_summary.text())
+        self.assertIn("VP produits : 0", tab.lbl_summary.text())
 
     def test_existing_rows_without_legacy_fields_still_render_as_normal_factures(self):
         tab, _manager = self.make_tab()
@@ -765,7 +786,7 @@ class ClientExcelTabTests(QtWidgetTestCase):
 
         labels = FakeMenu.last.labels
         self.assertTrue(any("origine" in label.lower() for label in labels))
-        self.assertTrue(any("facture et versements" in label for label in labels))
+        self.assertTrue(any("facture et paiements" in label for label in labels))
         self.assertFalse(any("Correction" in label for label in labels))
 
     def test_legacy_source_info_handles_missing_batch(self):
@@ -816,8 +837,9 @@ class ClientExcelTabTests(QtWidgetTestCase):
         tab._update_loaded_summary()
 
         summary = tab.lbl_summary.text()
-        self.assertIn("Factures : 1", summary)
-        self.assertIn("Versements : 2", summary)
+        self.assertIn("Factures : 0", summary)
+        self.assertIn("VL libres : 1", summary)
+        self.assertIn("VP produits : 0", summary)
         self.assertIn("Crédit client : 1", summary)
         self.assertIn("Solde Crédit client : 150.00 DA", summary)
         self.assertIn("Poids Crédit client : 1.25 g", summary)
@@ -946,7 +968,8 @@ class ClientExcelTabTests(QtWidgetTestCase):
         shown_numbers = [tab.tbl.item(row, 0).text() for row in range(tab.tbl.rowCount())]
         self.assertEqual(shown_numbers, ["00321", "VRS-000004", "VRS-000005"])
         self.assertEqual(len(tab.loaded_documents), 3)
-        self.assertIn("Versements : 2", tab.lbl_summary.text())
+        self.assertIn("VL libres : 1", tab.lbl_summary.text())
+        self.assertIn("VP produits : 1", tab.lbl_summary.text())
 
     def test_current_month_filter_changes_both_dates_with_one_reload(self):
         tab, manager = self.make_tab()

@@ -93,7 +93,7 @@ class PaymentUiBuilder:
         add_metric("CAISSE", "lbl_summary_cash", "#2980b9")
         add_metric("SOLDE CLIENT", "lbl_summary_wallet", "#27ae60")
         add_metric("RESTE / RENDU", "lbl_summary_remaining", "#c0392b")
-        add_metric("VERSEMENT POIDS", "lbl_summary_weight", "#8e44ad")
+        add_metric("SOLDE POIDS", "lbl_summary_weight", "#8e44ad")
 
         return frame
 
@@ -225,7 +225,10 @@ class PaymentUiBuilder:
             if getattr(d, 'wallet_weight_balance', 0.0) > 0.0005 else ""
         )
         lbl_text = QLabel(
-            f"Solde Client Disponible: <b>{d.wallet_balance:,.2f} DA</b>{weight_text}"
+            f"Solde libre client disponible: <b>{d.wallet_balance:,.2f} DA</b>{weight_text}"
+            "<br><span style='font-size:12px;color:#596275;'>"
+            "Le montant utilise sortira du solde libre et sera lie aux produits."
+            "</span>"
         )
         lbl_text.setStyleSheet(
             "color: #27ae60; font-size: 16px; border: none; background: transparent;"
@@ -251,7 +254,7 @@ class PaymentUiBuilder:
         )
         btn_max.clicked.connect(d.use_max_wallet)
 
-        lbl_deduire = QLabel("À déduire du Solde :")
+        lbl_deduire = QLabel("A utiliser:")
         lbl_deduire.setStyleSheet(
             "color: #2c3e50; font-weight: bold; font-size: 14px; border: none; background: transparent;"
         )
@@ -278,7 +281,7 @@ class PaymentUiBuilder:
         top_row = QHBoxLayout()
         top_row.setSpacing(10)
 
-        lbl_title = QLabel("Solde client")
+        lbl_title = QLabel("Solde libre client")
         lbl_title.setStyleSheet(
             "color: #1e8449; font-size: 16px; font-weight: bold;"
             "border: none; background: transparent;"
@@ -290,6 +293,9 @@ class PaymentUiBuilder:
         )
         lbl_text = QLabel(
             f"Disponible: <b>{d.wallet_balance:,.2f} DA</b>{weight_text}"
+            "<br><span style='font-size:12px;color:#596275;'>"
+            "Le montant utilise sortira du solde libre et sera lie aux produits."
+            "</span>"
         )
         lbl_text.setStyleSheet(
             "color: #27ae60; font-size: 14px; border: none; background: transparent;"
@@ -315,7 +321,7 @@ class PaymentUiBuilder:
         )
         btn_max.clicked.connect(d.use_max_wallet)
 
-        lbl_deduire = QLabel("A deduire:")
+        lbl_deduire = QLabel("A utiliser:")
         lbl_deduire.setStyleSheet(
             "color: #2c3e50; font-weight: bold; font-size: 14px; border: none; background: transparent;"
         )

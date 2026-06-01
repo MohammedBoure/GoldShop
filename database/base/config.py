@@ -12,6 +12,7 @@ import os
 import json
 from datetime import datetime, date
 from decimal import Decimal
+from logging.handlers import RotatingFileHandler
 
 
 # ─── Force UTF-8 Encoding ────────────────────────────────────────────────────
@@ -41,13 +42,15 @@ if root_logger.hasHandlers():
 
 log_file = get_external_path("app.log")
 logging.basicConfig(
-    level=logging.DEBUG,
+    level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
     handlers=[
         logging.StreamHandler(sys.stdout),
-        logging.FileHandler(log_file, encoding='utf-8')
+        RotatingFileHandler(log_file, maxBytes=2_000_000, backupCount=3, encoding='utf-8')
     ]
 )
+for noisy_logger in ("urllib3", "charset_normalizer", "werkzeug"):
+    logging.getLogger(noisy_logger).setLevel(logging.WARNING)
 logger = logging.getLogger("JEWELLERY_SYS")
 
 

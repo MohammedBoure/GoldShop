@@ -299,19 +299,19 @@ class DepositSelectionDialog(QDialog):
     def __init__(self, available_deposits, currently_selected, parent=None):
         super().__init__(parent)
         self.available_deposits = available_deposits
-        self.setWindowTitle("Sélectionner les versements à retirer")
+        self.setWindowTitle("Sélectionner le solde libre")
         self.resize(680, 520)
         self.setStyleSheet("QDialog{background-color:white;border-top:5px solid #34495e;}")
 
         layout = QVBoxLayout(self)
 
-        lbl = QLabel("Veuillez cocher les versements que vous souhaitez retirer :")
+        lbl = QLabel("Veuillez cocher les versements libres à utiliser ou retirer :")
         lbl.setStyleSheet("font-size:15px;color:#2c3e50;font-weight:bold;margin-bottom:10px;")
         layout.addWidget(lbl)
 
         self.table = QTableWidget(len(available_deposits), 3)
         apply_touch_table_defaults(self.table)
-        self.table.setHorizontalHeaderLabels(["", "Date du Versement", "Reste Disponible"])
+        self.table.setHorizontalHeaderLabels(["", "Versement libre", "Solde libre restant"])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)

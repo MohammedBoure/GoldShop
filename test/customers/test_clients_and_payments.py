@@ -455,7 +455,8 @@ class ClientPaymentManagerTests(unittest.TestCase):
         manager = ClientPaymentManager(FakeDB())
         self.assertIsNone(manager.add_payment(1, 0))
 
-    def test_add_payment_links_explicit_versement_operation(self):
+    @patch("database.client_payment_manager.ensure_client_payment_receipt", return_value=(12, "VL-000012"))
+    def test_add_payment_links_explicit_versement_operation(self, _receipt):
         cursor = ScriptedCursor(responses=[[], []], lastrowid=14)
         conn = FakeConnection(cursor)
         manager = ClientPaymentManager(FakeDB(conn))
@@ -466,8 +467,107 @@ class ClientPaymentManagerTests(unittest.TestCase):
         self.assertEqual(conn.commits, 1)
 
     @patch("database.client_payment_manager.attach_source_payment_to_operation")
+    @patch("database.client_payment_manager.ensure_client_payment_receipt", return_value=(12, "VP-000012"))
     @patch("database.client_payment_manager.ensure_versement_operation", return_value=77)
-    def test_free_deposit_commits_payment_and_cash_movement_in_one_transaction(self, _ensure, attach):
+    def test_add_payment_with_product_context_records_product_versement(
+        self, ensure_operation, ensure_receipt, attach
+    ):
+        cursor = ScriptedCursor(lastrowid=14)
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        new_id = manager.add_payment(3, 75, sale_id=8, inventory_id=4)
+
+        self.assertEqual(new_id, 14)
+        ensure_operation.assert_called_once_with(
+            cursor,
+            client_id=3,
+            sale_id=8,
+            payment_type="ACOMPTE_PRODUIT",
+            source_payment_id=None,
+            versement_operation_id=None,
+        )
+        ensure_receipt.assert_called_once_with(cursor, "VERSEMENT_PRODUIT")
+        insert_params = cursor.executed[0][1]
+        self.assertEqual(insert_params[1], 8)
+        self.assertEqual(insert_params[3], 4)
+        self.assertEqual(insert_params[5], "ACOMPTE_PRODUIT")
+        self.assertEqual(insert_params[6], "VERSEMENT_PRODUIT")
+        self.assertEqual(insert_params[7], 12)
+        self.assertEqual(insert_params[8], "VP-000012")
+        attach.assert_called_once_with(cursor, 77, 14)
+        self.assertEqual(conn.commits, 1)
+
+    @patch("database.client_payment_manager.attach_source_payment_to_operation")
+    @patch("database.client_payment_manager.ensure_client_payment_receipt", return_value=(12, "VP-000012"))
+    @patch("database.client_payment_manager.ensure_versement_operation", return_value=77)
+    def test_add_payment_with_source_consumes_free_balance(
+        self, ensure_operation, _ensure_receipt, attach
+    ):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "amount": 100,
+                    "used_amount": 25,
+                    "payment_type": "VERSEMENT_LIBRE",
+                    "document_type": "VERSEMENT_LIBRE",
+                    "sale_id": None,
+                    "inventory_id": None,
+                },
+                [],
+                [],
+            ],
+            lastrowid=14,
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        new_id = manager.add_payment(3, 50, sale_id=8, inventory_id=4, source_payment_id=12)
+
+        self.assertEqual(new_id, 14)
+        self.assertIn("FOR UPDATE", cursor.executed[0][0])
+        self.assertEqual(cursor.executed[1][1], (50.0, 12))
+        insert_params = cursor.executed[2][1]
+        self.assertEqual(insert_params[14], 12)
+        ensure_operation.assert_called_once_with(
+            cursor,
+            client_id=3,
+            sale_id=8,
+            payment_type="ACOMPTE_PRODUIT",
+            source_payment_id=12,
+            versement_operation_id=None,
+        )
+        attach.assert_called_once_with(cursor, 77, 14)
+        self.assertEqual(conn.commits, 1)
+
+    @patch("database.client_payment_manager.attach_source_payment_to_operation")
+    @patch("database.client_payment_manager.ensure_client_payment_receipt", return_value=(12, "VP-000012"))
+    @patch("database.client_payment_manager.ensure_versement_operation", return_value=77)
+    def test_add_payment_rejects_credit_client_as_source(
+        self, ensure_operation, ensure_receipt, attach
+    ):
+        cursor = ScriptedCursor(responses=[{
+            "amount": 100,
+            "used_amount": 0,
+            "payment_type": "CREDIT_CLIENT",
+            "document_type": "",
+            "sale_id": None,
+            "inventory_id": None,
+        }])
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        self.assertIsNone(manager.add_payment(3, 50, sale_id=8, inventory_id=4, source_payment_id=12))
+
+        ensure_operation.assert_not_called()
+        ensure_receipt.assert_not_called()
+        attach.assert_not_called()
+        self.assertEqual(conn.rollbacks, 1)
+
+    @patch("database.client_payment_manager.attach_source_payment_to_operation")
+    @patch("database.client_payment_manager.ensure_client_payment_receipt", return_value=(12, "VL-000012"))
+    @patch("database.client_payment_manager.ensure_versement_operation", return_value=77)
+    def test_free_deposit_commits_payment_and_cash_movement_in_one_transaction(self, _ensure, _receipt, attach):
         cursor = ScriptedCursor(lastrowid=14)
         conn = FakeConnection(cursor)
         manager = ClientPaymentManager(FakeDB(conn))
@@ -495,13 +595,14 @@ class ClientPaymentManagerTests(unittest.TestCase):
         self.assertIn("MoneyTransactions", cursor.executed[1][0])
         self.assertEqual(
             cursor.executed[1][1],
-            (2, 1, 75.0, "PAYMENT", "Versement Libre | counter deposit", 9, 14, 3, 8),
+            (2, 1, 75.0, "PAYMENT", "VERSEMENT_LIBRE", "Versement Libre | counter deposit", 9, 14, 3, 8),
         )
         attach.assert_called_once_with(cursor, 77, 14)
 
     @patch("database.client_payment_manager.attach_source_payment_to_operation")
+    @patch("database.client_payment_manager.ensure_client_payment_receipt", return_value=(12, "VL-000012"))
     @patch("database.client_payment_manager.ensure_versement_operation", return_value=77)
-    def test_free_deposit_rolls_back_payment_if_cash_movement_fails(self, _ensure, _attach):
+    def test_free_deposit_rolls_back_payment_if_cash_movement_fails(self, _ensure, _receipt, _attach):
         cursor = ScriptedCursor(responses=[[], RuntimeError("cash insert failed")], lastrowid=14)
         conn = FakeConnection(cursor)
         manager = ClientPaymentManager(FakeDB(conn))
@@ -685,6 +786,29 @@ class ClientPaymentManagerTests(unittest.TestCase):
         self.assertEqual(conn.rollbacks, 1)
         self.assertEqual(len(cursor.executed), 1)
 
+    def test_withdrawal_rejects_product_payment_with_legacy_free_type(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "client_id": 6,
+                    "sale_id": 12,
+                    "inventory_id": 4,
+                    "amount": 30,
+                    "used_amount": 0,
+                    "payment_type": "VERSEMENT_LIBRE",
+                    "document_type": "VERSEMENT_PRODUIT",
+                },
+            ]
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        result = manager.withdraw_deposits(6, [{"id": 9}], 30)
+
+        self.assertIsNone(result)
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertEqual(len(cursor.executed), 1)
+
     def test_available_deposits_include_positive_wallet_amanat(self):
         cursor = ScriptedCursor(
             responses=[
@@ -697,6 +821,18 @@ class ClientPaymentManagerTests(unittest.TestCase):
         self.assertEqual(deposits[0]["operation_number"], "VRS-000005")
         self.assertEqual(deposits[1]["id"], -999999)
         self.assertEqual(deposits[1]["remaining_amount"], 44.0)
+
+    def test_available_deposits_query_only_returns_free_balances(self):
+        cursor = ScriptedCursor(responses=[[], {"net": 0}])
+        manager = ClientPaymentManager(FakeDB(FakeConnection(cursor)))
+
+        self.assertEqual(manager.get_available_deposits(7), [])
+
+        query = cursor.executed[0][0]
+        self.assertIn("cp.payment_type = 'VERSEMENT_LIBRE'", query)
+        self.assertIn("cp.sale_id IS NULL", query)
+        self.assertIn("cp.inventory_id IS NULL", query)
+        self.assertIn("cp.document_type = 'VERSEMENT_LIBRE'", query)
 
     def test_available_deposits_do_not_add_empty_wallet_balance(self):
         cursor = ScriptedCursor(responses=[[{"id": 1, "versement_operation_id": None, "operation_number": ""}], {"net": 0}])
@@ -736,24 +872,6 @@ class ClientPaymentManagerTests(unittest.TestCase):
     def test_normalize_operation_numbers_preserves_existing_number(self):
         rows = [{"versement_operation_id": 3, "operation_number": "OLD-3"}]
         self.assertEqual(ClientPaymentManager._normalize_operation_numbers(rows)[0]["operation_number"], "OLD-3")
-
-    def test_manual_receipt_number_is_saved_on_versement_operation(self):
-        cursor = ScriptedCursor()
-        conn = FakeConnection(cursor)
-        manager = ClientPaymentManager(FakeDB(conn))
-
-        self.assertTrue(manager.update_versement_manual_receipt_number(12, "  REF-77  "))
-
-        self.assertIn("manual_receipt_number", cursor.executed[0][0])
-        self.assertEqual(cursor.executed[0][1], ("REF-77", 12))
-        self.assertEqual(conn.commits, 1)
-
-    def test_manual_receipt_number_can_be_read_back(self):
-        cursor = ScriptedCursor(responses=[{"manual_receipt_number": "REF-77"}])
-        manager = ClientPaymentManager(FakeDB(FakeConnection(cursor)))
-
-        self.assertEqual(manager.get_versement_manual_receipt_number(12), "REF-77")
-        self.assertIn("SELECT manual_receipt_number", cursor.executed[0][0])
 
     def test_remaining_weight_distribution_updates_items_proportionally(self):
         cursor = ScriptedCursor(

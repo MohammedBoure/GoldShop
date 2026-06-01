@@ -20,9 +20,6 @@ class GlobalControlGeometryFilter(QObject):
                 QEvent.FontChange,
                 QEvent.StyleChange,
                 QEvent.EnabledChange,
-                QEvent.FocusIn,
-                QEvent.FocusOut,
-                QEvent.Resize,
             ):
                 schedule_control_geometry_fit(obj)
         return super().eventFilter(obj, event)

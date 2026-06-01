@@ -12,6 +12,46 @@ from PySide6.QtGui import QTextDocument, QPageSize, QPageLayout, QDesktopService
 from PySide6.QtCore import Qt, QMarginsF, QUrl, QByteArray, QBuffer
 from PySide6.QtPrintSupport import QPrinter
 
+CREDIT_CLIENT_MARKERS = {
+    "CREDIT_CLIENT",
+    "LEGACY_CLIENT_CREDIT",
+    "LEGACY_CLIENT_CREDIT_PAYMENT",
+    "LEGACY_OPENING_BALANCE",
+}
+
+
+def _code(value):
+    return str(value or "").strip().upper()
+
+
+def _is_credit_client_entry(entry):
+    return (
+        _code(entry.get("document_type")) in CREDIT_CLIENT_MARKERS
+        or _code(entry.get("client_document_type")) in CREDIT_CLIENT_MARKERS
+        or _code(entry.get("payment_type")) in CREDIT_CLIENT_MARKERS
+    )
+
+
+def _contains_credit_client_document(data):
+    if _is_credit_client_entry(data):
+        return True
+    return any(
+        _is_credit_client_entry(payment)
+        for payment in (data.get("versements") or data.get("payments_history") or [])
+    )
+
+
+def _safe_document_part(value, fallback="Sans_Numero"):
+    text = re.sub(r"[^A-Za-z0-9_-]+", "_", str(value or "").strip()).strip("_")
+    return text or fallback
+
+
+def _safe_float(value, default=0.0):
+    try:
+        return float(value if value not in (None, "") else default)
+    except (TypeError, ValueError):
+        return float(default)
+
 # ==========================================
 # HELPER CLASS FOR PDF GENERATION (Images & Config)
 # ==========================================
@@ -33,6 +73,9 @@ class PdfHelper:
             "texts": {
                 "title_facture": "FACTURE",
                 "title_versement": "BON DE VERSEMENT",
+                "title_versement_libre": "BON DE VERSEMENT LIBRE",
+                "title_versement_produit": "BON DE VERSEMENT SUR PRODUIT",
+                "title_credit_client": "DOCUMENT CREDIT CLIENT",
                 "text_arrete": "Arrêté la présente somme de :",
                 "policy_paid": "Le produit vendu n'est ni repris ni échangé.",
                 "policy_debt": "Les versements ne sont ni remboursés ni échangés.",
@@ -263,9 +306,13 @@ def generate_invoice_pdf(sale_id, client_name, items, total_brut, discount, net,
     payment_summary += f"<tr><td style='padding:10px 6px; text-align:right; font-weight:bold; font-size:{int(f_norm*1.1)}px;'>NET À PAYER :</td><td style='padding:10px 6px; text-align:right; font-weight:bold; border:1px solid #ddd; background-color:#f9f9f9; font-size:{int(f_norm*1.1)}px;'>{net:,.2f}</td></tr>"
 
     history_html = ""
-    if not is_fully_paid and pdf_cfg["display"].get("show_history", True) and len(payments_history) > 0:
-        history_html += f"<h4 style='margin:0 0 8px 0; font-size:{f_th}px;'>Historique des Paiements</h4><table width='80%' style='border-collapse: collapse; font-size:{int(f_norm*0.9)}px; margin-bottom:15px;'>"
-        for p in payments_history:
+    printable_history = [
+        payment for payment in payments_history
+        if not _is_credit_client_entry(payment)
+    ]
+    if not is_fully_paid and pdf_cfg["display"].get("show_history", True) and len(printable_history) > 0:
+        history_html += f"<h4 style='margin:0 0 8px 0; font-size:{f_th}px;'>Historique des versements sur produit</h4><table width='80%' style='border-collapse: collapse; font-size:{int(f_norm*0.9)}px; margin-bottom:15px;'>"
+        for p in printable_history:
             d_str = p['payment_date'].strftime('%Y-%m-%d %H:%M') if hasattr(p['payment_date'], 'strftime') else str(p['payment_date'])
             operation_prefix = _payment_operation_prefix(p, f_norm)
             history_html += f"<tr><td style='border-bottom:1px dashed #ccc; padding:4px;'>{operation_prefix}{d_str}</td><td style='text-align:right; border-bottom:1px dashed #ccc; padding:4px; color:{c_grn}; font-weight:bold;'>{float(p['amount']):,.2f}</td></tr>"
@@ -372,39 +419,20 @@ def _versement_operation_number(data):
     return ""
 
 
-def _manual_receipt_number(data):
-    for key in ("manual_receipt_number", "manual_display_number", "manual_number"):
-        number = str(data.get(key) or "").strip()
-        if number:
-            return number
-    for payment in data.get('versements') or data.get('payments_history') or []:
-        for key in ("manual_receipt_number", "manual_display_number", "manual_number"):
-            number = str(payment.get(key) or "").strip()
-            if number:
-                return number
-    return ""
-
-
-def _combine_versement_number(operation_number, manual_receipt_number=""):
+def _combine_versement_number(operation_number):
     operation_number = str(operation_number or "").strip()
-    manual_receipt_number = str(manual_receipt_number or "").strip()
-    if operation_number and manual_receipt_number:
-        return f"{operation_number} / {manual_receipt_number}"
-    return operation_number or manual_receipt_number
+    return operation_number
 
 
 def _versement_receipt_display_number(data):
-    return _combine_versement_number(
-        _versement_operation_number(data),
-        _manual_receipt_number(data),
-    )
+    return _versement_operation_number(data)
 
 
 def _payment_operation_prefix(payment, f_norm, document_operation_number=""):
     operation_number = str(payment.get('operation_number') or payment.get('versement_operation_number') or '').strip()
     if not operation_number or operation_number == str(document_operation_number or "").strip():
         return ""
-    display_number = escape(_combine_versement_number(operation_number, _manual_receipt_number(payment)))
+    display_number = escape(_combine_versement_number(operation_number))
     return (
         f"<span style='color:#0f8f83; font-size:{int(f_norm*0.9)}px; "
         f"font-weight:bold;'>[{display_number}]</span> "
@@ -435,10 +463,32 @@ def build_product_versement_filename(data, timestamp=""):
     operation_number = _versement_operation_number(data)
     sale_number = _formatted_sale_number(data.get("sale_id"))
     document_number = operation_number or (f"N{sale_number}" if sale_number else "Sans_Numero")
-    document_number = re.sub(r"[^A-Za-z0-9_-]+", "_", str(document_number)).strip("_")
+    document_number = _safe_document_part(document_number)
     prefix = f"{timestamp}_" if timestamp else ""
     sale_suffix = f"_Facture_N{sale_number}" if sale_number else ""
-    return f"{prefix}Versement_{document_number}{sale_suffix}.pdf"
+    return f"{prefix}Versement_Produit_{document_number}{sale_suffix}.pdf"
+
+
+def build_free_versement_filename(data, timestamp=""):
+    """Build a free-balance receipt filename without inventing a facture reference."""
+    operation_number = _versement_operation_number(data)
+    document_number = _safe_document_part(operation_number or data.get("receipt_id"))
+    prefix = f"{timestamp}_" if timestamp else ""
+    suffix = "_Global" if len(data.get("versements") or []) > 1 else ""
+    return f"{prefix}Versement_Libre_{document_number}{suffix}.pdf"
+
+
+def build_credit_client_filename(data, timestamp=""):
+    """Build a dedicated credit-client filename; this is not a versement receipt."""
+    credit_number = (
+        data.get("credit_number")
+        or data.get("receipt_number")
+        or data.get("operation_number")
+        or data.get("sale_id")
+    )
+    document_number = _safe_document_part(credit_number)
+    prefix = f"{timestamp}_" if timestamp else ""
+    return f"{prefix}Credit_Client_{document_number}.pdf"
 
 
 # ==========================================
@@ -448,6 +498,9 @@ class ReceiptGenerator:
     
     @staticmethod
     def generate_global_versement_receipt(data, output_path="bon_versement.pdf"):
+        if _contains_credit_client_document(data):
+            raise ValueError("Credit client documents require a dedicated credit-client template.")
+
         global_cfg, pdf_cfg = PdfHelper.load_pdf_config()
         
         shop_name = global_cfg.get("shop_name", "Mon Magasin")
@@ -462,7 +515,10 @@ class ReceiptGenerator:
         f_shop = pdf_cfg["fonts"].get("shop_name", 22); f_title = pdf_cfg["fonts"].get("doc_title", 18)
         f_norm = pdf_cfg["fonts"].get("normal", 12); f_th = pdf_cfg["fonts"].get("table_header", 12)
         
-        title = pdf_cfg["texts"].get("title_versement", "BON DE VERSEMENT")
+        title = pdf_cfg["texts"].get(
+            "title_versement_libre",
+            pdf_cfg["texts"].get("title_versement", "BON DE VERSEMENT LIBRE"),
+        )
         
         customer_name = data.get('customer_name', 'Client')
         customer_phone = data.get('phone', 'N/A')
@@ -476,7 +532,7 @@ class ReceiptGenerator:
         qr_html = PdfHelper.build_qr_html(pdf_cfg)
 
         operation_number = _versement_operation_number(data)
-        receipt_number = _versement_receipt_display_number(data) or data.get('receipt_id') or data.get('sale_id')
+        receipt_number = _versement_receipt_display_number(data) or data.get('receipt_id')
         if not receipt_number and data.get('versements'):
             receipt_number = data['versements'][0].get('id', '')
         header_extras = PdfHelper.build_document_code_html(pdf_cfg, receipt_number, f_norm)
@@ -487,14 +543,23 @@ class ReceiptGenerator:
         
         if data.get('versements'):
             for v in data['versements']:
-                date_val = v['payment_date']
+                date_val = v.get('payment_date') or v.get('activity_date') or v.get('sale_date') or datetime.now()
                 date_str = date_val.strftime("%Y-%m-%d %H:%M") if hasattr(date_val, 'strftime') else str(date_val)
-                amount = float(v['amount'])
-                remaining = float(v['remaining_amount'])
-                used = float(v['used_amount'])
+                amount = _safe_float(
+                    v.get('amount')
+                    or v.get('display_paid_amount')
+                    or v.get('paid_amount')
+                    or v.get('total_amount')
+                    or 0
+                )
+                used = _safe_float(v.get('used_amount'))
+                remaining = v.get('remaining_amount')
+                if remaining in (None, ""):
+                    remaining = max(0.0, amount - used)
+                remaining = max(0.0, _safe_float(remaining))
                 total_remaining += remaining
-                rate = float(v.get('metal_rate_at_payment') or 0)
-                paid_weight = float(v.get('purchased_weight') or v.get('weight') or 0)
+                rate = _safe_float(v.get('metal_rate_at_payment'))
+                paid_weight = _safe_float(v.get('purchased_weight') or v.get('weight') or 0)
                 remaining_weight = 0.0
                 if rate > 0:
                     remaining_weight = remaining / rate
@@ -548,7 +613,7 @@ class ReceiptGenerator:
             </table>
 
             <table width="100%" style="border-collapse: collapse; margin-bottom:15px;">
-                <tr><th style="text-align:left;">Date du Versement</th><th style="text-align:center;">Montant Initial</th><th style="text-align:right; color:{c_grn};">Reste Disponible</th></tr>
+                <tr><th style="text-align:left;">Date du Versement libre</th><th style="text-align:center;">Montant libre initial</th><th style="text-align:right; color:{c_grn};">Solde libre restant</th></tr>
                 {versements_html}
             </table>
 
@@ -559,7 +624,7 @@ class ReceiptGenerator:
                     </td>
                     <td width="50%" style="vertical-align: top; padding: 0;">
                         <table width="100%" style="border-collapse: collapse;">
-                            <tr><td style='padding:10px 6px; text-align:right; font-weight:bold; font-size:{int(f_norm*1.1)}px;'>TOTAL DISPONIBLE :</td><td style='padding:10px 6px; text-align:right; font-weight:bold; border:1px solid #ddd; color:{c_grn}; background-color:#f9f9f9; font-size:{int(f_norm*1.1)}px;'>{total_remaining:,.2f} {currency}</td></tr>
+                            <tr><td style='padding:10px 6px; text-align:right; font-weight:bold; font-size:{int(f_norm*1.1)}px;'>SOLDE LIBRE DISPONIBLE :</td><td style='padding:10px 6px; text-align:right; font-weight:bold; border:1px solid #ddd; color:{c_grn}; background-color:#f9f9f9; font-size:{int(f_norm*1.1)}px;'>{total_remaining:,.2f} {currency}</td></tr>
                         </table>
                     </td>
                 </tr>
@@ -580,6 +645,9 @@ class ReceiptGenerator:
 
     @staticmethod
     def generate_product_versement_receipt(data, output_path="bon_versement_produit.pdf"):
+        if _contains_credit_client_document(data):
+            raise ValueError("Credit client documents require a dedicated credit-client template.")
+
         global_cfg, pdf_cfg = PdfHelper.load_pdf_config()
         
         shop_name = global_cfg.get("shop_name", "Mon Magasin")
@@ -597,7 +665,10 @@ class ReceiptGenerator:
         bc_w = pdf_cfg["display"].get("item_barcode_w", 70)
         bc_h = pdf_cfg["display"].get("item_barcode_h", 20)
         
-        title = pdf_cfg["texts"].get("title_versement", "BON DE VERSEMENT")
+        title = pdf_cfg["texts"].get(
+            "title_versement_produit",
+            pdf_cfg["texts"].get("title_versement", "BON DE VERSEMENT SUR PRODUIT"),
+        )
         
         customer_name = data.get('customer_name', 'Client')
         sale_id = data.get('sale_id', 0)
@@ -696,7 +767,7 @@ class ReceiptGenerator:
         if qr_html:
             rc_nif_txt = f"{rc_nif_txt}{qr_html}"
 
-        receipt_number = _versement_receipt_display_number(data) or sale_id
+        receipt_number = _versement_receipt_display_number(data)
         header_extras = PdfHelper.build_document_code_html(pdf_cfg, receipt_number, f_norm)
         sale_reference_html = _sale_reference_html(sale_id, f_norm)
 
@@ -734,7 +805,7 @@ class ReceiptGenerator:
                 </tr>
             </table>
 
-            <h4 style="margin: 0 0 6px 0; font-size: {f_th}px; color: #2c3e50; text-transform: uppercase;">Historique des Versements</h4>
+            <h4 style="margin: 0 0 6px 0; font-size: {f_th}px; color: #2c3e50; text-transform: uppercase;">Versements sur produit</h4>
             <table width="100%" style="border-collapse: collapse; margin-bottom: 15px;">
                 <tr>
                     <th style="text-align:left; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Date</th>

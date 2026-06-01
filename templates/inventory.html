@@ -349,17 +349,16 @@
     (() => {
         const {
             apiGet,
+            apiPostJson,
             debounce,
             escapeHtml,
             formatCompactMoney,
             formatDate,
             formatMoney,
             formatWeight,
-            goToLogin,
             setLoading,
             t,
-            toNumber,
-            csrfToken
+            toNumber
         } = window.GoldShop;
 
         const form = document.getElementById("inventory-filter");
@@ -445,27 +444,6 @@
             fillSelect("location_id", locations.data || []);
             state.metals = metals.data || [];
             renderMarketPriceMetals(state.metals);
-        };
-
-        const postJson = async (url, data) => {
-            const response = await fetch(url, {
-                method: "POST",
-                headers: {
-                    "Accept": "application/json",
-                    "Content-Type": "application/json",
-                    "X-CSRF-Token": csrfToken
-                },
-                body: JSON.stringify(data)
-            });
-            const payload = await response.json();
-            if (response.status === 401) {
-                goToLogin();
-                throw new Error(payload.error || t("auth.required"));
-            }
-            if (!response.ok || payload.success === false) {
-                throw new Error(payload.error || t("price_update.failed"));
-            }
-            return payload;
         };
 
         const filters = () => {
@@ -681,7 +659,7 @@
             priceResult.className = "market-result";
             priceResult.textContent = "";
             try {
-                const payload = await postJson("/api/v1/market-price/gold", {
+                const payload = await apiPostJson("/api/v1/market-price/gold", {
                     reference_metal_id: Number.parseInt(priceForm.reference_metal_id.value, 10),
                     new_price: newPrice,
                     target_metal_ids: selectedMetals,

@@ -1,5 +1,7 @@
 # ui/widgets/sales/invoice_dialogs.py
 
+import datetime
+
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QTableWidget, QTableWidgetItem,
     QHeaderView, QPushButton, QLabel, QLineEdit, QCheckBox, QComboBox,
@@ -10,6 +12,65 @@ import qtawesome as qta
 
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 from ui.tools.invoice_generator import PdfHelper
+
+VERSEMENT_PRODUIT = "VERSEMENT_PRODUIT"
+PRODUCT_PAYMENT_TYPES = {
+    "ACOMPTE_PRODUIT",
+    "PAIEMENT_FACTURE",
+    "VERSEMENT_PRODUIT",
+    "CORRECTION_ADMIN",
+}
+CREDIT_PAYMENT_TYPES = {
+    "CREDIT_CLIENT",
+    "LEGACY_CLIENT_CREDIT",
+    "LEGACY_CLIENT_CREDIT_PAYMENT",
+    "LEGACY_OPENING_BALANCE",
+}
+CREDIT_DOCUMENT_TYPES = {"CREDIT_CLIENT"}
+
+
+def _safe_float(value, default=0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_datetime(value):
+    if hasattr(value, "date"):
+        return value
+    text = str(value or "").strip()
+    if not text:
+        return None
+    candidates = [text, text[:19], text[:16], text[:10]]
+    for candidate in candidates:
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+            try:
+                return datetime.datetime.strptime(candidate, fmt)
+            except ValueError:
+                continue
+    try:
+        return datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _is_product_versement_payment(payment: dict) -> bool:
+    if not payment:
+        return False
+    document_type = str(payment.get("document_type") or payment.get("client_document_type") or "").upper()
+    payment_type = str(payment.get("payment_type") or "").upper()
+    if document_type in CREDIT_DOCUMENT_TYPES or payment_type in CREDIT_PAYMENT_TYPES:
+        return False
+    if _safe_float(payment.get("amount")) <= 0.001:
+        return False
+    if document_type == VERSEMENT_PRODUIT or payment_type in PRODUCT_PAYMENT_TYPES:
+        return True
+    has_legacy_receipt = any(
+        payment.get(key)
+        for key in ("versement_operation_id", "operation_number", "receipt_number")
+    )
+    return has_legacy_receipt and not document_type and not payment_type
 
 
 class AddNoteDialog(QDialog):
@@ -182,13 +243,21 @@ class InvoiceItemsDialog(QDialog):
 
         layout.addWidget(self.table)
 
-        # Show history checkbox
+        # Show only real product-payment history on the facture PDF.
+        has_printable_history = bool(self.get_printable_payment_history())
         self.chk_show_history = QCheckBox(
-            " 📋 Afficher l'historique des versements (Détails des acomptes)"
+            " Afficher les versements sur produit de cette facture"
         )
         _, pdf_cfg = PdfHelper.load_pdf_config()
-        self.chk_show_history.setChecked(pdf_cfg["display"].get("show_history", True))
+        self.chk_show_history.setChecked(
+            has_printable_history and pdf_cfg["display"].get("show_history", True)
+        )
+        self.chk_show_history.setEnabled(has_printable_history)
         self.chk_show_history.setCursor(Qt.PointingHandCursor)
+        if has_printable_history:
+            self.chk_show_history.setToolTip("Ajoute uniquement les vrais versements sur produit lies a cette facture.")
+        else:
+            self.chk_show_history.setToolTip("Aucun versement sur produit separe n'est lie a cette facture.")
         self.chk_show_history.setStyleSheet(
             "font-size: 14px; font-weight: bold; color: #34495e; padding: 5px;"
         )
@@ -235,4 +304,53 @@ class InvoiceItemsDialog(QDialog):
         return modified_items
 
     def should_show_history(self) -> bool:
-        return self.chk_show_history.isChecked()
+        return self.chk_show_history.isChecked() and bool(self.get_printable_payment_history())
+
+    def get_printable_payment_history(self) -> list:
+        payments = [
+            dict(payment)
+            for payment in self.sale_details.get('payments_history', []) or []
+            if _is_product_versement_payment(payment)
+        ]
+        if self._looks_like_initial_full_facture_payment(payments):
+            return []
+        return payments
+
+    def _looks_like_initial_full_facture_payment(self, payments: list[dict]) -> bool:
+        if len(payments) != 1:
+            return False
+
+        status = str(self.sale_details.get("payment_status") or "").strip().lower()
+        total = _safe_float(
+            self.sale_details.get("final_amount")
+            or self.sale_details.get("total_amount")
+            or 0
+        )
+        paid = _safe_float(self.sale_details.get("paid_amount"))
+        remaining = _safe_float(
+            self.sale_details.get("remaining_amount"),
+            max(0.0, total - paid),
+        )
+        remaining_weight = _safe_float(self.sale_details.get("remaining_weight"))
+        if status != "paid" and (remaining > 0.05 or remaining_weight > 0.005):
+            return False
+
+        payment = payments[0]
+        amount = _safe_float(payment.get("amount"))
+        if total > 0 and amount < total - 0.05:
+            return False
+
+        total_weight = _safe_float(self.sale_details.get("total_weight"))
+        payment_weight = _safe_float(payment.get("weight") or payment.get("purchased_weight"))
+        if total_weight > 0.005 and payment_weight > 0 and payment_weight < total_weight - 0.005:
+            return False
+
+        sale_date = _parse_datetime(self.sale_details.get("sale_date"))
+        payment_date = _parse_datetime(payment.get("payment_date"))
+        if sale_date and payment_date:
+            try:
+                if payment_date.date() > sale_date.date():
+                    return False
+            except AttributeError:
+                return False
+        return True

@@ -9,6 +9,38 @@ from PySide6.QtGui import QFont, QColor
 from PySide6.QtCore import Qt, QSize
 
 
+def _code(value):
+    return str(value or "").strip().upper()
+
+
+def _is_credit_client_row(row):
+    return (
+        _code(row.get("document_type")) == "CREDIT_CLIENT"
+        or _code(row.get("payment_type")) in {"CREDIT_CLIENT", "LEGACY_CLIENT_CREDIT", "LEGACY_OPENING_BALANCE"}
+    )
+
+
+def _is_free_versement_row(row):
+    if _is_credit_client_row(row):
+        return False
+    document_type = _code(row.get("document_type"))
+    payment_type = _code(row.get("payment_type"))
+    if document_type in {"VERSEMENT_LIBRE", "WALLET_USE"} or payment_type in {"VERSEMENT_LIBRE", "WALLET_USE"}:
+        return True
+    return not row.get("sale_id") and not document_type and not payment_type
+
+
+def _is_product_versement_row(row):
+    if _is_credit_client_row(row):
+        return False
+    document_type = _code(row.get("document_type"))
+    payment_type = _code(row.get("payment_type"))
+    return bool(row.get("sale_id")) or document_type == "VERSEMENT_PRODUIT" or payment_type in {
+        "ACOMPTE_PRODUIT",
+        "PAIEMENT_FACTURE",
+    }
+
+
 class DataLoader:
     """مسؤول عن كل عمليات قراءة البيانات وملء الجداول."""
 
@@ -121,7 +153,7 @@ class DataLoader:
             )
             d.lbl_balance.setText(
                 f"<div style='text-align:right;'>"
-                f"<span style='font-size:11px;color:#7f8c8d;'>💰 TOTAL DISPONIBLE</span><br>"
+                f"<span style='font-size:11px;color:#7f8c8d;'>💰 SOLDE LIBRE DISPONIBLE</span><br>"
                 f"<span style='color:#27ae60;font-size:21px;font-weight:900;'>"
                 f"{total_available:,.2f} DA</span>{weight_html}</div>"
             )
@@ -219,11 +251,12 @@ class DataLoader:
             )
             current_filter = self._refresh_filter_combo(payments_history)
             filtered        = self._filter_payments(payments_history, current_filter)
-            grouped, free   = self._group_payments(filtered)
+            grouped, free, credit = self._group_payments(filtered)
 
             font_bold = QFont("", -1, QFont.Bold)
             self._populate_groups(grouped, font_bold)
             self._populate_free_payments(free, font_bold)
+            self._populate_credit_payments(credit, font_bold)
 
         except Exception as e:
             print(f"[DataLoader] Error loading history: {e}")
@@ -234,9 +267,14 @@ class DataLoader:
         d.combo_filter_history.blockSignals(True)
         d.combo_filter_history.clear()
         d.combo_filter_history.addItem("🔍  Toutes les opérations", "ALL")
+        d.combo_filter_history.addItem("📦  Versements sur produit", "PRODUCT")
+        d.combo_filter_history.addItem("🟢  Versements libres", "FREE")
+        d.combo_filter_history.addItem("🟣  Crédit client", "CREDIT_CLIENT")
 
         seen = {}
         for t in payments_history:
+            if _is_credit_client_row(t) or _is_free_versement_row(t):
+                continue
             s_id    = t.get('sale_id')
             p_name  = t.get('product_name')
             inv_id  = t.get('inventory_id')
@@ -264,8 +302,16 @@ class DataLoader:
     def _filter_payments(payments, current_filter):
         if current_filter == "ALL":
             return payments
+        if current_filter == "PRODUCT":
+            return [t for t in payments if _is_product_versement_row(t)]
+        if current_filter == "FREE":
+            return [t for t in payments if _is_free_versement_row(t)]
+        if current_filter == "CREDIT_CLIENT":
+            return [t for t in payments if _is_credit_client_row(t)]
         filtered = []
         for t in payments:
+            if _is_credit_client_row(t) or _is_free_versement_row(t):
+                continue
             s_id   = t.get('sale_id')
             p_name = t.get('product_name')
             inv_id = t.get('inventory_id')
@@ -274,14 +320,21 @@ class DataLoader:
                 key = f"{s_id}_{inv_id}" if inv_id else (f"{s_id}_{p_name}" if p_name else str(s_id))
                 if key != current_filter:
                     continue
-            filtered.append(t)
+                filtered.append(t)
         return filtered
 
     @staticmethod
     def _group_payments(filtered):
         grouped    = {}
         free_payments = []
+        credit_payments = []
         for t in filtered:
+            if _is_credit_client_row(t):
+                credit_payments.append(t)
+                continue
+            if _is_free_versement_row(t):
+                free_payments.append(t)
+                continue
             sale_id = t.get('sale_id')
             if sale_id:
                 p_name  = t.get('product_name')
@@ -302,9 +355,7 @@ class DataLoader:
                     }
                 grouped[gk]['payments'].append(t)
                 grouped[gk]['total_amount'] += float(t['amount'])
-            else:
-                free_payments.append(t)
-        return grouped, free_payments
+        return grouped, free_payments, credit_payments
 
     def _populate_groups(self, grouped, font_bold):
         d = self.dlg
@@ -321,14 +372,14 @@ class DataLoader:
                 for p in grp['payments']
                 if str(p.get('operation_number') or '').strip()
             })
-            op_suffix = f" | Versement {op_numbers[0]}" if op_numbers else ""
+            op_suffix = f" | VP {op_numbers[0]}" if op_numbers else ""
             parent.setText(0, f"📁  Vente #{sale_id:05d}{op_suffix} — {grp['product_name']}")
             parent.setFont(0, font_bold)
             parent.setForeground(0, QColor("#2c3e50"))
             for col in range(5):
                 parent.setBackground(col, QColor("#eef2f7"))
 
-            parent.setText(1, "Facture")
+            parent.setText(1, "Versements produit")
             parent.setForeground(1, QColor("#95a5a6"))
             parent.setText(2, f"{grp['total_amount']:,.2f} DA")
             parent.setFont(2, font_bold)
@@ -388,15 +439,22 @@ class DataLoader:
         child.setText(0, f"       ↳  {op_prefix}{ds}")
         child.setForeground(0, QColor("#555"))
 
-        ptype = t.get('payment_type', '')
-        if ptype == 'ACOMPTE_PRODUIT':
-            ty, clr = "Acompte", "#e67e22"
+        ptype = _code(t.get('payment_type'))
+        document_type = _code(t.get('document_type'))
+        if document_type == 'VERSEMENT_PRODUIT' or ptype in {'ACOMPTE_PRODUIT', 'PAIEMENT_FACTURE'}:
+            ty, clr = "Versement sur produit", "#d35400"
+            try:
+                source_payment_id = int(float(t.get('source_payment_id') or 0))
+            except (TypeError, ValueError):
+                source_payment_id = 0
+            if source_payment_id > 0:
+                ty += "\nSolde libre consommé"
         elif ptype == 'WALLET_USE':
-            ty, clr = "Solde Utilisé", "#8e44ad"
+            ty, clr = "Solde libre utilisé", "#8e44ad"
         elif ptype == 'LEGACY_OPENING_BALANCE':
             ty, clr = "Balance initiale", "#b9770e"
         elif ptype == 'LEGACY_CLIENT_CREDIT':
-            ty, clr = "Crédit ancien", "#8e44ad"
+            ty, clr = "Crédit client", "#8e44ad"
         else:
             ty, clr = "Paiement", "#2980b9"
 
@@ -442,11 +500,14 @@ class DataLoader:
             op_number = str(t.get('operation_number') or '').strip()
             item.setText(0, f"{op_number}\n{ds}" if op_number else ds)
 
-            ptype = t.get('payment_type', '')
+            ptype = _code(t.get('payment_type'))
+            document_type = _code(t.get('document_type'))
             if ptype == 'WALLET_USE':
-                ty, clr = "Retrait / Utilisé", "#c0392b"
+                ty, clr = "Retrait / solde libre utilisé", "#c0392b"
+            elif document_type == 'VERSEMENT_LIBRE' or ptype == 'VERSEMENT_LIBRE':
+                ty, clr = "Versement libre", "#27ae60"
             else:
-                ty, clr = "Versement Libre", "#27ae60"
+                ty, clr = "Solde libre", "#27ae60"
 
             item.setText(1, ty)
             item.setForeground(1, QColor(clr))
@@ -478,4 +539,46 @@ class DataLoader:
             dl.setContentsMargins(3, 3, 3, 3)
             dl.setAlignment(Qt.AlignCenter)
             dl.addWidget(btn_del)
+            d.tree_history.setItemWidget(item, 4, dw)
+
+    def _populate_credit_payments(self, credit_payments, font_bold):
+        d = self.dlg
+        for t in credit_payments:
+            item = QTreeWidgetItem(d.tree_history)
+            item.setSizeHint(0, QSize(0, 42))
+
+            date_val = t['payment_date']
+            ds = (
+                date_val.strftime("%Y-%m-%d  %H:%M")
+                if isinstance(date_val, datetime.datetime)
+                else str(date_val)
+            )
+            credit_number = (
+                str(t.get('receipt_number') or '').strip()
+                or str(t.get('operation_number') or '').strip()
+                or (f"#{int(t.get('sale_id')):05d}" if t.get('sale_id') else "")
+            )
+            item.setText(0, f"{credit_number}\n{ds}" if credit_number else ds)
+
+            ptype = _code(t.get('payment_type'))
+            ty = "Balance initiale" if ptype == "LEGACY_OPENING_BALANCE" else "Crédit client"
+            item.setText(1, ty)
+            item.setForeground(1, QColor("#8e44ad" if ty == "Crédit client" else "#b9770e"))
+            item.setFont(1, font_bold)
+            item.setText(2, f"{float(t.get('amount') or 0):,.2f} DA")
+            item.setTextAlignment(2, Qt.AlignRight | Qt.AlignVCenter)
+            item.setFont(2, font_bold)
+
+            notes = str(t.get('notes') or '').strip()
+            remaining = float(t.get('remaining_amount') or 0)
+            if remaining > 0.05:
+                suffix = f"Reste crédit: {remaining:,.2f} DA"
+                notes = f"{notes} | {suffix}" if notes else suffix
+            item.setText(3, notes)
+            item.setForeground(3, QColor("#7f8c8d"))
+
+            dw = QWidget()
+            dl = QHBoxLayout(dw)
+            dl.setContentsMargins(3, 3, 3, 3)
+            dl.setAlignment(Qt.AlignCenter)
             d.tree_history.setItemWidget(item, 4, dw)

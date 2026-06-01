@@ -2,7 +2,7 @@
 
 from PySide6.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QTableWidget, QHeaderView, 
-    QPushButton, QLabel, QCheckBox, QDateTimeEdit, QLineEdit,
+    QPushButton, QLabel, QCheckBox, QComboBox, QDateTimeEdit, QLineEdit,
     QGroupBox, QFrame, QScroller, QScrollerProperties, QDialog,
     QDialogButtonBox, QFormLayout, QMessageBox
 )
@@ -72,7 +72,7 @@ class DailySalesUI:
         self.table.cellDoubleClicked.connect(self._on_row_double_clicked)
 
     def _build_filters_box(self) -> QGroupBox:
-        filters_box = QGroupBox("Filtres Ventes & Versements")
+        filters_box = QGroupBox("Filtres Factures & Versements")
         filters_box.setStyleSheet("""
             QGroupBox { 
                 font-size: 14px; font-weight: bold; color: #2c3e50;
@@ -95,6 +95,10 @@ class DailySalesUI:
                 border: 1px solid #e0e0e0; background-color: #ffffff; color: #2c3e50;
             }
             QLineEdit:focus { border: 2px solid #3498db; }
+            QComboBox {
+                font-size: 14px; padding: 8px; border-radius: 8px;
+                border: 1px solid #e0e0e0; background-color: #ffffff; color: #2c3e50;
+            }
         """
 
         fl = QHBoxLayout(filters_box)
@@ -116,6 +120,18 @@ class DailySalesUI:
         self.btn_period.clicked.connect(self.open_period_dialog)
         self._update_period_button_text()
         fl.addWidget(self.btn_period)
+
+        fl.addWidget(lbl("Document :"))
+        self.combo_document_filter = QComboBox()
+        self.combo_document_filter.setStyleSheet(text_input_style)
+        self.combo_document_filter.addItem("Tous sauf crédit", "ALL")
+        self.combo_document_filter.addItem("Factures", "FACTURE")
+        self.combo_document_filter.addItem("Versements produit", "VERSEMENT_PRODUIT")
+        self.combo_document_filter.addItem("Versements poids", "VERSEMENT_POIDS")
+        self.combo_document_filter.addItem("Versements libres", "VERSEMENT_LIBRE")
+        self.combo_document_filter.addItem("Crédit client", "CREDIT_CLIENT")
+        self.combo_document_filter.currentIndexChanged.connect(lambda: self.load_sales(reset=True))
+        fl.addWidget(self.combo_document_filter)
 
         # 2. حقل البحث (الزبون) - تم ربطه بزر Enter فقط
         fl.addWidget(lbl("Client :"))
@@ -149,7 +165,7 @@ class DailySalesUI:
         self.table.setHorizontalHeaderLabels([
             "N° / Type", "Date", "Heure", "Client",
             "Total Brut", "Remise", "Net à Payer",
-            "Versement", "Reste (Poids)", "Actions"
+            "Paiement", "Reste (Poids)", "Actions"
         ])
 
         header = self.table.horizontalHeader()

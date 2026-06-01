@@ -29,8 +29,9 @@ class SalePaymentProcessorTests(unittest.TestCase):
         self.assertEqual(conn.rollbacks, 1)
         self.assertTrue(conn.closed)
 
+    @patch("database.sales_manager.sale_payment_processor.ensure_client_payment_receipt", return_value=(12, "VP-000012"))
     @patch("database.sales_manager.sale_payment_processor.ensure_versement_operation", return_value=40)
-    def test_partial_payment_delivers_proportional_weight(self, ensure_operation):
+    def test_partial_payment_delivers_proportional_weight(self, ensure_operation, ensure_receipt):
         cursor = ScriptedCursor(
             responses=[
                 {
@@ -52,12 +53,15 @@ class SalePaymentProcessorTests(unittest.TestCase):
         inserted = params_for(cursor, "INSERT INTO ClientPayments")
         self.assertEqual(inserted[2], 40)
         self.assertEqual(inserted[5], "ACOMPTE_PRODUIT")
-        self.assertEqual(inserted[8], 4.0)
+        self.assertEqual(inserted[6], "VERSEMENT_PRODUIT")
+        self.assertEqual(inserted[11], 4.0)
+        ensure_receipt.assert_called_once_with(cursor, "VERSEMENT_PRODUIT")
         ensure_operation.assert_called_once()
         self.assertEqual(conn.commits, 1)
 
+    @patch("database.sales_manager.sale_payment_processor.ensure_client_payment_receipt", return_value=(13, "VP-000013"))
     @patch("database.sales_manager.sale_payment_processor.ensure_versement_operation", return_value=41)
-    def test_final_payment_clamps_sale_total_and_delivers_all_weight(self, _ensure_operation):
+    def test_final_payment_clamps_sale_total_and_delivers_all_weight(self, _ensure_operation, ensure_receipt):
         cursor = ScriptedCursor(
             responses=[
                 {
@@ -76,11 +80,16 @@ class SalePaymentProcessorTests(unittest.TestCase):
         self.assertTrue(manager.add_payment(2, 30))
         self.assertEqual(params_for(cursor, "UPDATE Sales"), (100, 100.0, "Paid", 10.0, 0.0, 2))
         inserted = params_for(cursor, "INSERT INTO ClientPayments")
+        self.assertEqual(inserted[3], 20.0)
+        self.assertEqual(inserted[4], 20.0)
         self.assertEqual(inserted[5], "PAIEMENT_FACTURE")
-        self.assertEqual(inserted[8], 2.0)
+        self.assertEqual(inserted[6], "VERSEMENT_PRODUIT")
+        self.assertEqual(inserted[11], 2.0)
+        ensure_receipt.assert_called_once_with(cursor, "VERSEMENT_PRODUIT")
 
+    @patch("database.sales_manager.sale_payment_processor.ensure_client_payment_receipt", return_value=(14, "VP-000014"))
     @patch("database.sales_manager.sale_payment_processor.ensure_versement_operation", return_value=44)
-    def test_add_payment_can_write_linked_cash_transaction(self, _ensure_operation):
+    def test_add_payment_can_write_linked_cash_transaction(self, _ensure_operation, _ensure_receipt):
         cursor = ScriptedCursor(
             responses=[
                 {
@@ -119,10 +128,11 @@ class SalePaymentProcessorTests(unittest.TestCase):
         money_params = params_for(cursor, "INSERT INTO MoneyTransactions")
         money_query = next(query for query, _params in cursor.executed if "INSERT INTO MoneyTransactions" in query)
         self.assertIn("INSERT INTO MoneyTransactions", money_query)
-        self.assertEqual(money_params, (4, 1, 40.0, "DEBT_PAYMENT", "Versement facture #00003", 12, 3, 99, 8, 7))
+        self.assertEqual(money_params, (4, 1, 40.0, "DEBT_PAYMENT", "VERSEMENT_PRODUIT", "Versement facture #00003", 12, 3, 99, 8, 7))
 
-    @patch("database.sales_manager.sale_payment_processor.ensure_versement_operation", return_value=42)
-    def test_legacy_credit_payment_uses_current_gold_rate_for_remaining_weight(self, _ensure_operation):
+    @patch("database.sales_manager.sale_payment_processor.ensure_client_payment_receipt", return_value=(None, ""))
+    @patch("database.sales_manager.sale_payment_processor.ensure_versement_operation", return_value=None)
+    def test_legacy_credit_payment_uses_current_gold_rate_for_remaining_weight(self, _ensure_operation, ensure_receipt):
         cursor = ScriptedCursor(
             responses=[
                 {
@@ -145,11 +155,14 @@ class SalePaymentProcessorTests(unittest.TestCase):
 
         self.assertEqual(params_for(cursor, "UPDATE Sales"), (1450.0, 600.0, "Partial", 0.65, 0.85, 9))
         inserted = params_for(cursor, "INSERT INTO ClientPayments")
-        self.assertEqual(inserted[7], 1000.0)
-        self.assertEqual(inserted[8], 0.4)
+        self.assertEqual(inserted[6], "CREDIT_CLIENT")
+        self.assertEqual(inserted[10], 1000.0)
+        self.assertEqual(inserted[11], 0.4)
+        ensure_receipt.assert_called_once_with(cursor, "CREDIT_CLIENT")
 
-    @patch("database.sales_manager.sale_payment_processor.ensure_versement_operation", return_value=43)
-    def test_legacy_credit_payment_clamps_overpayment_to_remaining_weight(self, _ensure_operation):
+    @patch("database.sales_manager.sale_payment_processor.ensure_client_payment_receipt", return_value=(None, ""))
+    @patch("database.sales_manager.sale_payment_processor.ensure_versement_operation", return_value=None)
+    def test_legacy_credit_payment_clamps_overpayment_to_remaining_weight(self, _ensure_operation, _ensure_receipt):
         cursor = ScriptedCursor(
             responses=[
                 {
@@ -174,11 +187,13 @@ class SalePaymentProcessorTests(unittest.TestCase):
         inserted = params_for(cursor, "INSERT INTO ClientPayments")
         self.assertEqual(inserted[3], 1250.0)
         self.assertEqual(inserted[4], 1250.0)
-        self.assertEqual(inserted[7], 1000.0)
-        self.assertEqual(inserted[8], 1.25)
+        self.assertEqual(inserted[6], "CREDIT_CLIENT")
+        self.assertEqual(inserted[10], 1000.0)
+        self.assertEqual(inserted[11], 1.25)
 
+    @patch("database.sales_manager.sale_payment_processor.ensure_client_payment_receipt", return_value=(15, "VP-000015"))
     @patch("database.sales_manager.sale_payment_processor.ensure_versement_operation", return_value=45)
-    def test_sale_payment_syncs_product_paid_and_remaining_weight(self, _ensure_operation):
+    def test_sale_payment_syncs_product_paid_and_remaining_weight(self, _ensure_operation, _ensure_receipt):
         cursor = ScriptedCursor(
             responses=[
                 {
@@ -205,6 +220,32 @@ class SalePaymentProcessorTests(unittest.TestCase):
         self.assertEqual(params_for(cursor, "UPDATE Sales"), (100, 40.0, "Partial", 4.0, 6.0, 5))
         self.assertEqual(params_for(cursor, "UPDATE SaleItems"), (4.0, False, False, 4))
         self.assertEqual(params_for(cursor, "UPDATE Inventory"), (6.0, 6.0, 6.0, 11))
+
+    @patch("database.sales_manager.sale_payment_processor.ensure_client_payment_receipt")
+    @patch("database.sales_manager.sale_payment_processor.ensure_versement_operation")
+    def test_add_payment_rejects_already_paid_sale_without_versement(self, ensure_operation, ensure_receipt):
+        cursor = ScriptedCursor(
+            responses=[{
+                "id": 6,
+                "client_id": 8,
+                "final_amount": 100,
+                "paid_amount": 100,
+                "total_weight": 10,
+                "remaining_weight": 0,
+                "paid_weight": 10,
+                "payment_status": "Paid",
+                "source_type": "NORMAL",
+            }]
+        )
+        conn = FakeConnection(cursor)
+        manager = SalePaymentProcessor(FakeDB(conn))
+
+        self.assertFalse(manager.add_payment(6, 20, 1000, "closed"))
+
+        self.assertEqual(conn.rollbacks, 1)
+        self.assertFalse(any("INSERT INTO ClientPayments" in query for query, _params in cursor.executed))
+        ensure_operation.assert_not_called()
+        ensure_receipt.assert_not_called()
 
     def test_legacy_credit_payment_rejects_closed_credit_weight(self):
         cursor = ScriptedCursor(
@@ -315,6 +356,7 @@ class SaleReaderTests(unittest.TestCase):
         self.assertIn("MAX(NULLIF(vo.operation_number, ''))", query)
         self.assertIn("LEFT JOIN VersementOperations vo", query)
         self.assertIn("vo.operation_number LIKE %s", query)
+        self.assertNotIn("vo_search.sale_id = s.id", query)
         self.assertIn("GROUP BY", query)
         self.assertIn("SUM(cp.amount) AS Vers", query)
         self.assertIn("AS Disponible", query)
@@ -372,7 +414,22 @@ class SaleReaderTests(unittest.TestCase):
         reader = SaleReader(FakeDB(FakeConnection(product_cursor)))
         reader.get_excel_style_transactions_paginated(payment_type="PRODUCT")
         product_query, _params = product_cursor.executed[-1]
-        self.assertIn("document_type = 'VERSEMENT' AND versement_type = 'FACTURE'", product_query)
+        self.assertIn("document_type = 'VERSEMENT' AND client_document_type = 'VERSEMENT_PRODUIT'", product_query)
+
+    def test_transaction_listing_keeps_credit_client_out_of_regular_versements(self):
+        versement_cursor = ScriptedCursor(responses=[[]])
+        reader = SaleReader(FakeDB(FakeConnection(versement_cursor)))
+        reader.get_excel_style_transactions_paginated(payment_type="VERSEMENT")
+        versement_query, _params = versement_cursor.executed[-1]
+        self.assertIn("THEN 'CREDIT_CLIENT'", versement_query)
+        self.assertIn("ELSE 'VERSEMENT'", versement_query)
+        self.assertIn("AND document_type = 'VERSEMENT'", versement_query)
+
+        credit_cursor = ScriptedCursor(responses=[[]])
+        reader = SaleReader(FakeDB(FakeConnection(credit_cursor)))
+        reader.get_excel_style_transactions_paginated(payment_type="CREDIT_CLIENT")
+        credit_query, _params = credit_cursor.executed[-1]
+        self.assertIn("AND client_document_type = 'CREDIT_CLIENT'", credit_query)
 
     def test_transaction_listing_bounds_untrusted_page_values(self):
         cursor = ScriptedCursor(responses=[[]])
@@ -391,6 +448,7 @@ class SaleReaderTests(unittest.TestCase):
         self.assertEqual(len(cursor.executed), 2)
         query, params = cursor.executed[-1]
         self.assertIn("'NORMAL' AS source_type", query)
+        self.assertNotIn("COALESCE(s.source_type, 'NORMAL') IN", query)
         self.assertNotIn("AND source_type = %s", query)
         self.assertNotIn("AND COALESCE(source_type, 'NORMAL') = %s", query)
         self.assertEqual(params, ())

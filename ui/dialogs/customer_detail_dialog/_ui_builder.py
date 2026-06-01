@@ -182,7 +182,7 @@ class UIBuilder:
         lay.setSpacing(10)
 
         row = QHBoxLayout()
-        lbl = QLabel("🟢  Versements Libres Disponibles")
+        lbl = QLabel("🟢  Solde libre disponible (versements libres)")
         lbl.setStyleSheet("font-size:13px;font-weight:bold;color:#27ae60;")
         row.addWidget(lbl)
         row.addStretch()
@@ -212,7 +212,7 @@ class UIBuilder:
         d.tbl_active = QTableWidget(0, 6)
         apply_touch_table_defaults(d.tbl_active)
         d.tbl_active.setHorizontalHeaderLabels(
-            ["Date / Produit", "Initial", "Consomme", "Disponible", "Poids", "Action"]
+            ["Date / versement libre", "Initial", "Consommé", "Solde libre", "Poids", "Action"]
         )
         hdr = d.tbl_active.horizontalHeader()
         hdr.setSectionResizeMode(0, QHeaderView.Stretch)
@@ -241,7 +241,7 @@ class UIBuilder:
             QTableWidget::item { padding:4px 8px; }
         """)
         lay.addWidget(d.tbl_active)
-        d.tabs.addTab(tab, "🟢 Versements Libres")
+        d.tabs.addTab(tab, "🟢 Solde libre")
 
     def _build_tab_ongoing(self):
         d = self.dlg
@@ -251,7 +251,7 @@ class UIBuilder:
         lay.setSpacing(10)
 
         header_lay = QHBoxLayout()
-        lbl = QLabel("📦  Acomptes sur Produits (Factures Non Clôturées)")
+        lbl = QLabel("📦  Versements sur produit (factures partielles)")
         lbl.setStyleSheet("font-size:13px;font-weight:bold;color:#d35400;")
         header_lay.addWidget(lbl)
         header_lay.addStretch()
@@ -282,7 +282,7 @@ class UIBuilder:
         d.tbl_ongoing = QTableWidget(0, 6)
         apply_touch_table_defaults(d.tbl_ongoing)
         d.tbl_ongoing.setHorizontalHeaderLabels(
-            ["Date", "Produit", "Facture", "Montant", "Poids", "Action"]
+            ["Date", "Produit", "Facture / VP", "Montant VP", "Poids", "Action"]
         )
         hdr = d.tbl_ongoing.horizontalHeader()
         hdr.setSectionResizeMode(0, QHeaderView.ResizeToContents)
@@ -314,7 +314,7 @@ class UIBuilder:
         d.tbl_ongoing.customContextMenuRequested.connect(self._show_ongoing_context_menu)
 
         lay.addWidget(d.tbl_ongoing)
-        d.tabs.addTab(tab, "📦 Acomptes Produits")
+        d.tabs.addTab(tab, "📦 Versements produit")
 
     # ──────────────────────────────────────────────
     #  RIGHT: History
@@ -331,7 +331,7 @@ class UIBuilder:
 
         # --- السطر العلوي ---
         hist_top = QHBoxLayout()
-        lbl_hist = QLabel("📋  Historique des Opérations")
+        lbl_hist = QLabel("📋  Historique: factures, VL, VP et crédit")
         lbl_hist.setStyleSheet("font-size:15px;font-weight:bold;color:#2c3e50;")
         hist_top.addWidget(lbl_hist)
         hist_top.addStretch()

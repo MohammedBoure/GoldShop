@@ -239,8 +239,52 @@
             border-color: var(--gold);
         }
 
-        .logout-form {
-            display: inline-flex;
+        .access-dialog {
+            width: min(430px, calc(100vw - 24px));
+            padding: 0;
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            background: var(--surface);
+            color: var(--text);
+            box-shadow: var(--shadow);
+        }
+
+        .access-dialog::backdrop {
+            background: rgba(0, 0, 0, 0.68);
+        }
+
+        .access-form {
+            padding: 24px;
+        }
+
+        .access-form h2 {
+            margin: 0 0 7px;
+            color: var(--gold);
+            font-size: 1.18rem;
+        }
+
+        .access-form p {
+            margin: 0 0 18px;
+            color: var(--muted);
+        }
+
+        .access-error {
+            display: none;
+            padding: 10px 12px;
+            margin: 0 0 14px;
+            border-radius: var(--radius);
+            background: var(--red-soft);
+            color: var(--red);
+        }
+
+        .access-error.is-visible {
+            display: block;
+        }
+
+        .access-actions {
+            display: flex;
+            justify-content: flex-end;
+            margin-top: 18px;
         }
 
         .theme-icon {
@@ -826,14 +870,11 @@
                             <path d="M12 4V2M12 22v-2M4.9 4.9 3.5 3.5M20.5 20.5l-1.4-1.4M4 12H2M22 12h-2M4.9 19.1l-1.4 1.4M20.5 3.5l-1.4 1.4M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
                         </svg>
                     </button>
-                    <form class="logout-form" action="/logout" method="post">
-                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                        <button class="theme-toggle" type="submit" aria-label="{{ t('auth.logout') }}" title="{{ t('auth.logout') }}">
-                            <svg class="theme-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                                <path d="M10 17l-5-5 5-5M5 12h11M15 4h4v16h-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                            </svg>
-                        </button>
-                    </form>
+                    <button class="theme-toggle" id="web-access-forget" type="button" aria-label="{{ t('auth.forget') }}" title="{{ t('auth.forget') }}">
+                        <svg class="theme-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                            <path d="M7 10V8a5 5 0 0 1 9.9-1M6 10h12v10H6V10Zm12-6L4 20" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                    </button>
                 </div>
             </div>
         </header>
@@ -872,6 +913,22 @@
         </div>
     </nav>
 
+    <dialog class="access-dialog" id="web-access-dialog">
+        <form class="access-form" id="web-access-form" autocomplete="off">
+            <h2>{{ t("auth.title") }}</h2>
+            <p>{{ t("auth.subtitle") }}</p>
+            <div class="access-error" id="web-access-error" role="alert"></div>
+            <div class="field">
+                <label for="web-access-password">{{ t("auth.password") }}</label>
+                <input class="input" id="web-access-password" name="password" type="password" autocomplete="current-password" required>
+            </div>
+            <p>{{ t("auth.local_storage_notice") }}</p>
+            <div class="access-actions">
+                <button class="btn btn-primary" type="submit">{{ t("auth.connect") }}</button>
+            </div>
+        </form>
+    </dialog>
+
     <script>
         window.GoldShop = (() => {
             const i18n = {
@@ -879,7 +936,6 @@
                 lang: {{ current_lang|tojson }},
                 messages: {{ current_translations|tojson }}
             };
-            const csrfToken = {{ csrf_token()|tojson }};
 
             const getTranslation = (key) => {
                 const parts = String(key).split(".");
@@ -971,9 +1027,113 @@
                 return setTheme(currentTheme === "dark" ? "light" : "dark");
             };
 
-            const goToLogin = () => {
-                const next = `${window.location.pathname}${window.location.search}`;
-                window.location.assign(`/login?next=${encodeURIComponent(next)}`);
+            const passwordStorageKey = "goldshop_web_password";
+            const accessDialog = document.getElementById("web-access-dialog");
+            const accessForm = document.getElementById("web-access-form");
+            const accessInput = document.getElementById("web-access-password");
+            const accessError = document.getElementById("web-access-error");
+            let validatedPassword = "";
+            let validationPromise = null;
+            let promptPromise = null;
+            let promptResolver = null;
+
+            const storedPassword = () => {
+                try {
+                    return window.localStorage.getItem(passwordStorageKey) || "";
+                } catch (_) {
+                    return "";
+                }
+            };
+
+            const forgetPassword = () => {
+                validatedPassword = "";
+                try {
+                    window.localStorage.removeItem(passwordStorageKey);
+                } catch (_) {
+                    // localStorage can be blocked in private contexts.
+                }
+            };
+
+            const promptPassword = (message = "") => {
+                if (message) {
+                    accessError.textContent = message;
+                    accessError.classList.add("is-visible");
+                } else {
+                    accessError.textContent = "";
+                    accessError.classList.remove("is-visible");
+                }
+                if (!promptPromise) {
+                    promptPromise = new Promise((resolve) => {
+                        promptResolver = resolve;
+                    });
+                    accessInput.value = "";
+                    accessDialog.showModal();
+                    accessInput.focus();
+                }
+                return promptPromise;
+            };
+
+            accessForm.addEventListener("submit", (event) => {
+                event.preventDefault();
+                const password = accessInput.value;
+                if (!password) return;
+                try {
+                    window.localStorage.setItem(passwordStorageKey, password);
+                } catch (_) {
+                    // The password can still be used for this open page.
+                }
+                accessDialog.close();
+                const resolve = promptResolver;
+                promptPromise = null;
+                promptResolver = null;
+                resolve(password);
+            });
+
+            const rawApiFetch = (url, options, password) => {
+                const headers = {
+                    "Accept": "application/json",
+                    ...(options.headers || {}),
+                    "X-GoldShop-Password": password
+                };
+                return fetch(url, { ...options, headers });
+            };
+
+            const acquirePassword = (message = "") => {
+                if (validatedPassword) return Promise.resolve(validatedPassword);
+                if (validationPromise) return validationPromise;
+                validationPromise = (async () => {
+                    let nextMessage = message;
+                    while (true) {
+                        const password = storedPassword() || await promptPassword(nextMessage);
+                        const response = await rawApiFetch("/api/v1/auth/check", {}, password);
+                        const payload = await response.json();
+                        if (response.ok && payload.success !== false) {
+                            validatedPassword = password;
+                            return password;
+                        }
+                        forgetPassword();
+                        nextMessage = payload.error || getTranslation("auth.invalid_password");
+                    }
+                })().finally(() => {
+                    validationPromise = null;
+                });
+                return validationPromise;
+            };
+
+            const apiRequest = async (url, options = {}) => {
+                let password = await acquirePassword();
+                let response = await rawApiFetch(url, options, password);
+                let payload = await response.json();
+                if ([401, 429, 503].includes(response.status)) {
+                    forgetPassword();
+                    password = await acquirePassword(payload.error || getTranslation("auth.invalid_password"));
+                    response = await rawApiFetch(url, options, password);
+                    payload = await response.json();
+                }
+                if (!response.ok || payload.success === false) {
+                    throw new Error(payload.error || getTranslation("common.load_error"));
+                }
+                return payload;
             };
 
             const apiGet = async (url, params = {}) => {
@@ -984,19 +1144,14 @@
                     }
                 });
 
-                const response = await fetch(`${url}${search.toString() ? `?${search}` : ""}`, {
-                    headers: { "Accept": "application/json" }
-                });
-                const payload = await response.json();
-                if (response.status === 401) {
-                    goToLogin();
-                    throw new Error(payload.error || getTranslation("auth.required"));
-                }
-                if (!response.ok || payload.success === false) {
-                    throw new Error(payload.error || getTranslation("common.load_error"));
-                }
-                return payload;
+                return apiRequest(`${url}${search.toString() ? `?${search}` : ""}`);
             };
+
+            const apiPostJson = (url, data) => apiRequest(url, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(data)
+            });
 
             const debounce = (fn, wait = 450) => {
                 let timer = null;
@@ -1008,15 +1163,14 @@
 
             return {
                 apiGet,
+                apiPostJson,
                 debounce,
                 escapeHtml,
                 formatCompactMoney,
                 formatDate,
                 formatMoney,
                 formatWeight,
-                goToLogin,
                 i18n,
-                csrfToken,
                 setLoading,
                 setTheme,
                 t: getTranslation,
@@ -1025,6 +1179,14 @@
             };
         })();
 
+        document.getElementById("web-access-forget")?.addEventListener("click", () => {
+            try {
+                window.localStorage.removeItem("goldshop_web_password");
+            } catch (_) {
+                // localStorage can be blocked in private contexts.
+            }
+            window.location.reload();
+        });
         document.getElementById("theme-toggle")?.addEventListener("click", () => {
             window.GoldShop.toggleTheme();
         });

@@ -1,14 +1,26 @@
-# main.py
-
 import sys
+import os
 import logging
+import threading
+from pathlib import Path
+
+
+def configure_runtime_directory():
+    if getattr(sys, "frozen", False):
+        app_dir = Path(sys.executable).resolve().parent
+    else:
+        app_dir = Path(__file__).resolve().parent
+    os.chdir(app_dir)
+
+
+configure_runtime_directory()
 
 from database.base import Database
-from database import LabDataManager 
+from database import LabDataManager
 
 # Load PySide after mysql.connector to avoid Shiboken inspecting mysql's async deps.
 from PySide6.QtWidgets import QApplication, QMessageBox, QDialog
-from PySide6.QtCore import QThread, QTimer
+from PySide6.QtCore import QTimer
 
 from ui.login_dialog import LoginDialog 
 from ui.tools.focus_filter import GlobalFocusSelectFilter
@@ -24,19 +36,23 @@ logging.basicConfig(
 
 logging.getLogger("mysql.connector").setLevel(logging.WARNING)
 
-class FlaskThread(QThread):
-    def run(self):
-        from app import flask_app
-        flask_app.run(host='0.0.0.0', port=5000, debug=False, use_reloader=False)
+def run_flask_server():
+    from app import flask_app
+    flask_app.run(host='0.0.0.0', port=8000, debug=False, use_reloader=False)
 
 
 def start_flask_server(qt_app):
     if hasattr(qt_app, "flask_thread"):
         return
     logging.info("🚀 Starting Flask Web Server in background...")
-    flask_thread = FlaskThread()
+    flask_thread = threading.Thread(
+        target=run_flask_server,
+        name="FlaskWebServer",
+        daemon=True,
+    )
     flask_thread.start()
     qt_app.flask_thread = flask_thread
+
 
 def main():
     qt_app = QApplication(sys.argv)
@@ -64,7 +80,6 @@ def main():
         QMessageBox.critical(None, "Fatal Error", f"Database Error:\n{e}")
         sys.exit(1)
 
-    # 2. تحميل مدراء البيانات
     try:
         data_manager = LabDataManager(db)
     except Exception as e:

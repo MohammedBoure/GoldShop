@@ -500,7 +500,8 @@ class MultiCurrencyPaymentDialog(QDialog):
         if not PaymentDistributionDialog.requires_distribution(self.cart_items, total_value):
             for item in self.cart_items:
                 item['cart_line_total'] = item['original_cart_line_total']
-            return False
+            self._prepare_zero_payment_allocations()
+            return True
 
         dist = PaymentDistributionDialog(self.cart_items, total_value, self)
         if dist.exec() != QDialog.Accepted:
@@ -511,6 +512,14 @@ class MultiCurrencyPaymentDialog(QDialog):
         for item in self.cart_items:
             item['cart_line_total'] = item['original_cart_line_total']
         return True
+
+    def _prepare_zero_payment_allocations(self):
+        for item in self.cart_items:
+            is_weight = item.get('item_type', 'WEIGHT') == 'WEIGHT'
+            item['allocated_payment'] = 0.0
+            item['allocated_paid_weight'] = 0.0
+            item['remaining_weight'] = float(item.get('cart_sold_weight') or 0.0) if is_weight else 0.0
+            item['item_status'] = "R\u00c9SERV\u00c9"
 
     def _ensure_weighted_wallet_conversion(self, force: bool = False) -> bool:
         plan = self._build_wallet_usage_plan(self.wallet_used)
@@ -649,15 +658,16 @@ class MultiCurrencyPaymentDialog(QDialog):
             except ImportError:
                 from ui.widgets.sales.payment_distribution_dialog import PaymentDistributionDialog
 
-            if not PaymentDistributionDialog.requires_distribution(self.cart_items, total_value):
+            needs_distribution = PaymentDistributionDialog.requires_distribution(self.cart_items, total_value)
+            if not needs_distribution:
                 for item in self.cart_items:
                     item['cart_line_total'] = item['original_cart_line_total']
-                return
+                self._prepare_zero_payment_allocations()
 
             # 2. نفتح واجهة التوزيع (الآن ستقرأ الأسعار المخفضة بشكل صحيح)
-            dist = PaymentDistributionDialog(self.cart_items, total_value, self)
+            dist = PaymentDistributionDialog(self.cart_items, total_value, self) if needs_distribution else None
             
-            if dist.exec() != QDialog.Accepted:
+            if dist is not None and dist.exec() != QDialog.Accepted:
                 # 3. إذا ألغى المستخدم التوزيع، نسترجع الأسعار الأصلية
                 for item in self.cart_items:
                     item['cart_line_total'] = item['original_cart_line_total']

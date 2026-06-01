@@ -51,7 +51,11 @@ class StatisticsManager:
                     FROM Inventory i
                     LEFT JOIN MetalTypes mt ON i.metal_type_id = mt.id
                     WHERE i.status IN ('Available', 'Partially_Sold') 
-                      AND (i.remaining_weight > 0 OR i.remaining_quantity > 0)
+                      AND (
+                          (i.item_type = 'WEIGHT' AND COALESCE(i.remaining_weight, 0) > 0)
+                          OR
+                          (i.item_type = 'PIECE' AND COALESCE(i.remaining_quantity, 0) > 0)
+                      )
                       AND (mt.metal_category = 'GOLD' OR mt.metal_category IS NULL)
                       AND LOWER(COALESCE(mt.name, '')) NOT LIKE '%argent%'
                     GROUP BY mt.name, mt.purity_value
@@ -71,7 +75,11 @@ class StatisticsManager:
                     FROM Inventory i
                     LEFT JOIN MetalTypes mt ON i.metal_type_id = mt.id
                     WHERE i.status IN ('Available', 'Partially_Sold') 
-                      AND (i.remaining_weight > 0 OR i.remaining_quantity > 0)
+                      AND (
+                          (i.item_type = 'WEIGHT' AND COALESCE(i.remaining_weight, 0) > 0)
+                          OR
+                          (i.item_type = 'PIECE' AND COALESCE(i.remaining_quantity, 0) > 0)
+                      )
                       AND (mt.metal_category = 'SILVER' OR LOWER(COALESCE(mt.name, '')) LIKE '%argent%')
                     GROUP BY mt.name, mt.purity_value
                 """

@@ -11,8 +11,8 @@ class AutoBackupWorker(QThread):
     مؤقت يعمل في الخلفية (Background Thread) للتحقق من إعدادات الحفظ التلقائي
     وتنفيذ النسخ الاحتياطي دون تجميد واجهة المستخدم.
     """
-    def __init__(self, data_manager, config_file="config.json"):
-        super().__init__()
+    def __init__(self, data_manager, config_file="config.json", parent=None):
+        super().__init__(parent)
         self.data_manager = data_manager
         self.config_file = config_file
         self.running = True
@@ -21,7 +21,7 @@ class AutoBackupWorker(QThread):
         while self.running:
             try:
                 if not os.path.exists(self.config_file):
-                    time.sleep(60)
+                    self._sleep_check(60)
                     continue
 
                 with open(self.config_file, 'r', encoding='utf-8') as f:
@@ -61,4 +61,5 @@ class AutoBackupWorker(QThread):
     def stop(self):
         """إيقاف الـ Thread بأمان عند إغلاق البرنامج"""
         self.running = False
-        self.wait()
+        if self.isRunning():
+            self.wait(5000)

@@ -4,7 +4,12 @@ import mysql.connector
 import logging
 from typing import List, Dict, Optional
 from .system_logger import log_methods 
-from .versement_operations import attach_source_payment_to_operation, ensure_versement_operation
+from .versement_operations import (
+    attach_source_payment_to_operation,
+    ensure_client_payment_receipt,
+    ensure_versement_operation,
+    VERSEMENT_LIBRE,
+)
 
 @log_methods("ClientManager")
 class ClientManager:
@@ -156,13 +161,18 @@ class ClientManager:
                 operation_id = ensure_versement_operation(
                     cursor,
                     client_id=client_id,
-                    payment_type='VERSEMENT_LIBRE',
+                    payment_type=VERSEMENT_LIBRE,
                 )
+                receipt_sequence, receipt_number = ensure_client_payment_receipt(cursor, VERSEMENT_LIBRE)
                 cursor.execute("""
                     INSERT INTO ClientPayments
-                        (client_id, versement_operation_id, amount, notes, payment_date)
-                    VALUES (%s, %s, %s, %s, NOW())
-                """, (client_id, operation_id, amount, notes))
+                        (client_id, versement_operation_id, amount, payment_type, document_type,
+                         receipt_sequence, receipt_number, notes, payment_date)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, NOW())
+                """, (
+                    client_id, operation_id, amount, VERSEMENT_LIBRE, VERSEMENT_LIBRE,
+                    receipt_sequence, receipt_number, notes
+                ))
                 attach_source_payment_to_operation(cursor, operation_id, cursor.lastrowid)
 
                 remaining_payment = amount
