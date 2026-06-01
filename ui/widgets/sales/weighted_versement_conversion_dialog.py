@@ -2,6 +2,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QAbstractItemView,
+    QApplication,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
@@ -36,9 +37,19 @@ class WeightedVersementConversionDialog(QDialog):
         self._spins = {}
 
         self.setWindowTitle("Conversion versement poids")
-        self.resize(900, 420)
-        self.setMinimumSize(820, 420)
+        self.setMinimumSize(980, 460)
+        self._resize_for_screen()
         self._build_ui()
+
+    def _resize_for_screen(self):
+        screen = QApplication.primaryScreen()
+        if not screen:
+            self.resize(1180, 560)
+            return
+        available = screen.availableGeometry()
+        width = min(max(1180, int(available.width() * 0.9)), max(980, available.width() - 40))
+        height = min(max(560, int(available.height() * 0.68)), max(460, available.height() - 80))
+        self.resize(width, height)
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
@@ -134,7 +145,7 @@ class WeightedVersementConversionDialog(QDialog):
         )
         content_layout.addWidget(hint)
 
-        self.table = QTableWidget(0, 6)
+        self.table = QTableWidget(0, 8)
         self.table.setHorizontalHeaderLabels([
             "Produit",
             "Montant",
@@ -142,6 +153,8 @@ class WeightedVersementConversionDialog(QDialog):
             "Poids source",
             "Suggestion",
             "Poids comptabilise",
+            "123",
+            "Tout",
         ])
         self.table.verticalHeader().setVisible(False)
         self.table.setAlternatingRowColors(True)
@@ -157,6 +170,8 @@ class WeightedVersementConversionDialog(QDialog):
         for col in range(1, 5):
             header_view.setSectionResizeMode(col, QHeaderView.ResizeToContents)
         header_view.setSectionResizeMode(5, QHeaderView.Stretch)
+        header_view.setSectionResizeMode(6, QHeaderView.ResizeToContents)
+        header_view.setSectionResizeMode(7, QHeaderView.ResizeToContents)
         content_layout.addWidget(self.table)
 
         self._populate_rows()
@@ -249,22 +264,30 @@ class WeightedVersementConversionDialog(QDialog):
             spin.setSuffix(" g")
             spin.setAlignment(Qt.AlignCenter)
             spin.setMinimumWidth(150)
+            spin.setMaximumWidth(220)
             try:
                 apply_touch_input_defaults(spin)
             except (AttributeError, TypeError):
                 pass
-            editor_factory = getattr(self, "_spin_editor", None)
-            editor = (
-                editor_factory(spin, f"Poids comptabilise {item.get('name') or 'Article'}")
-                if callable(editor_factory) else spin
-            )
-            self.table.setCellWidget(row, 5, editor)
+            self.table.setCellWidget(row, 5, spin)
+            button_cell = getattr(self, "_button_cell", None)
+            numpad_factory = getattr(self, "_numpad_button", None)
+            fill_factory = getattr(self, "_row_fill_button", None)
+            if callable(button_cell) and callable(numpad_factory):
+                self.table.setCellWidget(
+                    row,
+                    6,
+                    button_cell(numpad_factory(spin, f"Poids comptabilise {item.get('name') or 'Article'}")),
+                )
+            if callable(button_cell) and callable(fill_factory):
+                self.table.setCellWidget(row, 7, button_cell(fill_factory(row)))
             self._spins[row] = spin
             self.rows.append({
                 'item_index': idx,
                 'weighted_amount': round(item_weighted_amount, 2),
                 'source_weight': round(item_source_weight, 3),
                 'product_purity': item_purity,
+                'max_product_weight': round(item_weight, 3),
             })
 
     @staticmethod
@@ -322,16 +345,34 @@ class WeightedVersementConversionDialog(QDialog):
         )
         pad.exec()
 
-    def _spin_editor(self, spinbox, title):
+    def _button_cell(self, button):
         container = QWidget()
         layout = QHBoxLayout(container)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
+        layout.setAlignment(Qt.AlignCenter)
+        layout.addWidget(button)
+        return container
+
+    def _numpad_button(self, spinbox, title):
         button = QPushButton("123")
         button.setToolTip("Pave numerique")
         button.setFixedWidth(54)
         apply_touch_button_defaults(button)
         button.clicked.connect(lambda _checked=False, sb=spinbox, t=title: self._open_numpad(sb, t))
-        layout.addWidget(spinbox)
-        layout.addWidget(button)
-        return container
+        return button
+
+    def _row_fill_button(self, row):
+        button = QPushButton("Tout")
+        button.setToolTip("Utiliser tout le poids disponible de cette ligne")
+        button.setFixedWidth(64)
+        apply_touch_button_defaults(button)
+        button.clicked.connect(lambda _checked=False, r=row: self.fill_row_maximum(r))
+        return button
+
+    def fill_row_maximum(self, row):
+        if row < 0 or row >= len(self.rows):
+            return
+        max_weight = float(self.rows[row].get("max_product_weight") or 0.0)
+        spin = self._spins.get(row)
+        if spin:
+            spin.setValue(max_weight)

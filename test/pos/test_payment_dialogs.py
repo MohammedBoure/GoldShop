@@ -161,6 +161,10 @@ class PaymentDistributionTouchTests(unittest.TestCase):
 
 
 class WeightedConversionLogicTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
     def test_item_purity_prefers_valid_field_and_defaults_to_standard_gold(self):
         self.assertEqual(WeightedVersementConversionDialog._item_purity({"purity_value": "875"}), 875.0)
         self.assertEqual(WeightedVersementConversionDialog._item_purity({"purity": "bad"}), 750.0)
@@ -246,6 +250,27 @@ class WeightedConversionLogicTests(unittest.TestCase):
         numpad_buttons = [button for button in buttons if button.toolTip() == "Pave numerique"]
 
         self.assertEqual(len(numpad_buttons), 1)
+        self.assertEqual(dialog.table.columnCount(), 8)
+
+    def test_weighted_conversion_dialog_fill_row_uses_full_product_weight(self):
+        dialog = WeightedVersementConversionDialog(
+            items=[{
+                "name": "Chain",
+                "item_type": "WEIGHT",
+                "allocated_payment": 100,
+                "cart_sold_weight": 2,
+                "metal_purity": 750,
+            }],
+            weighted_amount=50,
+            weighted_weight=0.5,
+            source_entries=[{"source_weight": 0.5, "source_purity": 750}],
+        )
+        self.addCleanup(dialog.close)
+
+        dialog._spins[0].setValue(0.25)
+        dialog.fill_row_maximum(0)
+
+        self.assertEqual(dialog._spins[0].value(), 2.0)
 
 
 class MultiPaymentHarness:
@@ -426,6 +451,34 @@ class MultiCurrencyPaymentDialogTests(unittest.TestCase):
         numpad_buttons = [button for button in buttons if button.toolTip() == "Pave numerique"]
 
         self.assertEqual(len(numpad_buttons), 4)
+        self.assertEqual(dialog.table.columnCount(), 10)
+
+    def test_wallet_source_selection_dialog_fill_row_respects_remaining_limit(self):
+        dialog = WalletSourceSelectionDialog(
+            [
+                {"id": 1, "remaining_amount": 800},
+                {"id": 2, "remaining_amount": 800, "metal_rate_at_payment": 100},
+            ],
+            max_amount=1000,
+        )
+        self.addCleanup(dialog.close)
+
+        dialog.rows[0]["amount_spin"].setValue(700)
+        dialog.fill_row_maximum(1, mode="amount")
+
+        self.assertEqual(dialog.rows[1]["amount_spin"].value(), 300.0)
+
+    def test_wallet_source_selection_dialog_fill_weight_row_sets_linked_amount(self):
+        dialog = WalletSourceSelectionDialog(
+            [{"id": 1, "remaining_amount": 500, "metal_rate_at_payment": 100}],
+            max_amount=300,
+        )
+        self.addCleanup(dialog.close)
+
+        dialog.fill_row_maximum(0, mode="weight")
+
+        self.assertEqual(dialog.rows[0]["amount_spin"].value(), 300.0)
+        self.assertEqual(dialog.rows[0]["weight_spin"].value(), 3.0)
 
     def test_conversion_key_changes_with_payment_and_cart_assignment(self):
         dialog = MultiPaymentHarness()

@@ -1,6 +1,7 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
+    QApplication,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
@@ -37,8 +38,19 @@ class WalletSourceSelectionDialog(QDialog):
         self._updating = False
 
         self.setWindowTitle("Detail versement libre")
-        self.resize(1020, 520)
+        self.setMinimumSize(980, 520)
+        self._resize_for_screen()
         self._build_ui()
+
+    def _resize_for_screen(self):
+        screen = QApplication.primaryScreen()
+        if not screen:
+            self.resize(1180, 600)
+            return
+        available = screen.availableGeometry()
+        width = min(max(1180, int(available.width() * 0.92)), max(980, available.width() - 40))
+        height = min(max(600, int(available.height() * 0.72)), max(520, available.height() - 80))
+        self.resize(width, height)
 
     @staticmethod
     def _remaining_amount(dep):
@@ -133,14 +145,18 @@ class WalletSourceSelectionDialog(QDialog):
         self.summary.setStyleSheet("font-size: 13px; color: #596275;")
         layout.addWidget(self.summary)
 
-        self.table = QTableWidget(len(self.deposits), 6)
+        self.table = QTableWidget(len(self.deposits), 10)
         self.table.setHorizontalHeaderLabels([
             "Source",
             "Type",
             "Disponible",
             "Poids dispo",
             "Montant",
+            "123",
+            "Tout",
             "Poids source",
+            "123",
+            "Tout",
         ])
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(56)
@@ -151,8 +167,10 @@ class WalletSourceSelectionDialog(QDialog):
         self.table.verticalHeader().setDefaultSectionSize(64)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.Stretch)
-        for col in range(1, 6):
+        for col in (1, 2, 3, 5, 6, 8, 9):
             header.setSectionResizeMode(col, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(4, QHeaderView.Stretch)
+        header.setSectionResizeMode(7, QHeaderView.Stretch)
         layout.addWidget(self.table)
 
         self._populate_rows()
@@ -210,6 +228,7 @@ class WalletSourceSelectionDialog(QDialog):
             amount_spin.setSuffix(" DA")
             amount_spin.setAlignment(Qt.AlignCenter)
             amount_spin.setMinimumWidth(140)
+            amount_spin.setMaximumWidth(220)
             apply_touch_input_defaults(amount_spin)
 
             weight_spin = QDoubleSpinBox()
@@ -219,6 +238,7 @@ class WalletSourceSelectionDialog(QDialog):
             weight_spin.setSuffix(" g")
             weight_spin.setAlignment(Qt.AlignCenter)
             weight_spin.setMinimumWidth(120)
+            weight_spin.setMaximumWidth(190)
             weight_spin.setEnabled(is_weighted)
             apply_touch_input_defaults(weight_spin)
 
@@ -237,15 +257,19 @@ class WalletSourceSelectionDialog(QDialog):
             weight_spin.valueChanged.connect(lambda _value, row_index=row: self._sync_from_weight(row_index))
 
             amount_spin.setValue(selected_amount)
+            self.table.setCellWidget(row, 4, amount_spin)
             self.table.setCellWidget(
-                row,
-                4,
-                self._spin_editor(amount_spin, f"Montant {source_label}"),
+                row, 5, self._button_cell(self._numpad_button(amount_spin, f"Montant {source_label}"))
             )
             self.table.setCellWidget(
-                row,
-                5,
-                self._spin_editor(weight_spin, f"Poids {source_label}", enabled=is_weighted),
+                row, 6, self._button_cell(self._row_fill_button(row, mode="amount"))
+            )
+            self.table.setCellWidget(row, 7, weight_spin)
+            self.table.setCellWidget(
+                row, 8, self._button_cell(self._numpad_button(weight_spin, f"Poids {source_label}", enabled=is_weighted))
+            )
+            self.table.setCellWidget(
+                row, 9, self._button_cell(self._row_fill_button(row, mode="weight", enabled=is_weighted))
             )
             self._sync_from_amount(row)
 
@@ -263,20 +287,51 @@ class WalletSourceSelectionDialog(QDialog):
         )
         pad.exec()
 
-    def _spin_editor(self, spinbox, title, enabled=True):
+    def _button_cell(self, button):
         container = QWidget()
         layout = QHBoxLayout(container)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(6)
+        layout.setAlignment(Qt.AlignCenter)
+        layout.addWidget(button)
+        return container
+
+    def _numpad_button(self, spinbox, title, enabled=True):
         button = QPushButton("123")
         button.setToolTip("Pave numerique")
         button.setEnabled(bool(enabled))
         button.setFixedWidth(54)
         apply_touch_button_defaults(button)
         button.clicked.connect(lambda _checked=False, sb=spinbox, t=title: self._open_numpad(sb, t))
-        layout.addWidget(spinbox)
-        layout.addWidget(button)
-        return container
+        return button
+
+    def _row_fill_button(self, row, mode="amount", enabled=True):
+        button = QPushButton("Tout")
+        button.setToolTip("Utiliser tout le disponible de cette ligne")
+        button.setEnabled(bool(enabled))
+        button.setFixedWidth(64)
+        apply_touch_button_defaults(button)
+        button.clicked.connect(lambda _checked=False, r=row, m=mode: self.fill_row_maximum(r, m))
+        return button
+
+    def _row_max_amount(self, row):
+        data = self.rows[row]
+        available = float(data["available"] or 0.0)
+        if self.max_amount is None:
+            return available
+        current = float(data["amount_spin"].value() or 0.0)
+        total, _weight = self._totals()
+        remaining_capacity = max(0.0, float(self.max_amount or 0.0) - (total - current))
+        return min(available, remaining_capacity)
+
+    def fill_row_maximum(self, row, mode="amount"):
+        if row < 0 or row >= len(self.rows):
+            return
+        data = self.rows[row]
+        amount = self._row_max_amount(row)
+        if mode == "weight" and data["is_weighted"] and data["rate"] > 0:
+            data["weight_spin"].setValue(min(data["available_weight"], amount / data["rate"]))
+            return
+        data["amount_spin"].setValue(amount)
 
     def _sync_from_amount(self, row):
         if self._updating:
