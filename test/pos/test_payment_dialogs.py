@@ -250,7 +250,8 @@ class WeightedConversionLogicTests(unittest.TestCase):
         numpad_buttons = [button for button in buttons if button.toolTip() == "Pave numerique"]
 
         self.assertEqual(len(numpad_buttons), 1)
-        self.assertEqual(dialog.table.columnCount(), 8)
+        self.assertEqual(dialog.table.columnCount(), 6)
+        self.assertLessEqual(numpad_buttons[0].maximumHeight(), 46)
 
     def test_weighted_conversion_dialog_fill_row_uses_full_product_weight(self):
         dialog = WeightedVersementConversionDialog(
@@ -451,7 +452,8 @@ class MultiCurrencyPaymentDialogTests(unittest.TestCase):
         numpad_buttons = [button for button in buttons if button.toolTip() == "Pave numerique"]
 
         self.assertEqual(len(numpad_buttons), 4)
-        self.assertEqual(dialog.table.columnCount(), 10)
+        self.assertEqual(dialog.table.columnCount(), 6)
+        self.assertLessEqual(numpad_buttons[0].maximumHeight(), 46)
 
     def test_wallet_source_selection_dialog_fill_row_respects_remaining_limit(self):
         dialog = WalletSourceSelectionDialog(

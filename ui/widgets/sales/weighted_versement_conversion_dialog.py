@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
 )
 
 from ui.touch_design import (
-    apply_touch_button_defaults,
     apply_touch_input_defaults,
     apply_touch_table_defaults,
 )
@@ -37,18 +36,18 @@ class WeightedVersementConversionDialog(QDialog):
         self._spins = {}
 
         self.setWindowTitle("Conversion versement poids")
-        self.setMinimumSize(980, 460)
+        self.setMinimumSize(940, 460)
         self._resize_for_screen()
         self._build_ui()
 
     def _resize_for_screen(self):
         screen = QApplication.primaryScreen()
         if not screen:
-            self.resize(1180, 560)
+            self.resize(1120, 540)
             return
         available = screen.availableGeometry()
-        width = min(max(1180, int(available.width() * 0.9)), max(980, available.width() - 40))
-        height = min(max(560, int(available.height() * 0.68)), max(460, available.height() - 80))
+        width = min(max(1120, int(available.width() * 0.86)), max(940, available.width() - 40))
+        height = min(max(540, int(available.height() * 0.66)), max(460, available.height() - 80))
         self.resize(width, height)
 
     def _build_ui(self):
@@ -145,7 +144,7 @@ class WeightedVersementConversionDialog(QDialog):
         )
         content_layout.addWidget(hint)
 
-        self.table = QTableWidget(0, 8)
+        self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels([
             "Produit",
             "Montant",
@@ -153,8 +152,6 @@ class WeightedVersementConversionDialog(QDialog):
             "Poids source",
             "Suggestion",
             "Poids comptabilise",
-            "123",
-            "Tout",
         ])
         self.table.verticalHeader().setVisible(False)
         self.table.setAlternatingRowColors(True)
@@ -164,14 +161,12 @@ class WeightedVersementConversionDialog(QDialog):
         self.table.verticalHeader().setDefaultSectionSize(58)
         apply_touch_table_defaults(self.table)
         self.table.setSelectionMode(QAbstractItemView.NoSelection)
-        self.table.verticalHeader().setDefaultSectionSize(64)
+        self.table.verticalHeader().setDefaultSectionSize(62)
         header_view = self.table.horizontalHeader()
         header_view.setSectionResizeMode(0, QHeaderView.Stretch)
         for col in range(1, 5):
             header_view.setSectionResizeMode(col, QHeaderView.ResizeToContents)
         header_view.setSectionResizeMode(5, QHeaderView.Stretch)
-        header_view.setSectionResizeMode(6, QHeaderView.ResizeToContents)
-        header_view.setSectionResizeMode(7, QHeaderView.ResizeToContents)
         content_layout.addWidget(self.table)
 
         self._populate_rows()
@@ -264,23 +259,25 @@ class WeightedVersementConversionDialog(QDialog):
             spin.setSuffix(" g")
             spin.setAlignment(Qt.AlignCenter)
             spin.setMinimumWidth(150)
-            spin.setMaximumWidth(220)
             try:
                 apply_touch_input_defaults(spin)
             except (AttributeError, TypeError):
                 pass
-            self.table.setCellWidget(row, 5, spin)
-            button_cell = getattr(self, "_button_cell", None)
             numpad_factory = getattr(self, "_numpad_button", None)
             fill_factory = getattr(self, "_row_fill_button", None)
-            if callable(button_cell) and callable(numpad_factory):
+            action_cell = getattr(self, "_spin_action_cell", None)
+            if callable(action_cell) and callable(numpad_factory) and callable(fill_factory):
                 self.table.setCellWidget(
                     row,
-                    6,
-                    button_cell(numpad_factory(spin, f"Poids comptabilise {item.get('name') or 'Article'}")),
+                    5,
+                    action_cell(
+                        spin,
+                        numpad_factory(spin, f"Poids comptabilise {item.get('name') or 'Article'}"),
+                        fill_factory(row),
+                    ),
                 )
-            if callable(button_cell) and callable(fill_factory):
-                self.table.setCellWidget(row, 7, button_cell(fill_factory(row)))
+            else:
+                self.table.setCellWidget(row, 5, spin)
             self._spins[row] = spin
             self.rows.append({
                 'item_index': idx,
@@ -345,27 +342,48 @@ class WeightedVersementConversionDialog(QDialog):
         )
         pad.exec()
 
-    def _button_cell(self, button):
+    def _spin_action_cell(self, spinbox, numpad_button, fill_button):
         container = QWidget()
         layout = QHBoxLayout(container)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setAlignment(Qt.AlignCenter)
-        layout.addWidget(button)
+        layout.setContentsMargins(4, 3, 4, 3)
+        layout.setSpacing(5)
+        layout.addWidget(spinbox, 1)
+        layout.addWidget(numpad_button)
+        layout.addWidget(fill_button)
         return container
+
+    @staticmethod
+    def _style_compact_button(button):
+        button.setFixedHeight(44)
+        button.setCursor(Qt.PointingHandCursor)
+        button.setStyleSheet("""
+            QPushButton {
+                min-height: 44px;
+                max-height: 44px;
+                padding: 0;
+                border-radius: 6px;
+                border: 1px solid #cbd5df;
+                background-color: #ffffff;
+                color: #243447;
+                font-size: 13px;
+                font-weight: 800;
+            }
+            QPushButton:pressed { background-color: #e8eef5; }
+        """)
 
     def _numpad_button(self, spinbox, title):
         button = QPushButton("123")
         button.setToolTip("Pave numerique")
-        button.setFixedWidth(54)
-        apply_touch_button_defaults(button)
+        button.setFixedWidth(52)
+        self._style_compact_button(button)
         button.clicked.connect(lambda _checked=False, sb=spinbox, t=title: self._open_numpad(sb, t))
         return button
 
     def _row_fill_button(self, row):
         button = QPushButton("Tout")
         button.setToolTip("Utiliser tout le poids disponible de cette ligne")
-        button.setFixedWidth(64)
-        apply_touch_button_defaults(button)
+        button.setFixedWidth(58)
+        self._style_compact_button(button)
         button.clicked.connect(lambda _checked=False, r=row: self.fill_row_maximum(r))
         return button
 
