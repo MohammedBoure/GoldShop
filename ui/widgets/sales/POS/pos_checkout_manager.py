@@ -252,10 +252,11 @@ class POSCheckoutManager:
                     discount=discount_val + extra_discount,
                     paid_amount=paid_for_new
                 )
-                self._record_payments_for_new_items(
-                    new_items, sale_id, client_id, discount_ratio,
-                    sale_is_fully_paid=new_sale_is_fully_paid,
-                )
+                if success:
+                    self._record_payments_for_new_items(
+                        new_items, sale_id, client_id, discount_ratio,
+                        sale_is_fully_paid=new_sale_is_fully_paid,
+                    )
             else:
                 versement_id = self._create_versement_for_new_items(
                     client_id,
@@ -318,6 +319,9 @@ class POSCheckoutManager:
                 )
 
             self.reset_pos(keep_client_id=client_id)
+        else:
+            error_text = sale_id if isinstance(sale_id, str) and sale_id else "La vente n'a pas ete enregistree."
+            QMessageBox.critical(self, "Paiement non enregistre", str(error_text))
 
         self.inp_barcode.setFocus()
 
