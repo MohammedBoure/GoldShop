@@ -115,6 +115,27 @@ class InventoryCountManagerTests(unittest.TestCase):
         self.assertIn("NOT EXISTS", queries)
         self.assertIn("InventoryCountItems ici", queries)
 
+    def test_count_statistics_groups_scanned_stock(self):
+        totals = {"item_count": 2, "total_weight": 8, "total_quantity": 0, "total_value": 85000}
+        by_supplier = [{"label": "Atelier A", "item_count": 2, "total_weight": 8, "total_quantity": 0, "total_value": 85000}]
+        by_metal = [{"label": "Or 750", "item_count": 2, "total_weight": 8, "total_quantity": 0, "total_value": 85000}]
+        by_category = [{"label": "Bracelets", "item_count": 1, "total_weight": 5, "total_quantity": 0, "total_value": 52500}]
+        cursor = ScriptedCursor(responses=[totals, by_supplier, by_metal, by_category])
+        conn = FakeConnection(cursor)
+        manager = InventoryCountManager(FakeDB(conn))
+
+        stats = manager.get_count_statistics(8)
+
+        queries = self._queries(cursor)
+        self.assertEqual(stats["totals"], totals)
+        self.assertEqual(stats["by_supplier"], by_supplier)
+        self.assertEqual(stats["by_metal"], by_metal)
+        self.assertEqual(stats["by_category"], by_category)
+        self.assertIn("ici.count_status IN ('FOUND', 'DIFFERENT')", queries)
+        self.assertIn("LEFT JOIN Suppliers", queries)
+        self.assertIn("LEFT JOIN MetalTypes", queries)
+        self.assertIn("LEFT JOIN Categories", queries)
+
     def test_apply_mark_lost_updates_inventory_and_records_adjustment(self):
         cursor = ScriptedCursor(
             responses=[

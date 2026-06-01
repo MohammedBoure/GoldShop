@@ -83,7 +83,8 @@ class InventoryCountUiAccessTests(unittest.TestCase):
             self.assertEqual(view.sessions_table.columnCount(), 10)
             self.assertEqual(view.checked_items_table.columnCount(), 16)
             self.assertEqual(view.remaining_items_table.columnCount(), 16)
-            self.assertEqual(view.count_lists_tabs.count(), 2)
+            self.assertEqual(view.count_lists_tabs.count(), 3)
+            self.assertEqual(view.count_lists_tabs.tabText(2), "Statistiques")
             self.assertFalse(hasattr(view, "items_table"))
             self.assertFalse(hasattr(view, "extras_table"))
             self.assertFalse(hasattr(view, "adjustments_table"))
@@ -173,6 +174,18 @@ class InventoryCountUiAccessTests(unittest.TestCase):
             get_remaining_inventory_items=lambda *_args, **_kwargs: [remaining_item],
             get_extra_items=lambda *_args, **_kwargs: [],
             get_adjustments=lambda *_args, **_kwargs: [],
+            get_count_statistics=lambda _count_id: {
+                "totals": {"item_count": 1, "total_weight": 5, "total_quantity": 0, "total_value": 52500},
+                "by_supplier": [
+                    {"label": "Atelier test", "item_count": 1, "total_weight": 5, "total_quantity": 0, "total_value": 52500}
+                ],
+                "by_metal": [
+                    {"label": "Imp 750 (750)", "item_count": 1, "total_weight": 5, "total_quantity": 0, "total_value": 52500}
+                ],
+                "by_category": [
+                    {"label": "Bracelets", "item_count": 1, "total_weight": 5, "total_quantity": 0, "total_value": 52500}
+                ],
+            },
         )
         manager = SimpleNamespace(
             inventory_counts=inventory_counts,
@@ -189,10 +202,18 @@ class InventoryCountUiAccessTests(unittest.TestCase):
             self.assertEqual(view.remaining_items_table.rowCount(), 1)
             self.assertEqual(view.count_lists_tabs.tabText(0), "Produits scannes")
             self.assertEqual(view.count_lists_tabs.tabText(1), "Restants")
+            self.assertEqual(view.count_lists_tabs.tabText(2), "Statistiques")
             self.assertIn("Atelier test", view.checked_items_table.item(0, 5).text())
             self.assertIn("Imp 750", view.checked_items_table.item(0, 4).text())
             self.assertIn("15.00 %", view.checked_items_table.item(0, 11).text())
             self.assertIn("Fournisseur test", view.remaining_items_table.item(0, 5).text())
+            self.assertIn("1", view.stats_total_items.text())
+            self.assertIn("5.000 g", view.stats_total_weight.text())
+            self.assertIn("52,500.00 DA", view.stats_total_value.text())
+            self.assertEqual(view.stats_supplier_table.rowCount(), 1)
+            self.assertIn("Atelier test", view.stats_supplier_table.item(0, 0).text())
+            self.assertIn("Imp 750", view.stats_metal_table.item(0, 0).text())
+            self.assertIn("Bracelets", view.stats_category_table.item(0, 0).text())
         finally:
             view.deleteLater()
 

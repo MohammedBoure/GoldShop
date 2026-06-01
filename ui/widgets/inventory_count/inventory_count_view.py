@@ -583,9 +583,51 @@ class InventoryCountView(QWidget):
         self.count_lists_tabs.setDocumentMode(True)
         self.checked_items_table = self._create_count_items_table()
         self.remaining_items_table = self._create_count_items_table()
+        self.statistics_page = self._build_statistics_tab()
         self.count_lists_tabs.addTab(self.checked_items_table, qta.icon("fa5s.check-circle"), "Produits scannes")
         self.count_lists_tabs.addTab(self.remaining_items_table, qta.icon("fa5s.hourglass-half"), "Restants")
+        self.count_lists_tabs.addTab(self.statistics_page, qta.icon("fa5s.chart-pie"), "Statistiques")
         layout.addWidget(self.count_lists_tabs, 1)
+        return page
+
+    def _build_statistics_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 8, 0, 0)
+        layout.setSpacing(8)
+
+        summary = QFrame()
+        summary.setObjectName("panel")
+        summary_layout = QGridLayout(summary)
+        summary_layout.setContentsMargins(10, 10, 10, 10)
+        summary_layout.setHorizontalSpacing(12)
+        summary_layout.setVerticalSpacing(8)
+        self.stats_total_items = self._metric_label("Articles scannes: 0")
+        self.stats_total_weight = self._metric_label("Poids scanne: 0.000 g")
+        self.stats_total_quantity = self._metric_label("Pieces scannees: 0 pcs")
+        self.stats_total_value = self._metric_label("Valeur vente: 0.00 DA")
+        for label in (
+            self.stats_total_items,
+            self.stats_total_weight,
+            self.stats_total_quantity,
+            self.stats_total_value,
+        ):
+            label.setProperty("ui_element_type", "display_field")
+        summary_layout.addWidget(self.stats_total_items, 0, 0)
+        summary_layout.addWidget(self.stats_total_weight, 0, 1)
+        summary_layout.addWidget(self.stats_total_quantity, 0, 2)
+        summary_layout.addWidget(self.stats_total_value, 0, 3)
+        layout.addWidget(summary)
+
+        self.statistics_tabs = QTabWidget()
+        self.statistics_tabs.setDocumentMode(True)
+        self.stats_supplier_table = self._create_statistics_table("Fournisseur")
+        self.stats_metal_table = self._create_statistics_table("Titre")
+        self.stats_category_table = self._create_statistics_table("Categorie")
+        self.statistics_tabs.addTab(self.stats_supplier_table, qta.icon("fa5s.user-tie"), "Par fournisseur")
+        self.statistics_tabs.addTab(self.stats_metal_table, qta.icon("fa5s.certificate"), "Par titre")
+        self.statistics_tabs.addTab(self.stats_category_table, qta.icon("fa5s.tags"), "Par categorie")
+        layout.addWidget(self.statistics_tabs, 1)
         return page
 
     def _create_count_items_table(self):
@@ -612,6 +654,21 @@ class InventoryCountView(QWidget):
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
         table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         table.setColumnHidden(0, True)
+        apply_touch_table_defaults(table)
+        return table
+
+    def _create_statistics_table(self, first_column: str):
+        table = QTableWidget(0, 5)
+        table.setHorizontalHeaderLabels([
+            first_column,
+            "Articles",
+            "Poids",
+            "Pieces",
+            "Valeur vente",
+        ])
+        table.setEditTriggers(QTableWidget.NoEditTriggers)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         apply_touch_table_defaults(table)
         return table
 
@@ -945,6 +1002,7 @@ class InventoryCountView(QWidget):
         self._sync_session_status_editor()
         self._update_summary()
         self.refresh_items()
+        self.refresh_statistics()
         self._update_actions()
 
     def _update_summary(self):
@@ -979,6 +1037,7 @@ class InventoryCountView(QWidget):
             table = getattr(self, table_name, None)
             if table is not None:
                 table.setRowCount(0)
+        self._clear_statistics()
 
     def _clear_scan_result(self):
         if not hasattr(self, "lbl_scan_status"):
@@ -1036,6 +1095,56 @@ class InventoryCountView(QWidget):
         self._load_checked_items_page()
         self._load_remaining_items_page()
         self._update_actions()
+
+    def refresh_statistics(self):
+        session_id = self.current_session_id()
+        service = self._service()
+        if not session_id or service is None or not hasattr(service, "get_count_statistics"):
+            self._clear_statistics()
+            return
+        try:
+            stats = service.get_count_statistics(session_id) or {}
+        except Exception as exc:
+            QMessageBox.critical(self, "Inventaire physique", str(exc))
+            stats = {}
+        totals = stats.get("totals") or {}
+        self.stats_total_items.setText(f"Articles scannes: {_as_int(totals.get('item_count'))}")
+        self.stats_total_weight.setText(f"Poids scanne: {_fmt_weight(totals.get('total_weight'))}")
+        self.stats_total_quantity.setText(f"Pieces scannees: {_fmt_qty(totals.get('total_quantity'))}")
+        self.stats_total_value.setText(f"Valeur vente: {_fmt_money(totals.get('total_value'))}")
+        self._fill_statistics_table(self.stats_supplier_table, stats.get("by_supplier") or [])
+        self._fill_statistics_table(self.stats_metal_table, stats.get("by_metal") or [])
+        self._fill_statistics_table(self.stats_category_table, stats.get("by_category") or [])
+
+    def _clear_statistics(self):
+        if not hasattr(self, "stats_total_items"):
+            return
+        self.stats_total_items.setText("Articles scannes: 0")
+        self.stats_total_weight.setText("Poids scanne: 0.000 g")
+        self.stats_total_quantity.setText("Pieces scannees: 0 pcs")
+        self.stats_total_value.setText("Valeur vente: 0.00 DA")
+        for table_name in ("stats_supplier_table", "stats_metal_table", "stats_category_table"):
+            table = getattr(self, table_name, None)
+            if table is not None:
+                table.setRowCount(0)
+
+    def _fill_statistics_table(self, table: QTableWidget, rows) -> None:
+        table.setRowCount(0)
+        for row_data in rows or []:
+            row = table.rowCount()
+            table.insertRow(row)
+            values = [
+                row_data.get("label") or "-",
+                _as_int(row_data.get("item_count")),
+                _fmt_weight(row_data.get("total_weight")),
+                _fmt_qty(row_data.get("total_quantity")),
+                _fmt_money(row_data.get("total_value")),
+            ]
+            for column, value in enumerate(values):
+                cell = QTableWidgetItem(str(value))
+                if column > 0:
+                    cell.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                table.setItem(row, column, cell)
 
     def _maybe_load_more_items(self, table_kind: str, value: int):
         if self._items_loading:

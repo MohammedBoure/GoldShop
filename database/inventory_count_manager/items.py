@@ -183,6 +183,106 @@ class InventoryCountItemMixin:
             logging.error("Error listing remaining inventory count items %s: %s", count_id, exc)
             return []
 
+    def get_count_statistics(self, count_id: int) -> Dict[str, Any]:
+        """Aggregate scanned count rows by supplier, purity, category, and total."""
+
+        base_metric_sql = """
+            COALESCE(SUM(weight_counted), 0) AS total_weight,
+            COALESCE(SUM(quantity_counted), 0) AS total_quantity,
+            COALESCE(SUM(estimated_value), 0) AS total_value,
+            COUNT(*) AS item_count
+        """
+        source_sql = """
+            FROM (
+                SELECT ici.inventory_id,
+                       ici.snapshot_category_id,
+                       ici.snapshot_metal_type_id,
+                       i.supplier_id,
+                       CASE WHEN COALESCE(ici.snapshot_item_type, 'WEIGHT') = 'WEIGHT'
+                            THEN COALESCE(ici.counted_weight, ici.expected_remaining_weight, 0)
+                            ELSE 0 END AS weight_counted,
+                       CASE WHEN COALESCE(ici.snapshot_item_type, 'WEIGHT') = 'PIECE'
+                            THEN COALESCE(ici.counted_quantity, ici.expected_remaining_quantity, 0)
+                            ELSE 0 END AS quantity_counted,
+                       CASE
+                            WHEN COALESCE(ici.snapshot_item_type, 'WEIGHT') = 'WEIGHT'
+                             AND COALESCE(ici.expected_remaining_weight, 0) > 0
+                                THEN COALESCE(i.selling_price, 0)
+                                     * COALESCE(ici.counted_weight, ici.expected_remaining_weight, 0)
+                                     / ici.expected_remaining_weight
+                            WHEN COALESCE(ici.snapshot_item_type, 'WEIGHT') = 'PIECE'
+                             AND COALESCE(ici.expected_remaining_quantity, 0) > 0
+                                THEN COALESCE(i.selling_price, 0)
+                                     * COALESCE(ici.counted_quantity, ici.expected_remaining_quantity, 0)
+                                     / ici.expected_remaining_quantity
+                            ELSE COALESCE(i.selling_price, 0)
+                       END AS estimated_value
+                FROM InventoryCountItems ici
+                LEFT JOIN Inventory i ON i.id = ici.inventory_id
+                WHERE ici.count_id = %s
+                  AND ici.count_status IN ('FOUND', 'DIFFERENT')
+            ) counted
+        """
+
+        def fetch_group(cursor, label_sql: str, joins_sql: str = "", group_sql: str = "") -> List[Dict[str, Any]]:
+            cursor.execute(
+                f"""
+                SELECT {label_sql} AS label,
+                       {base_metric_sql}
+                {source_sql}
+                {joins_sql}
+                {group_sql}
+                ORDER BY total_weight DESC, total_value DESC, label ASC
+                """,
+                (count_id,),
+            )
+            return cursor.fetchall() or []
+
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                cursor.execute(
+                    f"""
+                    SELECT {base_metric_sql}
+                    {source_sql}
+                    """,
+                    (count_id,),
+                )
+                totals = cursor.fetchone() or {}
+                by_supplier = fetch_group(
+                    cursor,
+                    "COALESCE(s.name, 'Sans fournisseur')",
+                    "LEFT JOIN Suppliers s ON s.id = counted.supplier_id",
+                    "GROUP BY counted.supplier_id, s.name",
+                )
+                by_metal = fetch_group(
+                    cursor,
+                    """
+                    CASE
+                        WHEN mt.id IS NULL THEN 'Sans titre'
+                        WHEN mt.purity_value IS NULL THEN mt.name
+                        ELSE CONCAT(mt.name, ' (', CAST(mt.purity_value AS CHAR), ')')
+                    END
+                    """,
+                    "LEFT JOIN MetalTypes mt ON mt.id = counted.snapshot_metal_type_id",
+                    "GROUP BY counted.snapshot_metal_type_id, mt.name, mt.purity_value",
+                )
+                by_category = fetch_group(
+                    cursor,
+                    "COALESCE(c.name, 'Sans categorie')",
+                    "LEFT JOIN Categories c ON c.id = counted.snapshot_category_id",
+                    "GROUP BY counted.snapshot_category_id, c.name",
+                )
+                return {
+                    "totals": totals,
+                    "by_supplier": by_supplier,
+                    "by_metal": by_metal,
+                    "by_category": by_category,
+                }
+        except Exception as exc:
+            logging.error("Error building inventory count statistics %s: %s", count_id, exc)
+            return {"totals": {}, "by_supplier": [], "by_metal": [], "by_category": []}
+
     def get_count_item(self, count_item_id: int) -> Optional[Dict[str, Any]]:
         try:
             with self.db.get_db_connection() as conn:
