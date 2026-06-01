@@ -8,10 +8,18 @@ from PySide6.QtWidgets import (
     QFrame,
     QHeaderView,
     QLabel,
+    QPushButton,
     QTableWidget,
     QTableWidgetItem,
     QHBoxLayout,
     QVBoxLayout,
+    QWidget,
+)
+
+from ui.touch_design import (
+    apply_touch_button_defaults,
+    apply_touch_input_defaults,
+    apply_touch_table_defaults,
 )
 
 
@@ -141,6 +149,9 @@ class WeightedVersementConversionDialog(QDialog):
         self.table.setSelectionMode(QAbstractItemView.NoSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.verticalHeader().setDefaultSectionSize(58)
+        apply_touch_table_defaults(self.table)
+        self.table.setSelectionMode(QAbstractItemView.NoSelection)
+        self.table.verticalHeader().setDefaultSectionSize(64)
         header_view = self.table.horizontalHeader()
         header_view.setSectionResizeMode(0, QHeaderView.Stretch)
         for col in range(1, 5):
@@ -238,7 +249,16 @@ class WeightedVersementConversionDialog(QDialog):
             spin.setSuffix(" g")
             spin.setAlignment(Qt.AlignCenter)
             spin.setMinimumWidth(150)
-            self.table.setCellWidget(row, 5, spin)
+            try:
+                apply_touch_input_defaults(spin)
+            except (AttributeError, TypeError):
+                pass
+            editor_factory = getattr(self, "_spin_editor", None)
+            editor = (
+                editor_factory(spin, f"Poids comptabilise {item.get('name') or 'Article'}")
+                if callable(editor_factory) else spin
+            )
+            self.table.setCellWidget(row, 5, editor)
             self._spins[row] = spin
             self.rows.append({
                 'item_index': idx,
@@ -289,3 +309,29 @@ class WeightedVersementConversionDialog(QDialog):
                 'product_weight': round(float(self._spins[row].value()), 3),
             })
         return conversions
+
+    def _open_numpad(self, spinbox, title):
+        from ui.tools.virtual_numpad import VirtualNumpad
+
+        pad = VirtualNumpad(
+            title,
+            mode="direct",
+            target_widget=spinbox,
+            allow_decimal=True,
+            parent=self,
+        )
+        pad.exec()
+
+    def _spin_editor(self, spinbox, title):
+        container = QWidget()
+        layout = QHBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        button = QPushButton("123")
+        button.setToolTip("Pave numerique")
+        button.setFixedWidth(54)
+        apply_touch_button_defaults(button)
+        button.clicked.connect(lambda _checked=False, sb=spinbox, t=title: self._open_numpad(sb, t))
+        layout.addWidget(spinbox)
+        layout.addWidget(button)
+        return container

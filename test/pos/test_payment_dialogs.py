@@ -227,6 +227,26 @@ class WeightedConversionLogicTests(unittest.TestCase):
         self.assertAlmostEqual(dialog._spins[1].value(), 2.5)
         self.assertEqual(dialog.table.insertRow.call_count, 2)
 
+    def test_weighted_conversion_dialog_exposes_touch_numpad_button(self):
+        dialog = WeightedVersementConversionDialog(
+            items=[{
+                "name": "Chain",
+                "item_type": "WEIGHT",
+                "allocated_payment": 100,
+                "cart_sold_weight": 2,
+                "metal_purity": 750,
+            }],
+            weighted_amount=100,
+            weighted_weight=1,
+            source_entries=[{"source_weight": 1, "source_purity": 750}],
+        )
+        self.addCleanup(dialog.close)
+
+        buttons = dialog.findChildren(QPushButton)
+        numpad_buttons = [button for button in buttons if button.toolTip() == "Pave numerique"]
+
+        self.assertEqual(len(numpad_buttons), 1)
+
 
 class MultiPaymentHarness:
     _deposit_remaining_amount = staticmethod(MultiCurrencyPaymentDialog._deposit_remaining_amount)
@@ -373,6 +393,39 @@ class MultiCurrencyPaymentDialogTests(unittest.TestCase):
         self.assertTrue(plan["entries"][1]["is_weighted"])
         self.assertEqual(plan["entries"][1]["source_free_versement_id"], 22)
         self.assertEqual(plan["weighted_weight"], 0.5)
+
+    def test_wallet_source_selection_dialog_filters_unavailable_linked_sources(self):
+        dialog = WalletSourceSelectionDialog(
+            [
+                {"id": 1, "remaining_amount": 0},
+                {"id": 2, "remaining_amount": 1000, "linked_sale_id": 7},
+                {"id": 3, "remaining_amount": 1000, "parent_free_versement_id": 1},
+                {"id": 4, "remaining_amount": 1000, "versement_type": "VERSEMENT_PRODUIT"},
+                {"id": 5, "remaining_amount": 1000, "versement_type": "VERSEMENT_LIBRE"},
+                {"id": 6, "remaining_amount": 1000},
+            ],
+            max_amount=1000,
+        )
+        self.addCleanup(dialog.close)
+
+        kept_ids = [row["deposit"]["id"] for row in dialog.rows]
+
+        self.assertEqual(kept_ids, [5, 6])
+
+    def test_wallet_source_selection_dialog_exposes_touch_numpad_buttons(self):
+        dialog = WalletSourceSelectionDialog(
+            [
+                {"id": 1, "remaining_amount": 1000},
+                {"id": 2, "remaining_amount": 1000, "metal_rate_at_payment": 1000},
+            ],
+            max_amount=1000,
+        )
+        self.addCleanup(dialog.close)
+
+        buttons = dialog.findChildren(QPushButton)
+        numpad_buttons = [button for button in buttons if button.toolTip() == "Pave numerique"]
+
+        self.assertEqual(len(numpad_buttons), 4)
 
     def test_conversion_key_changes_with_payment_and_cart_assignment(self):
         dialog = MultiPaymentHarness()

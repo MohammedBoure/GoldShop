@@ -217,11 +217,14 @@ class ClientVersementWorkflowMixin:
                         'VERSEMENT' AS document_type,
                         v.versement_sequence AS document_sequence,
                         v.versement_number AS document_number,
+                        v.source_free_versement_id AS parent_free_versement_id,
                         v.available_amount AS remaining_amount
                     FROM ClientVersements v
                     WHERE v.client_id = %s
                       AND v.versement_type = 'VERSEMENT_LIBRE'
                       AND v.status IN ('OPEN', 'PAID')
+                      AND v.linked_sale_id IS NULL
+                      AND v.source_free_versement_id IS NULL
                       AND v.available_amount > 0.05
                     ORDER BY v.opened_at ASC, v.id ASC
                 """, (client_id,))

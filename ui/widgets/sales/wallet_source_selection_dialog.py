@@ -12,6 +12,13 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
+    QWidget,
+)
+
+from ui.touch_design import (
+    apply_touch_button_defaults,
+    apply_touch_input_defaults,
+    apply_touch_table_defaults,
 )
 
 
@@ -20,14 +27,17 @@ class WalletSourceSelectionDialog(QDialog):
 
     def __init__(self, deposits, max_amount=None, current_plan=None, parent=None):
         super().__init__(parent)
-        self.deposits = list(deposits or [])
+        self.deposits = [
+            dep for dep in (deposits or [])
+            if self._is_selectable_deposit(dep)
+        ]
         self.max_amount = float(max_amount) if max_amount is not None else None
         self.current_plan = current_plan or {}
         self.rows = []
         self._updating = False
 
         self.setWindowTitle("Detail versement libre")
-        self.resize(900, 460)
+        self.resize(1020, 520)
         self._build_ui()
 
     @staticmethod
@@ -59,6 +69,26 @@ class WalletSourceSelectionDialog(QDialog):
         if amount > 0 and weight > 0:
             return weight * (remaining / amount)
         return 0.0
+
+    @classmethod
+    def _is_selectable_deposit(cls, dep):
+        if cls._remaining_amount(dep) <= 0.005:
+            return False
+        status = str(dep.get("status") or "").strip().upper()
+        if status in {"CANCELLED", "ABANDONED", "INVOICED"}:
+            return False
+        if dep.get("linked_sale_id"):
+            return False
+        if dep.get("parent_free_versement_id"):
+            return False
+        versement_type = str(dep.get("versement_type") or "").strip().upper()
+        if versement_type and versement_type != "VERSEMENT_LIBRE":
+            return False
+        source_kind = str(dep.get("source_kind") or "").strip().upper()
+        payment_type = str(dep.get("payment_type") or "").strip().upper()
+        if source_kind == "CLIENT_VERSEMENT" and payment_type and payment_type != "VERSEMENT_LIBRE":
+            return False
+        return True
 
     @staticmethod
     def _source_key_from_parts(source_payment_id, source_free_versement_id):
@@ -117,6 +147,8 @@ class WalletSourceSelectionDialog(QDialog):
         self.table.setShowGrid(False)
         self.table.setAlternatingRowColors(True)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        apply_touch_table_defaults(self.table)
+        self.table.verticalHeader().setDefaultSectionSize(64)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.Stretch)
         for col in range(1, 6):
@@ -178,6 +210,7 @@ class WalletSourceSelectionDialog(QDialog):
             amount_spin.setSuffix(" DA")
             amount_spin.setAlignment(Qt.AlignCenter)
             amount_spin.setMinimumWidth(140)
+            apply_touch_input_defaults(amount_spin)
 
             weight_spin = QDoubleSpinBox()
             weight_spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
@@ -187,6 +220,7 @@ class WalletSourceSelectionDialog(QDialog):
             weight_spin.setAlignment(Qt.AlignCenter)
             weight_spin.setMinimumWidth(120)
             weight_spin.setEnabled(is_weighted)
+            apply_touch_input_defaults(weight_spin)
 
             data = {
                 "deposit": dep,
@@ -203,9 +237,46 @@ class WalletSourceSelectionDialog(QDialog):
             weight_spin.valueChanged.connect(lambda _value, row_index=row: self._sync_from_weight(row_index))
 
             amount_spin.setValue(selected_amount)
-            self.table.setCellWidget(row, 4, amount_spin)
-            self.table.setCellWidget(row, 5, weight_spin)
+            self.table.setCellWidget(
+                row,
+                4,
+                self._spin_editor(amount_spin, f"Montant {source_label}"),
+            )
+            self.table.setCellWidget(
+                row,
+                5,
+                self._spin_editor(weight_spin, f"Poids {source_label}", enabled=is_weighted),
+            )
             self._sync_from_amount(row)
+
+    def _open_numpad(self, spinbox, title):
+        if not spinbox.isEnabled():
+            return
+        from ui.tools.virtual_numpad import VirtualNumpad
+
+        pad = VirtualNumpad(
+            title,
+            mode="direct",
+            target_widget=spinbox,
+            allow_decimal=True,
+            parent=self,
+        )
+        pad.exec()
+
+    def _spin_editor(self, spinbox, title, enabled=True):
+        container = QWidget()
+        layout = QHBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        button = QPushButton("123")
+        button.setToolTip("Pave numerique")
+        button.setEnabled(bool(enabled))
+        button.setFixedWidth(54)
+        apply_touch_button_defaults(button)
+        button.clicked.connect(lambda _checked=False, sb=spinbox, t=title: self._open_numpad(sb, t))
+        layout.addWidget(spinbox)
+        layout.addWidget(button)
+        return container
 
     def _sync_from_amount(self, row):
         if self._updating:

@@ -139,6 +139,17 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertEqual(cursor.executed[2][1], (200.0, 12))
         self.assertEqual(conn.commits, 1)
 
+    def test_available_free_versements_excludes_linked_or_derived_documents(self):
+        cursor = ScriptedCursor(responses=[[]])
+        manager = ClientPaymentManager(FakeDB(FakeConnection(cursor)))
+
+        self.assertEqual(manager.get_available_free_versements(8), [])
+
+        query = cursor.executed[0][0]
+        self.assertIn("v.linked_sale_id IS NULL", query)
+        self.assertIn("v.source_free_versement_id IS NULL", query)
+        self.assertIn("v.available_amount > 0.05", query)
+
     def test_create_sale_transaction_rejects_partial_purchase_as_facture(self):
         cursor = ScriptedCursor()
         conn = FakeConnection(cursor)

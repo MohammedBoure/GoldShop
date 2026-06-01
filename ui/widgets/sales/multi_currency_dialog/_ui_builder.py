@@ -10,6 +10,8 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
+from ui.touch_design import apply_touch_button_defaults, apply_touch_input_defaults
+
 
 class PaymentUiBuilder:
     """
@@ -148,6 +150,17 @@ class PaymentUiBuilder:
         layout.addLayout(right, 4)
         return frame
 
+    def _numpad_button(self, spinbox, title):
+        d = self.dialog
+        button = QPushButton("123")
+        button.setToolTip("Pave numerique")
+        button.setFixedWidth(54)
+        apply_touch_button_defaults(button)
+        button.clicked.connect(
+            lambda _checked=False, sb=spinbox, t=title: d.open_numpad_for_spinbox(sb, t)
+        )
+        return button
+
     # ------------------------------------------------------------------
     # Currencies table
     # ------------------------------------------------------------------
@@ -184,6 +197,7 @@ class PaymentUiBuilder:
             spin_rate.setValue(float(curr.get('exchange_rate') or 1.0))
             spin_rate.setAlignment(Qt.AlignCenter)
             spin_rate.setFixedWidth(80)
+            apply_touch_input_defaults(spin_rate)
 
             is_base = curr.get('is_base') or curr['code'] == 'DZD'
             if is_base:
@@ -201,8 +215,11 @@ class PaymentUiBuilder:
             rate_cont = QWidget()
             rl = QHBoxLayout(rate_cont)
             rl.setContentsMargins(0, 0, 0, 0)
+            rl.setSpacing(6)
             rl.setAlignment(Qt.AlignCenter)
             rl.addWidget(spin_rate)
+            if not is_base:
+                rl.addWidget(self._numpad_button(spin_rate, f"Taux {curr['code']}"))
             table.setCellWidget(i, 1, rate_cont)
 
             # --- Amount spinbox ---
@@ -211,6 +228,7 @@ class PaymentUiBuilder:
             spin_amount.setRange(0, 999_999_999)
             spin_amount.setDecimals(3)
             spin_amount.setAlignment(Qt.AlignCenter)
+            apply_touch_input_defaults(spin_amount)
             spin_amount.setStyleSheet("""
                 QDoubleSpinBox {
                     font-size: 20px; font-weight: bold; color: #2c3e50;
@@ -242,6 +260,8 @@ class PaymentUiBuilder:
             btn_cont = QWidget()
             bl = QHBoxLayout(btn_cont)
             bl.setAlignment(Qt.AlignCenter)
+            bl.setSpacing(6)
+            bl.addWidget(self._numpad_button(spin_amount, f"Montant {curr['code']}"))
             bl.addWidget(btn_solder)
             table.setCellWidget(i, 3, btn_cont)
 
@@ -291,6 +311,7 @@ class PaymentUiBuilder:
         d.spin_wallet.setDecimals(2)
         d.spin_wallet.setAlignment(Qt.AlignCenter)
         d.spin_wallet.setFixedWidth(150)
+        apply_touch_input_defaults(d.spin_wallet)
         d.spin_wallet.setStyleSheet(
             "font-size: 18px; font-weight: bold; color: #27ae60;"
             "border: 2px solid #2ecc71; border-radius: 6px; padding: 5px; background-color: white;"
@@ -324,6 +345,7 @@ class PaymentUiBuilder:
         w_lay.addStretch()
         w_lay.addWidget(lbl_deduire)
         w_lay.addWidget(d.spin_wallet)
+        w_lay.addWidget(self._numpad_button(d.spin_wallet, "Versement libre"))
         w_lay.addWidget(btn_max)
         w_lay.addWidget(btn_detail)
         return frame
@@ -363,6 +385,7 @@ class PaymentUiBuilder:
         d.spin_wallet.setDecimals(2)
         d.spin_wallet.setAlignment(Qt.AlignCenter)
         d.spin_wallet.setFixedWidth(150)
+        apply_touch_input_defaults(d.spin_wallet)
         d.spin_wallet.setStyleSheet(
             "font-size: 18px; font-weight: bold; color: #27ae60;"
             "border: 2px solid #2ecc71; border-radius: 6px; padding: 5px; background-color: white;"
@@ -396,6 +419,7 @@ class PaymentUiBuilder:
         top_row.addStretch()
         top_row.addWidget(lbl_deduire)
         top_row.addWidget(d.spin_wallet)
+        top_row.addWidget(self._numpad_button(d.spin_wallet, "Versement libre"))
         top_row.addWidget(btn_max)
         top_row.addWidget(btn_detail)
         w_lay.addLayout(top_row)

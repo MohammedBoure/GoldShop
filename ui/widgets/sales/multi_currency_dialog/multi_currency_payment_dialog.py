@@ -129,6 +129,18 @@ class MultiCurrencyPaymentDialog(QDialog):
         self._close_keyboard()
         super().reject()
 
+    def open_numpad_for_spinbox(self, spinbox, title="Saisie"):
+        from ui.tools.virtual_numpad import VirtualNumpad
+
+        pad = VirtualNumpad(
+            title,
+            mode="direct",
+            target_widget=spinbox,
+            allow_decimal=True,
+            parent=self,
+        )
+        return pad.exec()
+
     # ------------------------------------------------------------------
     # UI construction
     # ------------------------------------------------------------------
