@@ -93,6 +93,61 @@ class InventoryCountUiAccessTests(unittest.TestCase):
         finally:
             view.deleteLater()
 
+    def test_barcode_scan_displays_product_details_and_selects_counted_row(self):
+        from ui.widgets.inventory_count import InventoryCountView
+
+        session = {
+            "id": 1,
+            "display_number": "INV-CNT-000001",
+            "status": "COUNTING",
+            "expected_item_count": 1,
+            "counted_item_count": 1,
+            "missing_item_count": 0,
+            "different_item_count": 0,
+            "extra_item_count": 0,
+            "expected_weight": 5,
+            "counted_weight": 5,
+            "started_at": "2026-06-01 10:00",
+        }
+        counted_item = {
+            "id": 44,
+            "count_id": 1,
+            "inventory_id": 9,
+            "snapshot_barcode": "ABC-001",
+            "snapshot_name": "Bracelet test",
+            "snapshot_item_type": "WEIGHT",
+            "expected_remaining_weight": 5,
+            "counted_weight": 5,
+            "difference_weight": 0,
+            "count_status": "FOUND",
+            "location_name": "Vitrine",
+        }
+        inventory_counts = SimpleNamespace(
+            list_sessions=lambda **_kwargs: [session],
+            get_session=lambda _count_id: session,
+            get_count_items=lambda *_args, **_kwargs: [counted_item],
+            get_extra_items=lambda *_args, **_kwargs: [],
+            get_adjustments=lambda *_args, **_kwargs: [],
+            count_barcode=lambda *_args, **_kwargs: "COUNTED",
+        )
+        manager = SimpleNamespace(
+            inventory_counts=inventory_counts,
+            storage_locations=SimpleNamespace(get_all_locations=lambda: []),
+        )
+
+        view = InventoryCountView(manager, {"id": 7, "role": "Admin"})
+        try:
+            view.refresh_data()
+            view.barcode_input.setText("ABC-001")
+            view.count_barcode()
+
+            self.assertIn("ABC-001", view.lbl_scan_status.text())
+            self.assertIn("Bracelet test", view.lbl_scan_product.text())
+            self.assertIn("5.000 g", view.lbl_scan_expected.text())
+            self.assertEqual(view.items_table.currentRow(), 0)
+        finally:
+            view.deleteLater()
+
 
 if __name__ == "__main__":
     unittest.main()

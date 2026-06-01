@@ -387,6 +387,13 @@ class InventoryCountView(QWidget):
         label.setMinimumHeight(34)
         return label
 
+    @staticmethod
+    def _scan_label(text):
+        label = QLabel(text)
+        label.setMinimumHeight(34)
+        label.setWordWrap(True)
+        return label
+
     def _build_sessions_panel(self):
         panel = QWidget()
         layout = QVBoxLayout(panel)
@@ -454,6 +461,35 @@ class InventoryCountView(QWidget):
         barcode_layout.addWidget(self.barcode_input, 1)
         barcode_layout.addWidget(self.btn_scan)
         layout.addWidget(barcode_panel)
+
+        self.scan_panel = QFrame()
+        self.scan_panel.setObjectName("panel")
+        scan_layout = QGridLayout(self.scan_panel)
+        scan_layout.setContentsMargins(10, 10, 10, 10)
+        scan_layout.setHorizontalSpacing(12)
+        scan_layout.setVerticalSpacing(8)
+        self.lbl_scan_status = self._scan_label("Derniere lecture: -")
+        self.lbl_scan_product = self._scan_label("Produit: -")
+        self.lbl_scan_expected = self._scan_label("Attendu: -")
+        self.lbl_scan_counted = self._scan_label("Compte: -")
+        self.lbl_scan_difference = self._scan_label("Ecart: -")
+        self.lbl_scan_inventory = self._scan_label("Stock: -")
+        for label in (
+            self.lbl_scan_status,
+            self.lbl_scan_product,
+            self.lbl_scan_expected,
+            self.lbl_scan_counted,
+            self.lbl_scan_difference,
+            self.lbl_scan_inventory,
+        ):
+            label.setProperty("ui_element_type", "display_field")
+        scan_layout.addWidget(self.lbl_scan_status, 0, 0, 1, 2)
+        scan_layout.addWidget(self.lbl_scan_product, 0, 2, 1, 4)
+        scan_layout.addWidget(self.lbl_scan_expected, 1, 0)
+        scan_layout.addWidget(self.lbl_scan_counted, 1, 1)
+        scan_layout.addWidget(self.lbl_scan_difference, 1, 2)
+        scan_layout.addWidget(self.lbl_scan_inventory, 1, 3, 1, 3)
+        layout.addWidget(self.scan_panel)
 
         action_panel = QFrame()
         action_panel.setObjectName("panel")
@@ -833,8 +869,19 @@ class InventoryCountView(QWidget):
 
     def _clear_details(self):
         self._update_summary()
+        self._clear_scan_result()
         for table in (self.items_table, self.difference_table, self.extras_table, self.adjustments_table):
             table.setRowCount(0)
+
+    def _clear_scan_result(self):
+        if not hasattr(self, "lbl_scan_status"):
+            return
+        self.lbl_scan_status.setText("Derniere lecture: -")
+        self.lbl_scan_product.setText("Produit: -")
+        self.lbl_scan_expected.setText("Attendu: -")
+        self.lbl_scan_counted.setText("Compte: -")
+        self.lbl_scan_difference.setText("Ecart: -")
+        self.lbl_scan_inventory.setText("Stock: -")
 
     def refresh_items(self):
         session_id = self.current_session_id()
@@ -929,6 +976,90 @@ class InventoryCountView(QWidget):
                 cell.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             self.extras_table.setItem(row, column, cell)
         return row
+
+    def _fetch_scan_record(self, session_id: int, barcode: str, result: str):
+        service = self._service()
+        barcode = str(barcode or "").strip()
+        if not barcode or service is None:
+            return None, None
+        try:
+            rows = service.get_count_items(session_id, status=None, search_text=barcode, limit=20)
+        except Exception:
+            rows = []
+        for row in rows or []:
+            if str(row.get("snapshot_barcode") or "").strip() == barcode:
+                return row, None
+        if result == "EXTRA":
+            try:
+                extras = service.get_extra_items(session_id, status=None, search_text=barcode, limit=20)
+            except Exception:
+                extras = []
+            for row in extras or []:
+                if str(row.get("observed_barcode") or "").strip() == barcode:
+                    return None, row
+        return None, None
+
+    def _show_scan_result(self, result: str, barcode: str, item=None, extra=None):
+        if item:
+            item_type = str(item.get("snapshot_item_type") or "WEIGHT").upper()
+            expected = _fmt_qty(item.get("expected_remaining_quantity")) if item_type == "PIECE" else _fmt_weight(item.get("expected_remaining_weight"))
+            counted = _fmt_qty(item.get("counted_quantity")) if item_type == "PIECE" else _fmt_weight(item.get("counted_weight"))
+            difference = _fmt_qty(item.get("difference_quantity")) if item_type == "PIECE" else _fmt_weight(item.get("difference_weight"))
+            product = item.get("snapshot_name") or "-"
+            status = ITEM_STATUS_LABELS.get(str(item.get("count_status") or ""), item.get("count_status") or "")
+            inventory = item.get("inventory_id") or "-"
+            location = item.get("location_name") or item.get("snapshot_location_id") or "-"
+            self.lbl_scan_status.setText(f"Derniere lecture: {barcode} | {status}")
+            self.lbl_scan_product.setText(f"Produit: {product}")
+            self.lbl_scan_expected.setText(f"Attendu: {expected}")
+            self.lbl_scan_counted.setText(f"Compte: {counted}")
+            self.lbl_scan_difference.setText(f"Ecart: {difference}")
+            self.lbl_scan_inventory.setText(f"Stock: #{inventory} | Emplacement: {location}")
+            return
+
+        if extra:
+            item_type = str(extra.get("observed_item_type") or "WEIGHT").upper()
+            measure = _fmt_qty(extra.get("observed_quantity")) if item_type == "PIECE" else _fmt_weight(extra.get("observed_weight"))
+            product = extra.get("observed_name") or "-"
+            linked = extra.get("linked_inventory_id") or "-"
+            status = str(extra.get("status") or "NEW")
+            self.lbl_scan_status.setText(f"Derniere lecture: {barcode} | Element en trop")
+            self.lbl_scan_product.setText(f"Produit: {product}")
+            self.lbl_scan_expected.setText("Attendu: non present dans la session")
+            self.lbl_scan_counted.setText(f"Compte: {measure}")
+            self.lbl_scan_difference.setText(f"Ecart: + {measure}")
+            self.lbl_scan_inventory.setText(f"Stock lie: #{linked} | Etat: {status}")
+            return
+
+        self.lbl_scan_status.setText(f"Derniere lecture: {barcode} | {result or 'Non traite'}")
+        self.lbl_scan_product.setText("Produit: introuvable")
+        self.lbl_scan_expected.setText("Attendu: -")
+        self.lbl_scan_counted.setText("Compte: -")
+        self.lbl_scan_difference.setText("Ecart: -")
+        self.lbl_scan_inventory.setText("Stock: -")
+
+    def _select_barcode_row(self, barcode: str, result: str):
+        if result == "EXTRA":
+            self.tabs.setCurrentIndex(2)
+            return self._select_table_row_by_barcode(self.extras_table, barcode, 1)
+        self.tabs.setCurrentIndex(0)
+        selected = self._select_table_row_by_barcode(self.items_table, barcode, 1)
+        if not selected:
+            self._select_table_row_by_barcode(self.difference_table, barcode, 1)
+        return selected
+
+    @staticmethod
+    def _select_table_row_by_barcode(table: QTableWidget, barcode: str, column: int) -> bool:
+        barcode = str(barcode or "").strip()
+        if not barcode:
+            return False
+        for row in range(table.rowCount()):
+            cell = table.item(row, column)
+            if cell and cell.text().strip() == barcode:
+                table.selectRow(row)
+                table.scrollToItem(cell)
+                return True
+        return False
 
     def refresh_adjustments(self):
         session_id = self.current_session_id()
@@ -1061,10 +1192,16 @@ class InventoryCountView(QWidget):
         if not result:
             QMessageBox.warning(self, "Inventaire physique", "Code non traite.")
             return
+        item, extra = self._fetch_scan_record(session_id, barcode, result)
+        if result == "EXTRA":
+            self.extra_status.setCurrentIndex(0)
+        else:
+            self.item_status.setCurrentIndex(0)
+            self.item_search.clear()
         self.barcode_input.clear()
         self._load_session_details(session_id)
-        if result == "EXTRA":
-            self.tabs.setCurrentIndex(2)
+        self._show_scan_result(result, barcode, item=item, extra=extra)
+        self._select_barcode_row(barcode, result)
 
     def count_selected_item(self):
         item = self._active_count_item()
