@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QDateEdit,
     QDialog,
@@ -19,6 +22,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSpinBox,
+    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -27,12 +31,14 @@ from PySide6.QtWidgets import (
 )
 import qtawesome as qta
 
+from ui.dialogs.client_selection import ClientSelectionDialog
 from ui.deferred_loading import defer_initial_load
 from ui.touch_design import (
     apply_touch_button_defaults,
     apply_touch_input_defaults,
     apply_touch_table_defaults,
 )
+from ui.widgets.inventory.touch_product_entry import wrap_with_numpad
 
 
 COMMAND_STATUSES = [
@@ -83,17 +89,65 @@ def _payment_label(status: str) -> str:
     }.get(str(status or ""), str(status or ""))
 
 
+class _ClientSelectionAdapter:
+    def __init__(self, service):
+        self.service = service
+
+    def get_clients_paginated(self, search_text: str = "", limit: int = 50, offset: int = 0):
+        if hasattr(self.service, "get_clients_paginated"):
+            return self.service.get_clients_paginated(search_text=search_text, limit=limit, offset=offset)
+        rows = list(self.service.get_all_clients() if hasattr(self.service, "get_all_clients") else [])
+        needle = str(search_text or "").strip().casefold()
+        if needle:
+            rows = [
+                row for row in rows
+                if needle in str(row.get("name") or "").casefold()
+                or needle in str(row.get("phone") or "").casefold()
+            ]
+        return rows[offset:offset + limit]
+
+    def add_customer(self, name: str, phone: str = "", address: str = "", notes: str = ""):
+        if hasattr(self.service, "add_customer"):
+            return self.service.add_customer(name=name, phone=phone, address=address, notes=notes)
+        if hasattr(self.service, "add_client"):
+            return self.service.add_client(name=name, phone=phone, address=address, notes=notes)
+        return None
+
+    def get_customer_by_id(self, client_id):
+        if hasattr(self.service, "get_customer_by_id"):
+            return self.service.get_customer_by_id(client_id)
+        if hasattr(self.service, "get_client_by_id"):
+            return self.service.get_client_by_id(client_id)
+        for row in self.get_clients_paginated("", limit=1000, offset=0):
+            if int(row.get("id") or 0) == int(client_id or 0):
+                return row
+        return None
+
+
 class ClientCommandEditorDialog(QDialog):
     def __init__(self, manager, parent=None, command: dict | None = None):
         super().__init__(parent)
         self.manager = manager
         self.command = dict(command or {})
+        self.vkb = None
+        self._selected_client = {}
         self.setWindowTitle("Modifier commande client" if self.command else "Nouvelle commande client")
-        self.setMinimumSize(980, 720)
+        self.setMinimumSize(940, 640)
+        self._resize_for_touch_screen()
         self._init_ui()
         self._load_references()
         if self.command:
             self._populate_command(self.command)
+
+    def _resize_for_touch_screen(self):
+        screen = QApplication.primaryScreen()
+        if not screen:
+            self.resize(1040, 720)
+            return
+        available = screen.availableGeometry()
+        width = min(max(1040, int(available.width() * 0.88)), max(940, available.width() - 40))
+        height = min(max(680, int(available.height() * 0.84)), max(620, available.height() - 70))
+        self.resize(width, height)
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
@@ -112,7 +166,29 @@ class ClientCommandEditorDialog(QDialog):
         content_layout.setContentsMargins(0, 0, 0, 0)
         content_layout.setSpacing(12)
 
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.tabs.setTabPosition(QTabWidget.North)
+        client_tab, client_layout = self._tab_page()
+        product_tab, product_layout = self._tab_page()
+        pricing_tab, pricing_layout = self._tab_page()
+        payment_tab, payment_layout = self._tab_page()
+        self.tabs.addTab(client_tab, "1. Client")
+        self.tabs.addTab(product_tab, "2. Produit")
+        self.tabs.addTab(pricing_tab, "3. Prix")
+        self.tabs.addTab(payment_tab, "4. Paiement")
+        content_layout.addWidget(self.tabs)
+
         self.client_combo = QComboBox()
+        self.client_combo.setVisible(False)
+        self.client_display = QLineEdit()
+        self.client_display.setReadOnly(True)
+        self.client_display.setPlaceholderText("Aucun client choisi")
+        self.btn_select_client = QPushButton("Choisir / creer")
+        self.btn_select_client.setIcon(qta.icon("fa5s.user-check", color="#0f8f83"))
+        apply_touch_button_defaults(self.btn_select_client, primary=True)
+        self.btn_select_client.clicked.connect(self._open_client_selection)
+        client_selector = self._client_selector_widget()
         self.command_date = QDateEdit(QDate.currentDate())
         self.command_date.setCalendarPopup(True)
         self.expected_delivery = QDateEdit(QDate.currentDate().addDays(30))
@@ -127,9 +203,9 @@ class ClientCommandEditorDialog(QDialog):
         command_grid = QGridLayout(command_box)
         command_grid.setVerticalSpacing(10)
         command_grid.setHorizontalSpacing(12)
-        self._add_grid_row(command_grid, 0, "Client:", self.client_combo, "Date commande:", self.command_date)
+        self._add_grid_row(command_grid, 0, "Client:", client_selector, "Date commande:", self.command_date)
         self._add_grid_row(command_grid, 1, "Date livraison:", self.expected_delivery, "Etat initial:", self.status_combo)
-        content_layout.addWidget(command_box)
+        client_layout.addWidget(command_box)
 
         self.barcode = QLineEdit()
         self.product_name = QLineEdit()
@@ -150,7 +226,7 @@ class ClientCommandEditorDialog(QDialog):
         self._add_grid_row(product_grid, 1, "Type:", self.item_type, "Categorie:", self.category_combo)
         self._add_grid_row(product_grid, 2, "Metal:", self.metal_combo, "Emplacement:", self.location_combo)
         self._add_grid_row(product_grid, 3, "Fournisseur:", self.supplier_combo, "Image:", self.image_url)
-        content_layout.addWidget(product_box)
+        product_layout.addWidget(product_box)
 
         self.weight = self._double_spin(" g", decimals=3, maximum=99999)
         self.quantity = QSpinBox()
@@ -170,12 +246,47 @@ class ClientCommandEditorDialog(QDialog):
         pricing_grid = QGridLayout(pricing_box)
         pricing_grid.setVerticalSpacing(10)
         pricing_grid.setHorizontalSpacing(12)
-        self._add_grid_row(pricing_grid, 0, "Poids:", self.weight, "Quantite:", self.quantity)
-        self._add_grid_row(pricing_grid, 1, "Cout metal:", self.metal_cost, "Facon:", self.labor_cost)
-        self._add_grid_row(pricing_grid, 2, "Cout total:", self.total_cost, "Cout initial:", self.initial_cost)
-        self._add_grid_row(pricing_grid, 3, "Type marge:", self.margin_type, "Marge:", self.profit_margin)
-        self._add_grid_row(pricing_grid, 4, "Prix vente / total:", self.selling_price, "", None)
-        content_layout.addWidget(pricing_box)
+        self._add_grid_row(
+            pricing_grid,
+            0,
+            "Poids:",
+            self._numpad_row(self.weight, "Poids", allow_decimal=True),
+            "Quantite:",
+            self._numpad_row(self.quantity, "Quantite", allow_decimal=False),
+        )
+        self._add_grid_row(
+            pricing_grid,
+            1,
+            "Cout metal:",
+            self._numpad_row(self.metal_cost, "Cout metal", allow_decimal=True),
+            "Facon:",
+            self._numpad_row(self.labor_cost, "Cout facon", allow_decimal=True),
+        )
+        self._add_grid_row(
+            pricing_grid,
+            2,
+            "Cout total:",
+            self._numpad_row(self.total_cost, "Cout total", allow_decimal=True),
+            "Cout initial:",
+            self._numpad_row(self.initial_cost, "Cout initial", allow_decimal=True),
+        )
+        self._add_grid_row(
+            pricing_grid,
+            3,
+            "Type marge:",
+            self.margin_type,
+            "Marge:",
+            self._numpad_row(self.profit_margin, "Marge", allow_decimal=True),
+        )
+        self._add_grid_row(
+            pricing_grid,
+            4,
+            "Prix vente / total:",
+            self._numpad_row(self.selling_price, "Prix vente", allow_decimal=True),
+            "",
+            None,
+        )
+        pricing_layout.addWidget(pricing_box)
 
         self.initial_payment = self._double_spin(" DA")
         self.payment_method = QComboBox()
@@ -193,20 +304,29 @@ class ClientCommandEditorDialog(QDialog):
         payment_grid = QGridLayout(self.payment_box)
         payment_grid.setVerticalSpacing(10)
         payment_grid.setHorizontalSpacing(12)
-        self._add_grid_row(payment_grid, 0, "Avance:", self.initial_payment, "Mode:", self.payment_method)
+        self._add_grid_row(
+            payment_grid,
+            0,
+            "Avance:",
+            self._numpad_row(self.initial_payment, "Avance", allow_decimal=True),
+            "Mode:",
+            self.payment_method,
+        )
         self._add_grid_row(payment_grid, 1, "Versement libre:", self.source_free, "Caisse:", self.payment_location)
         payment_grid.addWidget(self.btn_pay_all, 2, 2, 1, 2)
-        content_layout.addWidget(self.payment_box)
+        payment_layout.addWidget(self.payment_box)
 
         self.notes = QTextEdit()
         self.notes.setMaximumHeight(90)
         notes_box = QGroupBox("Notes")
         notes_layout = QVBoxLayout(notes_box)
         notes_layout.addWidget(self.notes)
-        content_layout.addWidget(notes_box)
+        payment_layout.addWidget(notes_box)
+        for tab_layout in (client_layout, product_layout, pricing_layout, payment_layout):
+            tab_layout.addStretch()
 
         for widget in (
-            self.client_combo,
+            self.client_display,
             self.command_date,
             self.product_name,
             self.expected_delivery,
@@ -248,10 +368,26 @@ class ClientCommandEditorDialog(QDialog):
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         self.btn_save = buttons.button(QDialogButtonBox.Save)
+        self.btn_save.setText("Enregistrer")
+        buttons.button(QDialogButtonBox.Cancel).setText("Annuler")
         save_key = "client_command_update" if self.command else "client_command_create"
         self.btn_save.setProperty("permission_key", save_key)
         self.btn_save.setProperty("permission_label", "Enregistrer commande client")
         self.btn_save.setProperty("ui_element_type", "action")
+        self.btn_keyboard = QPushButton("Clavier")
+        self.btn_keyboard.setToolTip("Clavier")
+        self.btn_keyboard.setFocusPolicy(Qt.NoFocus)
+        self.btn_previous = QPushButton("Precedent")
+        self.btn_previous.setFocusPolicy(Qt.NoFocus)
+        self.btn_next = QPushButton("Suivant")
+        self.btn_next.setFocusPolicy(Qt.NoFocus)
+        buttons.addButton(self.btn_keyboard, QDialogButtonBox.ActionRole)
+        buttons.addButton(self.btn_previous, QDialogButtonBox.ActionRole)
+        buttons.addButton(self.btn_next, QDialogButtonBox.ActionRole)
+        self.btn_keyboard.clicked.connect(self.show_virtual_keyboard)
+        self.btn_previous.clicked.connect(self._go_previous_tab)
+        self.btn_next.clicked.connect(self._go_next_tab)
+        self.tabs.currentChanged.connect(self._update_tab_nav)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         for button in buttons.buttons():
@@ -259,6 +395,150 @@ class ClientCommandEditorDialog(QDialog):
         layout.addWidget(buttons)
         self._on_item_type_changed()
         self._on_payment_method_changed()
+        self._update_tab_nav()
+
+    @staticmethod
+    def _tab_page():
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(10, 12, 10, 10)
+        layout.setSpacing(12)
+        return page, layout
+
+    def _numpad_row(self, widget, title, *, allow_decimal=True):
+        return wrap_with_numpad(self, widget, title, allow_decimal=allow_decimal)
+
+    def _client_selector_widget(self):
+        container = QWidget()
+        row = QHBoxLayout(container)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+        row.addWidget(self.client_display, 1)
+        row.addWidget(self.btn_select_client)
+        row.addWidget(self.client_combo)
+        return container
+
+    def _client_selection_manager(self):
+        customers = getattr(self.manager, "customers", None)
+        if customers is not None and hasattr(customers, "get_clients_paginated"):
+            return self.manager
+        return SimpleNamespace(customers=_ClientSelectionAdapter(getattr(self.manager, "clients", None)))
+
+    def _open_client_selection(self):
+        dialog = ClientSelectionDialog(self._client_selection_manager(), self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        client_id = dialog.selected_client_id
+        if not client_id:
+            return
+        client = self._get_client_record(client_id)
+        self._set_selected_client(client_id, self._client_label(client), client)
+
+    def _get_client_record(self, client_id):
+        for service in (
+            getattr(self.manager, "customers", None),
+            getattr(self.manager, "clients", None),
+        ):
+            if service is None:
+                continue
+            for method_name in ("get_customer_by_id", "get_client_by_id"):
+                method = getattr(service, method_name, None)
+                if callable(method):
+                    row = method(client_id)
+                    if row:
+                        return row
+        return {"id": client_id, "name": f"Client #{client_id}"}
+
+    @staticmethod
+    def _client_label(client):
+        if not client:
+            return ""
+        phone = str(client.get("phone") or "").strip()
+        name = str(client.get("name") or client.get("client_name") or client.get("id") or "").strip()
+        return f"{name} - {phone}" if phone else name
+
+    def _set_selected_client(self, client_id, label="", client=None):
+        client_id = int(client_id) if client_id else None
+        client = dict(client or {})
+        if client_id and "id" not in client:
+            client["id"] = client_id
+        if not label:
+            label = self._client_label(client) or (f"Client #{client_id}" if client_id else "")
+        self._selected_client = client
+        blocked = self.client_combo.blockSignals(True)
+        self.client_combo.clear()
+        self.client_combo.addItem(label or "Choisir un client", client_id)
+        self.client_combo.setCurrentIndex(0)
+        self.client_combo.blockSignals(blocked)
+        self.client_display.setText(label)
+        self._load_free_sources()
+
+    def _go_previous_tab(self):
+        self.tabs.setCurrentIndex(max(0, self.tabs.currentIndex() - 1))
+
+    def _go_next_tab(self):
+        self.tabs.setCurrentIndex(min(self.tabs.count() - 1, self.tabs.currentIndex() + 1))
+
+    def _update_tab_nav(self):
+        index = self.tabs.currentIndex()
+        self.btn_previous.setEnabled(index > 0)
+        self.btn_next.setEnabled(index < self.tabs.count() - 1)
+
+    def _keyboard_target(self):
+        focus = QApplication.focusWidget()
+        if focus is not None and (focus is self or self.isAncestorOf(focus)):
+            target = self._editable_keyboard_target(focus)
+            if target is not None:
+                return target
+        return self.product_name
+
+    def _editable_keyboard_target(self, widget):
+        current = widget
+        while current is not None:
+            try:
+                if isinstance(current, QComboBox):
+                    return current.lineEdit() if current.isEditable() else None
+                if isinstance(current, (QLineEdit, QTextEdit)):
+                    return current if current.isEnabled() else None
+                current = current.parentWidget()
+            except RuntimeError:
+                return None
+        return None
+
+    def show_virtual_keyboard(self):
+        target = self._keyboard_target()
+        if target is not None:
+            target.setFocus(Qt.OtherFocusReason)
+        from ui.tools.virtual_keyboard import KeyboardFocusTracker, VirtualKeyboardDialog
+
+        if target is not None:
+            KeyboardFocusTracker.last_input_widget = target
+        if self.vkb is None:
+            self.vkb = VirtualKeyboardDialog(self)
+        self.vkb.show()
+        self.vkb.raise_()
+
+    def close_virtual_keyboard(self):
+        if self.vkb is None:
+            return
+        try:
+            if self.vkb.isVisible():
+                self.vkb.close()
+        except RuntimeError:
+            pass
+        self.vkb = None
+
+    def accept(self):
+        self.close_virtual_keyboard()
+        super().accept()
+
+    def reject(self):
+        self.close_virtual_keyboard()
+        super().reject()
+
+    def closeEvent(self, event):
+        self.close_virtual_keyboard()
+        super().closeEvent(event)
 
     @staticmethod
     def _double_spin(suffix="", decimals=2, maximum=999999999):
@@ -283,8 +563,7 @@ class ClientCommandEditorDialog(QDialog):
             combo.addItem(str(row.get(label_key) or row.get("name") or row.get("id")), row.get("id"))
 
     def _load_references(self):
-        self._load_combo(self.client_combo, getattr(self.manager, "clients").get_all_clients())
-        self.client_combo.setItemText(0, "Choisir un client")
+        self._set_selected_client(None, "")
         try:
             self._load_combo(self.category_combo, self.manager.categories.get_all_categories())
         except Exception:
@@ -321,8 +600,11 @@ class ClientCommandEditorDialog(QDialog):
             edit.setDate(date)
 
     def _populate_command(self, command):
-        self._set_combo_data(self.client_combo, command.get("client_id"))
+        client_id = command.get("client_id")
+        self._set_selected_client(client_id, self._client_label(command), command)
         self.client_combo.setEnabled(False)
+        self.client_display.setEnabled(False)
+        self.btn_select_client.setEnabled(False)
         self._set_date(self.command_date, command.get("command_date"))
         self._set_date(self.expected_delivery, command.get("expected_delivery_date"))
         self._set_combo_data(self.status_combo, command.get("status"))

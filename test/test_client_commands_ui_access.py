@@ -1,5 +1,6 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from permissions.catalog import get_static_permission_keys
 from permissions.profiles import get_permission_profile, resolve_profile_permissions
@@ -51,11 +52,15 @@ class ClientCommandsUiAccessTests(unittest.TestCase):
             ClientCommandPaymentDialog,
             ClientCommandsView,
         )
-        from PySide6.QtWidgets import QDialog
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QDialog, QPushButton
 
         manager = SimpleNamespace(
             client_commands=SimpleNamespace(get_commands=lambda **_kwargs: []),
-            clients=SimpleNamespace(get_all_clients=lambda: [{"id": 7, "name": "Client A"}]),
+            clients=SimpleNamespace(
+                get_all_clients=lambda: [{"id": 7, "name": "Client A", "phone": "0550"}],
+                get_client_by_id=lambda client_id: {"id": client_id, "name": "Client A", "phone": "0550"},
+            ),
             client_payments=SimpleNamespace(get_available_free_versements=lambda _client_id: []),
             categories=SimpleNamespace(get_all_categories=lambda: [{"id": 2, "name": "Bagues"}]),
             metal_types=SimpleNamespace(get_all_metal_types=lambda: [{"id": 1, "name": "Or 18K"}]),
@@ -83,7 +88,27 @@ class ClientCommandsUiAccessTests(unittest.TestCase):
             try:
                 self.assertEqual(dialog.btn_save.property("permission_key"), "client_command_create")
                 self.assertEqual(dialog.btn_save.property("ui_element_type"), "action")
-                dialog.client_combo.setCurrentIndex(1)
+                self.assertEqual(dialog.tabs.count(), 4)
+                self.assertEqual(dialog.btn_keyboard.toolTip(), "Clavier")
+                self.assertEqual(dialog.btn_keyboard.focusPolicy(), Qt.NoFocus)
+                self.assertGreaterEqual(dialog.btn_select_client.minimumHeight(), 48)
+                self.assertTrue(dialog.btn_next.isEnabled())
+                dialog.tabs.setCurrentIndex(dialog.tabs.count() - 1)
+                self.assertFalse(dialog.btn_next.isEnabled())
+                numpad_buttons = [
+                    button
+                    for button in dialog.findChildren(QPushButton)
+                    if button.toolTip() == "Pave numerique"
+                ]
+                self.assertGreaterEqual(len(numpad_buttons), 8)
+                with patch(
+                    "ui.widgets.client_commands.client_commands_view.ClientSelectionDialog"
+                ) as selection_dialog:
+                    selection_dialog.return_value.exec.return_value = QDialog.Accepted
+                    selection_dialog.return_value.selected_client_id = 7
+                    dialog._open_client_selection()
+                self.assertEqual(dialog.client_combo.currentData(), 7)
+                self.assertIn("Client A", dialog.client_display.text())
                 dialog.product_name.setText("Bague speciale")
                 dialog.item_type.setCurrentIndex(1)
                 dialog.selling_price.setValue(25000)
@@ -144,7 +169,7 @@ class ClientCommandsUiAccessTests(unittest.TestCase):
 
         dialog = ClientCommandEditorDialog(manager)
         try:
-            dialog.client_combo.setCurrentIndex(1)
+            dialog._set_selected_client(7, "Client A")
             dialog.item_type.setCurrentIndex(1)
             dialog.product_name.setText("Commande test")
             dialog.selling_price.setValue(10000)
