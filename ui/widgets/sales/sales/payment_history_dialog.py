@@ -40,9 +40,30 @@ from ui.tools.virtual_numpad import VirtualNumpad
 from ui.tools.invoice_generator import (
     PdfHelper,
     ReceiptGenerator,
+    build_free_versement_filename,
     build_product_versement_filename,
 )
-from ui.tools.versement_receipt_numbers import prompt_manual_receipt_number_for_pdf
+
+VERSEMENT_LIBRE = "VERSEMENT_LIBRE"
+VERSEMENT_PRODUIT = "VERSEMENT_PRODUIT"
+VERSEMENT_POIDS = "VERSEMENT_POIDS"
+CREDIT_CLIENT = "CREDIT_CLIENT"
+PRODUCT_PAYMENT_TYPES = {
+    "ACOMPTE_PRODUIT",
+    "PAIEMENT_FACTURE",
+    "VERSEMENT_PRODUIT",
+    "CORRECTION_ADMIN",
+}
+CREDIT_PAYMENT_TYPES = {
+    "CREDIT_CLIENT",
+    "LEGACY_CLIENT_CREDIT",
+    "LEGACY_CLIENT_CREDIT_PAYMENT",
+    "LEGACY_OPENING_BALANCE",
+}
+CREDIT_SOURCE_TYPES = {
+    "LEGACY_CLIENT_CREDIT",
+    "LEGACY_OPENING_BALANCE",
+}
 
 
 def _clean_text(value) -> str:
@@ -60,6 +81,27 @@ def _format_purity(value) -> str:
     if not text:
         return ""
     return text if "‰" in text else f"{text}‰"
+
+
+def _top_level_versement_number(details: dict, fallback_id=None) -> str:
+    raw = str((details or {}).get("document_number") or (details or {}).get("versement_number") or "").strip()
+    if raw and not raw.isdigit():
+        return raw
+    candidates = (
+        (details or {}).get("document_sequence"),
+        (details or {}).get("versement_sequence"),
+        raw,
+        fallback_id,
+        (details or {}).get("id"),
+    )
+    for candidate in candidates:
+        try:
+            sequence = int(candidate or 0)
+        except (TypeError, ValueError):
+            continue
+        if sequence > 0:
+            return f"V-{sequence:06d}"
+    return raw
 
 
 def _product_line(item: dict) -> str:
@@ -100,12 +142,74 @@ def _product_line(item: dict) -> str:
     return " | ".join(parts)
 
 
-def _display_versement_number(operation_number, manual_number="") -> str:
+def _display_versement_number(operation_number) -> str:
     operation_number = str(operation_number or "").strip()
-    manual_number = str(manual_number or "").strip()
-    if operation_number and manual_number:
-        return f"{operation_number} / {manual_number}"
-    return operation_number or manual_number
+    return operation_number
+
+
+def _payment_document_type(payment: dict) -> str:
+    return str(payment.get("document_type") or payment.get("client_document_type") or "").upper()
+
+
+def _payment_type(payment: dict) -> str:
+    return str(payment.get("payment_type") or "").upper()
+
+
+def _is_credit_payment(payment: dict) -> bool:
+    return _payment_document_type(payment) == CREDIT_CLIENT or _payment_type(payment) in CREDIT_PAYMENT_TYPES
+
+
+def _is_product_versement_payment(payment: dict) -> bool:
+    if not payment or _is_credit_payment(payment):
+        return False
+    try:
+        if float(payment.get("amount") or 0) <= 0.001:
+            return False
+    except (TypeError, ValueError):
+        return False
+    document_type = _payment_document_type(payment)
+    payment_type = _payment_type(payment)
+    if document_type == VERSEMENT_PRODUIT:
+        return True
+    if payment_type in PRODUCT_PAYMENT_TYPES:
+        return True
+    has_legacy_receipt = any(
+        payment.get(key)
+        for key in ("versement_operation_id", "operation_number", "receipt_number")
+    )
+    return has_legacy_receipt and document_type not in {VERSEMENT_LIBRE, CREDIT_CLIENT}
+
+
+def _is_free_versement_payment(payment: dict) -> bool:
+    if not payment or _is_credit_payment(payment):
+        return False
+    return _payment_document_type(payment) == VERSEMENT_LIBRE or _payment_type(payment) == VERSEMENT_LIBRE
+
+
+def _parse_datetime(value):
+    if hasattr(value, "date"):
+        return value
+    text = str(value or "").strip()
+    if not text:
+        return None
+    candidates = [text, text[:19], text[:16], text[:10]]
+    for candidate in candidates:
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+            try:
+                return datetime.datetime.strptime(candidate, fmt)
+            except ValueError:
+                continue
+    try:
+        return datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _safe_float(value, default=0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
 
 
 class VersementEntryDialog(QDialog):
@@ -157,7 +261,7 @@ class VersementEntryDialog(QDialog):
         self.combo_mode = QComboBox()
         apply_touch_input_defaults(self.combo_mode)
         if self.sale_id and not self._sale_is_paid():
-            label = "Versement crédit" if self._is_legacy_credit() else "Versement produit / facture"
+            label = "Reglement credit client" if self._is_legacy_credit() else "Versement sur produit"
             self.combo_mode.addItem(label, self.MODE_SALE)
         if self.client_id and self.allow_free:
             self.combo_mode.addItem("Versement libre", self.MODE_FREE)
@@ -384,7 +488,7 @@ class VersementEntryDialog(QDialog):
         return status == "paid" or (remaining_da <= 0.05 and remaining_g <= 0.005)
 
     def _is_legacy_credit(self) -> bool:
-        return str(self.sale_details.get("source_type") or "").upper() == "LEGACY_CLIENT_CREDIT"
+        return str(self.sale_details.get("source_type") or "").upper() in CREDIT_SOURCE_TYPES
 
     def _remaining_amount(self) -> float:
         final_amount = float(
@@ -442,9 +546,12 @@ class VersementEntryDialog(QDialog):
         self.combo_location.setEnabled(self.chk_caisse.isChecked() and bool(self._locations))
 
         if is_sale:
-            self.chk_caisse.setText("Répercuter ce versement facture sur caisse / coffre")
+            if self._is_legacy_credit():
+                self.chk_caisse.setText("Repercuter ce reglement credit client sur caisse / coffre")
+            else:
+                self.chk_caisse.setText("Repercuter ce versement sur produit sur caisse / coffre")
         else:
-            self.chk_caisse.setText("Répercuter ce versement libre sur caisse / coffre")
+            self.chk_caisse.setText("Repercuter ce versement libre sur caisse / coffre")
         self._update_preview()
 
     def _payment_weight(self) -> float:
@@ -464,10 +571,11 @@ class VersementEntryDialog(QDialog):
             source = "Crédit client" if self._is_legacy_credit() else "Produit / facture"
             remaining_da = self._remaining_amount()
             remaining_g = float(self.sale_details.get("remaining_weight") or 0)
+            action = "Ce reglement" if self._is_legacy_credit() else "Ce versement sur produit"
             self.lbl_preview.setText(
                 f"{source} - reste actuel: {remaining_da:,.2f} DA"
                 f" / {remaining_g:.3f} g. "
-                f"Ce versement couvre environ {weight:.3f} g au prix {rate:,.2f} DA/g."
+                f"{action} couvre environ {weight:.3f} g au prix {rate:,.2f} DA/g."
             )
         elif self.chk_track_weight.isChecked():
             self.lbl_preview.setText(
@@ -513,15 +621,121 @@ class VersementEntryDialog(QDialog):
         }
 
 
+class VersementPaymentEntryDialog(QDialog):
+    """Saisie d'un PAIEMENT_VERSEMENT dans un versement existant."""
+
+    def __init__(self, versement_details: dict, manager, parent=None):
+        super().__init__(parent)
+        self.versement_details = versement_details or {}
+        self.manager = manager
+        self._locations = self._load_locations()
+
+        self.setWindowTitle("Ajouter un paiement au versement")
+        self.setMinimumWidth(560)
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+
+        remaining = self._remaining_amount()
+        self.spin_amount = QDoubleSpinBox()
+        apply_touch_input_defaults(self.spin_amount)
+        self.spin_amount.setRange(0, 999_999_999_999)
+        self.spin_amount.setDecimals(2)
+        self.spin_amount.setSuffix(" DA")
+        self.spin_amount.setValue(min(remaining, 100_000.0) if remaining > 0 else 0.0)
+        form.addRow("Montant:", self.spin_amount)
+
+        self.spin_rate = QDoubleSpinBox()
+        apply_touch_input_defaults(self.spin_rate)
+        self.spin_rate.setRange(0, 999_999_999)
+        self.spin_rate.setDecimals(2)
+        self.spin_rate.setSuffix(" DA/g")
+        self.spin_rate.setValue(float(self.versement_details.get("metal_rate_reference") or 0))
+        form.addRow("Prix actuel/g:", self.spin_rate)
+
+        self.chk_caisse = QCheckBox("Répercuter sur caisse / coffre")
+        self.chk_caisse.setChecked(bool(self._locations))
+        self.chk_caisse.setEnabled(bool(self._locations))
+        form.addRow("", self.chk_caisse)
+
+        self.combo_location = QComboBox()
+        apply_touch_input_defaults(self.combo_location)
+        for loc in self._locations:
+            icon = "fa5s.cash-register" if loc.get("type") == "REGISTER" else "fa5s.lock"
+            self.combo_location.addItem(qta.icon(icon), str(loc.get("name") or ""), loc.get("id"))
+        self.combo_location.setEnabled(self.chk_caisse.isChecked())
+        self.chk_caisse.toggled.connect(self.combo_location.setEnabled)
+        form.addRow("Caisse / coffre:", self.combo_location)
+
+        self.inp_notes = QLineEdit()
+        apply_touch_input_defaults(self.inp_notes)
+        self.inp_notes.setPlaceholderText("Note ou observation...")
+        form.addRow("Observation:", self.inp_notes)
+
+        layout.addLayout(form)
+
+        buttons = QHBoxLayout()
+        btn_cancel = QPushButton("Annuler")
+        apply_touch_button_defaults(btn_cancel)
+        btn_cancel.clicked.connect(self.reject)
+        btn_ok = QPushButton("Ajouter un paiement au versement")
+        apply_touch_button_defaults(btn_ok, primary=True)
+        btn_ok.clicked.connect(self.accept)
+        buttons.addStretch()
+        buttons.addWidget(btn_cancel)
+        buttons.addWidget(btn_ok)
+        layout.addLayout(buttons)
+
+    def _load_locations(self):
+        try:
+            if hasattr(self.manager, "treasury"):
+                return self.manager.treasury.get_all_locations(only_active=True) or []
+        except Exception:
+            return []
+        return []
+
+    def _remaining_amount(self) -> float:
+        return max(0.0, float(self.versement_details.get("remaining_amount") or 0))
+
+    def _remaining_weight(self) -> float:
+        return max(0.0, float(self.versement_details.get("remaining_weight") or 0))
+
+    def accept(self):
+        if self.spin_amount.value() <= 0:
+            QMessageBox.warning(self, "Montant invalide", "Saisissez un montant positif.")
+            return
+        if self._remaining_weight() > 0.005 and self.spin_rate.value() <= 0:
+            QMessageBox.warning(self, "Prix/g requis", "Saisissez le prix actuel par gramme.")
+            return
+        super().accept()
+
+    def get_data(self) -> dict:
+        amount = float(self.spin_amount.value() or 0)
+        rate = float(self.spin_rate.value() or 0)
+        paid_weight = 0.0
+        if self._remaining_weight() > 0.005 and rate > 0:
+            paid_weight = min(self._remaining_weight(), amount / rate)
+        return {
+            "amount": amount,
+            "current_gold_rate": rate,
+            "paid_weight": paid_weight,
+            "notes": self.inp_notes.text().strip(),
+            "apply_caisse": self.chk_caisse.isChecked(),
+            "location_id": self.combo_location.currentData() if self.combo_location.count() else None,
+            "currency_id": 1,
+        }
+
+
 class PaymentHistoryDialog(QDialog):
     """
     Fenêtre de détails et versements pour une facture, un crédit publié,
     ou les versements libres d'un client.
     """
 
-    def __init__(self, sale_id: int | None, manager, parent=None, client_id: int | None = None):
+    def __init__(self, sale_id: int | None, manager, parent=None,
+                 client_id: int | None = None, versement_id: int | None = None):
         super().__init__(parent)
         self.sale_id = sale_id
+        self.versement_id = versement_id
         self.client_id = client_id
         self.manager = manager
         self.sale_details: dict = {}
@@ -620,12 +834,19 @@ class PaymentHistoryDialog(QDialog):
         apply_touch_button_defaults(self.btn_print)
         self.btn_print.clicked.connect(self.print_receipt_via_parent)
 
+        self.btn_create_facture = QPushButton(" Versement complet - creer facture")
+        self.btn_create_facture.setIcon(qta.icon("fa5s.file-invoice", color="white"))
+        apply_touch_button_defaults(self.btn_create_facture, primary=True)
+        self.btn_create_facture.clicked.connect(self._create_facture_from_versement)
+        self.btn_create_facture.hide()
+
         self.btn_close = QPushButton(" Fermer")
         apply_touch_button_defaults(self.btn_close)
         self.btn_close.clicked.connect(self.accept)
 
         btn_layout.addWidget(self.btn_add_versement)
         btn_layout.addWidget(self.btn_print)
+        btn_layout.addWidget(self.btn_create_facture)
         btn_layout.addStretch()
         btn_layout.addWidget(self.btn_close)
         layout.addLayout(btn_layout)
@@ -639,7 +860,8 @@ class PaymentHistoryDialog(QDialog):
     def refresh_data(self):
         self.sale_details = self._load_details()
         self.client_id = self.client_id or self.sale_details.get("client_id")
-        self.payments = self.sale_details.get("payments_history", []) if self.sale_details else []
+        raw_payments = self.sale_details.get("payments_history", []) if self.sale_details else []
+        self.payments = self._visible_payments(raw_payments)
         self._populate_header()
         self._populate_items()
         self._populate_payments()
@@ -647,6 +869,16 @@ class PaymentHistoryDialog(QDialog):
         self._update_actions()
 
     def _load_details(self) -> dict:
+        if self.versement_id:
+            versement = self.manager.sales.get_versement_details(self.versement_id)
+            if versement:
+                versement.setdefault("id", self.versement_id)
+                number = _top_level_versement_number(versement, self.versement_id)
+                if number:
+                    versement["document_number"] = number
+                    versement["versement_number"] = number
+                return versement
+            return {"id": self.versement_id, "document_type": "VERSEMENT", "payments_history": []}
         if self.sale_id:
             sale = self.manager.sales.get_sale_details(self.sale_id)
             if sale:
@@ -666,6 +898,96 @@ class PaymentHistoryDialog(QDialog):
             "payments_history": payments,
         }
 
+    def _visible_payments(self, payments: list[dict]) -> list[dict]:
+        payments = [dict(payment) for payment in payments or []]
+        if self.versement_id:
+            if str(self.sale_details.get("versement_type") or "").upper() == VERSEMENT_LIBRE:
+                return self._free_versement_display_history(payments)
+            return payments
+        if not self.sale_id:
+            return [payment for payment in payments if _is_free_versement_payment(payment)]
+        if self._is_credit_source():
+            return [payment for payment in payments if _is_credit_payment(payment)]
+
+        product_payments = [
+            payment for payment in payments
+            if _is_product_versement_payment(payment)
+        ]
+        if self._looks_like_initial_full_facture_payment(product_payments):
+            return []
+        return product_payments
+
+    def _free_versement_display_history(self, payments: list[dict]) -> list[dict]:
+        """Build a readable history for a top-level free versement."""
+        rows = [dict(payment) for payment in payments or []]
+        versement_number = _top_level_versement_number(self.sale_details, self.versement_id)
+        amount = _safe_float(self.sale_details.get("total_amount") or self.sale_details.get("paid_amount"))
+        used_amount = _safe_float(self.sale_details.get("used_amount"))
+        available_amount = _safe_float(
+            self.sale_details.get("available_amount")
+            or max(0.0, amount - used_amount)
+        )
+
+        if not rows and amount > 0:
+            rows.append({
+                "id": self.sale_details.get("id") or self.versement_id,
+                "operation_number": versement_number,
+                "receipt_number": versement_number,
+                "payment_document_type": "PAIEMENT_VERSEMENT",
+                "document_type": VERSEMENT_LIBRE,
+                "payment_type": VERSEMENT_LIBRE,
+                "payment_date": self.sale_details.get("opened_at"),
+                "amount": amount,
+                "notes": "Depot initial du versement libre",
+            })
+
+        if used_amount > 0.05:
+            rows.append({
+                "id": "UTILISE",
+                "operation_number": versement_number,
+                "receipt_number": versement_number,
+                "payment_document_type": "PAIEMENT_VERSEMENT",
+                "payment_type": "CONSOMMATION_VERSEMENT_LIBRE",
+                "payment_date": self.sale_details.get("updated_at") or self.sale_details.get("opened_at"),
+                "amount": used_amount,
+                "notes": f"Montant consomme ou retire. Disponible: {available_amount:,.2f} DA",
+            })
+        return rows
+
+    def _is_credit_source(self) -> bool:
+        return str(self.sale_details.get("source_type") or "").upper() in CREDIT_SOURCE_TYPES
+
+    def _looks_like_initial_full_facture_payment(self, payments: list[dict]) -> bool:
+        if not self.sale_id or self._is_credit_source() or len(payments) != 1:
+            return False
+        if not self._sale_is_paid():
+            return False
+
+        payment = payments[0]
+        total = _safe_float(
+            self.sale_details.get("final_amount")
+            or self.sale_details.get("total_amount")
+            or 0
+        )
+        amount = _safe_float(payment.get("amount"))
+        if total > 0 and amount < total - 0.05:
+            return False
+
+        total_weight = _safe_float(self.sale_details.get("total_weight"))
+        payment_weight = _safe_float(payment.get("weight") or payment.get("purchased_weight"))
+        if total_weight > 0.005 and payment_weight > 0 and payment_weight < total_weight - 0.005:
+            return False
+
+        sale_date = _parse_datetime(self.sale_details.get("sale_date"))
+        payment_date = _parse_datetime(payment.get("payment_date"))
+        if sale_date and payment_date:
+            try:
+                if payment_date.date() > sale_date.date():
+                    return False
+            except AttributeError:
+                return False
+        return True
+
     def _client_name(self, client_id) -> str:
         if not client_id:
             return "Client"
@@ -680,9 +1002,14 @@ class PaymentHistoryDialog(QDialog):
 
     def _populate_header(self):
         client_name = self.sale_details.get("client_name") or "Passager"
-        if self.sale_id:
-            title = f"Détails facture / versements - Vente #{int(self.sale_id):05d}"
-            self.setWindowTitle(f"Historique des Versements - Vente #{int(self.sale_id):05d}")
+        if self.versement_id:
+            number = _top_level_versement_number(self.sale_details, self.versement_id)
+            versement_type = self._versement_type_label()
+            title = f"Details {versement_type} - {number}"
+            self.setWindowTitle(f"Historique paiements versement - {number}")
+        elif self.sale_id:
+            title = f"Details facture / paiements - Vente #{int(self.sale_id):05d}"
+            self.setWindowTitle(f"Historique des paiements - Vente #{int(self.sale_id):05d}")
         else:
             title = "Détails versements libres"
             self.setWindowTitle("Historique des Versements - Client")
@@ -702,12 +1029,24 @@ class PaymentHistoryDialog(QDialog):
         source = self._source_label()
 
         self.lbl_total.setText(f"Total : {total:,.2f} DA")
-        self.lbl_paid.setText(f"Verse : {paid:,.2f} DA")
+        paid_label = "Regle" if self._is_credit_source() else "Paye"
+        self.lbl_paid.setText(f"{paid_label} : {paid:,.2f} DA")
         self.lbl_remaining.setText(f"Reste : {remaining:,.2f} DA")
         self.lbl_weight.setText(f"Poids : {total_weight:.3f} g / reste {remaining_weight:.3f} g")
         self.lbl_source.setText(f"Source : {source}")
 
-        if not self.sale_id:
+        if self.versement_id:
+            status = str(self.sale_details.get("status") or self.sale_details.get("document_status") or "-")
+            versement_type = self._versement_type_label()
+            if str(self.sale_details.get("versement_type") or "").upper() == VERSEMENT_LIBRE:
+                remaining = float(
+                    self.sale_details.get("available_amount")
+                    or max(0.0, total - float(self.sale_details.get("used_amount") or 0))
+                )
+                self.lbl_remaining.setText(f"Disponible : {remaining:,.2f} DA")
+            self.lbl_source.setText(f"{versement_type} | Etat : {status}")
+
+        if not self.sale_id and not self.versement_id:
             free_total = sum(float(p.get("remaining_amount") or p.get("amount") or 0) for p in self.payments)
             self.lbl_total.setText(f"Versements : {len(self.payments)}")
             self.lbl_paid.setText(f"Disponible estimé : {free_total:,.2f} DA")
@@ -716,16 +1055,52 @@ class PaymentHistoryDialog(QDialog):
             self.lbl_source.setText("Source : Versements libres")
 
     def _source_label(self) -> str:
+        if self.versement_id:
+            return self._versement_type_label()
         source = str(self.sale_details.get("source_type") or "NORMAL").upper()
-        if source == "LEGACY_CLIENT_CREDIT":
+        if source in CREDIT_SOURCE_TYPES:
             return "Crédit client"
-        if source == "LEGACY_OPENING_BALANCE":
-            return "Balance initiale"
         return "Normal"
+
+    def _versement_type_label(self) -> str:
+        versement_type = str(self.sale_details.get("versement_type") or "").upper()
+        if versement_type == VERSEMENT_LIBRE:
+            return "Versement libre"
+        if versement_type == VERSEMENT_POIDS:
+            return "Versement poids"
+        if versement_type == VERSEMENT_PRODUIT:
+            return "Versement produit"
+        return "Versement"
 
     def _populate_items(self):
         items = self.sale_details.get("items") or []
         self.items_table.setRowCount(0)
+
+        if self.versement_id:
+            self.items_title.setText("Elements du versement")
+            self.items_title.setVisible(True)
+            self.items_table.setVisible(True)
+            self.items_table.setRowCount(len(items))
+            for row, item in enumerate(items):
+                total_weight = float(item.get("total_weight") or 0)
+                paid_weight = float(item.get("paid_weight") or 0)
+                remaining_weight = float(item.get("remaining_weight") or max(0.0, total_weight - paid_weight))
+                self._set_item_cell(row, 0, item.get("description") or item.get("item_name") or "Versement")
+                self._set_item_cell(row, 1, f"{total_weight:.3f} g" if total_weight > 0 else "-")
+                self._set_item_cell(row, 2, f"{float(item.get('total_amount') or 0):,.2f} DA")
+                self._set_item_cell(row, 3, f"{paid_weight:.3f} g" if total_weight > 0 else f"{float(self.sale_details.get('paid_amount') or 0):,.2f} DA")
+                self._set_item_cell(row, 4, f"{remaining_weight:.3f} g" if total_weight > 0 else f"{float(self.sale_details.get('remaining_amount') or 0):,.2f} DA")
+                self._set_item_cell(row, 5, str(item.get("status") or self.sale_details.get("status") or "-"))
+                self.items_table.setRowHeight(row, max(self.items_table.rowHeight(row), 64))
+            if not items:
+                self.items_table.setRowCount(1)
+                self._set_item_cell(0, 0, self._versement_type_label())
+                self._set_item_cell(0, 1, f"{float(self.sale_details.get('total_weight') or 0):.3f} g")
+                self._set_item_cell(0, 2, f"{float(self.sale_details.get('total_amount') or 0):,.2f} DA")
+                self._set_item_cell(0, 3, f"{float(self.sale_details.get('paid_weight') or 0):.3f} g")
+                self._set_item_cell(0, 4, f"{float(self.sale_details.get('remaining_weight') or 0):.3f} g")
+                self._set_item_cell(0, 5, str(self.sale_details.get("status") or "-"))
+            return
 
         if not items and self.sale_id:
             self.items_table.setRowCount(1)
@@ -772,11 +1147,13 @@ class PaymentHistoryDialog(QDialog):
 
         for row, payment in enumerate(self.payments):
             pay_id = payment.get("id", "N/A")
-            operation_number = str(payment.get("operation_number") or "").strip()
-            display_number = _display_versement_number(
-                operation_number,
-                payment.get("manual_receipt_number"),
-            )
+            operation_number = str(
+                payment.get("operation_number")
+                or self.sale_details.get("document_number")
+                or self.sale_details.get("versement_number")
+                or ""
+            ).strip()
+            display_number = _display_versement_number(operation_number)
             id_text = f"{display_number}\nPaiement #{pay_id}" if display_number else f"#{pay_id}"
 
             it_id = QTableWidgetItem(id_text)
@@ -793,14 +1170,14 @@ class PaymentHistoryDialog(QDialog):
             it_type = QTableWidgetItem(payment_type)
             it_type.setTextAlignment(Qt.AlignCenter)
 
-            amount = float(payment.get("amount") or 0)
+            amount = float(payment.get("amount_base") or payment.get("amount") or 0)
             total_paid += amount
             it_amt = QTableWidgetItem(f"{amount:,.2f} DA")
             it_amt.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             it_amt.setFont(QFont("", 12, QFont.Bold))
             it_amt.setForeground(QColor("#27ae60"))
 
-            weight = float(payment.get("weight") or payment.get("purchased_weight") or 0)
+            weight = float(payment.get("paid_weight") or payment.get("weight") or payment.get("purchased_weight") or 0)
             total_weight += weight
             it_w = QTableWidgetItem(f"{weight:.3f} g" if weight > 0 else "-")
             it_w.setTextAlignment(Qt.AlignCenter)
@@ -820,20 +1197,34 @@ class PaymentHistoryDialog(QDialog):
             self.table.setItem(row, 5, it_note)
             self.table.setRowHeight(row, 58 if display_number else 46)
 
+        if self.versement_id:
+            title = f"Paiements internes du {self._versement_type_label()}"
+        elif self.sale_id and self._is_credit_source():
+            title = "Historique des reglements credit client"
+        elif self.sale_id and self._sale_is_paid() and not self.payments:
+            title = "Paiement facture"
+        elif self.sale_id:
+            title = "Historique des versements sur produit"
+        else:
+            title = "Historique des versements libres"
         self.payments_title.setText(
-            f"Historique des versements - total {total_paid:,.2f} DA / {total_weight:.3f} g"
+            f"{title} - total {total_paid:,.2f} DA / {total_weight:.3f} g"
         )
 
     def _payment_type_label(self, payment: dict) -> str:
-        raw = str(payment.get("payment_type") or "").upper()
-        if raw == "VERSEMENT_LIBRE":
+        raw = _payment_type(payment)
+        document_type = _payment_document_type(payment)
+        payment_document_type = str(payment.get("payment_document_type") or "").upper()
+        if payment_document_type == "PAIEMENT_VERSEMENT":
+            return "Paiement du versement"
+        if document_type == VERSEMENT_LIBRE or raw == VERSEMENT_LIBRE:
             return "Versement libre"
-        if raw in {"ACOMPTE_PRODUIT", "PAIEMENT_FACTURE"}:
-            return "Versement produit"
-        if raw == "LEGACY_CLIENT_CREDIT":
-            return "Crédit client"
-        if raw == "LEGACY_OPENING_BALANCE":
-            return "Balance initiale"
+        if raw == "CONSOMMATION_VERSEMENT_LIBRE":
+            return "Consommation versement libre"
+        if document_type == VERSEMENT_PRODUIT or raw in PRODUCT_PAYMENT_TYPES:
+            return "Versement sur produit"
+        if document_type == CREDIT_CLIENT or raw in CREDIT_PAYMENT_TYPES:
+            return "Reglement credit client"
         return raw.replace("_", " ").title() if raw else "-"
 
     def _update_empty_state(self):
@@ -841,21 +1232,69 @@ class PaymentHistoryDialog(QDialog):
         self.lbl_empty.setVisible(not has_payments)
         if has_payments:
             self.lbl_empty.setText("")
+        elif self.versement_id:
+            self.lbl_empty.setText("Aucun paiement interne n'est encore enregistre pour ce versement.")
+        elif self.sale_id and self._is_credit_source():
+            self.lbl_empty.setText("Aucun reglement credit client n'est encore enregistre.")
         elif self.sale_id:
-            self.lbl_empty.setText("Aucun versement n'est encore enregistré pour cette facture.")
+            if self._sale_is_paid():
+                self.lbl_empty.setText("Facture payee sans versement produit separe.")
+            else:
+                self.lbl_empty.setText("Aucun versement sur produit n'est encore enregistre pour cette facture.")
         else:
-            self.lbl_empty.setText("Aucun versement libre n'est encore enregistré pour ce client.")
+            self.lbl_empty.setText("Aucun versement libre n'est encore enregistre pour ce client.")
 
     def _update_actions(self):
+        if self.versement_id:
+            is_open = str(self.sale_details.get("status") or "").upper() == "OPEN"
+            versement_type = str(self.sale_details.get("versement_type") or "").upper()
+            can_add_payment = (
+                is_open
+                and versement_type != VERSEMENT_LIBRE
+                and not self._versement_is_complete()
+            )
+            can_create_facture = (
+                versement_type != VERSEMENT_LIBRE
+                and self._versement_is_complete()
+                and not self.sale_details.get("linked_sale_id")
+            )
+            self.btn_add_versement.setEnabled(can_add_payment)
+            if versement_type == VERSEMENT_LIBRE:
+                self.btn_add_versement.setText(" Versement libre")
+            else:
+                self.btn_add_versement.setText(" Ajouter un paiement au versement")
+            self.btn_print.setEnabled(True)
+            self.btn_print.setText(" Imprimer Bon de Versement")
+            self.btn_print.setToolTip("Imprimer le Bon du versement affiche.")
+            self.btn_create_facture.setVisible(can_create_facture)
+            self.btn_create_facture.setEnabled(can_create_facture)
+            return
+        self.btn_create_facture.hide()
         can_add_sale = bool(self.sale_id and self.sale_details and not self._sale_is_paid())
         can_add_free = bool(self.client_id and not self.sale_id)
         self.btn_add_versement.setEnabled(can_add_sale or can_add_free)
-        self.btn_print.setEnabled(bool(self.payments))
-        if self.sale_id:
-            label = " Ajouter versement crédit" if self._source_label() == "Crédit client" else " Ajouter versement facture"
+        can_print = bool(self.payments) and not (self.sale_id and self._is_credit_source())
+        self.btn_print.setEnabled(can_print)
+        if self.sale_id and self._is_credit_source():
+            label = " Ajouter reglement credit client"
+            print_label = " Impression credit dediee"
+            print_tooltip = "Le credit client ne s'imprime pas comme un Bon de Versement ordinaire."
+        elif self.sale_id:
+            if self._sale_is_paid() and not self.payments:
+                label = " Facture payee"
+                print_label = " Aucun Bon de Versement"
+                print_tooltip = "Cette facture a ete payee directement; aucun versement separe n'existe."
+            else:
+                label = " Ajouter versement sur produit"
+                print_label = " Imprimer Bon de Versement produit"
+                print_tooltip = "Imprimer le recu des versements sur produit."
         else:
             label = " Ajouter versement libre"
+            print_label = " Imprimer Bon de Versement libre"
+            print_tooltip = "Imprimer le recu global des versements libres."
         self.btn_add_versement.setText(label)
+        self.btn_print.setText(print_label)
+        self.btn_print.setToolTip(print_tooltip)
 
     def _sale_is_paid(self) -> bool:
         status = str(self.sale_details.get("payment_status") or "").strip().lower()
@@ -869,7 +1308,59 @@ class PaymentHistoryDialog(QDialog):
         remaining_g = float(self.sale_details.get("remaining_weight") or 0)
         return status == "paid" or (self.sale_id and remaining_da <= 0.05 and remaining_g <= 0.005)
 
+    def _versement_is_complete(self) -> bool:
+        if not self.versement_id:
+            return False
+        if str(self.sale_details.get("versement_type") or "").upper() == VERSEMENT_LIBRE:
+            return False
+        status = str(self.sale_details.get("status") or self.sale_details.get("document_status") or "").upper()
+        remaining_amount = float(self.sale_details.get("remaining_amount") or 0)
+        remaining_weight = float(self.sale_details.get("remaining_weight") or 0)
+        return status == "PAID" or (remaining_amount <= 0.05 and remaining_weight <= 0.005)
+
+    def _create_facture_from_versement(self):
+        if not self.versement_id:
+            return
+        if self.sale_details.get("linked_sale_id"):
+            QMessageBox.information(self, "Facture", "Une facture est deja liee a ce versement.")
+            return
+        if not self._versement_is_complete():
+            QMessageBox.information(self, "Facture", "Le versement n'est pas encore complet.")
+            return
+        reply = QMessageBox.question(
+            self,
+            "Versement complet - creer facture",
+            "Creer une facture finale pour ce versement complet ?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        ok, sale_id = self.manager.sales.create_facture_from_versement(
+            self.versement_id,
+            user_id=active_user_id.get(),
+        )
+        if not ok:
+            QMessageBox.warning(self, "Facture", "Impossible de creer la facture depuis ce versement.")
+            return
+        QMessageBox.information(self, "Facture", f"Facture creee: #{int(sale_id):05d}.")
+        self.refresh_data()
+        self._refresh_parent_views()
+
     def _open_add_versement_dialog(self):
+        if self.versement_id:
+            dialog = VersementPaymentEntryDialog(self.sale_details, self.manager, parent=self)
+            if dialog.exec() != QDialog.Accepted:
+                return
+            ok = self._add_internal_versement_payment(dialog.get_data())
+            if not ok:
+                QMessageBox.warning(self, "Versement", "Impossible d'enregistrer ce paiement.")
+                return
+            self.refresh_data()
+            self._refresh_parent_views()
+            QMessageBox.information(self, "Versement", "Paiement ajoute au versement.")
+            return
+
         dialog = VersementEntryDialog(
             self.sale_details,
             self.manager,
@@ -902,11 +1393,44 @@ class PaymentHistoryDialog(QDialog):
         self._refresh_parent_views()
         QMessageBox.information(self, "Versement", "Versement enregistré.")
 
+    def _add_internal_versement_payment(self, data: dict) -> bool:
+        if not self.versement_id or not hasattr(self.manager, "client_payments"):
+            return False
+        notes = data.get("notes") or ""
+        cash_transaction = self._cash_transaction(
+            data,
+            f"Paiement versement #{int(self.versement_id):05d} | {notes}",
+            transaction_type="VERSEMENT_PAYMENT",
+        )
+        try:
+            return bool(
+                self.manager.client_payments.add_versement_payment(
+                    self.versement_id,
+                    data["amount"],
+                    paid_weight=data.get("paid_weight") or 0,
+                    current_gold_rate=data.get("current_gold_rate") or 0,
+                    notes=notes,
+                    cash_transaction=cash_transaction,
+                    user_id=active_user_id.get(),
+                    payment_method="CASH" if cash_transaction else None,
+                )
+            )
+        except TypeError:
+            return bool(
+                self.manager.client_payments.add_versement_payment(
+                    self.versement_id,
+                    data["amount"],
+                    paid_weight=data.get("paid_weight") or 0,
+                    current_gold_rate=data.get("current_gold_rate") or 0,
+                    notes=notes,
+                )
+            )
+
     def _add_sale_versement(self, data: dict) -> bool:
         if not self.sale_id:
             return False
         notes = data.get("notes") or ""
-        label = "Versement crédit" if self._source_label() == "Crédit client" else "Versement facture"
+        label = "Reglement credit client" if self._is_credit_source() else "Versement sur produit"
         cash_transaction = self._cash_transaction(data, f"{label} #{int(self.sale_id):05d} | {notes}")
         try:
             return bool(
@@ -933,26 +1457,68 @@ class PaymentHistoryDialog(QDialog):
         if not self.client_id or not hasattr(self.manager, "client_payments"):
             return False
         notes = data.get("notes") or ""
-        if data.get("track_weight") and data.get("purchased_weight"):
+        purchased_weight = float(data.get("purchased_weight") or 0)
+        current_gold_rate = float(data.get("current_gold_rate") or 0)
+        if data.get("track_weight") and purchased_weight > 0:
             weight_note = (
-                f"Poids acquis: {data['purchased_weight']:.3f} g "
-                f"@ {data['current_gold_rate']:,.2f} DA/g"
+                f"Poids acquis: {purchased_weight:.3f} g "
+                f"@ {current_gold_rate:,.2f} DA/g"
             )
             notes = f"{notes} | {weight_note}" if notes else weight_note
-        cash_transaction = self._cash_transaction(data, f"Versement Libre | {notes}")
-        payment_id = self.manager.client_payments.add_free_deposit(
-            client_id=self.client_id,
-            amount=data["amount"],
-            user_id=active_user_id.get(),
-            notes=notes,
-            metal_rate_at_payment=data.get("current_gold_rate") or 0,
-            purchased_weight=data.get("purchased_weight") or 0,
-            metal_purity_at_payment=data.get("metal_purity_at_payment") or 0,
-            cash_transaction=cash_transaction,
-        )
-        return bool(payment_id)
+            cash_transaction = self._cash_transaction(
+                data,
+                f"Versement poids | {notes}",
+                transaction_type="VERSEMENT_PAYMENT",
+            )
+            if hasattr(self.manager.client_payments, "create_versement"):
+                versement_id = self.manager.client_payments.create_versement(
+                    client_id=self.client_id,
+                    versement_type=VERSEMENT_POIDS,
+                    total_amount=data["amount"],
+                    total_weight=purchased_weight,
+                    initial_payment_amount=data["amount"],
+                    initial_paid_weight=purchased_weight,
+                    currency_id=data.get("currency_id") or 1,
+                    user_id=active_user_id.get(),
+                    notes=notes,
+                    metal_purity=data.get("metal_purity_at_payment") or 0,
+                    metal_rate_reference=current_gold_rate,
+                    cash_transaction=cash_transaction,
+                )
+                return bool(versement_id)
+            return False
 
-    def _cash_transaction(self, data: dict, description: str) -> dict | None:
+        cash_transaction = self._cash_transaction(
+            data,
+            f"Versement Libre | {notes}",
+            transaction_type="VERSEMENT_PAYMENT",
+        )
+        if hasattr(self.manager.client_payments, "create_free_versement"):
+            versement_id = self.manager.client_payments.create_free_versement(
+                client_id=self.client_id,
+                amount=data["amount"],
+                user_id=active_user_id.get(),
+                notes=notes,
+                currency_id=data.get("currency_id") or 1,
+                cash_transaction=cash_transaction,
+            )
+            return bool(versement_id)
+        if hasattr(self.manager.client_payments, "create_versement"):
+            versement_id = self.manager.client_payments.create_versement(
+                client_id=self.client_id,
+                versement_type=VERSEMENT_LIBRE,
+                total_amount=data["amount"],
+                initial_payment_amount=data["amount"],
+                currency_id=data.get("currency_id") or 1,
+                user_id=active_user_id.get(),
+                notes=notes,
+                cash_transaction=cash_transaction,
+            )
+            return bool(versement_id)
+        return False
+
+    def _cash_transaction(self, data: dict, description: str,
+                          transaction_type: str = "DEBT_PAYMENT") -> dict | None:
         if not data.get("apply_caisse"):
             return None
         location_id = data.get("location_id")
@@ -961,7 +1527,7 @@ class PaymentHistoryDialog(QDialog):
         return {
             "location_id": location_id,
             "currency_id": data.get("currency_id") or 1,
-            "transaction_type": "DEBT_PAYMENT",
+            "transaction_type": transaction_type,
             "description": description.strip(" |"),
             "session_id": self._active_session_id(location_id),
         }
@@ -985,7 +1551,21 @@ class PaymentHistoryDialog(QDialog):
             parent.load_credit_client_data()
 
     def print_receipt_via_parent(self):
-        if self.parent() and hasattr(self.parent(), "print_versement_receipt") and self.sale_id:
+        if self.versement_id:
+            if self.parent() and hasattr(self.parent(), "print_versement_document_receipt"):
+                self.parent().print_versement_document_receipt(self.versement_id)
+                return
+            self._print_top_level_versement_receipt()
+            return
+        if self.sale_id and self._is_credit_source():
+            self._show_credit_print_message()
+            return
+        if (
+            self.parent()
+            and hasattr(self.parent(), "print_versement_receipt")
+            and self.sale_id
+            and any(_is_product_versement_payment(payment) for payment in self.payments)
+        ):
             self.parent().print_versement_receipt(self.sale_id)
             return
         self._print_receipt_locally()
@@ -995,15 +1575,108 @@ class PaymentHistoryDialog(QDialog):
             QMessageBox.information(self, "Versement", "Aucun versement a imprimer.")
             return
         try:
-            if self.sale_id:
+            if self.versement_id:
+                self._print_top_level_versement_receipt()
+            elif self.sale_id and self._is_credit_source():
+                self._show_credit_print_message()
+            elif self.sale_id:
                 self._print_sale_versement_receipt()
             else:
                 self._print_free_versement_receipt()
         except Exception as exc:
             QMessageBox.critical(self, "Erreur", f"Erreur lors de la generation du recu :\n{exc}")
 
+    def _show_credit_print_message(self):
+        QMessageBox.information(
+            self,
+            "Credit client",
+            "Le credit client utilise un parcours dedie et ne s'imprime pas comme un Bon de Versement ordinaire.",
+        )
+
+    def _print_top_level_versement_receipt(self):
+        if not self.versement_id:
+            return
+        versement_type = str(self.sale_details.get("versement_type") or "").upper()
+        if versement_type == VERSEMENT_LIBRE:
+            self._print_free_versement_receipt()
+        else:
+            self._print_sale_versement_receipt()
+
     def _print_sale_versement_receipt(self):
         details = self.sale_details or self._load_details()
+        if self.versement_id:
+            payments = []
+            versement_number = _top_level_versement_number(details, self.versement_id)
+            versement_type = str(details.get("versement_type") or VERSEMENT_PRODUIT).upper()
+            for payment in self.payments:
+                row = dict(payment)
+                row["operation_number"] = versement_number
+                row["receipt_number"] = versement_number
+                row["document_type"] = versement_type
+                row["payment_type"] = versement_type
+                row["amount"] = float(row.get("amount_base") or row.get("amount") or 0)
+                row["purchased_weight"] = float(row.get("paid_weight") or 0)
+                payments.append(row)
+            if not payments:
+                payments.append({
+                    "id": details.get("id"),
+                    "operation_number": versement_number,
+                    "receipt_number": versement_number,
+                    "document_type": versement_type,
+                    "payment_type": versement_type,
+                    "amount": float(details.get("paid_amount") or 0),
+                    "purchased_weight": float(details.get("paid_weight") or 0),
+                    "payment_date": details.get("opened_at"),
+                })
+
+            items_for_pdf = []
+            total_quantity = 0.0
+            for item in details.get("items", []) or []:
+                total_weight = float(item.get("total_weight") or 0)
+                item_kind = str(item.get("item_kind") or "").upper()
+                is_weight = total_weight > 0 or item_kind == "WEIGHT"
+                items_for_pdf.append({
+                    "name": item.get("description") or "Article",
+                    "item_type": "WEIGHT" if is_weight else "QTY",
+                    "cart_sold_weight": total_weight,
+                    "cart_sold_qty": 1,
+                    "cart_line_total": float(item.get("total_amount") or 0),
+                    "allocated_payment": min(float(item.get("total_amount") or 0), float(details.get("paid_amount") or 0)),
+                    "item_paid_weight": float(item.get("paid_weight") or 0),
+                })
+                if not is_weight:
+                    total_quantity += 1
+
+            client_name = details.get("client_name") or self._client_name(self.client_id) or "Passager"
+            data = {
+                "customer_name": client_name,
+                "sale_id": details.get("linked_sale_id") or details.get("sale_id") or versement_number or self.versement_id,
+                "items": items_for_pdf,
+                "total_price": float(details.get("total_amount") or 0),
+                "total_weight": float(details.get("total_weight") or 0),
+                "total_quantity": total_quantity,
+                "total_paid": float(details.get("paid_amount") or 0),
+                "remaining_amount": float(details.get("remaining_amount") or 0),
+                "remaining_weight": float(details.get("remaining_weight") or 0),
+                "remaining_quantity": 0,
+                "versements": payments,
+                "exact_paid_weight": float(details.get("paid_weight") or 0),
+            }
+            client_dir = self._receipt_client_dir(client_name)
+            out_path = os.path.abspath(os.path.join(client_dir, build_product_versement_filename(data)))
+            pdf_path = ReceiptGenerator.generate_product_versement_receipt(data, out_path)
+            if pdf_path and os.path.exists(pdf_path):
+                QDesktopServices.openUrl(QUrl.fromLocalFile(pdf_path))
+            return
+
+        payments = [
+            dict(payment)
+            for payment in self.payments
+            if _is_product_versement_payment(payment)
+        ]
+        if not payments:
+            QMessageBox.information(self, "Versement", "Aucun versement sur produit a imprimer.")
+            return
         items_for_pdf = []
         total_paid_weight = 0.0
         real_total_weight = 0.0
@@ -1046,11 +1719,9 @@ class PaymentHistoryDialog(QDialog):
             "remaining_amount": remaining_amount,
             "remaining_weight": remaining_weight,
             "remaining_quantity": details.get("remaining_quantity") or 0,
-            "versements": [dict(payment) for payment in self.payments],
+            "versements": payments,
             "exact_paid_weight": total_paid_weight,
         }
-        if not prompt_manual_receipt_number_for_pdf(self, self.manager, data):
-            return
 
         client_dir = self._receipt_client_dir(client_name)
         out_path = os.path.abspath(os.path.join(client_dir, build_product_versement_filename(data)))
@@ -1060,16 +1731,60 @@ class PaymentHistoryDialog(QDialog):
 
     def _print_free_versement_receipt(self):
         client_name = self.sale_details.get("client_name") or self._client_name(self.client_id)
+        if self.versement_id:
+            amount = float(self.sale_details.get("total_amount") or self.sale_details.get("paid_amount") or 0)
+            used_amount = float(self.sale_details.get("used_amount") or 0)
+            remaining_amount = float(
+                self.sale_details.get("available_amount")
+                or max(0.0, amount - used_amount)
+            )
+            payments = [{
+                "id": self.sale_details.get("id") or self.versement_id,
+                "operation_number": _top_level_versement_number(self.sale_details, self.versement_id),
+                "receipt_number": _top_level_versement_number(self.sale_details, self.versement_id),
+                "document_type": VERSEMENT_LIBRE,
+                "payment_type": VERSEMENT_LIBRE,
+                "amount": amount,
+                "used_amount": used_amount,
+                "remaining_amount": remaining_amount,
+                "payment_date": self.sale_details.get("opened_at") or datetime.datetime.now(),
+                "notes": self.sale_details.get("notes") or "",
+            }]
+            data = {
+                "customer_name": client_name,
+                "phone": self.sale_details.get("client_phone") or self.sale_details.get("phone") or "",
+                "versements": payments,
+            }
+            client_dir = self._receipt_client_dir(client_name)
+            filename = build_free_versement_filename(
+                data,
+                datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S'),
+            )
+            out_path = os.path.abspath(os.path.join(client_dir, filename))
+            pdf_path = ReceiptGenerator.generate_global_versement_receipt(data, out_path)
+            if pdf_path and os.path.exists(pdf_path):
+                QDesktopServices.openUrl(QUrl.fromLocalFile(pdf_path))
+            return
+
+        payments = [
+            dict(payment)
+            for payment in self.payments
+            if _is_free_versement_payment(payment)
+        ]
+        if not payments:
+            QMessageBox.information(self, "Versement", "Aucun versement libre a imprimer.")
+            return
         data = {
             "customer_name": client_name,
             "phone": self.sale_details.get("phone", ""),
-            "versements": [dict(payment) for payment in self.payments],
+            "versements": payments,
         }
-        if not prompt_manual_receipt_number_for_pdf(self, self.manager, data):
-            return
 
         client_dir = self._receipt_client_dir(client_name)
-        filename = f"{datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}_Bon_Versement_Global.pdf"
+        filename = build_free_versement_filename(
+            data,
+            datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S'),
+        )
         out_path = os.path.abspath(os.path.join(client_dir, filename))
         pdf_path = ReceiptGenerator.generate_global_versement_receipt(data, out_path)
         if pdf_path and os.path.exists(pdf_path):

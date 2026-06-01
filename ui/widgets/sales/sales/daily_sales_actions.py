@@ -1,8 +1,10 @@
 # ui/widgets/sales/daily_sales_actions.py
 
+import datetime
 import os
 import json
 import logging
+import re
 from PySide6.QtWidgets import (
     QMessageBox, QTableWidgetItem, QWidget, QHBoxLayout, QPushButton, QDialog
 )
@@ -13,10 +15,13 @@ import qtawesome as qta
 from ui.tools.invoice_generator import (
     PdfHelper,
     ReceiptGenerator,
+    build_free_versement_filename,
     build_product_versement_filename,
     generate_invoice_pdf,
 )
-from ui.tools.versement_receipt_numbers import prompt_manual_receipt_number_for_pdf
+from database.system_logger import active_user_id
+from database.versement_operations import normalize_client_payment_number
+from ui.dialogs.customer_detail_dialog.dialogs import TransactionDialog
 from .sale_details_dialog import SaleDetailsDialog
 from .invoice_dialogs import InvoiceItemsDialog
 from .payment_history_dialog import PaymentHistoryDialog
@@ -24,11 +29,58 @@ from .payment_history_dialog import PaymentHistoryDialog
 
 logger = logging.getLogger("JEWELLERY_SYS")
 
+FREE_VERSEMENT_DOCUMENT_TYPE = "VERSEMENT_LIBRE"
+PRODUCT_VERSEMENT_DOCUMENT_TYPE = "VERSEMENT_PRODUIT"
+WEIGHT_VERSEMENT_DOCUMENT_TYPE = "VERSEMENT_POIDS"
+VERSEMENT_DOCUMENT_TYPE = "VERSEMENT"
+FACTURE_DOCUMENT_TYPE = "FACTURE"
+CREDIT_CLIENT_DOCUMENT_TYPE = "CREDIT_CLIENT"
+TOP_LEVEL_VERSEMENT_TYPES = {
+    PRODUCT_VERSEMENT_DOCUMENT_TYPE,
+    WEIGHT_VERSEMENT_DOCUMENT_TYPE,
+    FREE_VERSEMENT_DOCUMENT_TYPE,
+}
+PRODUCT_VERSEMENT_PAYMENT_TYPES = {
+    "ACOMPTE_PRODUIT",
+    "PAIEMENT_FACTURE",
+    "VERSEMENT_PRODUIT",
+    "CORRECTION_ADMIN",
+}
+CREDIT_DOCUMENT_TYPES = {"CREDIT_CLIENT"}
+CREDIT_PAYMENT_TYPES = {
+    "CREDIT_CLIENT",
+    "LEGACY_CLIENT_CREDIT",
+    "LEGACY_CLIENT_CREDIT_PAYMENT",
+    "LEGACY_OPENING_BALANCE",
+}
+
 
 class DailySalesActions:
     """
     Mixin — مسؤول عن تحميل البيانات، الحسابات المالية، الطباعة، وحذف المبيعات.
     """
+    @staticmethod
+    def _top_level_versement_number(row: dict) -> str:
+        raw = str((row or {}).get("document_number") or (row or {}).get("display_number") or "").strip()
+        if raw and not raw.isdigit():
+            return raw
+        candidates = (
+            (row or {}).get("document_sequence"),
+            (row or {}).get("versement_sequence"),
+            raw,
+            (row or {}).get("versement_id"),
+            (row or {}).get("source_id"),
+            (row or {}).get("id"),
+        )
+        for candidate in candidates:
+            try:
+                sequence = int(candidate or 0)
+            except (TypeError, ValueError):
+                continue
+            if sequence > 0:
+                return f"V-{sequence:06d}"
+        return raw
+
     def load_sales(self, reset=True):
         if getattr(self, "is_loading_sales", False):
             return
@@ -88,13 +140,60 @@ class DailySalesActions:
 
     def _fill_row(self, row_idx: int, sale: dict, client_name: str):
         sale_id = sale['id']
-        is_payment_activity = bool(sale.get('is_payment_activity'))
+        document_type = str(sale.get('activity_document_type') or sale.get('document_type') or FACTURE_DOCUMENT_TYPE).upper()
+        versement_type = str(sale.get('versement_type') or '').upper()
+        is_versement_document = document_type == VERSEMENT_DOCUMENT_TYPE
+        is_payment_activity = bool(sale.get('is_payment_activity')) or is_versement_document
+        is_free_versement = self._is_free_versement_activity(sale)
 
-        id_text = f"#{sale_id:05d}\nVersement" if is_payment_activity else f"#{sale_id:05d}"
+        if is_free_versement:
+            row_type = "Versement libre"
+            if is_versement_document:
+                display_number = self._top_level_versement_number(sale)
+            else:
+                display_number = str(
+                    sale.get("document_number")
+                    or sale.get("display_number")
+                    or sale.get("operation_number")
+                    or sale.get("receipt_number")
+                    or ""
+                ).strip()
+            primary_number = display_number or f"#{sale_id:05d}"
+            id_text = f"{primary_number}\n{row_type}"
+        elif is_versement_document:
+            if versement_type == WEIGHT_VERSEMENT_DOCUMENT_TYPE:
+                row_type = "Versement poids"
+            elif versement_type == PRODUCT_VERSEMENT_DOCUMENT_TYPE:
+                row_type = "Versement produit"
+            else:
+                row_type = "Versement"
+            display_number = self._top_level_versement_number(sale)
+            primary_number = display_number or f"V#{sale_id:05d}"
+            id_text = f"{primary_number}\n{row_type}"
+        elif document_type == CREDIT_CLIENT_DOCUMENT_TYPE:
+            display_number = str(sale.get("document_number") or sale.get("display_number") or "").strip()
+            primary_number = display_number or f"CC#{sale_id:05d}"
+            id_text = f"{primary_number}\nCrédit client"
+        else:
+            row_type = "Facture"
+            display_number = str(sale.get("document_number") or sale.get("display_number") or "").strip()
+            primary_number = display_number or f"#{sale_id:05d}"
+            id_text = f"{primary_number}\n{row_type}"
         it_id = QTableWidgetItem(id_text)
         it_id.setData(Qt.UserRole, sale_id)
+        it_id.setData(Qt.UserRole + 1, document_type)
+        it_id.setData(Qt.UserRole + 2, sale.get('client_id'))
+        it_id.setData(Qt.UserRole + 3, sale.get('versement_id') or sale.get('source_id') or sale_id)
+        it_id.setData(Qt.UserRole + 4, versement_type)
         it_id.setTextAlignment(Qt.AlignCenter)
-        it_id.setForeground(QColor("#d35400") if is_payment_activity else QColor("#7f8c8d"))
+        if is_free_versement:
+            it_id.setForeground(QColor("#16a085"))
+        elif is_versement_document:
+            it_id.setForeground(QColor("#8e44ad"))
+        elif document_type == CREDIT_CLIENT_DOCUMENT_TYPE:
+            it_id.setForeground(QColor("#c0392b"))
+        else:
+            it_id.setForeground(QColor("#2c3e50"))
         it_id.setFont(QFont("", 11, QFont.Bold))
 
         shown_date = sale.get('display_sale_date') or sale['sale_date']
@@ -151,11 +250,18 @@ class DailySalesActions:
         it_net.setFont(QFont("", 12, QFont.Bold))
         it_net.setForeground(QColor("#2c3e50"))
 
-        if paid == 0:
+        if is_free_versement:
+            remaining_amount = self._free_available_amount(sale)
+            txt_paid = f"Versement libre:\n{paid:,.2f} DA"
+            color_paid = QColor("#16a085") if remaining_amount > 0.05 else QColor("#7f8c8d")
+        elif is_versement_document:
+            txt_paid = f"Payé versement:\n{paid:,.2f} DA"
+            color_paid = QColor("#27ae60") if float(sale.get('remaining_amount') or 0) <= 0.05 else QColor("#d35400")
+        elif document_type == CREDIT_CLIENT_DOCUMENT_TYPE:
+            txt_paid = f"Crédit:\n{paid:,.2f} DA"
+            color_paid = QColor("#c0392b")
+        elif paid == 0:
             txt_paid, color_paid = "0.00 DA", QColor("#95a5a6")
-        elif is_payment_activity:
-            txt_paid = f"Versement:\n{paid:,.2f} DA"
-            color_paid = QColor("#27ae60") if reste_weight <= 0.005 else QColor("#d35400")
         elif reste_weight <= 0.005:
             if paid > total_net + 0.05:
                 change = paid - total_net
@@ -165,16 +271,25 @@ class DailySalesActions:
                 txt_paid = f"Totalité: {paid:,.2f} DA"
                 color_paid = QColor("#27ae60")
         else:
-            txt_paid, color_paid = f"Vers: {paid:,.2f} DA", QColor("#d35400")
+            txt_paid, color_paid = f"Acompte: {paid:,.2f} DA", QColor("#d35400")
 
         it_paid = QTableWidgetItem(txt_paid)
         it_paid.setTextAlignment(Qt.AlignCenter)
         it_paid.setForeground(color_paid)
         it_paid.setFont(QFont("", 10, QFont.Bold)) 
         
-        it_reste = QTableWidgetItem(f"{reste_weight:.3f} g")
+        if is_free_versement:
+            remaining_amount = self._free_available_amount(sale)
+            it_reste = QTableWidgetItem(f"Solde libre:\n{remaining_amount:,.2f} DA")
+            it_reste.setForeground(QColor("#16a085") if remaining_amount > 0.05 else QColor("#bdc3c7"))
+        elif is_versement_document and float(sale.get('remaining_weight') or 0) <= 0.005:
+            remaining_amount = max(0.0, float(sale.get('remaining_amount') or 0))
+            it_reste = QTableWidgetItem(f"Reste:\n{remaining_amount:,.2f} DA")
+            it_reste.setForeground(QColor("#e74c3c") if remaining_amount > 0.05 else QColor("#bdc3c7"))
+        else:
+            it_reste = QTableWidgetItem(f"{reste_weight:.3f} g")
+            it_reste.setForeground(QColor("#e74c3c") if reste_weight > 0.005 else QColor("#bdc3c7"))
         it_reste.setTextAlignment(Qt.AlignCenter)
-        it_reste.setForeground(QColor("#e74c3c") if reste_weight > 0.005 else QColor("#bdc3c7"))
         it_reste.setFont(QFont("", 12, QFont.Bold))
 
         columns = [it_id, it_date, it_time, it_client, it_brut, it_remise, it_net, it_paid, it_reste]
@@ -188,6 +303,7 @@ class DailySalesActions:
                               offset: int = 0) -> list:
         limit = max(1, min(int(limit), 501))
         offset = max(0, int(offset))
+        document_filter = self._current_document_filter()
         db = getattr(getattr(self.manager, 'sales', None), 'db', None) or getattr(self.manager, 'db', None)
         if db is None:
             rows = self.manager.sales.get_all_sales(
@@ -201,70 +317,110 @@ class DailySalesActions:
             return rows[offset:offset + limit]
 
         client_clause = ""
-        client_params = ()
+        client_params = []
         if client_filter:
-            client_clause = " AND COALESCE(c.name, 'Passager') LIKE %s"
-            client_params = (f"%{client_filter}%",)
+            client_clause = " AND COALESCE(client_name, 'Passager') LIKE %s"
+            client_params.append(f"%{client_filter}%")
 
+        document_clause, document_params = self._document_filter_sql(document_filter)
         query = f"""
-            SELECT
-                s.*,
-                c.name AS client_name,
-                CASE WHEN s.sale_date >= %s AND s.sale_date <= %s THEN 1 ELSE 0 END AS original_sale_in_range,
-                CASE
-                    WHEN s.sale_date >= %s AND s.sale_date <= %s THEN s.sale_date
-                    ELSE COALESCE(cp.period_last_payment_date, mt.period_last_transaction_date, s.sale_date)
-                END AS activity_date,
-                COALESCE(cp.period_paid_amount, 0) AS period_paid_amount,
-                COALESCE(cp.period_paid_weight, 0) AS period_paid_weight,
-                COALESCE(mt.period_cash_amount, 0) AS period_cash_amount
-            FROM Sales s
-            LEFT JOIN Clients c ON s.client_id = c.id
-            LEFT JOIN (
+            SELECT *
+            FROM (
                 SELECT
-                    sale_id,
-                    MAX(payment_date) AS period_last_payment_date,
-                    SUM(amount) AS period_paid_amount,
-                    SUM(purchased_weight) AS period_paid_weight
-                FROM ClientPayments
-                WHERE sale_id IS NOT NULL
-                  AND payment_date >= %s AND payment_date <= %s
-                GROUP BY sale_id
-            ) cp ON cp.sale_id = s.id
-            LEFT JOIN (
+                    s.id,
+                    s.id AS source_id,
+                    s.id AS sale_id,
+                    NULL AS versement_id,
+                    s.client_id,
+                    c.name AS client_name,
+                    c.phone AS phone,
+                    s.sale_date,
+                    s.sale_date AS activity_date,
+                    s.facture_number AS document_number,
+                    s.facture_sequence AS document_sequence,
+                    CASE
+                        WHEN COALESCE(s.source_type, 'NORMAL') IN ('LEGACY_CLIENT_CREDIT', 'LEGACY_OPENING_BALANCE')
+                            THEN '{CREDIT_CLIENT_DOCUMENT_TYPE}'
+                        ELSE '{FACTURE_DOCUMENT_TYPE}'
+                    END AS activity_document_type,
+                    NULL AS versement_type,
+                    s.total_amount,
+                    s.final_amount,
+                    s.paid_amount,
+                    s.paid_amount AS display_paid_amount,
+                    s.remaining_amount,
+                    s.total_weight,
+                    s.paid_weight,
+                    s.remaining_weight,
+                    s.payment_status AS document_status,
+                    s.source_versement_id,
+                    NULL AS linked_sale_id,
+                    0 AS product_versement_count,
+                    0 AS period_versement_count,
+                    0 AS is_payment_activity,
+                    0 AS is_free_versement_activity,
+                    0 AS activity_sort
+                FROM Sales s
+                LEFT JOIN Clients c ON s.client_id = c.id
+                WHERE s.sale_date >= %s AND s.sale_date <= %s
+
+                UNION ALL
+
                 SELECT
-                    related_sale_id AS sale_id,
-                    MAX(transaction_date) AS period_last_transaction_date,
-                    SUM(CASE WHEN currency_id = 1 THEN amount ELSE 0 END) AS period_cash_amount
-                FROM MoneyTransactions
-                WHERE related_sale_id IS NOT NULL
-                  AND amount > 0
-                  AND transaction_type IN ('SALE', 'VERSEMENT_CLIENT', 'DEBT_PAYMENT')
-                  AND transaction_date >= %s AND transaction_date <= %s
-                GROUP BY related_sale_id
-            ) mt ON mt.sale_id = s.id
-            WHERE (
-                (s.sale_date >= %s AND s.sale_date <= %s)
-                OR cp.sale_id IS NOT NULL
-                OR mt.sale_id IS NOT NULL
-            )
-            AND COALESCE(s.source_type, 'NORMAL') = 'NORMAL'
-            {client_clause}
-            ORDER BY activity_date DESC, s.id DESC
+                    v.id,
+                    v.id AS source_id,
+                    v.linked_sale_id AS sale_id,
+                    v.id AS versement_id,
+                    v.client_id,
+                    c.name AS client_name,
+                    c.phone AS phone,
+                    v.opened_at AS sale_date,
+                    v.opened_at AS activity_date,
+                    v.versement_number AS document_number,
+                    v.versement_sequence AS document_sequence,
+                    '{VERSEMENT_DOCUMENT_TYPE}' AS activity_document_type,
+                    v.versement_type,
+                    v.total_amount,
+                    v.total_amount AS final_amount,
+                    v.paid_amount,
+                    v.paid_amount AS display_paid_amount,
+                    CASE
+                        WHEN v.versement_type = '{FREE_VERSEMENT_DOCUMENT_TYPE}'
+                            THEN COALESCE(v.available_amount, GREATEST(v.total_amount - v.used_amount, 0))
+                        ELSE v.remaining_amount
+                    END AS remaining_amount,
+                    v.total_weight,
+                    v.paid_weight,
+                    v.remaining_weight,
+                    v.status AS document_status,
+                    v.source_free_versement_id,
+                    v.linked_sale_id,
+                    CASE WHEN v.versement_type IN ('{PRODUCT_VERSEMENT_DOCUMENT_TYPE}', '{WEIGHT_VERSEMENT_DOCUMENT_TYPE}') THEN 1 ELSE 0 END AS product_versement_count,
+                    0 AS period_versement_count,
+                    1 AS is_payment_activity,
+                    CASE WHEN v.versement_type = '{FREE_VERSEMENT_DOCUMENT_TYPE}' THEN 1 ELSE 0 END AS is_free_versement_activity,
+                    1 AS activity_sort
+                FROM ClientVersements v
+                LEFT JOIN Clients c ON v.client_id = c.id
+                WHERE v.opened_at >= %s AND v.opened_at <= %s
+            ) activity
+            WHERE 1 = 1
+              {client_clause}
+              {document_clause}
+            ORDER BY activity_date DESC, id DESC, activity_sort ASC
             LIMIT %s OFFSET %s
         """
         params = (
-            start_datetime, end_datetime,
-            start_datetime, end_datetime,
-            start_datetime, end_datetime,
-            start_datetime, end_datetime,
-            start_datetime, end_datetime,
-        ) + client_params + (limit, offset)
+            [start_datetime, end_datetime, start_datetime, end_datetime]
+            + client_params
+            + document_params
+            + [limit, offset]
+        )
 
         try:
             with db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
-                cursor.execute(query, params)
+                cursor.execute(query, tuple(params))
                 sales = cursor.fetchall()
         except Exception as exc:
             logger.exception("Erreur chargement ventes/versements du jour: %s", exc)
@@ -279,16 +435,181 @@ class DailySalesActions:
             return rows[offset:offset + limit]
 
         for sale in sales:
-            original_in_range = bool(sale.get('original_sale_in_range'))
-            period_paid = float(sale.get('period_paid_amount') or 0)
-            period_cash = float(sale.get('period_cash_amount') or 0)
-            display_amount = period_paid if period_paid > 0.001 else period_cash
-
-            sale['is_payment_activity'] = not original_in_range and display_amount > 0.001
+            activity_document_type = str(sale.get('activity_document_type') or '').upper()
+            versement_type = str(sale.get('versement_type') or '').upper()
+            is_versement = activity_document_type == VERSEMENT_DOCUMENT_TYPE
+            sale['is_payment_activity'] = is_versement
+            sale['activity_document_type'] = activity_document_type
+            sale['is_free_versement_activity'] = is_versement and versement_type == FREE_VERSEMENT_DOCUMENT_TYPE
             sale['display_sale_date'] = sale.get('activity_date') or sale.get('sale_date')
-            sale['display_paid_amount'] = display_amount if sale['is_payment_activity'] else sale.get('paid_amount')
+            sale['display_paid_amount'] = sale.get('paid_amount')
+            sale['has_product_versement'] = self._sale_row_has_product_versement(sale)
+            if is_versement:
+                display_number = self._top_level_versement_number(sale)
+                if display_number:
+                    sale['document_number'] = display_number
+                    sale['display_number'] = display_number
+            elif sale.get('document_number'):
+                sale['display_number'] = str(sale.get('document_number'))
 
+        if document_filter in {"ALL", FREE_VERSEMENT_DOCUMENT_TYPE}:
+            free_rows = self._fetch_free_versement_activity_rows(
+                db,
+                start_datetime=start_datetime,
+                end_datetime=end_datetime,
+                client_filter=client_filter,
+                limit=limit,
+                offset=offset,
+            )
+            sales.extend(free_rows)
+        sales.sort(key=self._activity_sort_key, reverse=True)
         return sales
+
+    def _current_document_filter(self) -> str:
+        combo = getattr(self, "combo_document_filter", None)
+        if combo is None:
+            return "ALL"
+        try:
+            return str(combo.currentData() or "ALL").upper()
+        except Exception:
+            return "ALL"
+
+    @staticmethod
+    def _document_filter_sql(document_filter: str) -> tuple[str, list]:
+        document_filter = str(document_filter or "ALL").upper()
+        if document_filter == FACTURE_DOCUMENT_TYPE:
+            return f"AND activity_document_type = '{FACTURE_DOCUMENT_TYPE}'", []
+        if document_filter == CREDIT_CLIENT_DOCUMENT_TYPE:
+            return f"AND activity_document_type = '{CREDIT_CLIENT_DOCUMENT_TYPE}'", []
+        if document_filter in TOP_LEVEL_VERSEMENT_TYPES:
+            return (
+                f"AND activity_document_type = '{VERSEMENT_DOCUMENT_TYPE}' "
+                "AND versement_type = %s",
+                [document_filter],
+            )
+        if document_filter == VERSEMENT_DOCUMENT_TYPE:
+            return f"AND activity_document_type = '{VERSEMENT_DOCUMENT_TYPE}'", []
+        return f"AND activity_document_type <> '{CREDIT_CLIENT_DOCUMENT_TYPE}'", []
+
+    def _fetch_free_versement_activity_rows(self, db, start_datetime: str, end_datetime: str,
+                                            client_filter: str = "", limit: int = 50,
+                                            offset: int = 0) -> list[dict]:
+        client_clause = ""
+        params = [start_datetime, end_datetime]
+        if client_filter:
+            client_clause = " AND COALESCE(c.name, 'Client') LIKE %s"
+            params.append(f"%{client_filter}%")
+
+        query = f"""
+            SELECT
+                cp.id,
+                cp.id AS payment_id,
+                cp.client_id,
+                c.name AS client_name,
+                c.phone AS phone,
+                cp.payment_date AS payment_date,
+                cp.payment_date AS sale_date,
+                cp.payment_date AS activity_date,
+                cp.amount AS amount,
+                cp.amount AS total_amount,
+                cp.amount AS final_amount,
+                cp.amount AS paid_amount,
+                cp.amount AS display_paid_amount,
+                COALESCE(cp.used_amount, 0) AS used_amount,
+                GREATEST(
+                    0,
+                    COALESCE(cp.remaining_amount, cp.amount - COALESCE(cp.used_amount, 0))
+                ) AS remaining_amount,
+                0 AS remaining_weight,
+                0 AS product_versement_count,
+                0 AS period_versement_count,
+                cp.payment_state,
+                cp.payment_type,
+                cp.document_type,
+                cp.notes,
+                cp.receipt_sequence,
+                cp.receipt_number,
+                cp.versement_operation_id,
+                vo.operation_number,
+                '{FREE_VERSEMENT_DOCUMENT_TYPE}' AS activity_document_type,
+                1 AS is_payment_activity,
+                1 AS is_free_versement_activity,
+                2 AS activity_sort
+            FROM ClientPayments cp
+            LEFT JOIN Clients c ON cp.client_id = c.id
+            LEFT JOIN VersementOperations vo ON cp.versement_operation_id = vo.id
+            WHERE cp.payment_date >= %s AND cp.payment_date <= %s
+              AND cp.client_id IS NOT NULL
+              AND cp.sale_id IS NULL
+              AND cp.inventory_id IS NULL
+              AND cp.payment_type = '{FREE_VERSEMENT_DOCUMENT_TYPE}'
+              AND (
+                  cp.document_type = '{FREE_VERSEMENT_DOCUMENT_TYPE}'
+                  OR cp.document_type IS NULL
+                  OR cp.document_type = ''
+              )
+              AND COALESCE(cp.amount, 0) > 0
+              {client_clause}
+            ORDER BY cp.payment_date DESC, cp.id DESC
+            LIMIT %s OFFSET %s
+        """
+        params.extend([limit, offset])
+
+        try:
+            with db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                cursor.execute(query, tuple(params))
+                rows = cursor.fetchall()
+        except Exception as exc:
+            logger.exception("Erreur chargement versements libres du jour: %s", exc)
+            return []
+
+        for row in rows:
+            normalize_client_payment_number(row)
+            row['is_payment_activity'] = True
+            row['is_free_versement_activity'] = True
+            row['activity_document_type'] = FREE_VERSEMENT_DOCUMENT_TYPE
+            row['display_sale_date'] = row.get('activity_date') or row.get('sale_date')
+            row['display_paid_amount'] = row.get('amount') or row.get('paid_amount') or 0
+            row['has_product_versement'] = False
+        return rows
+
+    @staticmethod
+    def _product_versement_filter_sql(alias: str = "cp") -> str:
+        product_types = "', '".join(sorted(PRODUCT_VERSEMENT_PAYMENT_TYPES))
+        credit_types = "', '".join(sorted(CREDIT_PAYMENT_TYPES))
+        credit_docs = "', '".join(sorted(CREDIT_DOCUMENT_TYPES))
+        return f"""
+                  AND COALESCE({alias}.document_type, '') NOT IN ('{credit_docs}')
+                  AND COALESCE({alias}.payment_type, '') NOT IN ('{credit_types}')
+                  AND (
+                      COALESCE({alias}.document_type, '') = '{PRODUCT_VERSEMENT_DOCUMENT_TYPE}'
+                      OR COALESCE({alias}.payment_type, '') IN ('{product_types}')
+                  )
+        """
+
+    @staticmethod
+    def _activity_sort_key(row: dict):
+        date_value = row.get('activity_date') or row.get('display_sale_date') or row.get('sale_date') or ""
+        if hasattr(date_value, "timestamp"):
+            timestamp = date_value.timestamp()
+        else:
+            timestamp = 0.0
+            text = str(date_value or "").strip()
+            if text:
+                try:
+                    timestamp = datetime.datetime.fromisoformat(text.replace("T", " ")).timestamp()
+                except ValueError:
+                    timestamp = 0.0
+        try:
+            row_id = int(row.get('id') or row.get('payment_id') or 0)
+        except (TypeError, ValueError):
+            row_id = 0
+        try:
+            activity_sort = int(row.get('activity_sort') or 0)
+        except (TypeError, ValueError):
+            activity_sort = 0
+        return (timestamp, row_id, -activity_sort)
 
     @staticmethod
     def _normal_sale_activity_rows(rows):
@@ -298,28 +619,256 @@ class DailySalesActions:
             if str(row.get('source_type') or 'NORMAL').upper() not in excluded_sources
         ]
 
+    @staticmethod
+    def _is_free_versement_activity(row: dict) -> bool:
+        if not row:
+            return False
+        document_type = str(row.get("activity_document_type") or row.get("document_type") or "").upper()
+        versement_type = str(row.get("versement_type") or "").upper()
+        payment_type = str(row.get("payment_type") or "").upper()
+        return (
+            bool(row.get("is_free_versement_activity"))
+            or (document_type == VERSEMENT_DOCUMENT_TYPE and versement_type == FREE_VERSEMENT_DOCUMENT_TYPE)
+            or document_type == FREE_VERSEMENT_DOCUMENT_TYPE
+            or payment_type == FREE_VERSEMENT_DOCUMENT_TYPE
+        )
+
+    @staticmethod
+    def _free_available_amount(row: dict) -> float:
+        for key in ("available_amount", "remaining_amount"):
+            try:
+                value = float(row.get(key) or 0)
+            except (TypeError, ValueError):
+                value = 0.0
+            if value > 0:
+                return value
+        try:
+            total = float(row.get("amount") or row.get("total_amount") or row.get("paid_amount") or 0)
+            used = float(row.get("used_amount") or 0)
+            return max(0.0, total - used)
+        except (TypeError, ValueError):
+            return 0.0
+
+    @staticmethod
+    def _is_free_versement_payment(payment: dict) -> bool:
+        if not payment:
+            return False
+
+        def has_positive_id(value) -> bool:
+            try:
+                return int(value or 0) > 0
+            except (TypeError, ValueError):
+                return str(value or "").strip() not in {"", "0", "None", "none", "NULL", "null"}
+
+        def positive_amount(value) -> bool:
+            try:
+                return float(value or 0) > 0.001
+            except (TypeError, ValueError):
+                return False
+
+        document_type = str(payment.get("document_type") or "").upper()
+        activity_document_type = str(payment.get("activity_document_type") or "").upper()
+        payment_type = str(payment.get("payment_type") or "").upper()
+        if document_type in CREDIT_DOCUMENT_TYPES or payment_type in CREDIT_PAYMENT_TYPES:
+            return False
+        if (
+            activity_document_type == PRODUCT_VERSEMENT_DOCUMENT_TYPE
+            or document_type == PRODUCT_VERSEMENT_DOCUMENT_TYPE
+            or payment_type in PRODUCT_VERSEMENT_PAYMENT_TYPES
+        ):
+            return False
+        if has_positive_id(payment.get("sale_id")) or has_positive_id(payment.get("inventory_id")):
+            return False
+        if bool(payment.get("is_free_versement_activity")):
+            return True
+        if activity_document_type == FREE_VERSEMENT_DOCUMENT_TYPE:
+            return True
+        if document_type == FREE_VERSEMENT_DOCUMENT_TYPE or payment_type == FREE_VERSEMENT_DOCUMENT_TYPE:
+            return True
+
+        number = str(payment.get("receipt_number") or payment.get("operation_number") or "").upper()
+        if number.startswith(("VL-", "VRS-")) and positive_amount(
+            payment.get("amount")
+            or payment.get("display_paid_amount")
+            or payment.get("paid_amount")
+            or payment.get("total_amount")
+        ):
+            return True
+        if has_positive_id(payment.get("client_id")) and positive_amount(
+            payment.get("amount")
+            or payment.get("display_paid_amount")
+            or payment.get("paid_amount")
+            or payment.get("total_amount")
+        ) and not document_type and not payment_type:
+            return True
+        return False
+
+    @staticmethod
+    def _is_product_versement_payment(payment: dict) -> bool:
+        if not payment:
+            return False
+        document_type = str(payment.get("document_type") or "").upper()
+        client_document_type = str(payment.get("client_document_type") or "").upper()
+        payment_type = str(payment.get("payment_type") or "").upper()
+        if document_type in CREDIT_DOCUMENT_TYPES or client_document_type in CREDIT_DOCUMENT_TYPES:
+            return False
+        if payment_type in CREDIT_PAYMENT_TYPES:
+            return False
+        if float(payment.get("amount") or 0) <= 0.001:
+            return False
+        if document_type == PRODUCT_VERSEMENT_DOCUMENT_TYPE:
+            return True
+        if client_document_type == PRODUCT_VERSEMENT_DOCUMENT_TYPE:
+            return True
+        if payment_type in PRODUCT_VERSEMENT_PAYMENT_TYPES:
+            return True
+        has_legacy_receipt = any(
+            payment.get(key)
+            for key in ("versement_operation_id", "operation_number", "receipt_number")
+        )
+        return has_legacy_receipt and not document_type and not payment_type
+
+    @staticmethod
+    def _product_versement_history(payments: list[dict]) -> list[dict]:
+        return [
+            dict(payment)
+            for payment in (payments or [])
+            if DailySalesActions._is_product_versement_payment(payment)
+        ]
+
+    @staticmethod
+    def _sale_row_has_product_versement(sale: dict) -> bool:
+        document_type = str(sale.get("activity_document_type") or sale.get("document_type") or "").upper()
+        versement_type = str(sale.get("versement_type") or "").upper()
+        if document_type == VERSEMENT_DOCUMENT_TYPE and versement_type in {
+            PRODUCT_VERSEMENT_DOCUMENT_TYPE,
+            WEIGHT_VERSEMENT_DOCUMENT_TYPE,
+        }:
+            return True
+        if bool(sale.get("is_payment_activity")) and versement_type in {
+            PRODUCT_VERSEMENT_DOCUMENT_TYPE,
+            WEIGHT_VERSEMENT_DOCUMENT_TYPE,
+        }:
+            return True
+        for key in ("product_versement_count", "period_versement_count"):
+            try:
+                if int(sale.get(key) or 0) > 0:
+                    return True
+            except (TypeError, ValueError):
+                continue
+        return False
+
     def _build_action_buttons(self, sale: dict) -> QWidget:
         sale_id = sale['id']
+        document_type = str(sale.get("activity_document_type") or sale.get("document_type") or FACTURE_DOCUMENT_TYPE).upper()
+        versement_type = str(sale.get("versement_type") or "").upper()
+        versement_id = sale.get("versement_id") or sale.get("source_id") or sale_id
+        is_versement_document = document_type == VERSEMENT_DOCUMENT_TYPE
+        is_credit_document = document_type == CREDIT_CLIENT_DOCUMENT_TYPE
+        is_payment_activity = bool(sale.get("is_payment_activity")) or is_versement_document
+        is_free_versement = self._is_free_versement_activity(sale)
+        has_printable_versement = is_versement_document or is_free_versement
+        has_product_versement = False if is_free_versement else self._sale_row_has_product_versement(sale)
 
         btn_widget = QWidget()
         bl = QHBoxLayout(btn_widget)
         bl.setContentsMargins(5, 5, 5, 5)
         bl.setSpacing(8)
 
-        def make_btn(icon_name, color, tooltip, callback):
+        def make_btn(icon_name, color, tooltip, callback, enabled=True):
             btn = QPushButton()
             btn.setIcon(qta.icon(icon_name, color="white"))
             btn.setFixedSize(38, 38)
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.setStyleSheet(f"background-color: {color}; border-radius: 8px;")
+            btn.setCursor(Qt.PointingHandCursor if enabled else Qt.ArrowCursor)
+            if enabled:
+                btn.setStyleSheet(f"background-color: {color}; border-radius: 8px;")
+            else:
+                btn.setStyleSheet("background-color: #bdc3c7; border-radius: 8px;")
             btn.setToolTip(tooltip)
-            btn.clicked.connect(callback)
+            btn.setEnabled(enabled)
+            if enabled:
+                btn.clicked.connect(callback)
             return btn
 
-        bl.addWidget(make_btn("fa5s.file-pdf", "#3498db", "Imprimer Facture (A4/A5)", lambda: self.print_sale(sale_id, False)))
-        bl.addWidget(make_btn("fa5s.receipt", "#2c3e50", "Imprimer Facture (Thermique)", lambda: self.print_sale(sale_id, True)))
+        bl.addWidget(make_btn(
+            "fa5s.file-pdf",
+            "#3498db",
+            "Imprimer Facture (A4/A5)" if document_type == FACTURE_DOCUMENT_TYPE else "PDF facture disponible uniquement sur une facture",
+            lambda: self.print_sale(sale_id, False),
+            enabled=document_type == FACTURE_DOCUMENT_TYPE,
+        ))
+        bl.addWidget(make_btn(
+            "fa5s.receipt",
+            "#2c3e50",
+            "Imprimer Facture (Thermique)" if document_type == FACTURE_DOCUMENT_TYPE else "Facture thermique disponible uniquement sur une facture",
+            lambda: self.print_sale(sale_id, True),
+            enabled=document_type == FACTURE_DOCUMENT_TYPE,
+        ))
+        if is_versement_document:
+            bl.addWidget(make_btn(
+                "fa5s.list-ul",
+                "#f39c12",
+                "Details du versement et de ses paiements",
+                lambda vid=versement_id: self.show_versement_history(vid),
+                enabled=bool(versement_id),
+            ))
+            tooltip = "Imprimer Bon de Versement libre" if versement_type == FREE_VERSEMENT_DOCUMENT_TYPE else "Imprimer Bon de Versement"
+            bl.addWidget(make_btn(
+                "fa5s.file-invoice-dollar",
+                "#16a085" if versement_type == FREE_VERSEMENT_DOCUMENT_TYPE else "#8e44ad",
+                tooltip,
+                lambda vid=versement_id: self.print_versement_document_receipt(vid),
+                enabled=has_printable_versement and bool(versement_id),
+            ))
+            if versement_type == FREE_VERSEMENT_DOCUMENT_TYPE:
+                bl.addWidget(make_btn(
+                    "fa5s.undo",
+                    "#e74c3c",
+                    "Retirer / restituer ce versement libre",
+                    lambda row=dict(sale): self.withdraw_free_versement(row),
+                    enabled=self._free_available_amount(sale) > 0.05,
+                ))
+            return btn_widget
+        if is_credit_document:
+            bl.addWidget(make_btn(
+                "fa5s.list-ul",
+                "#f39c12",
+                "Details du credit client",
+                lambda: self.show_payment_history(sale_id),
+                enabled=bool(sale_id),
+            ))
+            return btn_widget
+        if is_free_versement:
+            client_id = sale.get("client_id")
+            bl.addWidget(make_btn(
+                "fa5s.list-ul",
+                "#f39c12",
+                "Details des versements libres du client",
+                lambda cid=client_id: self.show_free_versement_history(cid),
+                enabled=bool(client_id),
+            ))
+            bl.addWidget(make_btn(
+                "fa5s.file-invoice-dollar",
+                "#16a085",
+                "Imprimer Bon de Versement libre",
+                lambda row=dict(sale): self.print_free_versement_receipt(row),
+            ))
+            bl.addWidget(make_btn(
+                "fa5s.undo",
+                "#e74c3c",
+                "Retirer / restituer ce versement libre",
+                lambda row=dict(sale): self.withdraw_free_versement(row),
+                enabled=self._free_available_amount(sale) > 0.05,
+            ))
+            return btn_widget
         bl.addWidget(make_btn("fa5s.list-ul", "#f39c12", "Détails des Versements", lambda: self.show_payment_history(sale_id)))
-        bl.addWidget(make_btn("fa5s.file-invoice-dollar", "#8e44ad", "Imprimer Reçu d'Acompte", lambda: self.print_versement_receipt(sale_id)))
+        bl.addWidget(make_btn(
+            "fa5s.file-invoice-dollar",
+            "#8e44ad",
+            "Imprimer Bon de Versement produit" if has_product_versement else "Aucun versement produit a imprimer",
+            lambda: self.print_versement_receipt(sale_id),
+            enabled=has_product_versement,
+        ))
         bl.addWidget(make_btn("fa5s.undo", "#e74c3c", "Annuler la vente", lambda: self.retour_sale(sale_id)))
         
         return btn_widget
@@ -328,6 +877,17 @@ class DailySalesActions:
         if col == 9: return
         item = self.table.item(row, 0)
         if item:
+            document_type = str(item.data(Qt.UserRole + 1) or "").upper()
+            if document_type == VERSEMENT_DOCUMENT_TYPE:
+                versement_id = item.data(Qt.UserRole + 3)
+                if versement_id:
+                    self.show_versement_history(versement_id)
+                return
+            if document_type == FREE_VERSEMENT_DOCUMENT_TYPE:
+                client_id = item.data(Qt.UserRole + 2)
+                if client_id:
+                    self.show_free_versement_history(client_id)
+                return
             sale_id = item.data(Qt.UserRole)
             if sale_id:
                 self._show_sale_details(sale_id)
@@ -340,6 +900,15 @@ class DailySalesActions:
     def show_payment_history(self, sale_id: int):
         PaymentHistoryDialog(sale_id, self.manager, parent=self).exec()
 
+    def show_versement_history(self, versement_id: int):
+        PaymentHistoryDialog(None, self.manager, parent=self, versement_id=versement_id).exec()
+
+    def show_free_versement_history(self, client_id: int | None):
+        if not client_id:
+            QMessageBox.information(self, "Versement libre", "Aucun client lie a ce versement libre.")
+            return
+        PaymentHistoryDialog(None, self.manager, parent=self, client_id=client_id).exec()
+
     def print_sale(self, sale_id: int, is_thermal: bool = False):
         details = self.manager.sales.get_sale_details(sale_id)
         if not details: return
@@ -349,6 +918,7 @@ class DailySalesActions:
 
         modified_items = dialog.get_modified_items()
         show_history = dialog.should_show_history()
+        printable_history = dialog.get_printable_payment_history() if show_history else []
 
         # 🔴 التصحيح الجذري هنا: سحب البيانات والمجاميع مباشرة بدلاً من إعادة الحساب المعرض للخطأ
         global_brut = float(details.get('total_amount', details.get('total_brut', 0)))
@@ -394,7 +964,7 @@ class DailySalesActions:
                 sale_id, client_name, items,
                 total_brut=global_brut, discount=global_brut - global_net, net=global_net,
                 paid=paid, remainder=remainder, show_discount=show_disc and (global_brut > global_net),
-                payments_history=details.get('payments_history', []) if show_history else [],
+                payments_history=printable_history,
                 exact_paid_weight=total_paid_weight,
             )
         else:
@@ -417,7 +987,7 @@ class DailySalesActions:
                 'total_weight': total_weight,
                 'paid_weight_equiv': total_paid_weight,
                 'remainder_weight': max(0.0, total_weight - total_paid_weight),
-                'payments_history': details.get('payments_history', []) if show_history else [],
+                'payments_history': printable_history,
                 'show_discount': show_disc and (global_brut > global_net),
                 'currency': 'DA',
                 'amount_in_words': amount_in_words
@@ -428,9 +998,153 @@ class DailySalesActions:
             except Exception as e:
                 QMessageBox.critical(self, "Erreur d'impression", str(e))
 
+    def print_versement_document_receipt(self, versement_id: int):
+        try:
+            versement_id = int(versement_id or 0)
+        except (TypeError, ValueError):
+            versement_id = 0
+        if versement_id <= 0:
+            QMessageBox.information(self, "Bon de Versement", "Aucun versement imprimable n'est lie a cette ligne.")
+            return
+
+        details = self.manager.sales.get_versement_details(versement_id)
+        if not details:
+            QMessageBox.information(self, "Bon de Versement", "Versement introuvable.")
+            return
+
+        versement_type = str(details.get("versement_type") or "").upper()
+        if versement_type == FREE_VERSEMENT_DOCUMENT_TYPE:
+            self._print_top_level_free_versement(details)
+        else:
+            self._print_top_level_product_versement(details)
+
+    def _versement_payments_for_pdf(self, details: dict) -> list[dict]:
+        versement_number = self._top_level_versement_number(details)
+        versement_type = str(details.get("versement_type") or PRODUCT_VERSEMENT_DOCUMENT_TYPE).upper()
+        payments = []
+        for payment in details.get("payments_history", []) or []:
+            row = dict(payment)
+            row["operation_number"] = versement_number
+            row["receipt_number"] = versement_number
+            row["document_type"] = versement_type
+            row["payment_type"] = versement_type
+            row["amount"] = float(row.get("amount_base") or row.get("amount") or 0)
+            row["purchased_weight"] = float(row.get("paid_weight") or row.get("purchased_weight") or 0)
+            payments.append(row)
+        if not payments:
+            payments.append({
+                "id": details.get("id"),
+                "operation_number": versement_number,
+                "receipt_number": versement_number,
+                "document_type": versement_type,
+                "payment_type": versement_type,
+                "amount": float(details.get("paid_amount") or 0),
+                "purchased_weight": float(details.get("paid_weight") or 0),
+                "payment_date": details.get("opened_at"),
+                "notes": details.get("notes") or "",
+            })
+        return payments
+
+    def _print_top_level_product_versement(self, details: dict):
+        client_name = details.get("client_name") or "Passager"
+        items_for_pdf = []
+        total_quantity = 0.0
+        for item in details.get("items", []) or []:
+            total_weight = float(item.get("total_weight") or 0)
+            paid_weight = float(item.get("paid_weight") or 0)
+            total_amount = float(item.get("total_amount") or 0)
+            item_kind = str(item.get("item_kind") or "").upper()
+            is_weight = total_weight > 0 or item_kind == "WEIGHT"
+            items_for_pdf.append({
+                "name": item.get("description") or item.get("item_name") or "Article",
+                "item_type": "WEIGHT" if is_weight else "QTY",
+                "cart_sold_weight": total_weight,
+                "cart_sold_qty": 1,
+                "cart_line_total": total_amount,
+                "allocated_payment": min(total_amount, float(details.get("paid_amount") or 0)),
+                "item_paid_weight": paid_weight,
+            })
+            if not is_weight:
+                total_quantity += 1
+
+        data = {
+            "customer_name": client_name,
+            "sale_id": details.get("linked_sale_id") or details.get("sale_id") or self._top_level_versement_number(details) or details.get("id"),
+            "items": items_for_pdf,
+            "total_price": float(details.get("total_amount") or 0),
+            "total_weight": float(details.get("total_weight") or 0),
+            "total_quantity": total_quantity,
+            "total_paid": float(details.get("paid_amount") or 0),
+            "remaining_amount": float(details.get("remaining_amount") or 0),
+            "remaining_weight": float(details.get("remaining_weight") or 0),
+            "remaining_quantity": 0,
+            "versements": self._versement_payments_for_pdf(details),
+            "exact_paid_weight": float(details.get("paid_weight") or 0),
+        }
+
+        global_cfg, _ = PdfHelper.load_pdf_config()
+        invoice_dir = global_cfg.get("invoice_path", "./factures")
+        safe_client = re.sub(r'[\\/*?:"<>|]', "", str(client_name or "")).strip() or "Client"
+        client_dir = os.path.join(invoice_dir, safe_client)
+        os.makedirs(client_dir, exist_ok=True)
+        out_path = os.path.abspath(os.path.join(client_dir, build_product_versement_filename(data)))
+        try:
+            pdf_path = ReceiptGenerator.generate_product_versement_receipt(data, out_path)
+            if pdf_path and os.path.exists(pdf_path):
+                QDesktopServices.openUrl(QUrl.fromLocalFile(pdf_path))
+        except Exception as e:
+            QMessageBox.critical(self, "Erreur", f"Erreur lors de la génération du reçu :\n{e}")
+
+    def _print_top_level_free_versement(self, details: dict):
+        client_name = details.get("client_name") or "Client"
+        amount = float(details.get("total_amount") or details.get("paid_amount") or 0)
+        used_amount = float(details.get("used_amount") or 0)
+        available_amount = float(details.get("available_amount") or max(0.0, amount - used_amount))
+        payment = {
+            "id": details.get("id"),
+            "operation_number": self._top_level_versement_number(details),
+            "receipt_number": self._top_level_versement_number(details),
+            "document_type": FREE_VERSEMENT_DOCUMENT_TYPE,
+            "payment_type": FREE_VERSEMENT_DOCUMENT_TYPE,
+            "amount": amount,
+            "used_amount": used_amount,
+            "remaining_amount": available_amount,
+            "payment_date": details.get("opened_at") or datetime.datetime.now(),
+            "notes": details.get("notes") or "",
+        }
+        data = {
+            "customer_name": client_name,
+            "phone": details.get("client_phone") or details.get("phone") or "",
+            "versements": [payment],
+        }
+
+        global_cfg, _ = PdfHelper.load_pdf_config()
+        invoice_dir = global_cfg.get("invoice_path", "./factures")
+        safe_client = re.sub(r'[\\/*?:"<>|]', "", str(client_name or "")).strip() or "Client"
+        client_dir = os.path.join(invoice_dir, safe_client)
+        os.makedirs(client_dir, exist_ok=True)
+        out_path = os.path.abspath(os.path.join(
+            client_dir,
+            build_free_versement_filename(data, datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S')),
+        ))
+        try:
+            pdf_path = ReceiptGenerator.generate_global_versement_receipt(data, out_path)
+            if pdf_path and os.path.exists(pdf_path):
+                QDesktopServices.openUrl(QUrl.fromLocalFile(pdf_path))
+        except Exception as e:
+            QMessageBox.critical(self, "Erreur", f"Erreur lors de la génération du reçu :\n{e}")
+
     def print_versement_receipt(self, sale_id: int):
         details = self.manager.sales.get_sale_details(sale_id)
         if not details: return
+        product_versements = self._product_versement_history(details.get('payments_history', []))
+        if not product_versements:
+            QMessageBox.information(
+                self,
+                "Bon de Versement",
+                "Aucun versement produit reel n'est lie a cette facture.",
+            )
+            return
 
         total_paid_weight = sum(float(item.get('item_paid_weight') or 0) for item in details.get('items', []))
         real_total_weight = sum(float(item.get('sold_weight') or item.get('weight') or 0) for item in details.get('items', []))
@@ -464,11 +1178,9 @@ class DailySalesActions:
             'remaining_amount': remaining_amount,
             'remaining_weight': remaining_weight,
             'remaining_quantity': details.get('remaining_quantity') or 0,
-            'versements': details.get('payments_history', []),
+            'versements': product_versements,
             'exact_paid_weight': total_paid_weight,
         }
-        if not prompt_manual_receipt_number_for_pdf(self, self.manager, data):
-            return
 
         global_cfg, _ = PdfHelper.load_pdf_config()
         invoice_dir = global_cfg.get("invoice_path", "./factures")
@@ -485,6 +1197,179 @@ class DailySalesActions:
                 QDesktopServices.openUrl(QUrl.fromLocalFile(pdf_path))
         except Exception as e:
             QMessageBox.critical(self, "Erreur", f"Erreur lors de la génération du reçu :\n{e}")
+
+    def print_free_versement_receipt(self, payment_row: dict):
+        payment = dict(payment_row or {})
+        if not self._is_free_versement_payment(payment):
+            sale_id = None
+            for candidate in (
+                payment.get('sale_id'),
+                payment.get('id') if str(payment.get('activity_document_type') or '').upper() == PRODUCT_VERSEMENT_DOCUMENT_TYPE else None,
+            ):
+                try:
+                    candidate_id = int(candidate or 0)
+                except (TypeError, ValueError):
+                    candidate_id = 0
+                if candidate_id > 0:
+                    sale_id = candidate_id
+                    break
+            if sale_id:
+                self.print_versement_receipt(sale_id)
+                return
+
+            QMessageBox.information(
+                self,
+                "Bon de Versement",
+                "Aucun Bon de Versement libre imprimable n'est lie a cette ligne.",
+            )
+            return
+
+        amount = float(
+            payment.get('amount')
+            or payment.get('display_paid_amount')
+            or payment.get('paid_amount')
+            or payment.get('total_amount')
+            or 0
+        )
+        used_amount = float(payment.get('used_amount') or 0)
+        remaining_amount = payment.get('remaining_amount')
+        if remaining_amount in (None, ""):
+            remaining_amount = max(0.0, amount - used_amount)
+        payment['amount'] = amount
+        payment['used_amount'] = used_amount
+        payment['remaining_amount'] = max(0.0, float(remaining_amount or 0))
+        payment.setdefault('document_type', FREE_VERSEMENT_DOCUMENT_TYPE)
+        payment.setdefault('payment_type', FREE_VERSEMENT_DOCUMENT_TYPE)
+        payment['payment_date'] = (
+            payment.get('payment_date')
+            or payment.get('activity_date')
+            or payment.get('sale_date')
+            or datetime.datetime.now()
+        )
+
+        client_name = payment.get('client_name') or 'Client'
+        data = {
+            'customer_name': client_name,
+            'phone': payment.get('phone') or '',
+            'versements': [payment],
+        }
+
+        global_cfg, _ = PdfHelper.load_pdf_config()
+        invoice_dir = global_cfg.get("invoice_path", "./factures")
+        safe_client = re.sub(r'[\\/*?:"<>|]', "", str(client_name or "")).strip() or "Client"
+        client_dir = os.path.join(invoice_dir, safe_client)
+        os.makedirs(client_dir, exist_ok=True)
+        out_path = os.path.abspath(os.path.join(
+            client_dir,
+            build_free_versement_filename(
+                data,
+                datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S'),
+            ),
+        ))
+
+        try:
+            pdf_path = ReceiptGenerator.generate_global_versement_receipt(data, out_path)
+            if pdf_path and os.path.exists(pdf_path):
+                QDesktopServices.openUrl(QUrl.fromLocalFile(pdf_path))
+        except Exception as e:
+            QMessageBox.critical(self, "Erreur", f"Erreur lors de la génération du reçu :\n{e}")
+
+    def withdraw_free_versement(self, payment_row: dict):
+        payment = dict(payment_row or {})
+        client_id = payment.get('client_id')
+        is_top_level_free = (
+            str(payment.get("activity_document_type") or "").upper() == VERSEMENT_DOCUMENT_TYPE
+            and str(payment.get("versement_type") or "").upper() == FREE_VERSEMENT_DOCUMENT_TYPE
+        )
+        remaining_amount = self._free_available_amount(payment)
+        if not client_id or remaining_amount <= 0.05:
+            QMessageBox.information(self, "Retrait", "Aucun solde libre disponible pour ce versement.")
+            return
+
+        if is_top_level_free:
+            reply = QMessageBox.question(
+                self,
+                "Retrait versement libre",
+                f"Retirer le solde disponible de ce versement libre ({remaining_amount:,.2f} DA) ?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if reply != QMessageBox.Yes:
+                return
+            versement_id = payment.get("versement_id") or payment.get("source_id") or payment.get("id")
+            try:
+                ok = self.manager.client_payments.consume_free_versement(
+                    versement_id,
+                    remaining_amount,
+                    user_id=active_user_id.get(),
+                    notes="Retrait / abandon depuis le registre des ventes",
+                )
+            except TypeError:
+                ok = self.manager.client_payments.consume_free_versement(versement_id, remaining_amount)
+            if not ok:
+                QMessageBox.warning(self, "Retrait", "Impossible de retirer ce versement libre.")
+                return
+            QMessageBox.information(self, "Retrait", "Versement libre retire avec succes.")
+            self.load_sales(reset=False)
+            return
+
+        locations, currencies = [], []
+        try:
+            if hasattr(self.manager, 'treasury'):
+                locations = self.manager.treasury.get_all_locations(only_active=True) or []
+            if hasattr(self.manager, 'currencies'):
+                currencies = self.manager.currencies.get_all_currencies() or []
+        except Exception:
+            locations, currencies = [], []
+        if not currencies:
+            currencies = [{'id': 1, 'code': 'DZD'}]
+        currencies = sorted(
+            currencies,
+            key=lambda curr: 0 if str(curr.get('code') or '').upper() == 'DZD' else 1,
+        )
+
+        selected_deposit = dict(payment)
+        selected_deposit['remaining_amount'] = remaining_amount
+        selected_deposit['payment_type'] = FREE_VERSEMENT_DOCUMENT_TYPE
+        selected_deposit['document_type'] = FREE_VERSEMENT_DOCUMENT_TYPE
+
+        dialog = TransactionDialog(
+            'WITHDRAWAL',
+            locations,
+            currencies,
+            available_deposits=[selected_deposit],
+            parent=self,
+        )
+        if dialog.exec() != QDialog.Accepted:
+            return
+
+        data = dialog.get_data()
+        if data.get('amount', 0) <= 0 or not data.get('selected_deposits'):
+            QMessageBox.warning(self, "Retrait", "Montant invalide ou aucun versement selectionne.")
+            return
+
+        cash_transaction = None
+        if data.get('apply_caisse') and data.get('location_id'):
+            cash_transaction = {
+                'location_id': data.get('location_id'),
+                'currency_id': data.get('currency_id') or 1,
+                'description': f"Restitution Versement libre | {data.get('notes') or ''}".strip(" |"),
+            }
+
+        withdrawal_id = self.manager.client_payments.withdraw_deposits(
+            client_id=client_id,
+            selected_deposits=data['selected_deposits'],
+            amount=data['amount'],
+            user_id=active_user_id.get(),
+            notes=data.get('notes') or '',
+            cash_transaction=cash_transaction,
+        )
+        if not withdrawal_id:
+            QMessageBox.warning(self, "Retrait", "Impossible d'enregistrer le retrait du versement libre.")
+            return
+
+        QMessageBox.information(self, "Retrait", "Versement libre retire avec succes.")
+        self.load_sales(reset=False)
 
     def retour_sale(self, sale_id: int):
         reply = QMessageBox.question(

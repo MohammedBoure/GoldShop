@@ -26,7 +26,6 @@ from ui.widgets.sales.sales.daily_sales_ui import DailySalesUI, SalesPeriodDialo
 from ui.widgets.sales.sales.invoice_dialogs import AddNoteDialog, InvoiceItemsDialog
 from ui.widgets.sales.sales.payment_history_dialog import PaymentHistoryDialog, VersementEntryDialog
 from ui.widgets.sales.sales.sale_details_dialog import SaleDetailsDialog
-from ui.tools.versement_receipt_numbers import ManualReceiptNumberDialog
 
 
 class QtWidgetTestCase(unittest.TestCase):
@@ -156,7 +155,18 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
         self.assertEqual(view.current_page, 3)
         view._fetch_sales_activity.assert_not_called()
 
-    def test_print_versement_receipt_prompts_and_saves_manual_number(self):
+    def test_numeric_top_level_versement_number_is_displayed_with_v_prefix(self):
+        row = {
+            "document_number": "7",
+            "document_sequence": 2,
+            "versement_id": 7,
+        }
+
+        number = DailySalesActions._top_level_versement_number(row)
+
+        self.assertEqual(number, "V-000002")
+
+    def test_print_versement_receipt_generates_pdf_without_manual_number_prompt(self):
         details = {
             "id": 321,
             "client_name": "Aya",
@@ -174,16 +184,12 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
                 "weight": 0.5,
             }],
         }
-        client_payments = SimpleNamespace(update_versement_manual_receipt_number=MagicMock(return_value=True))
         view = type("DailySalesViewDouble", (DailySalesActions,), {})()
         view.manager = SimpleNamespace(
             sales=SimpleNamespace(get_sale_details=MagicMock(return_value=details)),
-            client_payments=client_payments,
         )
 
         with tempfile.TemporaryDirectory() as directory, patch(
-            "ui.tools.versement_receipt_numbers.ManualReceiptNumberDialog",
-        ) as number_dialog, patch(
             "ui.widgets.sales.sales.daily_sales_actions.PdfHelper.load_pdf_config",
             return_value=({"invoice_path": directory}, {}),
         ), patch(
@@ -192,37 +198,177 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
         ) as generate, patch(
             "ui.widgets.sales.sales.daily_sales_actions.QDesktopServices.openUrl",
         ):
-            number_dialog.return_value.exec.return_value = QDialog.Accepted
-            number_dialog.return_value.manual_number.return_value = "REF-77"
             DailySalesActions.print_versement_receipt(view, 321)
 
-        client_payments.update_versement_manual_receipt_number.assert_called_once_with(8, "REF-77")
         data = generate.call_args.args[0]
-        self.assertEqual(data["manual_receipt_number"], "REF-77")
-        self.assertEqual(data["versements"][0]["manual_receipt_number"], "REF-77")
         self.assertEqual(data["total_paid"], 5000)
         self.assertEqual(data["remaining_amount"], 15000)
         self.assertEqual(data["remaining_weight"], 1.5)
 
-    def test_manual_receipt_number_dialog_has_numpad_and_keyboard_actions(self):
-        dialog = ManualReceiptNumberDialog("12")
-        self.addCleanup(dialog.close)
+    def test_print_free_versement_receipt_uses_free_receipt_template(self):
+        payment = {
+            "id": 44,
+            "client_id": 2,
+            "client_name": "Aya",
+            "phone": "0555",
+            "document_type": "VERSEMENT_LIBRE",
+            "payment_type": "VERSEMENT_LIBRE",
+            "versement_operation_id": 14,
+            "operation_number": "VL-000014",
+            "amount": 6000,
+            "remaining_amount": 6000,
+        }
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.manager = SimpleNamespace()
 
-        with patch("ui.tools.versement_receipt_numbers.VirtualNumpad") as numpad:
-            pad = numpad.return_value
-            pad.exec.return_value = QDialog.Accepted
-            pad.get_value.return_value = "007"
-            dialog._open_numpad()
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "ui.widgets.sales.sales.daily_sales_actions.PdfHelper.load_pdf_config",
+            return_value=({"invoice_path": directory}, {}),
+        ), patch(
+            "ui.widgets.sales.sales.daily_sales_actions.ReceiptGenerator.generate_global_versement_receipt",
+            return_value=os.path.join(directory, "free.pdf"),
+        ) as generate, patch(
+            "ui.widgets.sales.sales.daily_sales_actions.QDesktopServices.openUrl",
+        ):
+            DailySalesActions.print_free_versement_receipt(view, payment)
 
-        self.assertEqual(dialog.manual_number(), "007")
+        data = generate.call_args.args[0]
+        self.assertEqual(data["customer_name"], "Aya")
+        self.assertIn("payment_date", data["versements"][0])
+        self.assertEqual(data["versements"][0]["used_amount"], 0)
+        self.assertEqual(data["versements"][0]["remaining_amount"], 6000)
+        self.assertEqual(data["versements"][0]["document_type"], "VERSEMENT_LIBRE")
 
-        with patch("ui.tools.versement_receipt_numbers.VirtualKeyboardDialog") as keyboard:
-            dialog._open_keyboard()
+    def test_print_free_versement_receipt_accepts_activity_marked_row(self):
+        payment = {
+            "id": 45,
+            "client_id": 2,
+            "client_name": "Aya",
+            "phone": "0555",
+            "activity_document_type": "VERSEMENT_LIBRE",
+            "is_free_versement_activity": True,
+            "operation_number": "VL-000045",
+            "display_paid_amount": 7000,
+            "remaining_amount": 7000,
+        }
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.manager = SimpleNamespace()
 
-        keyboard.assert_called_once_with(dialog)
-        keyboard.return_value.show.assert_called_once_with()
-        keyboard.return_value.raise_.assert_called_once_with()
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "ui.widgets.sales.sales.daily_sales_actions.PdfHelper.load_pdf_config",
+            return_value=({"invoice_path": directory}, {}),
+        ), patch(
+            "ui.widgets.sales.sales.daily_sales_actions.ReceiptGenerator.generate_global_versement_receipt",
+            return_value=os.path.join(directory, "free.pdf"),
+        ) as generate, patch(
+            "ui.widgets.sales.sales.daily_sales_actions.QDesktopServices.openUrl",
+        ), patch(
+            "ui.widgets.sales.sales.daily_sales_actions.QMessageBox.information",
+        ) as information:
+            DailySalesActions.print_free_versement_receipt(view, payment)
 
+        information.assert_not_called()
+        data = generate.call_args.args[0]
+        self.assertEqual(data["customer_name"], "Aya")
+        self.assertEqual(data["versements"][0]["amount"], 7000)
+        self.assertEqual(data["versements"][0]["operation_number"], "VL-000045")
+
+    def test_print_free_versement_receipt_accepts_legacy_vrs_free_row_with_zero_links(self):
+        payment = {
+            "id": 46,
+            "client_id": "2",
+            "client_name": "Aya",
+            "phone": "0555",
+            "sale_id": "0",
+            "inventory_id": "0",
+            "operation_number": "VRS-000046",
+            "amount": 8000,
+            "remaining_amount": 8000,
+        }
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.manager = SimpleNamespace()
+
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "ui.widgets.sales.sales.daily_sales_actions.PdfHelper.load_pdf_config",
+            return_value=({"invoice_path": directory}, {}),
+        ), patch(
+            "ui.widgets.sales.sales.daily_sales_actions.ReceiptGenerator.generate_global_versement_receipt",
+            return_value=os.path.join(directory, "free.pdf"),
+        ) as generate, patch(
+            "ui.widgets.sales.sales.daily_sales_actions.QDesktopServices.openUrl",
+        ), patch(
+            "ui.widgets.sales.sales.daily_sales_actions.QMessageBox.information",
+        ) as information:
+            DailySalesActions.print_free_versement_receipt(view, payment)
+
+        information.assert_not_called()
+        data = generate.call_args.args[0]
+        self.assertEqual(data["versements"][0]["operation_number"], "VRS-000046")
+        self.assertEqual(data["versements"][0]["document_type"], "VERSEMENT_LIBRE")
+        self.assertEqual(data["versements"][0]["payment_type"], "VERSEMENT_LIBRE")
+
+    def test_print_free_versement_receipt_routes_product_activity_to_product_receipt(self):
+        payment = {
+            "id": 321,
+            "client_id": 2,
+            "client_name": "Aya",
+            "activity_document_type": "VERSEMENT_PRODUIT",
+            "is_payment_activity": True,
+            "amount": 5000,
+        }
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.manager = SimpleNamespace()
+        view.print_versement_receipt = MagicMock()
+
+        with patch("ui.widgets.sales.sales.daily_sales_actions.QMessageBox.information") as information:
+            DailySalesActions.print_free_versement_receipt(view, payment)
+
+        view.print_versement_receipt.assert_called_once_with(321)
+        information.assert_not_called()
+
+    def test_withdraw_free_versement_uses_selected_free_balance(self):
+        payment = {
+            "id": 44,
+            "client_id": 2,
+            "client_name": "Aya",
+            "document_type": "VERSEMENT_LIBRE",
+            "payment_type": "VERSEMENT_LIBRE",
+            "amount": 6000,
+            "remaining_amount": 2500,
+        }
+        client_payments = SimpleNamespace(withdraw_deposits=MagicMock(return_value=91))
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.manager = SimpleNamespace(
+            client_payments=client_payments,
+            treasury=SimpleNamespace(get_all_locations=MagicMock(return_value=[{"id": 3, "name": "Caisse", "type": "REGISTER"}])),
+            currencies=SimpleNamespace(get_all_currencies=MagicMock(return_value=[{"id": 1, "code": "DZD"}])),
+        )
+        view.load_sales = MagicMock()
+        dialog = MagicMock()
+        dialog.exec.return_value = QDialog.Accepted
+        dialog.get_data.return_value = {
+            "amount": 2500,
+            "currency_id": 1,
+            "notes": "retour",
+            "apply_caisse": True,
+            "location_id": 3,
+            "selected_deposits": [payment],
+        }
+
+        with (
+            patch("ui.widgets.sales.sales.daily_sales_actions.TransactionDialog", return_value=dialog),
+            patch("ui.widgets.sales.sales.daily_sales_actions.QMessageBox.information"),
+        ):
+            DailySalesActions.withdraw_free_versement(view, payment)
+
+        kwargs = client_payments.withdraw_deposits.call_args.kwargs
+        self.assertEqual(kwargs["client_id"], 2)
+        self.assertEqual(kwargs["amount"], 2500)
+        self.assertEqual(kwargs["selected_deposits"], [payment])
+        self.assertEqual(kwargs["cash_transaction"]["location_id"], 3)
+        self.assertEqual(kwargs["cash_transaction"]["currency_id"], 1)
+        self.assertIn("Restitution Versement libre", kwargs["cash_transaction"]["description"])
+        view.load_sales.assert_called_once_with(reset=False)
 
 class SaleDetailsDialogBehaviorTests(QtWidgetTestCase):
     def test_sale_details_renders_inventory_context_for_sold_item(self):
@@ -312,6 +458,89 @@ class InvoiceDialogsBehaviorTests(QtWidgetTestCase):
         self.assertFalse(dialog.should_show_history())
         self.assertNotIn("custom_note", sale["items"][0])
 
+    def test_invoice_dialog_hides_full_initial_payment_from_history(self):
+        manager = SimpleNamespace(invoice_notes=SimpleNamespace(get_all_notes=lambda: []))
+        sale = {
+            "id": 3,
+            "sale_date": datetime.datetime(2026, 5, 24, 9, 0),
+            "final_amount": 20000,
+            "paid_amount": 20000,
+            "remaining_amount": 0,
+            "remaining_weight": 0,
+            "total_weight": 2.0,
+            "payment_status": "Paid",
+            "items": [{"item_name": "Ring"}],
+            "payments_history": [{
+                "id": 9,
+                "document_type": "VERSEMENT_PRODUIT",
+                "payment_type": "PAIEMENT_FACTURE",
+                "payment_date": datetime.datetime(2026, 5, 24, 9, 0),
+                "amount": 20000,
+                "weight": 2.0,
+                "operation_number": "VRS-000009",
+            }],
+        }
+
+        with patch(
+            "ui.widgets.sales.sales.invoice_dialogs.PdfHelper.load_pdf_config",
+            return_value=({}, {"display": {"show_history": True}}),
+        ):
+            dialog = InvoiceItemsDialog(sale, manager)
+        self.addCleanup(dialog.close)
+
+        self.assertFalse(dialog.chk_show_history.isEnabled())
+        self.assertFalse(dialog.should_show_history())
+        self.assertEqual(dialog.get_printable_payment_history(), [])
+
+    def test_invoice_dialog_keeps_real_partial_facture_versement_history(self):
+        manager = SimpleNamespace(invoice_notes=SimpleNamespace(get_all_notes=lambda: []))
+        sale = {
+            "id": 3,
+            "sale_date": datetime.datetime(2026, 5, 24, 9, 0),
+            "final_amount": 20000,
+            "paid_amount": 20000,
+            "remaining_amount": 0,
+            "remaining_weight": 0,
+            "total_weight": 2.0,
+            "payment_status": "Paid",
+            "items": [{"item_name": "Ring"}],
+            "payments_history": [
+                {
+                    "id": 9,
+                    "document_type": "VERSEMENT_PRODUIT",
+                    "payment_type": "ACOMPTE_PRODUIT",
+                    "payment_date": datetime.datetime(2026, 5, 24, 9, 0),
+                    "amount": 5000,
+                    "weight": 0.5,
+                },
+                {
+                    "id": 10,
+                    "document_type": "VERSEMENT_LIBRE",
+                    "payment_type": "VERSEMENT_LIBRE",
+                    "payment_date": datetime.datetime(2026, 5, 24, 9, 0),
+                    "amount": 3000,
+                },
+                {
+                    "id": 11,
+                    "document_type": "CREDIT_CLIENT",
+                    "payment_type": "LEGACY_CLIENT_CREDIT",
+                    "payment_date": datetime.datetime(2026, 5, 24, 9, 0),
+                    "amount": 2000,
+                },
+            ],
+        }
+
+        with patch(
+            "ui.widgets.sales.sales.invoice_dialogs.PdfHelper.load_pdf_config",
+            return_value=({}, {"display": {"show_history": True}}),
+        ):
+            dialog = InvoiceItemsDialog(sale, manager)
+        self.addCleanup(dialog.close)
+
+        self.assertTrue(dialog.chk_show_history.isEnabled())
+        self.assertTrue(dialog.should_show_history())
+        self.assertEqual([payment["id"] for payment in dialog.get_printable_payment_history()], [9])
+
     def test_adding_note_updates_each_item_selector(self):
         note_store = SimpleNamespace(add_note=MagicMock(return_value=True))
         inputs = [MagicMock(), MagicMock()]
@@ -347,7 +576,8 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         payment = {
             "id": 12,
             "operation_number": "VRS-000003",
-            "manual_receipt_number": "REF-12",
+            "document_type": "VERSEMENT_PRODUIT",
+            "payment_type": "ACOMPTE_PRODUIT",
             "payment_date": datetime.datetime(2026, 5, 24, 13, 15),
             "amount": 9000,
             "weight": 1.25,
@@ -355,14 +585,21 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         }
         manager = SimpleNamespace(
             sales=SimpleNamespace(
-                get_sale_details=lambda _sale_id: {"client_name": "Aya", "payments_history": [payment]}
+                get_sale_details=lambda _sale_id: {
+                    "client_name": "Aya",
+                    "final_amount": 20000,
+                    "paid_amount": 9000,
+                    "remaining_amount": 11000,
+                    "payment_status": "Partial",
+                    "payments_history": [payment],
+                }
             )
         )
 
         dialog = PaymentHistoryDialog(321, manager)
         self.addCleanup(dialog.close)
 
-        self.assertEqual(dialog.table.item(0, 0).text(), "VRS-000003 / REF-12\nPaiement #12")
+        self.assertEqual(dialog.table.item(0, 0).text(), "VRS-000003\nPaiement #12")
         self.assertEqual(dialog.table.item(0, 1).text(), "2026-05-24 13:15")
         self.assertIn("Vente #00321", dialog.windowTitle())
 
@@ -404,7 +641,7 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.addCleanup(dialog.close)
 
         self.assertTrue(dialog.btn_add_versement.isEnabled())
-        self.assertIn("facture", dialog.btn_add_versement.text().lower())
+        self.assertIn("produit", dialog.btn_add_versement.text().lower())
         self.assertTrue(dialog.windowState() & Qt.WindowMaximized)
         self.assertIn("Reste", dialog.lbl_remaining.text())
         self.assertEqual(dialog.items_table.rowCount(), 1)
@@ -531,7 +768,14 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
             remaining_amount=10000,
             remaining_weight=1.0,
             items=[{"item_name": "Bague", "sold_weight": 2.0, "sold_price": 20000, "item_paid_weight": 1.0}],
-            payments_history=[{"id": 3, "amount": 5000, "weight": 0.5, "payment_date": "2026-05-30"}],
+            payments_history=[{
+                "id": 3,
+                "amount": 5000,
+                "weight": 0.5,
+                "payment_date": "2026-05-30",
+                "document_type": "VERSEMENT_PRODUIT",
+                "payment_type": "ACOMPTE_PRODUIT",
+            }],
         )
         sales = SimpleNamespace(
             get_sale_details=MagicMock(side_effect=[details, updated]),
@@ -572,9 +816,113 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.assertEqual(dialog.items_table.item(0, 3).text(), "1.000 g")
         self.assertEqual(dialog.items_table.item(0, 4).text(), "1.000 g")
 
-    def test_add_free_versement_uses_client_payment_manager(self):
+    def test_full_initial_facture_does_not_show_fake_versement_history(self):
+        details = {
+            "id": 321,
+            "client_id": 8,
+            "client_name": "Aya",
+            "sale_date": datetime.datetime(2026, 5, 24, 9, 0),
+            "final_amount": 20000,
+            "paid_amount": 20000,
+            "remaining_amount": 0,
+            "remaining_weight": 0,
+            "total_weight": 2.0,
+            "payment_status": "Paid",
+            "items": [{"item_name": "Bague", "sold_weight": 2.0, "sold_price": 20000, "item_paid_weight": 2.0}],
+            "payments_history": [{
+                "id": 5,
+                "document_type": "VERSEMENT_PRODUIT",
+                "payment_type": "PAIEMENT_FACTURE",
+                "payment_date": datetime.datetime(2026, 5, 24, 9, 0),
+                "amount": 20000,
+                "weight": 2.0,
+            }],
+        }
+        manager = SimpleNamespace(sales=SimpleNamespace(get_sale_details=MagicMock(return_value=details)))
+
+        dialog = PaymentHistoryDialog(321, manager)
+        self.addCleanup(dialog.close)
+
+        self.assertEqual(dialog.table.rowCount(), 0)
+        self.assertFalse(dialog.btn_add_versement.isEnabled())
+        self.assertFalse(dialog.btn_print.isEnabled())
+        self.assertIn("sans versement produit", dialog.lbl_empty.text())
+
+    def test_paid_partial_facture_keeps_product_versement_history(self):
+        details = {
+            "id": 321,
+            "client_id": 8,
+            "client_name": "Aya",
+            "sale_date": datetime.datetime(2026, 5, 24, 9, 0),
+            "final_amount": 20000,
+            "paid_amount": 20000,
+            "remaining_amount": 0,
+            "remaining_weight": 0,
+            "total_weight": 2.0,
+            "payment_status": "Paid",
+            "items": [{"item_name": "Bague", "sold_weight": 2.0, "sold_price": 20000, "item_paid_weight": 2.0}],
+            "payments_history": [
+                {
+                    "id": 5,
+                    "document_type": "VERSEMENT_PRODUIT",
+                    "payment_type": "ACOMPTE_PRODUIT",
+                    "payment_date": datetime.datetime(2026, 5, 24, 9, 0),
+                    "amount": 5000,
+                    "weight": 0.5,
+                },
+                {
+                    "id": 6,
+                    "document_type": "VERSEMENT_PRODUIT",
+                    "payment_type": "PAIEMENT_FACTURE",
+                    "payment_date": datetime.datetime(2026, 5, 30, 11, 0),
+                    "amount": 15000,
+                    "weight": 1.5,
+                },
+            ],
+        }
+        manager = SimpleNamespace(sales=SimpleNamespace(get_sale_details=MagicMock(return_value=details)))
+
+        dialog = PaymentHistoryDialog(321, manager)
+        self.addCleanup(dialog.close)
+
+        self.assertEqual(dialog.table.rowCount(), 2)
+        self.assertIn("Versement sur produit", dialog.table.item(1, 2).text())
+        self.assertTrue(dialog.btn_print.isEnabled())
+
+    def test_credit_client_history_uses_credit_labels_and_disables_versement_print(self):
+        details = {
+            "id": 321,
+            "client_id": 8,
+            "client_name": "Aya",
+            "source_type": "LEGACY_CLIENT_CREDIT",
+            "final_amount": 20000,
+            "paid_amount": 5000,
+            "remaining_amount": 15000,
+            "remaining_weight": 1.5,
+            "total_weight": 2.0,
+            "payment_status": "Partial",
+            "payments_history": [{
+                "id": 5,
+                "document_type": "CREDIT_CLIENT",
+                "payment_type": "LEGACY_CLIENT_CREDIT",
+                "payment_date": datetime.datetime(2026, 5, 24, 9, 0),
+                "amount": 5000,
+                "weight": 0.5,
+            }],
+        }
+        manager = SimpleNamespace(sales=SimpleNamespace(get_sale_details=MagicMock(return_value=details)))
+
+        dialog = PaymentHistoryDialog(321, manager)
+        self.addCleanup(dialog.close)
+
+        self.assertIn("credit", dialog.btn_add_versement.text().lower())
+        self.assertIn("Reglement credit client", dialog.table.item(0, 2).text())
+        self.assertFalse(dialog.btn_print.isEnabled())
+
+    def test_add_weighted_free_versement_creates_weight_document(self):
         client_payments = SimpleNamespace(
-            add_free_deposit=MagicMock(return_value=88),
+            create_versement=MagicMock(return_value=88),
+            create_free_versement=MagicMock(return_value=77),
             get_payments_by_client=MagicMock(return_value=[]),
         )
         manager = SimpleNamespace(client_payments=client_payments)
@@ -603,11 +951,56 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
             dialog._open_add_versement_dialog()
 
         self.assertTrue(entry_dialog.call_args.kwargs["allow_free"])
-        client_payments.add_free_deposit.assert_called_once()
-        kwargs = client_payments.add_free_deposit.call_args.kwargs
+        client_payments.create_versement.assert_called_once()
+        kwargs = client_payments.create_versement.call_args.kwargs
+        self.assertEqual(kwargs["client_id"], 8)
+        self.assertEqual(kwargs["versement_type"], "VERSEMENT_POIDS")
+        self.assertEqual(kwargs["total_amount"], 2500.0)
+        self.assertEqual(kwargs["total_weight"], 0.25)
+        self.assertEqual(kwargs["initial_payment_amount"], 2500.0)
+        self.assertEqual(kwargs["initial_paid_weight"], 0.25)
+        self.assertEqual(kwargs["metal_purity"], 750.0)
+        self.assertEqual(kwargs["metal_rate_reference"], 10000.0)
+        self.assertIn("Poids acquis", kwargs["notes"])
+        client_payments.create_free_versement.assert_not_called()
+
+    def test_add_free_versement_creates_top_level_free_document(self):
+        client_payments = SimpleNamespace(
+            create_versement=MagicMock(return_value=77),
+            create_free_versement=MagicMock(return_value=88),
+            get_payments_by_client=MagicMock(return_value=[]),
+        )
+        manager = SimpleNamespace(client_payments=client_payments)
+        dialog = PaymentHistoryDialog(None, manager, client_id=8)
+        self.addCleanup(dialog.close)
+
+        with (
+            patch("ui.widgets.sales.sales.payment_history_dialog.VersementEntryDialog") as entry_dialog,
+            patch("ui.widgets.sales.sales.payment_history_dialog.QMessageBox.information"),
+        ):
+            entry_dialog.MODE_SALE = "SALE"
+            entry_dialog.MODE_FREE = "FREE"
+            entry = entry_dialog.return_value
+            entry.exec.return_value = QDialog.Accepted
+            entry.get_payment_data.return_value = {
+                "mode": "FREE",
+                "amount": 2500.0,
+                "current_gold_rate": 10000.0,
+                "purchased_weight": 0.0,
+                "metal_purity_at_payment": 750.0,
+                "track_weight": False,
+                "apply_caisse": False,
+                "notes": "avance",
+            }
+
+            dialog._open_add_versement_dialog()
+
+        client_payments.create_free_versement.assert_called_once()
+        kwargs = client_payments.create_free_versement.call_args.kwargs
         self.assertEqual(kwargs["client_id"], 8)
         self.assertEqual(kwargs["amount"], 2500.0)
-        self.assertIn("Poids acquis", kwargs["notes"])
+        self.assertEqual(kwargs["notes"], "avance")
+        client_payments.create_versement.assert_not_called()
 
     def test_sale_payment_dialog_rejects_free_versement_payload(self):
         details = {
@@ -622,7 +1015,10 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
             "payments_history": [],
         }
         sales = SimpleNamespace(get_sale_details=MagicMock(return_value=details))
-        client_payments = SimpleNamespace(add_free_deposit=MagicMock())
+        client_payments = SimpleNamespace(
+            create_free_versement=MagicMock(),
+            create_versement=MagicMock(),
+        )
         manager = SimpleNamespace(sales=sales, client_payments=client_payments)
         dialog = PaymentHistoryDialog(321, manager)
         self.addCleanup(dialog.close)
@@ -646,11 +1042,18 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
             dialog._open_add_versement_dialog()
 
         warning.assert_called_once()
-        client_payments.add_free_deposit.assert_not_called()
+        client_payments.create_free_versement.assert_not_called()
+        client_payments.create_versement.assert_not_called()
 
     def test_receipt_request_preserves_sale_id_when_delegating_to_parent(self):
         parent = MagicMock()
-        view = SimpleNamespace(parent=lambda: parent, sale_id=321)
+        view = SimpleNamespace(
+            parent=lambda: parent,
+            sale_id=321,
+            versement_id=None,
+            payments=[{"document_type": "VERSEMENT_PRODUIT", "amount": 1000}],
+            _is_credit_source=lambda: False,
+        )
 
         PaymentHistoryDialog.print_receipt_via_parent(view)
 
@@ -676,10 +1079,8 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
                 "weight": 0.5,
             }],
         }
-        client_payments = SimpleNamespace(update_versement_manual_receipt_number=MagicMock(return_value=True))
         manager = SimpleNamespace(
             sales=SimpleNamespace(get_sale_details=MagicMock(return_value=details)),
-            client_payments=client_payments,
         )
         dialog = PaymentHistoryDialog(321, manager)
         self.addCleanup(dialog.close)
@@ -690,8 +1091,6 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
             return path
 
         with tempfile.TemporaryDirectory() as directory, patch(
-            "ui.tools.versement_receipt_numbers.ManualReceiptNumberDialog",
-        ) as number_dialog, patch(
             "ui.widgets.sales.sales.payment_history_dialog.PdfHelper.load_pdf_config",
             return_value=({"invoice_path": directory}, {}),
         ), patch(
@@ -700,14 +1099,9 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         ) as generate, patch(
             "ui.widgets.sales.sales.payment_history_dialog.QDesktopServices.openUrl",
         ) as open_url:
-            number_dialog.return_value.exec.return_value = QDialog.Accepted
-            number_dialog.return_value.manual_number.return_value = "REF-77"
             dialog.print_receipt_via_parent()
 
-        client_payments.update_versement_manual_receipt_number.assert_called_once_with(8, "REF-77")
         data = generate.call_args.args[0]
-        self.assertEqual(data["manual_receipt_number"], "REF-77")
-        self.assertEqual(data["versements"][0]["manual_receipt_number"], "REF-77")
         self.assertEqual(data["total_paid"], 5000)
         self.assertEqual(data["remaining_amount"], 15000)
         self.assertEqual(data["remaining_weight"], 1.5)
