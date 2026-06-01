@@ -51,6 +51,14 @@ SESSION_STATUSES = [
     ("Annule", "CANCELLED"),
 ]
 
+SESSION_TARGET_STATUSES = [
+    ("Brouillon", "DRAFT"),
+    ("Comptage", "COUNTING"),
+    ("Revue", "REVIEW"),
+    ("Cloture", "CLOSED"),
+    ("Annule", "CANCELLED"),
+]
+
 ITEM_STATUSES = [
     ("Tous", None),
     ("Deja controles", "__CHECKED__"),
@@ -454,11 +462,24 @@ class InventoryCountView(QWidget):
             self.session_status.addItem(label, value)
         self.session_search = QLineEdit()
         self.session_search.setPlaceholderText("Numero ou notes...")
-        for widget in (self.session_status, self.session_search):
+        self.session_target_status = QComboBox()
+        for label, value in SESSION_TARGET_STATUSES:
+            self.session_target_status.addItem(label, value)
+        self.btn_apply_session_status = self._button(
+            "Appliquer l'etat",
+            "fa5s.exchange-alt",
+            "inventory_count_status",
+            primary=True,
+        )
+        for widget in (self.session_status, self.session_search, self.session_target_status):
             apply_touch_input_defaults(widget)
         filter_layout.addWidget(QLabel("Sessions"))
+        filter_layout.addWidget(QLabel("Filtrer par etat"))
         filter_layout.addWidget(self.session_status)
         filter_layout.addWidget(self.session_search)
+        filter_layout.addWidget(QLabel("Nouvel etat"))
+        filter_layout.addWidget(self.session_target_status)
+        filter_layout.addWidget(self.btn_apply_session_status)
         layout.addWidget(filters)
 
         self.sessions_table = QTableWidget(0, 10)
@@ -556,7 +577,7 @@ class InventoryCountView(QWidget):
         self.count_lists_tabs.setDocumentMode(True)
         self.checked_items_table = self._create_count_items_table()
         self.remaining_items_table = self._create_count_items_table()
-        self.count_lists_tabs.addTab(self.checked_items_table, qta.icon("fa5s.check-circle"), "Scannes")
+        self.count_lists_tabs.addTab(self.checked_items_table, qta.icon("fa5s.check-circle"), "Produits scannes")
         self.count_lists_tabs.addTab(self.remaining_items_table, qta.icon("fa5s.hourglass-half"), "Restants")
         layout.addWidget(self.count_lists_tabs, 1)
         return page
@@ -750,6 +771,7 @@ class InventoryCountView(QWidget):
         self.btn_new.clicked.connect(self.new_session)
         self.btn_refresh.clicked.connect(self.refresh_data)
         self.btn_open_session.clicked.connect(self.open_selected_session)
+        self.btn_apply_session_status.clicked.connect(self.apply_session_status)
         self.btn_back_sessions.clicked.connect(self.back_to_sessions)
         self.session_status.currentIndexChanged.connect(self.refresh_data)
         self.session_search.returnPressed.connect(self.refresh_data)
@@ -847,11 +869,18 @@ class InventoryCountView(QWidget):
             self._update_actions()
             return
         self.current_session = dict(session)
+        self._sync_session_status_editor()
         if self.stack.currentIndex() == 1:
             self._load_session_details(int(session["id"]))
         else:
             self._update_summary()
             self._update_actions()
+
+    def _sync_session_status_editor(self):
+        status = str((self.current_session or {}).get("status") or "").upper()
+        index = self.session_target_status.findData(status)
+        if index >= 0:
+            self.session_target_status.setCurrentIndex(index)
 
     def open_selected_session(self):
         session = self._selected_session() or self.current_session
@@ -901,6 +930,7 @@ class InventoryCountView(QWidget):
         except Exception:
             session = self.current_session
         self.current_session = dict(session or {})
+        self._sync_session_status_editor()
         self._update_summary()
         self.refresh_items()
         self._update_actions()
@@ -1359,6 +1389,35 @@ class InventoryCountView(QWidget):
         self.refresh_data()
         self.open_selected_session()
 
+    def apply_session_status(self):
+        session_id = self.current_session_id()
+        if not session_id:
+            QMessageBox.warning(self, "Inventaire physique", "Veuillez selectionner une session.")
+            return
+        target_status = self.session_target_status.currentData()
+        if not target_status:
+            return
+        current_status = str((self.current_session or {}).get("status") or "").upper()
+        if current_status == target_status:
+            return
+        target_label = self.session_target_status.currentText()
+        reply = QMessageBox.question(
+            self,
+            "Inventaire physique",
+            f"Changer l'etat de la session vers {target_label} ?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        ok = self._service().set_session_status(session_id, target_status, user_id=self._user_id())
+        if not ok:
+            QMessageBox.critical(self, "Inventaire physique", "Impossible de changer l'etat de la session.")
+            return
+        self.refresh_data()
+        if self.stack.currentIndex() == 1:
+            self._load_session_details(session_id)
+
     def start_session(self):
         self._call_session_action("start_session", "Demarrer cette session ?")
 
@@ -1582,4 +1641,5 @@ class InventoryCountView(QWidget):
         open_for_count = has_session and status in {"DRAFT", "COUNTING", "REVIEW"}
 
         self.btn_open_session.setEnabled(has_session)
+        self.btn_apply_session_status.setEnabled(has_session)
         self.btn_scan.setEnabled(open_for_count)

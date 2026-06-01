@@ -29,6 +29,7 @@ class InventoryCountUiAccessTests(unittest.TestCase):
             "inventory_count_view",
             "inventory_count_create",
             "inventory_count_count",
+            "inventory_count_status",
             "inventory_count_extra",
             "inventory_count_review",
             "inventory_count_close",
@@ -92,6 +93,7 @@ class InventoryCountUiAccessTests(unittest.TestCase):
             self.assertFalse(hasattr(view, "btn_create_from_extra"))
             self.assertEqual(view.btn_new.property("permission_key"), "inventory_count_create")
             self.assertEqual(view.btn_scan.property("permission_key"), "inventory_count_count")
+            self.assertEqual(view.btn_apply_session_status.property("permission_key"), "inventory_count_status")
 
             view.refresh_data()
             self.assertEqual(view.sessions_table.rowCount(), 1)
@@ -184,13 +186,66 @@ class InventoryCountUiAccessTests(unittest.TestCase):
             self.assertTrue(all(call.get("status") is None for call in calls))
             self.assertEqual(view.checked_items_table.rowCount(), 1)
             self.assertEqual(view.remaining_items_table.rowCount(), 1)
-            self.assertEqual(view.count_lists_tabs.tabText(0), "Scannes")
+            self.assertEqual(view.count_lists_tabs.tabText(0), "Produits scannes")
             self.assertEqual(view.count_lists_tabs.tabText(1), "Restants")
             self.assertIn("Atelier test", view.checked_items_table.item(0, 5).text())
             self.assertIn("Imp 750", view.checked_items_table.item(0, 4).text())
             self.assertIn("15.00 %", view.checked_items_table.item(0, 11).text())
             self.assertIn("Fournisseur test", view.remaining_items_table.item(0, 5).text())
         finally:
+            view.deleteLater()
+
+    def test_session_status_editor_calls_status_service(self):
+        from PySide6.QtWidgets import QMessageBox
+
+        from ui.widgets.inventory_count import InventoryCountView
+
+        session = {
+            "id": 1,
+            "display_number": "INV-CNT-000001",
+            "status": "DRAFT",
+            "expected_item_count": 1,
+            "counted_item_count": 0,
+            "missing_item_count": 0,
+            "different_item_count": 0,
+            "extra_item_count": 0,
+            "expected_weight": 5,
+            "counted_weight": 0,
+            "started_at": "2026-06-01 10:00",
+        }
+        calls = []
+
+        def set_session_status(count_id, status, user_id=None):
+            calls.append((count_id, status, user_id))
+            session["status"] = status
+            return True
+
+        inventory_counts = SimpleNamespace(
+            list_sessions=lambda **_kwargs: [session],
+            get_session=lambda _count_id: session,
+            get_count_items=lambda *_args, **_kwargs: [],
+            get_extra_items=lambda *_args, **_kwargs: [],
+            get_adjustments=lambda *_args, **_kwargs: [],
+            set_session_status=set_session_status,
+        )
+        manager = SimpleNamespace(
+            inventory_counts=inventory_counts,
+            storage_locations=SimpleNamespace(get_all_locations=lambda: []),
+        )
+        original_question = QMessageBox.question
+        QMessageBox.question = staticmethod(lambda *_args, **_kwargs: QMessageBox.Yes)
+
+        view = InventoryCountView(manager, {"id": 7, "role": "Admin"})
+        try:
+            view.refresh_data()
+            index = view.session_target_status.findData("COUNTING")
+            view.session_target_status.setCurrentIndex(index)
+            view.apply_session_status()
+
+            self.assertEqual(calls, [(1, "COUNTING", 7)])
+            self.assertIn("Comptage", view.detail_title.text())
+        finally:
+            QMessageBox.question = original_question
             view.deleteLater()
 
     def test_barcode_scan_displays_product_details_and_selects_counted_row(self):

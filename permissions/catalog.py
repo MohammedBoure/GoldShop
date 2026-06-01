@@ -119,6 +119,7 @@ PERMISSION_TREE = [
             {"key": "inventory_count_view", "label": "Consulter inventaires physiques", "icon": "fa5s.eye"},
             {"key": "inventory_count_create", "label": "Creer session inventaire", "icon": "fa5s.plus-circle"},
             {"key": "inventory_count_count", "label": "Compter articles", "icon": "fa5s.barcode"},
+            {"key": "inventory_count_status", "label": "Changer etat session inventaire", "icon": "fa5s.exchange-alt"},
             {"key": "inventory_count_extra", "label": "Declarer element en trop", "icon": "fa5s.plus-square"},
             {"key": "inventory_count_review", "label": "Mettre en revue inventaire", "icon": "fa5s.tasks"},
             {"key": "inventory_count_close", "label": "Cloturer ou annuler inventaire", "icon": "fa5s.check-circle"},
