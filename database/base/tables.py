@@ -1180,6 +1180,60 @@ PAYMENT_TABLE_QUERIES = [
     """ALTER TABLE ClientVersementPayments ADD CONSTRAINT fk_client_versement_payments_legacy_client_payment FOREIGN KEY (legacy_client_payment_id) REFERENCES ClientPayments(id) ON DELETE SET NULL;""",
     """ALTER TABLE ClientVersementPayments ADD CONSTRAINT fk_client_versement_payments_user FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE SET NULL;""",
 
+    """CREATE TABLE IF NOT EXISTS ClientCommandPayments (
+        id INT PRIMARY KEY AUTO_INCREMENT,
+        command_id INT NOT NULL,
+        payment_date DATETIME DEFAULT CURRENT_TIMESTAMP,
+        amount DECIMAL(15, 2) NOT NULL DEFAULT 0,
+        currency_id INT NOT NULL DEFAULT 1,
+        exchange_rate_at_time DECIMAL(15, 4) NOT NULL DEFAULT 1.0000,
+        amount_base DECIMAL(15, 2) NOT NULL DEFAULT 0,
+        payment_method VARCHAR(50) NULL,
+        source_type ENUM('CASH', 'MULTI_CURRENCY', 'VERSEMENT_LIBRE', 'TPE', 'CORRECTION', 'OTHER')
+            NOT NULL DEFAULT 'CASH',
+        source_free_versement_id INT NULL,
+        source_client_payment_id INT NULL,
+        money_transaction_id INT NULL,
+        notes TEXT NULL,
+        user_id INT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_client_command_payments_command (command_id, payment_date),
+        INDEX idx_client_command_payments_source_free (source_free_versement_id),
+        INDEX idx_client_command_payments_source_client_payment (source_client_payment_id),
+        INDEX idx_client_command_payments_money_transaction (money_transaction_id),
+        FOREIGN KEY (command_id) REFERENCES ClientCommands(id) ON DELETE CASCADE,
+        FOREIGN KEY (currency_id) REFERENCES Currencies(id),
+        FOREIGN KEY (source_free_versement_id) REFERENCES ClientVersements(id) ON DELETE SET NULL,
+        FOREIGN KEY (source_client_payment_id) REFERENCES ClientPayments(id) ON DELETE SET NULL,
+        FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE SET NULL
+    );""",
+    """ALTER TABLE ClientCommandPayments ADD COLUMN payment_date DATETIME DEFAULT CURRENT_TIMESTAMP AFTER command_id;""",
+    """ALTER TABLE ClientCommandPayments ADD COLUMN amount DECIMAL(15, 2) NOT NULL DEFAULT 0 AFTER payment_date;""",
+    """ALTER TABLE ClientCommandPayments ADD COLUMN currency_id INT NOT NULL DEFAULT 1 AFTER amount;""",
+    """ALTER TABLE ClientCommandPayments ADD COLUMN exchange_rate_at_time DECIMAL(15, 4) NOT NULL DEFAULT 1.0000 AFTER currency_id;""",
+    """ALTER TABLE ClientCommandPayments ADD COLUMN amount_base DECIMAL(15, 2) NOT NULL DEFAULT 0 AFTER exchange_rate_at_time;""",
+    """ALTER TABLE ClientCommandPayments ADD COLUMN payment_method VARCHAR(50) NULL AFTER amount_base;""",
+    """ALTER TABLE ClientCommandPayments ADD COLUMN source_type
+       ENUM('CASH', 'MULTI_CURRENCY', 'VERSEMENT_LIBRE', 'TPE', 'CORRECTION', 'OTHER')
+       NOT NULL DEFAULT 'CASH' AFTER payment_method;""",
+    """ALTER TABLE ClientCommandPayments ADD COLUMN source_free_versement_id INT NULL AFTER source_type;""",
+    """ALTER TABLE ClientCommandPayments ADD COLUMN source_client_payment_id INT NULL AFTER source_free_versement_id;""",
+    """ALTER TABLE ClientCommandPayments ADD COLUMN money_transaction_id INT NULL AFTER source_client_payment_id;""",
+    """ALTER TABLE ClientCommandPayments ADD COLUMN notes TEXT NULL AFTER money_transaction_id;""",
+    """ALTER TABLE ClientCommandPayments ADD COLUMN user_id INT NULL AFTER notes;""",
+    """ALTER TABLE ClientCommandPayments ADD COLUMN created_at DATETIME DEFAULT CURRENT_TIMESTAMP AFTER user_id;""",
+    """ALTER TABLE ClientCommandPayments ADD COLUMN updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP AFTER created_at;""",
+    """ALTER TABLE ClientCommandPayments ADD INDEX idx_client_command_payments_command (command_id, payment_date);""",
+    """ALTER TABLE ClientCommandPayments ADD INDEX idx_client_command_payments_source_free (source_free_versement_id);""",
+    """ALTER TABLE ClientCommandPayments ADD INDEX idx_client_command_payments_source_client_payment (source_client_payment_id);""",
+    """ALTER TABLE ClientCommandPayments ADD INDEX idx_client_command_payments_money_transaction (money_transaction_id);""",
+    """ALTER TABLE ClientCommandPayments ADD CONSTRAINT fk_client_command_payments_command FOREIGN KEY (command_id) REFERENCES ClientCommands(id) ON DELETE CASCADE;""",
+    """ALTER TABLE ClientCommandPayments ADD CONSTRAINT fk_client_command_payments_currency FOREIGN KEY (currency_id) REFERENCES Currencies(id);""",
+    """ALTER TABLE ClientCommandPayments ADD CONSTRAINT fk_client_command_payments_source_free FOREIGN KEY (source_free_versement_id) REFERENCES ClientVersements(id) ON DELETE SET NULL;""",
+    """ALTER TABLE ClientCommandPayments ADD CONSTRAINT fk_client_command_payments_source_client_payment FOREIGN KEY (source_client_payment_id) REFERENCES ClientPayments(id) ON DELETE SET NULL;""",
+    """ALTER TABLE ClientCommandPayments ADD CONSTRAINT fk_client_command_payments_user FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE SET NULL;""",
+
     """UPDATE ClientPayments cp
        LEFT JOIN Sales s ON cp.sale_id = s.id
        SET cp.document_type = CASE
@@ -1374,6 +1428,8 @@ FINANCIAL_TABLE_QUERIES = [
         related_payment_id INT,
         related_client_versement_id INT NULL,
         related_client_versement_payment_id INT NULL,
+        related_client_command_id INT NULL,
+        related_client_command_payment_id INT NULL,
         transfer_related_id INT,
         user_id INT,
         FOREIGN KEY (location_id) REFERENCES TreasuryLocations(id),
@@ -1386,6 +1442,8 @@ FINANCIAL_TABLE_QUERIES = [
         CONSTRAINT fk_money_transactions_payment FOREIGN KEY (related_payment_id) REFERENCES ClientPayments(id) ON DELETE SET NULL,
         CONSTRAINT fk_money_transactions_client_versement FOREIGN KEY (related_client_versement_id) REFERENCES ClientVersements(id) ON DELETE SET NULL,
         CONSTRAINT fk_money_transactions_client_versement_payment FOREIGN KEY (related_client_versement_payment_id) REFERENCES ClientVersementPayments(id) ON DELETE SET NULL,
+        CONSTRAINT fk_money_transactions_client_command FOREIGN KEY (related_client_command_id) REFERENCES ClientCommands(id) ON DELETE SET NULL,
+        CONSTRAINT fk_money_transactions_client_command_payment FOREIGN KEY (related_client_command_payment_id) REFERENCES ClientCommandPayments(id) ON DELETE SET NULL,
         FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE SET NULL,
         FOREIGN KEY (client_id) REFERENCES Clients(id) ON DELETE SET NULL
     );""",
@@ -1395,27 +1453,37 @@ FINANCIAL_TABLE_QUERIES = [
     """ALTER TABLE MoneyTransactions ADD COLUMN supplier_operation_id INT NULL AFTER related_supplier_transaction_id;""",
     """ALTER TABLE MoneyTransactions ADD COLUMN related_client_versement_id INT NULL AFTER related_payment_id;""",
     """ALTER TABLE MoneyTransactions ADD COLUMN related_client_versement_payment_id INT NULL AFTER related_client_versement_id;""",
+    """ALTER TABLE MoneyTransactions ADD COLUMN related_client_command_id INT NULL AFTER related_client_versement_payment_id;""",
+    """ALTER TABLE MoneyTransactions ADD COLUMN related_client_command_payment_id INT NULL AFTER related_client_command_id;""",
     """ALTER TABLE MoneyTransactions ADD CONSTRAINT fk_money_transactions_client FOREIGN KEY (client_id) REFERENCES Clients(id) ON DELETE SET NULL;""",
     """ALTER TABLE MoneyTransactions ADD CONSTRAINT fk_money_transactions_payment FOREIGN KEY (related_payment_id) REFERENCES ClientPayments(id) ON DELETE SET NULL;""",
     """ALTER TABLE MoneyTransactions ADD CONSTRAINT fk_money_transactions_client_versement FOREIGN KEY (related_client_versement_id) REFERENCES ClientVersements(id) ON DELETE SET NULL;""",
     """ALTER TABLE MoneyTransactions ADD CONSTRAINT fk_money_transactions_client_versement_payment FOREIGN KEY (related_client_versement_payment_id) REFERENCES ClientVersementPayments(id) ON DELETE SET NULL;""",
+    """ALTER TABLE MoneyTransactions ADD CONSTRAINT fk_money_transactions_client_command FOREIGN KEY (related_client_command_id) REFERENCES ClientCommands(id) ON DELETE SET NULL;""",
+    """ALTER TABLE MoneyTransactions ADD CONSTRAINT fk_money_transactions_client_command_payment FOREIGN KEY (related_client_command_payment_id) REFERENCES ClientCommandPayments(id) ON DELETE SET NULL;""",
     """ALTER TABLE ClientVersementPayments ADD CONSTRAINT fk_client_versement_payments_money_transaction FOREIGN KEY (money_transaction_id) REFERENCES MoneyTransactions(id) ON DELETE SET NULL;""",
+    """ALTER TABLE ClientCommandPayments ADD CONSTRAINT fk_client_command_payments_money_transaction FOREIGN KEY (money_transaction_id) REFERENCES MoneyTransactions(id) ON DELETE SET NULL;""",
     """ALTER TABLE MoneyTransactions
        ADD CONSTRAINT fk_money_transactions_supplier_operation
        FOREIGN KEY (supplier_operation_id) REFERENCES SupplierOperations(id) ON DELETE SET NULL;""",
     """ALTER TABLE MoneyTransactions ADD INDEX idx_money_transactions_payment (related_payment_id);""",
     """ALTER TABLE MoneyTransactions ADD INDEX idx_money_transactions_client_versement (related_client_versement_id);""",
     """ALTER TABLE MoneyTransactions ADD INDEX idx_money_transactions_client_versement_payment (related_client_versement_payment_id);""",
+    """ALTER TABLE MoneyTransactions ADD INDEX idx_money_transactions_client_command (related_client_command_id);""",
+    """ALTER TABLE MoneyTransactions ADD INDEX idx_money_transactions_client_command_payment (related_client_command_payment_id);""",
     """ALTER TABLE MoneyTransactions ADD INDEX idx_money_transactions_supplier_operation (supplier_operation_id);""",
     """ALTER TABLE MoneyTransactions ADD INDEX idx_money_transactions_client_operation_type (client_operation_type);""",
     """UPDATE MoneyTransactions mt
        LEFT JOIN ClientPayments cp ON mt.related_payment_id = cp.id
        LEFT JOIN ClientVersementPayments cvp ON mt.related_client_versement_payment_id = cvp.id
        LEFT JOIN ClientVersements cv ON cv.id = COALESCE(mt.related_client_versement_id, cvp.versement_id)
+       LEFT JOIN ClientCommandPayments ccp ON mt.related_client_command_payment_id = ccp.id
+       LEFT JOIN ClientCommands cc ON cc.id = COALESCE(mt.related_client_command_id, ccp.command_id)
        LEFT JOIN Sales s ON mt.related_sale_id = s.id
        SET mt.client_operation_type = CASE
            WHEN mt.transaction_type = 'SALE' THEN 'FACTURE_VENTE'
            WHEN cv.id IS NOT NULL THEN cv.versement_type
+           WHEN cc.id IS NOT NULL THEN 'CLIENT_COMMAND'
            WHEN cp.document_type IN ('VERSEMENT_LIBRE', 'VERSEMENT_PRODUIT', 'CREDIT_CLIENT')
                THEN cp.document_type
            WHEN COALESCE(s.source_type, '') IN ('LEGACY_CLIENT_CREDIT', 'LEGACY_OPENING_BALANCE')

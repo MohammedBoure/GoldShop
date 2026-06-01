@@ -516,11 +516,45 @@ class ClientCommandSchemaTests(unittest.TestCase):
         self.assertIn("idx_client_commands_expected_delivery", sales_sql)
         self.assertIn("ALTER TABLE ClientCommands ADD COLUMN product_payload_json", sales_sql)
 
+    def test_schema_defines_command_payments_and_cashbox_links(self):
+        payment_sql = "\n".join(PAYMENT_TABLE_QUERIES)
+        financial_sql = "\n".join(FINANCIAL_TABLE_QUERIES)
+
+        self.assertIn("CREATE TABLE IF NOT EXISTS ClientCommandPayments", payment_sql)
+        for column in (
+            "command_id INT NOT NULL",
+            "payment_date DATETIME DEFAULT CURRENT_TIMESTAMP",
+            "amount DECIMAL(15, 2) NOT NULL DEFAULT 0",
+            "currency_id INT NOT NULL DEFAULT 1",
+            "exchange_rate_at_time DECIMAL(15, 4) NOT NULL DEFAULT 1.0000",
+            "amount_base DECIMAL(15, 2) NOT NULL DEFAULT 0",
+            "payment_method VARCHAR(50) NULL",
+            "source_type ENUM('CASH', 'MULTI_CURRENCY', 'VERSEMENT_LIBRE', 'TPE', 'CORRECTION', 'OTHER')",
+            "source_free_versement_id INT NULL",
+            "source_client_payment_id INT NULL",
+            "money_transaction_id INT NULL",
+        ):
+            self.assertIn(column, payment_sql)
+
+        self.assertIn("REFERENCES ClientCommands(id) ON DELETE CASCADE", payment_sql)
+        self.assertIn("REFERENCES ClientVersements(id) ON DELETE SET NULL", payment_sql)
+        self.assertIn("REFERENCES ClientPayments(id) ON DELETE SET NULL", payment_sql)
+        self.assertIn("idx_client_command_payments_command", payment_sql)
+
+        self.assertIn("related_client_command_id INT NULL", financial_sql)
+        self.assertIn("related_client_command_payment_id INT NULL", financial_sql)
+        self.assertIn("fk_money_transactions_client_command", financial_sql)
+        self.assertIn("fk_money_transactions_client_command_payment", financial_sql)
+        self.assertIn("fk_client_command_payments_money_transaction", financial_sql)
+        self.assertIn("WHEN cc.id IS NOT NULL THEN 'CLIENT_COMMAND'", financial_sql)
+
     def test_backup_restore_order_keeps_client_commands_after_sales_entities(self):
         self.assertLess(TABLE_IMPORT_ORDER.index("Clients"), TABLE_IMPORT_ORDER.index("ClientCommands"))
         self.assertLess(TABLE_IMPORT_ORDER.index("Inventory"), TABLE_IMPORT_ORDER.index("ClientCommands"))
         self.assertLess(TABLE_IMPORT_ORDER.index("Sales"), TABLE_IMPORT_ORDER.index("ClientCommands"))
+        self.assertLess(TABLE_IMPORT_ORDER.index("ClientCommands"), TABLE_IMPORT_ORDER.index("ClientCommandPayments"))
         self.assertLess(TABLE_IMPORT_ORDER.index("ClientCommands"), TABLE_IMPORT_ORDER.index("VersementOperations"))
+        self.assertLess(TABLE_IMPORT_ORDER.index("ClientPayments"), TABLE_IMPORT_ORDER.index("ClientCommandPayments"))
 
 
 class SupplierOperationLedgerSchemaTests(unittest.TestCase):
