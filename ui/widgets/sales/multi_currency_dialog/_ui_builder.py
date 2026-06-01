@@ -27,7 +27,7 @@ class PaymentUiBuilder:
     def build_header_frame(self) -> QFrame:
         d = self.dialog
         frame = QFrame()
-        frame.setFixedHeight(108)
+        frame.setFixedHeight(100)
         frame.setStyleSheet("background-color: #243447;")
 
         h_layout = QHBoxLayout(frame)
@@ -97,6 +97,57 @@ class PaymentUiBuilder:
 
         return frame
 
+    def build_decision_panel(self) -> QFrame:
+        d = self.dialog
+        frame = QFrame()
+        frame.setFixedHeight(92)
+        frame.setStyleSheet(
+            "QFrame { background-color: #ffffff; border-bottom: 1px solid #dfe4ea; }"
+            "QLabel { border: none; background: transparent; }"
+        )
+
+        layout = QHBoxLayout(frame)
+        layout.setContentsMargins(24, 10, 24, 10)
+        layout.setSpacing(24)
+
+        left = QVBoxLayout()
+        left.setSpacing(4)
+        lbl_result = QLabel("RESULTAT")
+        lbl_result.setStyleSheet("color: #7f8c8d; font-size: 11px; font-weight: bold;")
+        d.lbl_decision_title = QLabel("Calcul...")
+        d.lbl_decision_title.setStyleSheet(
+            "color: #2c3e50; font-size: 23px; font-weight: 900;"
+        )
+        d.lbl_decision_detail = QLabel("")
+        d.lbl_decision_detail.setStyleSheet("color: #596275; font-size: 13px;")
+        d.lbl_decision_detail.setWordWrap(True)
+        left.addWidget(lbl_result)
+        left.addWidget(d.lbl_decision_title)
+        left.addWidget(d.lbl_decision_detail)
+
+        right = QVBoxLayout()
+        right.setSpacing(4)
+        lbl_sources = QLabel("SOURCES")
+        lbl_sources.setStyleSheet("color: #7f8c8d; font-size: 11px; font-weight: bold;")
+        d.lbl_payment_sources = QLabel("Caisse: 0.00 DA")
+        d.lbl_payment_sources.setStyleSheet(
+            "color: #243447; font-size: 15px; font-weight: bold;"
+        )
+        d.lbl_payment_sources.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        d.lbl_payment_sources.setWordWrap(True)
+        d.lbl_payment_result = QLabel("")
+        d.lbl_payment_result.setStyleSheet("color: #596275; font-size: 12px;")
+        d.lbl_payment_result.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        d.lbl_payment_result.setWordWrap(True)
+        right.addWidget(lbl_sources)
+        right.addWidget(d.lbl_payment_sources)
+        right.addWidget(d.lbl_payment_result)
+
+        layout.addLayout(left, 3)
+        layout.addStretch(1)
+        layout.addLayout(right, 4)
+        return frame
+
     # ------------------------------------------------------------------
     # Currencies table
     # ------------------------------------------------------------------
@@ -104,7 +155,7 @@ class PaymentUiBuilder:
     def build_currencies_table(self) -> QTableWidget:
         d = self.dialog
         table = QTableWidget(len(d.currencies), 5)
-        table.setHorizontalHeaderLabels(["DEVISE", "TAUX", "MONTANT REÇU", "", "CONTRE-VALEUR"])
+        table.setHorizontalHeaderLabels(["DEVISE", "TAUX", "MONTANT ENCAISSE", "", "CONTRE-VALEUR"])
 
         header = table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
@@ -175,14 +226,14 @@ class PaymentUiBuilder:
             table.setCellWidget(i, 2, spin_amount)
 
             # --- Solder button ---
-            btn_solder = QPushButton("◀")
+            btn_solder = QPushButton("Solder")
             btn_solder.setToolTip("Solder avec cette devise")
             btn_solder.setCursor(Qt.PointingHandCursor)
-            btn_solder.setFixedSize(40, 40)
+            btn_solder.setFixedSize(76, 40)
             btn_solder.setStyleSheet("""
                 QPushButton {
                     background-color: #f1f2f6; color: #3498db;
-                    border-radius: 20px; font-weight: bold; font-size: 16px;
+                    border-radius: 8px; font-weight: bold; font-size: 13px;
                 }
                 QPushButton:hover { background-color: #3498db; color: white; }
             """)
@@ -291,12 +342,7 @@ class PaymentUiBuilder:
             f" | poids disponible: {d.wallet_weight_balance:.3f} g"
             if getattr(d, 'wallet_weight_balance', 0.0) > 0.0005 else ""
         )
-        lbl_text = QLabel(
-            f"Disponible: <b>{d.wallet_balance:,.2f} DA</b>{weight_text}"
-            "<br><span style='font-size:12px;color:#596275;'>"
-            "Le montant utilise sortira du solde libre et sera lie aux produits."
-            "</span>"
-        )
+        lbl_text = QLabel(f"Disponible: <b>{d.wallet_balance:,.2f} DA</b>{weight_text}")
         lbl_text.setStyleSheet(
             "color: #27ae60; font-size: 14px; border: none; background: transparent;"
         )
@@ -341,9 +387,9 @@ class PaymentUiBuilder:
             "color: #596275; font-size: 12px; border: none; background: transparent;"
         )
 
-        d.btn_prepare_weight_conversion = QPushButton("Preparer conversion poids")
+        d.btn_prepare_weight_conversion = QPushButton("Ajuster poids lie")
         d.btn_prepare_weight_conversion.setCursor(Qt.PointingHandCursor)
-        d.btn_prepare_weight_conversion.setFixedWidth(190)
+        d.btn_prepare_weight_conversion.setFixedWidth(160)
         d.btn_prepare_weight_conversion.setStyleSheet(
             "background-color: #8e44ad; color: white; font-weight: bold;"
             "border-radius: 6px; padding: 7px;"
@@ -379,7 +425,7 @@ class PaymentUiBuilder:
         )
         btn_cancel.clicked.connect(d.reject)
 
-        btn_kb = QPushButton("⌨️ Clavier")
+        btn_kb = QPushButton("Clavier")
         btn_kb.setFixedSize(120, 50)
         btn_kb.setCursor(Qt.PointingHandCursor)
         btn_kb.setStyleSheet(

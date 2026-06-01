@@ -33,8 +33,8 @@ class MultiCurrencyPaymentDialog(QDialog):
         parent=None,
     ):
         super().__init__(parent)
-        self.setWindowTitle("Règlement de la Vente")
-        self.resize(980, 720)
+        self.setWindowTitle("Reglement de la vente")
+        self.resize(1080, 780)
 
         # --- State ---
         self.net_to_pay_base   = round(float(net_to_pay_base), 2)
@@ -138,6 +138,7 @@ class MultiCurrencyPaymentDialog(QDialog):
 
         layout.addWidget(self._ui.build_header_frame())
         layout.addWidget(self._ui.build_summary_strip())
+        layout.addWidget(self._ui.build_decision_panel())
 
         content = QWidget()
         content_layout = QVBoxLayout(content)
@@ -218,8 +219,10 @@ class MultiCurrencyPaymentDialog(QDialog):
 
             amount_to_use = min(available, remaining)
             weight_to_use = self._deposit_weight_for_amount(dep, amount_to_use)
+            source_free_versement_id = dep.get('source_free_versement_id')
             entry = {
-                'source_payment_id': dep.get('id'),
+                'source_payment_id': None if source_free_versement_id else dep.get('id'),
+                'source_free_versement_id': source_free_versement_id,
                 'amount': round(amount_to_use, 2),
                 'source_weight': round(weight_to_use, 3),
                 'source_rate': float(dep.get('metal_rate_at_payment') or 0),
@@ -309,12 +312,92 @@ class MultiCurrencyPaymentDialog(QDialog):
         # Weight info label
         self._update_weight_label(state)
         self._update_summary_strip(state)
+        if hasattr(self, '_update_decision_panel'):
+            self._update_decision_panel(state)
         self._update_wallet_conversion_status()
 
         # Action button
         self._update_action_button(state)
 
         return state.total_collected
+
+    def _document_preview(self, state: PaymentState, extra_discount: float = 0.0) -> Dict[str, str]:
+        remaining = self.net_to_pay_base - (
+            float(state.total_paid_dzd or 0)
+            + float(state.wallet_used or 0)
+            + float(extra_discount or 0)
+        )
+        remaining_grams = 0.0
+        if self.total_weight > 0 and getattr(self.calculator, "gold_rate", 0) > 0:
+            remaining_grams = max(0.0, remaining / self.calculator.gold_rate)
+
+        if remaining > self.calculator.tolerance:
+            if self.total_weight > 0:
+                detail = (
+                    f"Reste a suivre: {remaining:,.2f} DA / {remaining_grams:.3f} g."
+                )
+                action = f"Creer un versement produit ({remaining_grams:.3f} g reste)"
+            else:
+                detail = f"Reste a suivre: {remaining:,.2f} DA."
+                action = "Creer un versement produit"
+            return {
+                "title": "Versement produit",
+                "detail": detail,
+                "action": action,
+                "color": "#d35400",
+                "kind": "VERSEMENT",
+            }
+
+        if remaining < -self.calculator.tolerance:
+            change = abs(remaining)
+            return {
+                "title": "Facture payee + rendu",
+                "detail": f"Rendu a remettre: {change:,.2f} DA.",
+                "action": f"Confirmer la facture payee - rendu {change:,.2f} DA",
+                "color": "#2980b9",
+                "kind": "FACTURE",
+            }
+
+        return {
+            "title": "Facture payee",
+            "detail": "Paiement complet.",
+            "action": "Confirmer la facture payee",
+            "color": "#27ae60",
+            "kind": "FACTURE",
+        }
+
+    def _update_decision_panel(self, state: PaymentState):
+        if not hasattr(self, "lbl_decision_title"):
+            return
+
+        preview = MultiCurrencyPaymentDialog._document_preview(self, state)
+        self.lbl_decision_title.setText(preview["title"])
+        self.lbl_decision_title.setStyleSheet(
+            f"color: {preview['color']}; font-size: 23px; font-weight: 900;"
+        )
+        self.lbl_decision_detail.setText(preview["detail"])
+
+        sources = []
+        if state.total_paid_dzd > 0.005:
+            sources.append(f"Caisse: {state.total_paid_dzd:,.2f} DA")
+        if state.wallet_used > 0.005:
+            sources.append(f"Versement libre: {state.wallet_used:,.2f} DA")
+        if state.has_change:
+            sources.append(f"Rendu: {state.change_amount:,.2f} DA")
+        if not sources:
+            sources.append("Aucun encaissement")
+        self.lbl_payment_sources.setText(" | ".join(sources))
+
+        plan = self._build_wallet_usage_plan(state.wallet_used)
+        if plan["weighted_amount"] > 0:
+            self.lbl_payment_result.setText(
+                f"Poids lie depuis versement libre: "
+                f"{plan['weighted_amount']:,.2f} DA / {plan['weighted_weight']:.3f} g source."
+            )
+        elif state.wallet_used > 0.005:
+            self.lbl_payment_result.setText("Sortie du solde libre client.")
+        else:
+            self.lbl_payment_result.setText("")
 
     def _update_summary_strip(self, state: PaymentState):
         if hasattr(self, 'lbl_summary_due'):
@@ -354,15 +437,14 @@ class MultiCurrencyPaymentDialog(QDialog):
         if plan['weighted_amount'] <= 0:
             if self.wallet_used > 0:
                 self.lbl_wallet_conversion_status.setText(
-                    f"Solde libre utilise: {self.wallet_used:,.2f} DA. "
-                    "Ce montant sortira du solde libre et sera lie aux produits."
+                    f"Versement libre utilise: {self.wallet_used:,.2f} DA."
                 )
                 self.lbl_wallet_conversion_status.setStyleSheet(
                     "color: #1e8449; font-size: 12px; font-weight: bold;"
                     "border: none; background: transparent;"
                 )
             else:
-                self.lbl_wallet_conversion_status.setText("Aucun solde libre utilise.")
+                self.lbl_wallet_conversion_status.setText("Aucun versement libre utilise.")
                 self.lbl_wallet_conversion_status.setStyleSheet(
                     "color: #596275; font-size: 12px; border: none; background: transparent;"
                 )
@@ -375,9 +457,9 @@ class MultiCurrencyPaymentDialog(QDialog):
         if not getattr(self, '_last_state_is_full', False):
             self.btn_prepare_weight_conversion.hide()
             self.lbl_wallet_conversion_status.setText(
-                f"Solde libre par poids prevu apres repartition: "
+                f"Poids libre prevu apres repartition: "
                 f"{plan['weighted_amount']:,.2f} DA / {plan['weighted_weight']:.3f} g source. "
-                "Il sera lie aux produits choisis."
+                "Il sera lie aux produits choisis au moment de valider."
             )
             self.lbl_wallet_conversion_status.setStyleSheet(
                 "color: #8e44ad; font-size: 12px; font-weight: bold;"
@@ -393,8 +475,8 @@ class MultiCurrencyPaymentDialog(QDialog):
                 for conv in self.weighted_wallet_conversions
             )
             self.lbl_wallet_conversion_status.setText(
-                f"Solde libre prepare: {plan['weighted_amount']:,.2f} DA -> "
-                f"{total_product_weight:.3f} g produit. Il sera lie a la facture."
+                f"Poids lie prepare: {plan['weighted_amount']:,.2f} DA -> "
+                f"{total_product_weight:.3f} g produit."
             )
             self.lbl_wallet_conversion_status.setStyleSheet(
                 "color: #1e8449; font-size: 12px; font-weight: bold;"
@@ -406,8 +488,8 @@ class MultiCurrencyPaymentDialog(QDialog):
         self.weighted_wallet_plan = None
         self._conversion_state_key = None
         self.lbl_wallet_conversion_status.setText(
-            f"Solde libre par poids a preparer: {plan['weighted_amount']:,.2f} DA / "
-            f"{plan['weighted_weight']:.3f} g source. Il sera lie aux produits."
+            f"Poids libre a lier: {plan['weighted_amount']:,.2f} DA / "
+            f"{plan['weighted_weight']:.3f} g source."
         )
         self.lbl_wallet_conversion_status.setStyleSheet(
             "color: #8e44ad; font-size: 12px; font-weight: bold;"
@@ -419,10 +501,10 @@ class MultiCurrencyPaymentDialog(QDialog):
             self.lbl_weight_info.setText("")
             return
         if state.is_fully_paid and not state.has_change:
-            self.lbl_weight_info.setText("✅ Payé en totalité")
+            self.lbl_weight_info.setText("Facture payee en totalite")
             self.lbl_weight_info.setStyleSheet("color: #2ecc71; font-size: 14px; font-weight: bold;")
         elif not state.is_fully_paid:
-            self.lbl_weight_info.setText(f"⚠️ Dette (Reste à payer) : {state.remaining_grams:.3f} g")
+            self.lbl_weight_info.setText(f"Reste poids: {state.remaining_grams:.3f} g")
             self.lbl_weight_info.setStyleSheet("color: #e74c3c; font-size: 14px; font-weight: bold;")
         else:
             self.lbl_weight_info.setText("")
@@ -431,29 +513,21 @@ class MultiCurrencyPaymentDialog(QDialog):
         if not hasattr(self, 'btn_main_action'):
             return
 
+        preview = MultiCurrencyPaymentDialog._document_preview(self, state)
         if not state.is_fully_paid:
-            # Partial payment — debt remains
-            if self.total_weight > 0:
-                self.btn_main_action.setText(
-                    f"Creer un versement ({state.remaining_grams:.3f} g reste)"
-                )
-            else:
-                self.btn_main_action.setText("Creer un versement")
+            self.btn_main_action.setText(preview["action"])
             self.btn_main_action.setStyleSheet(
                 "background-color: #f39c12; color: white; border-radius: 8px;"
                 "font-size: 15px; font-weight: bold;"
             )
             self.btn_main_action.setEnabled(True)
             self.btn_force_paid.setText(
-                f"Liquider sans Dette\n(+{state.remaining:,.0f} DA Remise)"
+                f"Transformer le reste en remise\n(+{state.remaining:,.0f} DA)"
             )
             self.btn_force_paid.show()
 
         elif state.has_change:
-            # Overpaid — change to return
-            self.btn_main_action.setText(
-                f"Confirmer la facture payee - Rendu {state.change_amount:,.2f} DA"
-            )
+            self.btn_main_action.setText(preview["action"])
             self.btn_main_action.setStyleSheet(
                 "background-color: #2980b9; color: white; border-radius: 8px;"
                 "font-size: 16px; font-weight: bold;"
@@ -462,8 +536,7 @@ class MultiCurrencyPaymentDialog(QDialog):
             self.btn_force_paid.hide()
 
         else:
-            # Exact payment
-            self.btn_main_action.setText("Confirmer la facture payee")
+            self.btn_main_action.setText(preview["action"])
             self.btn_main_action.setStyleSheet(
                 "background-color: #27ae60; color: white; border-radius: 8px;"
                 "font-size: 18px; font-weight: bold;"
@@ -575,15 +648,24 @@ class MultiCurrencyPaymentDialog(QDialog):
         total_value = self.total_paid_dzd + self.wallet_used
         remaining = self.net_to_pay_base - (total_value + extra_discount)
         is_partial = remaining > self.calculator.tolerance
+        state = PaymentState(
+            total_paid_dzd=self.total_paid_dzd,
+            wallet_used=self.wallet_used,
+            remaining=remaining,
+            is_fully_paid=not is_partial,
+            has_change=remaining < -self.calculator.tolerance,
+            change_amount=abs(remaining) if remaining < -self.calculator.tolerance else 0.0,
+        )
+        preview = MultiCurrencyPaymentDialog._document_preview(self, state, extra_discount=extra_discount)
         lines = [
+            f"Document: {preview['title']}",
+            preview["detail"],
             f"Montant facture: {self.net_to_pay_base:,.2f} DA",
             f"Caisse: {self.total_paid_dzd:,.2f} DA",
         ]
         if self.wallet_used > 0:
-            lines.append(f"Solde libre utilise: {self.wallet_used:,.2f} DA")
+            lines.append(f"Versement libre utilise: {self.wallet_used:,.2f} DA")
             lines.append("Ce montant sortira du solde libre et sera lie aux produits.")
-        else:
-            lines.append("Solde libre utilise: 0.00 DA")
 
         if extra_discount > 0:
             lines.append(f"Remise supplementaire: {extra_discount:,.2f} DA")
@@ -603,10 +685,11 @@ class MultiCurrencyPaymentDialog(QDialog):
         if is_partial:
             lines.insert(0, "Cette validation creera un versement.")
             lines.append(f"Reste en dette: {remaining:,.2f} DA")
-        elif remaining < -self.calculator.tolerance:
-            lines.append(f"Rendu monnaie: {abs(remaining):,.2f} DA")
 
-        title = "Creer un versement" if is_partial else "Confirmation facture payee"
+        title = (
+            f"Validation - Creer un {preview['title'].lower()}"
+            if is_partial else f"Validation - {preview['title']}"
+        )
         question = (
             "Creer un versement ?"
             if is_partial else "Confirmer la facture payee ?"

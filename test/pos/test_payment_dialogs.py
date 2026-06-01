@@ -232,6 +232,8 @@ class MultiPaymentHarness:
     _build_wallet_usage_plan = MultiCurrencyPaymentDialog._build_wallet_usage_plan
     _current_conversion_key = MultiCurrencyPaymentDialog._current_conversion_key
     _update_summary_strip = MultiCurrencyPaymentDialog._update_summary_strip
+    _document_preview = MultiCurrencyPaymentDialog._document_preview
+    _update_decision_panel = MultiCurrencyPaymentDialog._update_decision_panel
     _update_wallet_conversion_status = MultiCurrencyPaymentDialog._update_wallet_conversion_status
     _update_weight_label = MultiCurrencyPaymentDialog._update_weight_label
     _update_action_button = MultiCurrencyPaymentDialog._update_action_button
@@ -262,6 +264,10 @@ class MultiPaymentHarness:
         self.lbl_summary_wallet = MagicMock()
         self.lbl_summary_remaining = MagicMock()
         self.lbl_summary_weight = MagicMock()
+        self.lbl_decision_title = MagicMock()
+        self.lbl_decision_detail = MagicMock()
+        self.lbl_payment_sources = MagicMock()
+        self.lbl_payment_result = MagicMock()
         self.lbl_wallet_conversion_status = MagicMock()
         self.btn_prepare_weight_conversion = MagicMock()
         self.lbl_weight_info = MagicMock()
@@ -294,6 +300,22 @@ class MultiCurrencyPaymentDialogTests(unittest.TestCase):
         self.assertEqual(plan["weighted_weight"], 3.0)
         self.assertEqual(plan["weighted_amount"], 30.0)
 
+    def test_wallet_plan_preserves_top_level_free_versement_source(self):
+        dialog = MultiPaymentHarness()
+        dialog.available_deposits = [
+            {
+                "id": 55,
+                "source_free_versement_id": 12,
+                "remaining_amount": 40,
+                "metal_rate_at_payment": 20,
+            },
+        ]
+
+        plan = dialog._build_wallet_usage_plan(25)
+
+        self.assertIsNone(plan["entries"][0]["source_payment_id"])
+        self.assertEqual(plan["entries"][0]["source_free_versement_id"], 12)
+
     def test_conversion_key_changes_with_payment_and_cart_assignment(self):
         dialog = MultiPaymentHarness()
         dialog.wallet_used = 20
@@ -325,8 +347,7 @@ class MultiCurrencyPaymentDialogTests(unittest.TestCase):
         dialog._update_wallet_conversion_status()
 
         dialog.btn_prepare_weight_conversion.hide.assert_called_once_with()
-        self.assertIn("Solde libre utilise", dialog.lbl_wallet_conversion_status.setText.call_args.args[0])
-        self.assertIn("lie aux produits", dialog.lbl_wallet_conversion_status.setText.call_args.args[0])
+        self.assertIn("Versement libre utilise", dialog.lbl_wallet_conversion_status.setText.call_args.args[0])
         self.assertEqual(dialog.weighted_wallet_conversions, [])
         self.assertIsNone(dialog.weighted_wallet_plan)
 
@@ -343,7 +364,7 @@ class MultiCurrencyPaymentDialogTests(unittest.TestCase):
 
         dialog.btn_prepare_weight_conversion.show.assert_called_once_with()
         self.assertIn("2.250", dialog.lbl_wallet_conversion_status.setText.call_args.args[0])
-        self.assertIn("Solde libre", dialog.lbl_wallet_conversion_status.setText.call_args.args[0])
+        self.assertIn("Poids lie", dialog.lbl_wallet_conversion_status.setText.call_args.args[0])
 
     def test_wallet_conversion_status_waits_until_payment_is_complete(self):
         dialog = MultiPaymentHarness()
@@ -355,6 +376,18 @@ class MultiCurrencyPaymentDialogTests(unittest.TestCase):
         dialog.btn_prepare_weight_conversion.hide.assert_called_once_with()
         self.assertIn("prevu", dialog.lbl_wallet_conversion_status.setText.call_args.args[0])
         self.assertIn("lie aux produits", dialog.lbl_wallet_conversion_status.setText.call_args.args[0])
+
+    def test_decision_panel_announces_facture_or_versement_result(self):
+        dialog = MultiPaymentHarness()
+        partial = dialog.calculator.compute([], wallet_used=20)
+        full = dialog.calculator.compute([{"currency_id": 1, "code": "DZD", "amount": 100, "rate": 1}])
+
+        dialog._update_decision_panel(partial)
+        self.assertEqual(dialog.lbl_decision_title.setText.call_args.args[0], "Versement produit")
+        self.assertIn("Versement libre", dialog.lbl_payment_sources.setText.call_args.args[0])
+
+        dialog._update_decision_panel(full)
+        self.assertEqual(dialog.lbl_decision_title.setText.call_args.args[0], "Facture payee")
 
     def test_action_button_shows_partial_debt_and_force_payment(self):
         dialog = MultiPaymentHarness()
@@ -516,7 +549,7 @@ class MultiCurrencyPaymentDialogTests(unittest.TestCase):
         self.assertTrue(result)
         title = question.call_args.args[1]
         message = question.call_args.args[2]
-        self.assertIn("facture payee", title)
+        self.assertIn("facture payee", title.lower())
         self.assertNotIn("versement", f"{title}\n{message}".lower())
 
     def test_partial_confirmation_announces_product_versement_and_wallet_exit(self):
