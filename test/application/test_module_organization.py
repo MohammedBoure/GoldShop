@@ -11,6 +11,9 @@ from flask import Flask
 import database.base as database_base
 import database.client_manager as client_module
 import database.client_payment_manager as payment_module
+import database.client_versement_items_manager as versement_items_module
+import database.client_versement_payments_manager as versement_payments_module
+import database.client_versements_manager as versements_module
 import database.inventory_manager as inventory_module
 import database.repair_manager as repair_module
 import database.reports_manager as reports_module
@@ -69,6 +72,34 @@ class CompatibilityAliasTests(unittest.TestCase):
         with patch.object(legacy, "detect_public_ip", return_value="203.0.113.10") as detector:
             self.assertEqual(organized.detect_public_ip(), "203.0.113.10")
         detector.assert_called_once_with()
+
+    def test_table_aligned_versement_managers_keep_legacy_implementation(self):
+        self.assertTrue(issubclass(
+            versements_module.ClientVersementsManager,
+            payment_module.ClientPaymentManager,
+        ))
+        self.assertTrue(issubclass(
+            versement_items_module.ClientVersementItemsManager,
+            versements_module.ClientVersementsManager,
+        ))
+        self.assertTrue(issubclass(
+            versement_payments_module.ClientVersementPaymentsManager,
+            versements_module.ClientVersementsManager,
+        ))
+
+    def test_lab_data_manager_exposes_table_aligned_versement_accessors(self):
+        from database import LabDataManager
+
+        manager = LabDataManager(MagicMock())
+        self.assertIsInstance(manager.client_versements, versements_module.ClientVersementsManager)
+        self.assertIsInstance(
+            manager.client_versement_items,
+            versement_items_module.ClientVersementItemsManager,
+        )
+        self.assertIsInstance(
+            manager.client_versement_payments,
+            versement_payments_module.ClientVersementPaymentsManager,
+        )
 
 
 class RoutePackageTests(unittest.TestCase):
