@@ -642,6 +642,13 @@ class POSCheckoutManager:
             for app in (item.get('wallet_source_applications') or [])
         )
 
+    @staticmethod
+    def _item_wallet_paid_weight(item):
+        return sum(
+            float(app.get('applied_weight') or 0)
+            for app in (item.get('wallet_source_applications') or [])
+        )
+
     def _item_cash_amount(self, item):
         return round(
             max(
@@ -872,7 +879,7 @@ class POSCheckoutManager:
                 paid_weight = max(
                     0.0,
                     float(item.get('allocated_paid_weight') or 0)
-                    - float(item.get('weighted_wallet_product_weight') or 0),
+                    - self._item_wallet_paid_weight(item),
                 )
             if not self._record_versement_cash_payments(
                 versement_id,
@@ -937,6 +944,9 @@ class POSCheckoutManager:
 
     def _record_payments_for_new_items(self, items, sale_id, client_id, discount_ratio,
                                        sale_is_fully_paid=False):
+        if sale_is_fully_paid:
+            return
+
         recorded = False
         for item in items:
             alloc_pay = float(item.get('allocated_payment', 0))
@@ -974,9 +984,6 @@ class POSCheckoutManager:
                     app_amount += amount
                     app_weight += weight
 
-            if sale_is_fully_paid:
-                continue
-
             remaining_amount = round(max(0.0, alloc_pay - app_amount), 2)
             remaining_weight = round(max(0.0, p_w - app_weight), 3) if is_w else 0.0
             if remaining_amount > 0.005:
@@ -986,7 +993,7 @@ class POSCheckoutManager:
                 ):
                     recorded = True
 
-        if recorded and not sale_is_fully_paid:
+        if recorded:
             self.manager.sales.recalculate_sale_status(sale_id)
 
     def _record_payment_row(self, client_id, sale_id, item, amount, weight,

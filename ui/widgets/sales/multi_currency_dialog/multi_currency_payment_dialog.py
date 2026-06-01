@@ -500,8 +500,8 @@ class MultiCurrencyPaymentDialog(QDialog):
         if not PaymentDistributionDialog.requires_distribution(self.cart_items, total_value):
             for item in self.cart_items:
                 item['cart_line_total'] = item['original_cart_line_total']
-            self._prepare_zero_payment_allocations()
-            return True
+            MultiCurrencyPaymentDialog._prepare_zero_payment_allocations(self)
+            return total_value > 0.05
 
         dist = PaymentDistributionDialog(self.cart_items, total_value, self)
         if dist.exec() != QDialog.Accepted:

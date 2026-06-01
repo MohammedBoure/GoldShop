@@ -276,6 +276,47 @@ class POSCheckoutHelperTests(unittest.TestCase):
         self.assertEqual(kwargs["total_weight"], 5.0)
         harness.reset_pos.assert_called_once_with(keep_client_id=3)
 
+    def test_product_versement_records_paid_weight_without_double_counting_wallet(self):
+        harness = CheckoutLogicHarness()
+        harness.session_info = {"id": 10, "location_id": 2, "user_id": 7}
+        harness.manager = SimpleNamespace(
+            client_payments=SimpleNamespace(
+                create_versement=MagicMock(return_value=66),
+                add_versement_payment=MagicMock(side_effect=[91, 92]),
+                consume_payment=MagicMock(),
+            )
+        )
+        item = {
+            "id": 4,
+            "name": "Ring",
+            "item_type": "WEIGHT",
+            "cart_line_total": 100.0,
+            "cart_sold_weight": 5.0,
+            "allocated_payment": 50.0,
+            "allocated_paid_weight": 2.5,
+            "wallet_source_applications": [
+                {"source_payment_id": 33, "amount": 20.0, "applied_weight": 1.0},
+            ],
+        }
+
+        versement_id = harness._create_versement_for_new_items(
+            client_id=3,
+            items=[item],
+            discount_ratio=1.0,
+            payments_dict={1: {"amount": 30.0, "rate": 1.0, "code": "DZD"}},
+        )
+
+        self.assertEqual(versement_id, 66)
+        calls = harness.manager.client_payments.add_versement_payment.call_args_list
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0].args[:2], (66, 20.0))
+        self.assertEqual(calls[0].kwargs["paid_weight"], 1.0)
+        self.assertEqual(calls[0].kwargs["source_client_payment_id"], 33)
+        self.assertEqual(calls[1].args[:2], (66, 30.0))
+        self.assertEqual(calls[1].kwargs["paid_weight"], 1.5)
+        self.assertEqual(calls[1].kwargs["cash_transaction"]["transaction_type"], "VERSEMENT_PAYMENT")
+        harness.manager.client_payments.consume_payment.assert_called_once_with(33, 20.0)
+
     def test_split_reserved_uses_partial_sale_status_only(self):
         harness = CheckoutLogicHarness()
         harness.cart_items = [{"id": 1, "status": "Available"}, {"id": 2, "status": "Partially_Sold"}]
@@ -430,7 +471,7 @@ class POSCheckoutHelperTests(unittest.TestCase):
         harness.manager.client_payments.add_payment.assert_not_called()
         harness.manager.sales.recalculate_sale_status.assert_not_called()
 
-    def test_full_initial_sale_records_only_wallet_source_conversion(self):
+    def test_full_initial_sale_does_not_convert_wallet_source_to_product_versement(self):
         harness = CheckoutLogicHarness()
         harness.manager = SimpleNamespace(
             client_payments=MagicMock(),
@@ -454,13 +495,10 @@ class POSCheckoutHelperTests(unittest.TestCase):
             sale_is_fully_paid=True,
         )
 
-        calls = harness.manager.client_payments.add_payment.call_args_list
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0].kwargs["source_payment_id"], 33)
-        self.assertEqual(calls[0].kwargs["amount"], 20.0)
-        self.assertEqual(calls[0].kwargs["payment_type"], "ACOMPTE_PRODUIT")
-        self.assertTrue(item["wallet_source_applications"][0]["converted_to_product_payment"])
-        harness.manager.client_payments.consume_payment.assert_called_once_with(81, 20.0)
+        harness.manager.client_payments.add_payment.assert_not_called()
+        harness.manager.client_payments.consume_payment.assert_not_called()
+        self.assertNotIn("converted_to_product_payment", item["wallet_source_applications"][0])
+        self.assertEqual(harness._converted_wallet_source_amounts([item]), {})
         harness.manager.sales.recalculate_sale_status.assert_not_called()
 
     def test_cashbox_buckets_split_full_facture_from_reserved_product_payment(self):
