@@ -14,12 +14,39 @@ from ui.touch_design import (
     apply_touch_input_defaults,
     apply_touch_table_defaults,
 )
+from ui.widgets.sales.POS.pos_checkout_manager import POSCheckoutManager
+from ui.widgets.sales.POS.pos_reserved_item_handler import POSReservedItemHandler
 
 class AdvancedPaymentDialog(QDialog):
     """
     Advanced Payment Dialog: Allows recording historical sales and payments with old gold prices
     with support for 3 types of discounts (percentage, value, final price).
     """
+    _available_free_balances = POSCheckoutManager._available_free_balances
+    _deposit_remaining_amount = staticmethod(POSCheckoutManager._deposit_remaining_amount)
+    _deposit_weight_for_amount = staticmethod(POSCheckoutManager._deposit_weight_for_amount)
+    _build_wallet_usage_plan = POSCheckoutManager._build_wallet_usage_plan
+    _confirm_weighted_wallet_conversion = POSCheckoutManager._confirm_weighted_wallet_conversion
+    _apply_weighted_wallet_conversion_result = POSCheckoutManager._apply_weighted_wallet_conversion_result
+    _assign_weighted_wallet_sources = POSCheckoutManager._assign_weighted_wallet_sources
+    _positive_source_payment_id = staticmethod(POSCheckoutManager._positive_source_payment_id)
+    _positive_source_free_versement_id = staticmethod(POSCheckoutManager._positive_source_free_versement_id)
+    _converted_wallet_source_amounts = POSCheckoutManager._converted_wallet_source_amounts
+    _converted_free_versement_amounts = POSCheckoutManager._converted_free_versement_amounts
+    _item_weight_for_payment_amount = staticmethod(POSCheckoutManager._item_weight_for_payment_amount)
+    _assign_wallet_sources_to_items = POSCheckoutManager._assign_wallet_sources_to_items
+    _item_wallet_amount = staticmethod(POSCheckoutManager._item_wallet_amount)
+    _item_wallet_paid_weight = staticmethod(POSCheckoutManager._item_wallet_paid_weight)
+    _item_cash_amount = POSCheckoutManager._item_cash_amount
+    _record_versement_cash_payments = POSCheckoutManager._record_versement_cash_payments
+    _record_versement_wallet_payments = POSCheckoutManager._record_versement_wallet_payments
+    _consume_wallet = POSCheckoutManager._consume_wallet
+    _item_purity = staticmethod(POSCheckoutManager._item_purity)
+    get_old_sale_id = POSReservedItemHandler.get_old_sale_id
+    _record_reserved_product_payment = POSReservedItemHandler._record_reserved_product_payment
+    _offer_facture_for_completed_versement = POSReservedItemHandler._offer_facture_for_completed_versement
+    _apply_versement_to_old_sale = POSReservedItemHandler._apply_versement_to_old_sale
+
     def __init__(self, client_data, cart_items, manager, session_info, parent=None):
         super().__init__(parent)
         self.setWindowTitle(f"Paiement Avancé (Historique) - {client_data.get('name')}")
@@ -33,6 +60,17 @@ class AdvancedPaymentDialog(QDialog):
         # Active discount mode to prevent recursion
         self.active_discount_mode = 'VALUE'
         self.vkb = None
+        self.available_deposits = self._load_available_free_balances()
+        self.wallet_balance = round(sum(
+            self._deposit_remaining_amount(dep)
+            for dep in self.available_deposits
+        ), 2)
+        self.wallet_weight_balance = round(sum(
+            self._deposit_weight_for_amount(dep, self._deposit_remaining_amount(dep))
+            for dep in self.available_deposits
+        ), 3)
+        self.weighted_wallet_plan = None
+        self.weighted_wallet_conversions = []
         
         # Fetch available purities
         self.metal_purities = {}
@@ -43,6 +81,32 @@ class AdvancedPaymentDialog(QDialog):
         except: pass
         
         self.init_ui()
+
+    def _load_available_free_balances(self):
+        try:
+            return list(self._available_free_balances(self.client_id) or [])
+        except Exception:
+            return []
+
+    @staticmethod
+    def _positive_source_payment_id(entry):
+        if isinstance(entry, dict):
+            entry = entry.get('source_payment_id')
+        try:
+            source_id = int(entry or 0)
+        except (TypeError, ValueError):
+            source_id = 0
+        return source_id if source_id > 0 else None
+
+    @staticmethod
+    def _positive_source_free_versement_id(entry):
+        if isinstance(entry, dict):
+            entry = entry.get('source_free_versement_id')
+        try:
+            source_id = int(entry or 0)
+        except (TypeError, ValueError):
+            source_id = 0
+        return source_id if source_id > 0 else None
 
     def showEvent(self, event):
         """Position the dialog at the top edge of the screen"""
@@ -175,10 +239,31 @@ class AdvancedPaymentDialog(QDialog):
         self.spin_total_paid.setSuffix(" DA")
         apply_touch_input_defaults(self.spin_total_paid)
         self.spin_total_paid.setStyleSheet("font-size: 20px; font-weight: bold; color: white; background-color: #2c3e50; border-radius: 4px;")
-        
-        lay_payment.addWidget(QLabel("Ce que le client verse pour cette opération :"))
+
+        self.spin_wallet = QDoubleSpinBox()
+        self.spin_wallet.setRange(0, max(0.0, self.wallet_balance))
+        self.spin_wallet.setSuffix(" DA")
+        self.spin_wallet.setEnabled(self.wallet_balance > 0.005)
+        apply_touch_input_defaults(self.spin_wallet)
+        self.spin_wallet.setStyleSheet("font-size: 18px; font-weight: bold; color: #2c3e50; background-color: #ecf0f1; border-radius: 4px;")
+        btn_wallet_max = QPushButton("Max")
+        btn_wallet_max.setEnabled(self.wallet_balance > 0.005)
+        btn_wallet_max.setToolTip("Utiliser le solde libre disponible")
+        apply_touch_button_defaults(btn_wallet_max)
+        btn_wallet_max.clicked.connect(self.use_max_wallet)
+        wallet_info = QLabel(
+            f"Solde libre: {self.wallet_balance:,.2f} DA"
+            + (f" | {self.wallet_weight_balance:.3f} g" if self.wallet_weight_balance > 0.0005 else "")
+        )
+        wallet_info.setStyleSheet("color: #2c3e50; font-weight: bold;")
+
+        lay_payment.addWidget(QLabel("Espèces / caisse :"))
         lay_payment.addWidget(self.spin_total_paid, 1)
         lay_payment.addWidget(self.create_numpad_button(self.spin_total_paid, "Montant verse"))
+        lay_payment.addWidget(QLabel("Versement libre :"))
+        lay_payment.addWidget(self.spin_wallet, 1)
+        lay_payment.addWidget(btn_wallet_max)
+        lay_payment.addWidget(wallet_info)
         layout.addWidget(group_payment)
 
         # ==========================================
@@ -243,10 +328,23 @@ class AdvancedPaymentDialog(QDialog):
         self.spin_final_price.valueChanged.connect(self.on_final_changed)
         
         self.spin_total_paid.valueChanged.connect(self.update_table_and_calculations)
+        self.spin_wallet.valueChanged.connect(self.update_table_and_calculations)
 
         self.update_table_and_calculations()
 
     # --- Discount Handling Functions ---
+    def _wallet_used(self):
+        spin_wallet = getattr(self, 'spin_wallet', None)
+        if not spin_wallet:
+            return 0.0
+        return float(spin_wallet.value() or 0.0)
+
+    def use_max_wallet(self):
+        if not hasattr(self, 'spin_wallet'):
+            return
+        remaining = max(0.0, float(self.spin_final_price.value() or 0.0) - float(self.spin_total_paid.value() or 0.0))
+        self.spin_wallet.setValue(min(float(self.wallet_balance or 0.0), remaining))
+
     def on_ref_price_changed(self):
         # Keep the active discount mode to recalculate when gold price changes
         self.update_table_and_calculations()
@@ -268,7 +366,7 @@ class AdvancedPaymentDialog(QDialog):
 
         ref_purity = self.combo_ref_metal.currentData() or 750.0
         ref_price = self.spin_ref_price.value()
-        paid_total = self.spin_total_paid.value()
+        paid_total = float(self.spin_total_paid.value() or 0.0) + AdvancedPaymentDialog._wallet_used(self)
         
         total_brut_all = 0.0
         num_items = len(self.cart_items)
@@ -332,8 +430,10 @@ class AdvancedPaymentDialog(QDialog):
             unit_net = calc['unit_brut'] * discount_ratio
             line_net = calc['line_brut'] * discount_ratio
             
+            allocated_payment = min(line_net, max(0.0, share_per_item))
+
             # Calculate actual paid weight
-            purchased_w = share_per_item / unit_net if unit_net > 0 else 0
+            purchased_w = allocated_payment / unit_net if unit_net > 0 else 0
             if purchased_w > calc['weight']: purchased_w = calc['weight']
             
             total_w_paid_all += purchased_w
@@ -352,18 +452,203 @@ class AdvancedPaymentDialog(QDialog):
             it_p_w = QTableWidgetItem(f"{purchased_w:.3f} g")
             it_p_w.setForeground(Qt.darkRed)
             self.table.setItem(row, 6, it_p_w)
-            self.table.setItem(row, 7, QTableWidgetItem(f"{share_per_item:,.2f}"))
+            self.table.setItem(row, 7, QTableWidgetItem(f"{allocated_payment:,.2f}"))
 
             item['calculated_hist_unit_net'] = unit_net
+            item['calculated_line_net'] = line_net
+            item['cart_line_total'] = calc['line_brut']
+            item['item_discount_ratio'] = discount_ratio
+            item['allocated_payment'] = allocated_payment
+            item['allocated_paid_weight'] = purchased_w
             item['calculated_purchased_weight'] = purchased_w
             item['calculated_item_discount'] = calc['line_brut'] - line_net
+            item['wallet_source_applications'] = []
+            item['weighted_wallet_amount'] = 0.0
+            item['weighted_wallet_product_weight'] = 0.0
+            item['weighted_wallet_source_weight'] = 0.0
 
         self.lbl_total_brut.setText(f"BRUT: {total_brut_all:,.2f} DA")
         self.lbl_total_net.setText(f"NET: {total_net_all:,.2f} DA")
         self.lbl_total_w_paid.setText(f"POIDS PAYÉ: {total_w_paid_all:.3f} g")
 
+    def _line_net_for_item(self, item):
+        line_net = float(item.get('calculated_line_net') or 0.0)
+        if line_net > 0:
+            return round(line_net, 2)
+        unit_net = float(item.get('calculated_hist_unit_net') or 0.0)
+        weight = float(item.get('cart_sold_weight') or item.get('weight') or 0.0)
+        if unit_net > 0 and weight > 0:
+            return round(unit_net * weight, 2)
+        gross = float(item.get('cart_line_total') or 0.0)
+        return round(gross * float(item.get('item_discount_ratio') or 1.0), 2)
+
+    def _item_total_weight(self, item):
+        if item.get('item_type', 'WEIGHT') != 'WEIGHT':
+            return 0.0
+        return float(item.get('cart_sold_weight') or item.get('weight') or item.get('sold_weight') or 0.0)
+
+    def _payments_dict_for_cash(self, cash_paid):
+        cash_paid = round(float(cash_paid or 0.0), 2)
+        if cash_paid <= 0.005:
+            return {}
+        return {1: {'amount': cash_paid, 'rate': 1.0, 'code': 'DZD'}}
+
+    def _advanced_versement_item_payload(self, item):
+        total_amount = self._line_net_for_item(item)
+        total_weight = self._item_total_weight(item)
+        item_kind = 'WEIGHT' if total_weight > 0 else 'PRODUCT'
+        return {
+            'inventory_id': item.get('id') or item.get('inventory_id'),
+            'item_kind': item_kind,
+            'description': item.get('name') or item.get('product_name') or 'Article',
+            'total_amount': total_amount,
+            'total_weight': total_weight,
+            'paid_weight': 0.0,
+            'metal_type_id': item.get('metal_type_id'),
+            'metal_purity': self._item_purity(item),
+            'metal_rate_reference': (
+                round(total_amount / total_weight, 2)
+                if total_weight > 0 else float(item.get('calculated_hist_unit_net') or 0.0)
+            ),
+            'notes': 'Versement produit historique',
+        }
+
+    def _create_product_versement_for_available_item(self, item, payments_dict):
+        total_amount = self._line_net_for_item(item)
+        total_weight = self._item_total_weight(item)
+        versement_id = self.manager.client_payments.create_versement(
+            client_id=self.client_id,
+            versement_type='VERSEMENT_PRODUIT',
+            total_amount=total_amount,
+            total_weight=total_weight,
+            items=[self._advanced_versement_item_payload(item)],
+            initial_payment_amount=0.0,
+            currency_id=1,
+            user_id=self.session_info['user_id'],
+            notes='Versement produit historique',
+        )
+        if not versement_id:
+            return None
+
+        if not self._record_versement_wallet_payments(versement_id, [item]):
+            return None
+
+        cash_amount = self._item_cash_amount(item)
+        if cash_amount > 0.005:
+            paid_weight = max(
+                0.0,
+                float(item.get('allocated_paid_weight') or item.get('calculated_purchased_weight') or 0.0)
+                - self._item_wallet_paid_weight(item),
+            )
+            if not self._record_versement_cash_payments(
+                versement_id,
+                cash_amount,
+                paid_weight,
+                payments_dict,
+                self.client_id,
+                f"Versement produit historique #{versement_id}",
+                inventory_id=item.get('id') or item.get('inventory_id'),
+            ):
+                return None
+        return versement_id
+
+    def _lookup_latest_client_payment_id(self, sale_id, inventory_id):
+        if not sale_id or not inventory_id:
+            return None
+        with self.manager.db.get_db_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT id
+                FROM ClientPayments
+                WHERE client_id = %s
+                  AND sale_id = %s
+                  AND inventory_id = %s
+                ORDER BY id DESC
+                LIMIT 1
+            """, (self.client_id, sale_id, inventory_id))
+            p_row = cursor.fetchone()
+            if not p_row:
+                return None
+            return p_row.get('id') if isinstance(p_row, dict) else p_row[0]
+
+    def _lookup_latest_versement_payment_id(self, versement_id):
+        if not versement_id:
+            return None
+        with self.manager.db.get_db_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT id
+                FROM ClientVersementPayments
+                WHERE versement_id = %s
+                ORDER BY id DESC
+                LIMIT 1
+            """, (versement_id,))
+            row = cursor.fetchone()
+            if not row:
+                return None
+            return row.get('id') if isinstance(row, dict) else row[0]
+
+    def _apply_historic_dates(self, hist_datetime, sale_id=None, payment_id=None,
+                              transaction_id=None, versement_id=None,
+                              versement_payment_id=None):
+        if not getattr(self.manager, 'db', None):
+            return
+        with self.manager.db.get_db_connection() as conn:
+            cursor = conn.cursor()
+            if payment_id:
+                cursor.execute(
+                    "UPDATE ClientPayments SET payment_date=%s WHERE id=%s",
+                    (hist_datetime, payment_id),
+                )
+            if transaction_id:
+                cursor.execute(
+                    "UPDATE MoneyTransactions SET transaction_date=%s WHERE id=%s",
+                    (hist_datetime, transaction_id),
+                )
+            if sale_id:
+                cursor.execute("UPDATE Sales SET sale_date=%s WHERE id=%s", (hist_datetime, sale_id))
+            if versement_id and versement_payment_id:
+                cursor.execute("""
+                    UPDATE ClientVersements
+                    SET updated_at=%s
+                    WHERE id=%s
+                """, (hist_datetime, versement_id))
+                cursor.execute("""
+                    UPDATE ClientVersementPayments
+                    SET payment_date=%s, created_at=%s, updated_at=%s
+                    WHERE id=%s
+                """, (hist_datetime, hist_datetime, hist_datetime, versement_payment_id))
+                cursor.execute("""
+                    UPDATE MoneyTransactions
+                    SET transaction_date=%s
+                    WHERE related_client_versement_payment_id=%s
+                """, (hist_datetime, versement_payment_id))
+            elif versement_id:
+                cursor.execute("""
+                    UPDATE ClientVersements
+                    SET opened_at=%s, created_at=%s, updated_at=%s
+                    WHERE id=%s
+                """, (hist_datetime, hist_datetime, hist_datetime, versement_id))
+                cursor.execute("""
+                    UPDATE ClientVersementPayments
+                    SET payment_date=%s, created_at=%s, updated_at=%s
+                    WHERE versement_id=%s
+                """, (hist_datetime, hist_datetime, hist_datetime, versement_id))
+                cursor.execute("""
+                    UPDATE MoneyTransactions
+                    SET transaction_date=%s
+                    WHERE related_client_versement_id=%s
+                """, (hist_datetime, versement_id))
+            conn.commit()
+
     def handle_save(self):
-        paid_total = self.spin_total_paid.value()
+        update = getattr(self, 'update_table_and_calculations', None)
+        if callable(update):
+            update()
+
+        cash_paid = float(self.spin_total_paid.value() or 0.0)
+        wallet_used = AdvancedPaymentDialog._wallet_used(self)
+        paid_total = cash_paid + wallet_used
         if paid_total <= 0:
             QMessageBox.warning(self, "Erreur", "Le montant versé doit être supérieur à 0.")
             return
@@ -375,10 +660,12 @@ class AdvancedPaymentDialog(QDialog):
         summary = (
             f"Date: {hist_datetime}\n"
             f"Articles: {len(self.cart_items)}\n"
-            f"Montant verse: {paid_total:,.2f} DA\n"
+            f"Espèces: {cash_paid:,.2f} DA\n"
+            f"Versement libre utilisé: {wallet_used:,.2f} DA\n"
+            f"Total payé: {paid_total:,.2f} DA\n"
             f"{total_net_text}\n"
             f"{paid_weight_text}\n\n"
-            "Cette operation enregistre la vente et un acompte seulement si le paiement est partiel."
+            "Paiement complet: facture. Paiement partiel: versement produit."
         )
         confirm = QMessageBox.question(
             self,
@@ -395,102 +682,129 @@ class AdvancedPaymentDialog(QDialog):
                 QMessageBox.warning(self, "Erreur", "Aucun article a enregistrer.")
                 return
 
-            share_amount = paid_total / num_items
+            wallet_plan = (
+                self._build_wallet_usage_plan(wallet_used, getattr(self, 'available_deposits', []))
+                if wallet_used > 0.005 else {'weighted_amount': 0.0, 'weighted_weight': 0.0, 'entries': []}
+            )
+            self.weighted_wallet_plan = wallet_plan
+            if wallet_plan.get('weighted_amount', 0.0) > 0:
+                if not self._confirm_weighted_wallet_conversion(wallet_plan):
+                    return
+            if wallet_used > 0.005:
+                self._assign_wallet_sources_to_items(self.cart_items, wallet_plan)
+
+            payments_dict = self._payments_dict_for_cash(cash_paid)
+            last_sale_id = None
 
             for item in self.cart_items:
                 status = item.get('status')
                 sale_id = None
                 payment_id = None
+                trans_id = None
                 success = False
+                allocated_payment = round(float(item.get('allocated_payment') or 0.0), 2)
+                line_net = self._line_net_for_item(item)
+                is_full_item_payment = allocated_payment >= (line_net - 0.05)
                 
                 # A. Available item: Create new invoice
                 if status == 'Available':
-                    sale_item = dict(item)
-                    sale_item['selling_price'] = item['calculated_hist_unit_net'] * item['cart_sold_weight']
-                    sale_item['weight'] = item['cart_sold_weight']
-                    sale_item['allocated_payment'] = share_amount
-                    
-                    success, sale_id = self.manager.sales.create_sale_transaction(
-                        client_id=self.client_id,
-                        items=[sale_item],
-                        discount=item.get('calculated_item_discount', 0),
-                        paid_amount=share_amount
-                    )
-                    
-                    if success:
-                        line_net = float(item['calculated_hist_unit_net']) * float(item['cart_sold_weight'])
-                        if share_amount < (line_net - 0.05):
-                            payment_id = self.manager.client_payments.add_payment(
-                                client_id=self.client_id,
-                                amount=share_amount,
-                                payment_type='ACOMPTE_PRODUIT',
-                                sale_id=sale_id,
-                                inventory_id=item['id'],
-                                user_id=self.session_info['user_id'],
-                                notes=f"Acompte historique: {item['name']}",
-                                metal_rate_at_payment=item.get('calculated_hist_unit_net', 0),
-                                purchased_weight=item.get('calculated_purchased_weight', 0)
-                            )
-                            if payment_id:
-                                success = self.manager.client_payments.consume_payment(payment_id, share_amount)
-                            if not payment_id or not success:
-                                success = False
+                    if is_full_item_payment:
+                        sale_item = dict(item)
+                        sale_item['selling_price'] = line_net
+                        sale_item['weight'] = self._item_total_weight(item)
+                        sale_item['allocated_payment'] = line_net
+
+                        success, sale_id = self.manager.sales.create_sale_transaction(
+                            client_id=self.client_id,
+                            items=[sale_item],
+                            discount=item.get('calculated_item_discount', 0),
+                            paid_amount=line_net
+                        )
+                        if success:
+                            last_sale_id = sale_id
+                            cash_amount = self._item_cash_amount(item)
+                            if cash_amount > 0.005:
+                                trans_id = self.manager.cash_box.add_transaction(
+                                    location_id=self.session_info.get('location_id', 2),
+                                    currency_id=1,
+                                    amount=cash_amount,
+                                    transaction_type='SALE',
+                                    description=f"Vente Hist. - {item['barcode']}",
+                                    session_id=self.session_info.get('id'),
+                                    related_sale_id=sale_id,
+                                    client_id=self.client_id,
+                                    client_operation_type='FACTURE_VENTE',
+                                )
+                            self._apply_historic_dates(hist_datetime, sale_id=sale_id, transaction_id=trans_id)
+                    else:
+                        versement_id = self._create_product_versement_for_available_item(item, payments_dict)
+                        success = bool(versement_id)
+                        if success:
+                            self._apply_historic_dates(hist_datetime, versement_id=versement_id)
 
                 # B. Reserved item: Update old debts
                 elif status == 'Partially_Sold':
-                    sale_id = self.manager.sale_items.get_latest_sale_id_for_item(item['id'])
-                    success = self.manager.sales.process_reserved_item_payment(
-                        client_id=self.client_id,
-                        inventory_id=item['id'],
-                        old_sale_id=sale_id,
-                        amount_paid=share_amount,
-                        applied_discount=item.get('calculated_item_discount', 0),
-                        paid_weight=item.get('calculated_purchased_weight', 0),
-                        metal_rate=item.get('calculated_hist_unit_net', 0),
-                        user_id=self.session_info['user_id'],
-                        item_name=item['name']
+                    sale_id = item.get('original_sale_id') or (
+                        None if item.get('client_versement_id')
+                        else self.manager.sale_items.get_latest_sale_id_for_item(item['id'])
                     )
-                    if success:
-                        with self.manager.db.get_db_connection() as conn:
-                            cursor = conn.cursor()
-                            cursor.execute("""
-                                SELECT id
-                                FROM ClientPayments
-                                WHERE client_id = %s
-                                  AND sale_id = %s
-                                  AND inventory_id = %s
-                                ORDER BY id DESC
-                                LIMIT 1
-                            """, (self.client_id, sale_id, item['id']))
-                            p_row = cursor.fetchone()
-                            if p_row:
-                                payment_id = p_row[0]
+                    if not sale_id and not item.get('client_versement_id'):
+                        success = False
+                    else:
+                        item['_old_sale_id'] = sale_id
+                        success = bool(
+                            self._apply_versement_to_old_sale(
+                                self.client_id,
+                                item,
+                                allocated_payment,
+                                sale_id,
+                            )
+                        )
+                    if success and item.get('client_versement_id'):
+                        versement_payment_id = self._lookup_latest_versement_payment_id(
+                            item.get('client_versement_id')
+                        )
+                        self._apply_historic_dates(
+                            hist_datetime,
+                            versement_id=item.get('client_versement_id'),
+                            versement_payment_id=versement_payment_id,
+                        )
+                    elif success:
+                        payment_id = self._lookup_latest_client_payment_id(sale_id, item['id'])
+                        cash_amount = self._item_cash_amount(item)
+                        if cash_amount > 0.005:
+                            trans_id = self.manager.cash_box.add_transaction(
+                                location_id=self.session_info.get('location_id', 2),
+                                currency_id=1,
+                                amount=cash_amount,
+                                transaction_type='DEBT_PAYMENT',
+                                description=f"Acompte Hist. - {item['barcode']}",
+                                session_id=self.session_info.get('id'),
+                                related_payment_id=payment_id,
+                                related_sale_id=sale_id,
+                                client_id=self.client_id,
+                                client_operation_type='VERSEMENT_PRODUIT',
+                            )
+                        self._apply_historic_dates(
+                            hist_datetime,
+                            sale_id=sale_id,
+                            payment_id=payment_id,
+                            transaction_id=trans_id,
+                        )
 
                 # C. Register cashbox and modify dates
                 if not success:
                     raise RuntimeError(f"Echec d'enregistrement du versement pour {item.get('name', 'article')}.")
 
-                if success:
-                    cash_description_prefix = "Acompte Hist." if payment_id else "Vente Hist."
-                    trans_id = self.manager.cash_box.add_transaction(
-                        location_id=self.session_info.get('location_id', 2),
-                        currency_id=1,
-                        amount=share_amount,
-                        transaction_type='SALE',
-                        description=f"{cash_description_prefix} - {item['barcode']}",
-                        session_id=self.session_info.get('id'),
-                        related_payment_id=payment_id,
-                        related_sale_id=sale_id,
-                        client_id=self.client_id
-                    )
-                    
-                    with self.manager.db.get_db_connection() as conn:
-                        cursor = conn.cursor()
-                        if payment_id: cursor.execute("UPDATE ClientPayments SET payment_date=%s WHERE id=%s", (hist_datetime, payment_id))
-                        if trans_id: cursor.execute("UPDATE MoneyTransactions SET transaction_date=%s WHERE id=%s", (hist_datetime, trans_id))
-                        if sale_id:
-                            cursor.execute("UPDATE Sales SET sale_date=%s WHERE id=%s", (hist_datetime, sale_id))
-                        conn.commit()
+            if wallet_used > 0.005:
+                self._consume_wallet(
+                    self.client_id,
+                    wallet_used,
+                    getattr(self, 'available_deposits', []),
+                    last_sale_id,
+                    already_consumed_sources=self._converted_wallet_source_amounts(self.cart_items),
+                    already_consumed_free_versements=self._converted_free_versement_amounts(self.cart_items),
+                )
 
             QMessageBox.information(self, "Succès", "Vente historique enregistrée avec succès.")
             self.accept()

@@ -399,6 +399,7 @@ class POSSupportingDialogTests(QtWidgetTestCase):
 class AdvancedPaymentHarness:
     update_table_and_calculations = AdvancedPaymentDialog.update_table_and_calculations
     handle_save = AdvancedPaymentDialog.handle_save
+    _wallet_used = AdvancedPaymentDialog._wallet_used
 
     def __init__(self):
         self.cart_items = [{
@@ -426,6 +427,58 @@ class AdvancedPaymentHarness:
         self.lbl_total_w_paid = MagicMock()
 
 
+class AdvancedPaymentSaveHarness:
+    handle_save = AdvancedPaymentDialog.handle_save
+    _wallet_used = AdvancedPaymentDialog._wallet_used
+    _deposit_remaining_amount = staticmethod(AdvancedPaymentDialog._deposit_remaining_amount)
+    _deposit_weight_for_amount = staticmethod(AdvancedPaymentDialog._deposit_weight_for_amount)
+    _build_wallet_usage_plan = AdvancedPaymentDialog._build_wallet_usage_plan
+    _confirm_weighted_wallet_conversion = AdvancedPaymentDialog._confirm_weighted_wallet_conversion
+    _apply_weighted_wallet_conversion_result = AdvancedPaymentDialog._apply_weighted_wallet_conversion_result
+    _assign_weighted_wallet_sources = AdvancedPaymentDialog._assign_weighted_wallet_sources
+    _positive_source_payment_id = staticmethod(AdvancedPaymentDialog._positive_source_payment_id)
+    _positive_source_free_versement_id = staticmethod(AdvancedPaymentDialog._positive_source_free_versement_id)
+    _converted_wallet_source_amounts = AdvancedPaymentDialog._converted_wallet_source_amounts
+    _converted_free_versement_amounts = AdvancedPaymentDialog._converted_free_versement_amounts
+    _item_weight_for_payment_amount = staticmethod(AdvancedPaymentDialog._item_weight_for_payment_amount)
+    _assign_wallet_sources_to_items = AdvancedPaymentDialog._assign_wallet_sources_to_items
+    _item_wallet_amount = staticmethod(AdvancedPaymentDialog._item_wallet_amount)
+    _item_wallet_paid_weight = staticmethod(AdvancedPaymentDialog._item_wallet_paid_weight)
+    _item_cash_amount = AdvancedPaymentDialog._item_cash_amount
+    _record_versement_cash_payments = AdvancedPaymentDialog._record_versement_cash_payments
+    _record_versement_wallet_payments = AdvancedPaymentDialog._record_versement_wallet_payments
+    _consume_wallet = AdvancedPaymentDialog._consume_wallet
+    _item_purity = staticmethod(AdvancedPaymentDialog._item_purity)
+    _line_net_for_item = AdvancedPaymentDialog._line_net_for_item
+    _item_total_weight = AdvancedPaymentDialog._item_total_weight
+    _payments_dict_for_cash = AdvancedPaymentDialog._payments_dict_for_cash
+    _advanced_versement_item_payload = AdvancedPaymentDialog._advanced_versement_item_payload
+    _create_product_versement_for_available_item = AdvancedPaymentDialog._create_product_versement_for_available_item
+    _lookup_latest_client_payment_id = AdvancedPaymentDialog._lookup_latest_client_payment_id
+    _lookup_latest_versement_payment_id = AdvancedPaymentDialog._lookup_latest_versement_payment_id
+    _apply_historic_dates = AdvancedPaymentDialog._apply_historic_dates
+    _record_reserved_product_payment = AdvancedPaymentDialog._record_reserved_product_payment
+    _offer_facture_for_completed_versement = AdvancedPaymentDialog._offer_facture_for_completed_versement
+    _apply_versement_to_old_sale = AdvancedPaymentDialog._apply_versement_to_old_sale
+
+    def __init__(self, item, manager, paid=0.0, wallet=0.0, deposits=None):
+        date_value = MagicMock()
+        date_value.toString.return_value = "2026-05-01 10:30:00"
+        self.spin_total_paid = value_widget(paid)
+        self.spin_wallet = value_widget(wallet)
+        self.date_edit = SimpleNamespace(dateTime=lambda: date_value)
+        self.cart_items = [item]
+        self.manager = manager
+        self.client_id = 6
+        self.session_info = {"id": 10, "user_id": 4, "location_id": 2}
+        self.available_deposits = list(deposits or [])
+        self.weighted_wallet_plan = None
+        self.weighted_wallet_conversions = []
+        self.lbl_total_net = SimpleNamespace(text=lambda: "NET: 0.00 DA")
+        self.lbl_total_w_paid = SimpleNamespace(text=lambda: "POIDS PAYE: 0.000 g")
+        self.accept = MagicMock()
+
+
 class AdvancedPaymentWorkflowTests(unittest.TestCase):
     def test_calculation_distributes_discount_and_paid_weight_to_sale_item(self):
         dialog = AdvancedPaymentHarness()
@@ -438,15 +491,19 @@ class AdvancedPaymentWorkflowTests(unittest.TestCase):
         self.assertEqual(dialog.table.item(0, 5).text(), "198.00")
         dialog.lbl_total_net.setText.assert_called_once_with("NET: 198.00 DA")
 
-    def test_saving_available_item_links_sale_payment_cash_and_historic_dates(self):
+    def test_saving_available_item_creates_product_versement_instead_of_partial_facture(self):
         item = {
             "id": 7,
             "name": "Chain",
             "barcode": "C-7",
             "status": "Available",
+            "item_type": "WEIGHT",
             "cart_sold_weight": 2.0,
             "calculated_hist_unit_net": 100.0,
+            "calculated_line_net": 200.0,
             "calculated_purchased_weight": 1.5,
+            "allocated_payment": 150.0,
+            "allocated_paid_weight": 1.5,
             "calculated_item_discount": 20.0,
         }
         cursor = ScriptedCursor()
@@ -457,38 +514,26 @@ class AdvancedPaymentWorkflowTests(unittest.TestCase):
             cash_box=MagicMock(),
             db=FakeDB(connection),
         )
-        manager.sales.create_sale_transaction.return_value = (True, 31)
-        manager.client_payments.add_payment.return_value = 41
-        manager.client_payments.consume_payment.return_value = True
-        manager.cash_box.add_transaction.return_value = 51
-        date_value = MagicMock()
-        date_value.toString.return_value = "2026-05-01 10:30:00"
-        dialog = SimpleNamespace(
-            spin_total_paid=value_widget(150.0),
-            date_edit=SimpleNamespace(dateTime=lambda: date_value),
-            cart_items=[item],
-            manager=manager,
-            client_id=6,
-            session_info={"id": 10, "user_id": 4, "location_id": 2},
-            accept=MagicMock(),
-        )
+        manager.client_payments.create_versement.return_value = 88
+        manager.client_payments.add_versement_payment.return_value = 91
+        dialog = AdvancedPaymentSaveHarness(item, manager, paid=150.0)
 
         with (
             patch("ui.widgets.sales.advanced_payment_dialog.QMessageBox.question", return_value=QMessageBox.Yes),
             patch("ui.widgets.sales.advanced_payment_dialog.QMessageBox.information") as information,
         ):
-            AdvancedPaymentDialog.handle_save(dialog)
+            dialog.handle_save()
 
-        sale_kwargs = manager.sales.create_sale_transaction.call_args.kwargs
-        self.assertEqual(sale_kwargs["client_id"], 6)
-        self.assertEqual(sale_kwargs["paid_amount"], 150.0)
-        payment_kwargs = manager.client_payments.add_payment.call_args.kwargs
-        self.assertEqual(payment_kwargs["sale_id"], 31)
-        self.assertEqual(payment_kwargs["payment_type"], "ACOMPTE_PRODUIT")
-        cash_kwargs = manager.cash_box.add_transaction.call_args.kwargs
-        self.assertEqual(cash_kwargs["related_payment_id"], 41)
-        self.assertEqual(cash_kwargs["related_sale_id"], 31)
-        self.assertTrue(cash_kwargs["description"].startswith("Acompte Hist."))
+        manager.sales.create_sale_transaction.assert_not_called()
+        manager.client_payments.create_versement.assert_called_once()
+        versement_kwargs = manager.client_payments.create_versement.call_args.kwargs
+        self.assertEqual(versement_kwargs["versement_type"], "VERSEMENT_PRODUIT")
+        self.assertEqual(versement_kwargs["total_amount"], 200.0)
+        payment_kwargs = manager.client_payments.add_versement_payment.call_args.kwargs
+        self.assertEqual(payment_kwargs["paid_weight"], 1.5)
+        self.assertEqual(payment_kwargs["inventory_id"], 7)
+        self.assertIn("cash_transaction", payment_kwargs)
+        manager.cash_box.add_transaction.assert_not_called()
         self.assertEqual(connection.commits, 1)
         self.assertEqual(len(cursor.executed), 3)
         information.assert_called_once()
@@ -500,9 +545,13 @@ class AdvancedPaymentWorkflowTests(unittest.TestCase):
             "name": "Chain",
             "barcode": "C-7",
             "status": "Available",
+            "item_type": "WEIGHT",
             "cart_sold_weight": 2.0,
             "calculated_hist_unit_net": 100.0,
+            "calculated_line_net": 200.0,
             "calculated_purchased_weight": 2.0,
+            "allocated_payment": 200.0,
+            "allocated_paid_weight": 2.0,
             "calculated_item_discount": 0.0,
         }
         cursor = ScriptedCursor()
@@ -515,28 +564,18 @@ class AdvancedPaymentWorkflowTests(unittest.TestCase):
         )
         manager.sales.create_sale_transaction.return_value = (True, 31)
         manager.cash_box.add_transaction.return_value = 51
-        date_value = MagicMock()
-        date_value.toString.return_value = "2026-05-01 10:30:00"
-        dialog = SimpleNamespace(
-            spin_total_paid=value_widget(200.0),
-            date_edit=SimpleNamespace(dateTime=lambda: date_value),
-            cart_items=[item],
-            manager=manager,
-            client_id=6,
-            session_info={"id": 10, "user_id": 4, "location_id": 2},
-            accept=MagicMock(),
-        )
+        dialog = AdvancedPaymentSaveHarness(item, manager, paid=200.0)
 
         with (
             patch("ui.widgets.sales.advanced_payment_dialog.QMessageBox.question", return_value=QMessageBox.Yes),
             patch("ui.widgets.sales.advanced_payment_dialog.QMessageBox.information"),
         ):
-            AdvancedPaymentDialog.handle_save(dialog)
+            dialog.handle_save()
 
         manager.client_payments.add_payment.assert_not_called()
         manager.client_payments.consume_payment.assert_not_called()
+        manager.client_payments.create_versement.assert_not_called()
         cash_kwargs = manager.cash_box.add_transaction.call_args.kwargs
-        self.assertIsNone(cash_kwargs["related_payment_id"])
         self.assertEqual(cash_kwargs["related_sale_id"], 31)
         self.assertTrue(cash_kwargs["description"].startswith("Vente Hist."))
         self.assertEqual(connection.commits, 1)
@@ -549,9 +588,14 @@ class AdvancedPaymentWorkflowTests(unittest.TestCase):
             "name": "Reserved Ring",
             "barcode": "R-8",
             "status": "Partially_Sold",
+            "item_type": "WEIGHT",
             "cart_sold_weight": 1.0,
+            "cart_line_total": 120.0,
+            "item_discount_ratio": 1.0,
             "calculated_hist_unit_net": 120.0,
             "calculated_purchased_weight": 0.5,
+            "allocated_payment": 60.0,
+            "allocated_paid_weight": 0.5,
             "calculated_item_discount": 5.0,
         }
         lookup_cursor = ScriptedCursor(responses=[[(71,)]])
@@ -567,23 +611,13 @@ class AdvancedPaymentWorkflowTests(unittest.TestCase):
         manager.sale_items.get_latest_sale_id_for_item.return_value = 22
         manager.sales.process_reserved_item_payment.return_value = True
         manager.cash_box.add_transaction.return_value = 81
-        date_value = MagicMock()
-        date_value.toString.return_value = "2026-04-01 14:00:00"
-        dialog = SimpleNamespace(
-            spin_total_paid=value_widget(60.0),
-            date_edit=SimpleNamespace(dateTime=lambda: date_value),
-            cart_items=[item],
-            manager=manager,
-            client_id=6,
-            session_info={"id": 10, "user_id": 4, "location_id": 2},
-            accept=MagicMock(),
-        )
+        dialog = AdvancedPaymentSaveHarness(item, manager, paid=60.0)
 
         with (
             patch("ui.widgets.sales.advanced_payment_dialog.QMessageBox.question", return_value=QMessageBox.Yes),
             patch("ui.widgets.sales.advanced_payment_dialog.QMessageBox.information"),
         ):
-            AdvancedPaymentDialog.handle_save(dialog)
+            dialog.handle_save()
 
         reserved_kwargs = manager.sales.process_reserved_item_payment.call_args.kwargs
         self.assertEqual(reserved_kwargs["old_sale_id"], 22)
@@ -593,6 +627,113 @@ class AdvancedPaymentWorkflowTests(unittest.TestCase):
         self.assertEqual(cash_kwargs["related_sale_id"], 22)
         self.assertEqual(update_connection.commits, 1)
         self.assertEqual(len(update_cursor.executed), 3)
+        dialog.accept.assert_called_once_with()
+
+    def test_saving_available_item_uses_free_versement_as_product_payment(self):
+        item = {
+            "id": 7,
+            "name": "Chain",
+            "barcode": "C-7",
+            "status": "Available",
+            "item_type": "WEIGHT",
+            "cart_sold_weight": 2.0,
+            "calculated_hist_unit_net": 100.0,
+            "calculated_line_net": 200.0,
+            "calculated_purchased_weight": 1.0,
+            "allocated_payment": 100.0,
+            "allocated_paid_weight": 1.0,
+            "calculated_item_discount": 0.0,
+        }
+        cursor = ScriptedCursor()
+        connection = FakeConnection(cursor)
+        manager = SimpleNamespace(
+            sales=MagicMock(),
+            client_payments=MagicMock(),
+            cash_box=MagicMock(),
+            db=FakeDB(connection),
+        )
+        manager.client_payments.create_versement.return_value = 88
+        manager.client_payments.add_versement_payment.return_value = 91
+        deposits = [{
+            "id": 12,
+            "source_free_versement_id": 12,
+            "remaining_amount": 100.0,
+            "metal_rate_at_payment": 0.0,
+            "purchased_weight": 0.0,
+        }]
+        dialog = AdvancedPaymentSaveHarness(item, manager, paid=0.0, wallet=100.0, deposits=deposits)
+
+        with (
+            patch("ui.widgets.sales.advanced_payment_dialog.QMessageBox.question", return_value=QMessageBox.Yes),
+            patch("ui.widgets.sales.advanced_payment_dialog.QMessageBox.information"),
+        ):
+            dialog.handle_save()
+
+        payment_kwargs = manager.client_payments.add_versement_payment.call_args.kwargs
+        self.assertEqual(payment_kwargs["source_free_versement_id"], 12)
+        self.assertEqual(manager.client_payments.add_versement_payment.call_args.args[1], 100.0)
+        manager.client_payments.consume_free_versement.assert_not_called()
+        manager.cash_box.add_transaction.assert_not_called()
+        dialog.accept.assert_called_once_with()
+
+    def test_weighted_free_versement_conversion_controls_paid_product_weight(self):
+        item = {
+            "id": 7,
+            "name": "Chain",
+            "barcode": "C-7",
+            "status": "Available",
+            "item_type": "WEIGHT",
+            "cart_sold_weight": 2.0,
+            "calculated_hist_unit_net": 100.0,
+            "calculated_line_net": 200.0,
+            "cart_line_total": 200.0,
+            "item_discount_ratio": 1.0,
+            "calculated_purchased_weight": 1.0,
+            "allocated_payment": 100.0,
+            "allocated_paid_weight": 1.0,
+            "calculated_item_discount": 0.0,
+            "metal_purity": 750.0,
+        }
+        cursor = ScriptedCursor()
+        connection = FakeConnection(cursor)
+        manager = SimpleNamespace(
+            sales=MagicMock(),
+            client_payments=MagicMock(),
+            cash_box=MagicMock(),
+            db=FakeDB(connection),
+        )
+        manager.client_payments.create_versement.return_value = 88
+        manager.client_payments.add_versement_payment.return_value = 91
+        deposits = [{
+            "id": 12,
+            "source_free_versement_id": 12,
+            "remaining_amount": 100.0,
+            "metal_rate_at_payment": 50.0,
+            "metal_purity_at_payment": 750.0,
+            "purchased_weight": 2.0,
+        }]
+        dialog = AdvancedPaymentSaveHarness(item, manager, paid=0.0, wallet=100.0, deposits=deposits)
+
+        dialog_type = MagicMock()
+        dialog_type.return_value.exec.return_value = True
+        dialog_type.return_value.get_conversions.return_value = [{
+            "item_index": 0,
+            "weighted_amount": 100.0,
+            "source_weight": 2.0,
+            "product_purity": 750.0,
+            "product_weight": 0.8,
+        }]
+
+        with (
+            patch("ui.widgets.sales.advanced_payment_dialog.QMessageBox.question", return_value=QMessageBox.Yes),
+            patch("ui.widgets.sales.advanced_payment_dialog.QMessageBox.information"),
+            patch("ui.widgets.sales.weighted_versement_conversion_dialog.WeightedVersementConversionDialog", dialog_type),
+        ):
+            dialog.handle_save()
+
+        payment_kwargs = manager.client_payments.add_versement_payment.call_args.kwargs
+        self.assertEqual(payment_kwargs["source_free_versement_id"], 12)
+        self.assertAlmostEqual(payment_kwargs["paid_weight"], 0.8)
         dialog.accept.assert_called_once_with()
 
     def test_save_rejects_zero_payment_before_any_backend_write(self):
