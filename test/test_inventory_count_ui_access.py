@@ -80,8 +80,8 @@ class InventoryCountUiAccessTests(unittest.TestCase):
         view = InventoryCountView(manager, {"id": 7, "role": "Admin"})
         try:
             self.assertEqual(view.sessions_table.columnCount(), 10)
-            self.assertEqual(view.checked_items_table.columnCount(), 10)
-            self.assertEqual(view.remaining_items_table.columnCount(), 10)
+            self.assertEqual(view.checked_items_table.columnCount(), 16)
+            self.assertEqual(view.remaining_items_table.columnCount(), 16)
             self.assertEqual(view.count_lists_tabs.count(), 2)
             self.assertFalse(hasattr(view, "items_table"))
             self.assertFalse(hasattr(view, "extras_table"))
@@ -129,6 +129,14 @@ class InventoryCountUiAccessTests(unittest.TestCase):
             "counted_weight": 5,
             "difference_weight": 0,
             "count_status": "FOUND",
+            "category_name": "Bracelets",
+            "metal_type_name": "Imp 750",
+            "metal_purity_value": 750,
+            "supplier_name": "Atelier test",
+            "labor_cost_per_gram": 250,
+            "profit_margin": 15,
+            "margin_type": "PERCENTAGE",
+            "selling_price": 52500,
         }
         remaining_item = {
             "id": 45,
@@ -141,6 +149,14 @@ class InventoryCountUiAccessTests(unittest.TestCase):
             "counted_weight": 0,
             "difference_weight": 3,
             "count_status": "NOT_COUNTED",
+            "category_name": "Bagues",
+            "metal_type_name": "Loc 705",
+            "metal_purity_value": 705,
+            "supplier_name": "Fournisseur test",
+            "labor_cost_per_gram": 200,
+            "profit_margin": 1000,
+            "margin_type": "FIXED",
+            "selling_price": 33000,
         }
         calls = []
 
@@ -170,6 +186,10 @@ class InventoryCountUiAccessTests(unittest.TestCase):
             self.assertEqual(view.remaining_items_table.rowCount(), 1)
             self.assertEqual(view.count_lists_tabs.tabText(0), "Scannes")
             self.assertEqual(view.count_lists_tabs.tabText(1), "Restants")
+            self.assertIn("Atelier test", view.checked_items_table.item(0, 5).text())
+            self.assertIn("Imp 750", view.checked_items_table.item(0, 4).text())
+            self.assertIn("15.00 %", view.checked_items_table.item(0, 11).text())
+            self.assertIn("Fournisseur test", view.remaining_items_table.item(0, 5).text())
         finally:
             view.deleteLater()
 
@@ -201,6 +221,14 @@ class InventoryCountUiAccessTests(unittest.TestCase):
             "difference_weight": 0,
             "count_status": "FOUND",
             "location_name": "Vitrine",
+            "category_name": "Bracelets",
+            "metal_type_name": "Imp 750",
+            "metal_purity_value": 750,
+            "supplier_name": "Atelier test",
+            "labor_cost_per_gram": 250,
+            "profit_margin": 15,
+            "margin_type": "PERCENTAGE",
+            "selling_price": 52500,
         }
         count_calls = []
 
@@ -234,6 +262,10 @@ class InventoryCountUiAccessTests(unittest.TestCase):
             self.assertEqual(view.checked_items_table.currentRow(), 0)
             self.assertIn("ABC-001", view.lbl_scan_status.text())
             self.assertIn("Bracelet test", view.lbl_scan_product.text())
+            self.assertIn("Atelier test", view.lbl_scan_supplier.text())
+            self.assertIn("Bracelets", view.lbl_scan_category.text())
+            self.assertIn("Imp 750", view.lbl_scan_metal.text())
+            self.assertIn("15.00 %", view.lbl_scan_pricing.text())
             self.assertIn("5.000 g", view.lbl_scan_expected.text())
             self.assertIn("#9", view.lbl_scan_inventory.text())
         finally:

@@ -49,14 +49,24 @@ class InventoryCountItemMixin:
                     SELECT ici.*, i.status AS current_inventory_status,
                            i.remaining_weight AS current_remaining_weight,
                            i.remaining_quantity AS current_remaining_quantity,
+                           i.supplier_id,
+                           i.metal_cost_per_gram,
+                           i.labor_cost_per_gram,
+                           i.profit_margin,
+                           i.margin_type,
+                           i.total_cost,
+                           i.selling_price,
                            c.name AS category_name,
                            mt.name AS metal_type_name,
+                           mt.purity_value AS metal_purity_value,
+                           s.name AS supplier_name,
                            l.name AS location_name,
                            u.username AS counted_by_username
                     FROM InventoryCountItems ici
                     LEFT JOIN Inventory i ON i.id = ici.inventory_id
                     LEFT JOIN Categories c ON c.id = ici.snapshot_category_id
                     LEFT JOIN MetalTypes mt ON mt.id = ici.snapshot_metal_type_id
+                    LEFT JOIN Suppliers s ON s.id = i.supplier_id
                     LEFT JOIN StorageLocations l ON l.id = ici.snapshot_location_id
                     LEFT JOIN Users u ON u.id = ici.counted_by_user_id
                     WHERE {" AND ".join(filters)}

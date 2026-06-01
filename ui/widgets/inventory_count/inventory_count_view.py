@@ -108,11 +108,29 @@ def _fmt_qty(value) -> str:
     return f"{_as_int(value)} pcs"
 
 
+def _fmt_money(value) -> str:
+    return f"{_as_float(value):,.2f} DA"
+
+
+def _fmt_margin(value, margin_type=None) -> str:
+    if str(margin_type or "").upper() == "PERCENTAGE":
+        return f"{_as_float(value):,.2f} %"
+    return _fmt_money(value)
+
+
 def _item_measure(row: Dict[str, Any], prefix: str) -> str:
     item_type = str(row.get(f"{prefix}_item_type") or row.get("snapshot_item_type") or "WEIGHT").upper()
     if item_type == "PIECE":
         return _fmt_qty(row.get(f"{prefix}_quantity") or row.get("expected_remaining_quantity"))
     return _fmt_weight(row.get(f"{prefix}_weight") or row.get("expected_remaining_weight"))
+
+
+def _metal_label(row: Dict[str, Any]) -> str:
+    name = str(row.get("metal_type_name") or "").strip()
+    purity = row.get("metal_purity_value")
+    if name and purity not in (None, ""):
+        return f"{name} ({_as_float(purity):.1f})"
+    return name or str(row.get("snapshot_metal_type_id") or row.get("metal_type_id") or "-")
 
 
 class NewInventoryCountDialog(QDialog):
@@ -501,6 +519,10 @@ class InventoryCountView(QWidget):
         scan_layout.setVerticalSpacing(8)
         self.lbl_scan_status = self._scan_label("Derniere lecture: -")
         self.lbl_scan_product = self._scan_label("Produit: -")
+        self.lbl_scan_supplier = self._scan_label("Fournisseur: -")
+        self.lbl_scan_category = self._scan_label("Categorie: -")
+        self.lbl_scan_metal = self._scan_label("Titre: -")
+        self.lbl_scan_pricing = self._scan_label("Prix: -")
         self.lbl_scan_expected = self._scan_label("Attendu: -")
         self.lbl_scan_counted = self._scan_label("Compte: -")
         self.lbl_scan_difference = self._scan_label("Ecart: -")
@@ -508,6 +530,10 @@ class InventoryCountView(QWidget):
         for label in (
             self.lbl_scan_status,
             self.lbl_scan_product,
+            self.lbl_scan_supplier,
+            self.lbl_scan_category,
+            self.lbl_scan_metal,
+            self.lbl_scan_pricing,
             self.lbl_scan_expected,
             self.lbl_scan_counted,
             self.lbl_scan_difference,
@@ -516,10 +542,14 @@ class InventoryCountView(QWidget):
             label.setProperty("ui_element_type", "display_field")
         scan_layout.addWidget(self.lbl_scan_status, 0, 0, 1, 2)
         scan_layout.addWidget(self.lbl_scan_product, 0, 2, 1, 4)
-        scan_layout.addWidget(self.lbl_scan_expected, 1, 0)
-        scan_layout.addWidget(self.lbl_scan_counted, 1, 1)
-        scan_layout.addWidget(self.lbl_scan_difference, 1, 2)
-        scan_layout.addWidget(self.lbl_scan_inventory, 1, 3, 1, 3)
+        scan_layout.addWidget(self.lbl_scan_supplier, 1, 0, 1, 2)
+        scan_layout.addWidget(self.lbl_scan_category, 1, 2)
+        scan_layout.addWidget(self.lbl_scan_metal, 1, 3)
+        scan_layout.addWidget(self.lbl_scan_pricing, 1, 4, 1, 2)
+        scan_layout.addWidget(self.lbl_scan_expected, 2, 0)
+        scan_layout.addWidget(self.lbl_scan_counted, 2, 1)
+        scan_layout.addWidget(self.lbl_scan_difference, 2, 2)
+        scan_layout.addWidget(self.lbl_scan_inventory, 2, 3, 1, 3)
         layout.addWidget(self.scan_panel)
 
         self.count_lists_tabs = QTabWidget()
@@ -532,18 +562,24 @@ class InventoryCountView(QWidget):
         return page
 
     def _create_count_items_table(self):
-        table = QTableWidget(0, 10)
+        table = QTableWidget(0, 16)
         table.setHorizontalHeaderLabels([
             "ID",
             "Barcode",
             "Article",
+            "Categorie",
+            "Titre",
+            "Fournisseur",
             "Type",
             "Attendu",
             "Compte",
             "Ecart",
-            "Etat",
+            "Facon",
+            "Benefice",
+            "Prix vente",
             "Emplacement",
             "Stock",
+            "Etat",
         ])
         table.setEditTriggers(QTableWidget.NoEditTriggers)
         table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
@@ -908,6 +944,10 @@ class InventoryCountView(QWidget):
         self._set_scan_state("neutral")
         self.lbl_scan_status.setText("Derniere lecture: -")
         self.lbl_scan_product.setText("Produit: -")
+        self.lbl_scan_supplier.setText("Fournisseur: -")
+        self.lbl_scan_category.setText("Categorie: -")
+        self.lbl_scan_metal.setText("Titre: -")
+        self.lbl_scan_pricing.setText("Prix: -")
         self.lbl_scan_expected.setText("Attendu: -")
         self.lbl_scan_counted.setText("Compte: -")
         self.lbl_scan_difference.setText("Ecart: -")
@@ -949,9 +989,11 @@ class InventoryCountView(QWidget):
                 search_text="",
                 limit=1000,
             )
+            extras = service.get_extra_items(session_id, status=None, limit=1000)
         except Exception as exc:
             QMessageBox.critical(self, "Inventaire physique", str(exc))
             rows = []
+            extras = []
         self.checked_items_table.setRowCount(0)
         self.remaining_items_table.setRowCount(0)
         for row_data in rows:
@@ -960,6 +1002,9 @@ class InventoryCountView(QWidget):
                 self._append_count_item(self.checked_items_table, row_data)
             if status == "NOT_COUNTED":
                 self._append_count_item(self.remaining_items_table, row_data)
+        for extra in extras or []:
+            if str(extra.get("status") or "").upper() != "IGNORED":
+                self._append_extra_item(self.checked_items_table, extra)
         self._update_actions()
 
     @staticmethod
@@ -987,13 +1032,19 @@ class InventoryCountView(QWidget):
             item_data.get("id"),
             item_data.get("snapshot_barcode") or "",
             item_data.get("snapshot_name") or "",
+            item_data.get("category_name") or item_data.get("snapshot_category_id") or "",
+            _metal_label(item_data),
+            item_data.get("supplier_name") or item_data.get("supplier_id") or "",
             ITEM_TYPE_LABELS.get(item_type, item_type),
             expected,
             counted,
             difference,
-            ITEM_STATUS_LABELS.get(str(item_data.get("count_status") or ""), str(item_data.get("count_status") or "")),
+            _fmt_money(item_data.get("labor_cost_per_gram")),
+            _fmt_margin(item_data.get("profit_margin"), item_data.get("margin_type")),
+            _fmt_money(item_data.get("selling_price")),
             item_data.get("location_name") or item_data.get("snapshot_location_id") or "",
             item_data.get("inventory_id") or "",
+            ITEM_STATUS_LABELS.get(str(item_data.get("count_status") or ""), str(item_data.get("count_status") or "")),
         ]
         row_color = self._row_color_for_item(item_data)
         for column, value in enumerate(values):
@@ -1002,7 +1053,41 @@ class InventoryCountView(QWidget):
                 cell.setBackground(row_color)
             if column == 0:
                 cell.setData(Qt.UserRole, item_data)
-            if column in {4, 5, 6}:
+            if column in {7, 8, 9, 10, 11, 12}:
+                cell.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            table.setItem(row, column, cell)
+        return row
+
+    def _append_extra_item(self, table: QTableWidget, extra: Dict[str, Any]) -> int:
+        row = table.rowCount()
+        table.insertRow(row)
+        item_type = str(extra.get("observed_item_type") or "WEIGHT").upper()
+        counted = _fmt_qty(extra.get("observed_quantity")) if item_type == "PIECE" else _fmt_weight(extra.get("observed_weight"))
+        values = [
+            f"extra-{extra.get('id')}",
+            extra.get("observed_barcode") or "",
+            extra.get("observed_name") or "Element en trop",
+            extra.get("category_name") or extra.get("category_id") or "",
+            _metal_label(extra),
+            "",
+            ITEM_TYPE_LABELS.get(item_type, item_type),
+            "-",
+            counted,
+            f"+ {counted}",
+            "-",
+            "-",
+            "-",
+            extra.get("location_name") or extra.get("location_id") or "",
+            extra.get("linked_inventory_id") or "",
+            "Element en trop",
+        ]
+        row_color = QColor("#fde8e4")
+        for column, value in enumerate(values):
+            cell = QTableWidgetItem(str(value or ""))
+            cell.setBackground(row_color)
+            if column == 0:
+                cell.setData(Qt.UserRole, {"extra": extra})
+            if column in {7, 8, 9, 10, 11, 12}:
                 cell.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             table.setItem(row, column, cell)
         return row
@@ -1091,12 +1176,24 @@ class InventoryCountView(QWidget):
             difference = _fmt_qty(item.get("difference_quantity")) if item_type == "PIECE" else _fmt_weight(item.get("difference_weight"))
             product = item.get("snapshot_name") or "-"
             status = ITEM_STATUS_LABELS.get(str(item.get("count_status") or ""), item.get("count_status") or "")
+            category = item.get("category_name") or item.get("snapshot_category_id") or "-"
+            supplier = item.get("supplier_name") or item.get("supplier_id") or "-"
+            metal = _metal_label(item)
+            pricing = (
+                f"Facon: {_fmt_money(item.get('labor_cost_per_gram'))} | "
+                f"Benefice: {_fmt_margin(item.get('profit_margin'), item.get('margin_type'))} | "
+                f"Vente: {_fmt_money(item.get('selling_price'))}"
+            )
             inventory = item.get("inventory_id") or "-"
             location = item.get("location_name") or item.get("snapshot_location_id") or "-"
             raw_status = str(item.get("count_status") or "").upper()
             self._set_scan_state("ok" if raw_status == "FOUND" else "warning")
             self.lbl_scan_status.setText(f"Derniere lecture: {barcode} | {status}")
             self.lbl_scan_product.setText(f"Produit: {product}")
+            self.lbl_scan_supplier.setText(f"Fournisseur: {supplier}")
+            self.lbl_scan_category.setText(f"Categorie: {category}")
+            self.lbl_scan_metal.setText(f"Titre: {metal}")
+            self.lbl_scan_pricing.setText(pricing)
             self.lbl_scan_expected.setText(f"Attendu: {expected}")
             self.lbl_scan_counted.setText(f"Compte: {counted}")
             self.lbl_scan_difference.setText(f"Ecart: {difference}")
@@ -1112,6 +1209,10 @@ class InventoryCountView(QWidget):
             status = str(extra.get("status") or "NEW")
             self.lbl_scan_status.setText(f"Derniere lecture: {barcode} | Element en trop")
             self.lbl_scan_product.setText(f"Produit: {product}")
+            self.lbl_scan_supplier.setText("Fournisseur: -")
+            self.lbl_scan_category.setText(f"Categorie: {extra.get('category_name') or extra.get('category_id') or '-'}")
+            self.lbl_scan_metal.setText(f"Titre: {_metal_label(extra)}")
+            self.lbl_scan_pricing.setText("Prix: -")
             self.lbl_scan_expected.setText("Attendu: non present dans la session")
             self.lbl_scan_counted.setText(f"Compte: {measure}")
             self.lbl_scan_difference.setText(f"Ecart: + {measure}")
@@ -1121,15 +1222,19 @@ class InventoryCountView(QWidget):
         self._set_scan_state("error")
         self.lbl_scan_status.setText(f"Derniere lecture: {barcode} | {result or 'Non traite'}")
         self.lbl_scan_product.setText("Produit: introuvable")
+        self.lbl_scan_supplier.setText("Fournisseur: -")
+        self.lbl_scan_category.setText("Categorie: -")
+        self.lbl_scan_metal.setText("Titre: -")
+        self.lbl_scan_pricing.setText("Prix: -")
         self.lbl_scan_expected.setText("Attendu: -")
         self.lbl_scan_counted.setText("Compte: -")
         self.lbl_scan_difference.setText("Ecart: -")
         self.lbl_scan_inventory.setText("Stock: -")
 
     def _select_barcode_row(self, barcode: str, result: str):
-        if result == "EXTRA":
-            return False
         self.count_lists_tabs.setCurrentIndex(0)
+        if result == "EXTRA":
+            return self._select_table_row_by_barcode(self.checked_items_table, barcode, 1)
         selected = self._select_table_row_by_barcode(self.checked_items_table, barcode, 1)
         if not selected:
             selected = self._select_table_row_by_barcode(self.remaining_items_table, barcode, 1)
