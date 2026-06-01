@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 
 import qtawesome as qta
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QApplication,
@@ -304,6 +304,11 @@ class InventoryCountView(QWidget):
         self.manager = manager
         self.current_user = current_user or {}
         self.current_session: Dict[str, Any] = {}
+        self._barcode_processing = False
+        self._barcode_scan_timer = QTimer(self)
+        self._barcode_scan_timer.setSingleShot(True)
+        self._barcode_scan_timer.setInterval(450)
+        self._barcode_scan_timer.timeout.connect(self._auto_count_barcode)
         self._init_ui()
         defer_initial_load(self, self.refresh_data)
 
@@ -766,6 +771,7 @@ class InventoryCountView(QWidget):
         self.sessions_table.itemSelectionChanged.connect(self._on_session_selected)
         self.btn_scan.clicked.connect(self.count_barcode)
         self.barcode_input.returnPressed.connect(self.count_barcode)
+        self.barcode_input.textChanged.connect(self._on_barcode_text_changed)
         self.item_status.currentIndexChanged.connect(self.refresh_items)
         self.item_search.returnPressed.connect(self.refresh_items)
         self.items_table.itemSelectionChanged.connect(self._on_count_item_selected)
@@ -883,11 +889,28 @@ class InventoryCountView(QWidget):
         self.current_session = dict(session)
         self.stack.setCurrentIndex(1)
         self._load_session_details(int(session["id"]))
+        self.barcode_input.clear()
         self.barcode_input.setFocus()
 
     def back_to_sessions(self):
+        self._barcode_scan_timer.stop()
         self.stack.setCurrentIndex(0)
         self.refresh_data()
+
+    def _on_barcode_text_changed(self, text):
+        if self._barcode_processing or self.stack.currentIndex() != 1:
+            self._barcode_scan_timer.stop()
+            return
+        if str(text or "").strip():
+            self._barcode_scan_timer.start()
+        else:
+            self._barcode_scan_timer.stop()
+
+    def _auto_count_barcode(self):
+        if self._barcode_processing or self.stack.currentIndex() != 1:
+            return
+        if self.barcode_input.text().strip():
+            self.count_barcode()
 
     def _selected_session(self):
         row = self.sessions_table.currentRow()
@@ -1304,28 +1327,35 @@ class InventoryCountView(QWidget):
             self._load_session_details(session_id)
             self.barcode_input.setFocus()
 
-    def count_barcode(self):
+    def count_barcode(self, *_args):
+        if self._barcode_processing:
+            return
+        self._barcode_scan_timer.stop()
         session_id = self.current_session_id()
         barcode = self.barcode_input.text().strip()
         if not session_id or not barcode:
             return
-        result = self._service().count_barcode(session_id, barcode, user_id=self._user_id())
-        if not result:
-            self._show_scan_result("Erreur lecture", barcode)
+        self._barcode_processing = True
+        try:
+            result = self._service().count_barcode(session_id, barcode, user_id=self._user_id())
+            if not result:
+                self._show_scan_result("Erreur lecture", barcode)
+                self.barcode_input.clear()
+                self.barcode_input.setFocus()
+                return
+            item, extra = self._fetch_scan_record(session_id, barcode, result)
+            if result == "EXTRA":
+                self.extra_status.setCurrentIndex(0)
+            else:
+                self.item_status.setCurrentIndex(0)
+                self.item_search.clear()
             self.barcode_input.clear()
+            self._load_session_details(session_id)
+            self._show_scan_result(result, barcode, item=item, extra=extra)
+            self._select_barcode_row(barcode, result)
             self.barcode_input.setFocus()
-            return
-        item, extra = self._fetch_scan_record(session_id, barcode, result)
-        if result == "EXTRA":
-            self.extra_status.setCurrentIndex(0)
-        else:
-            self.item_status.setCurrentIndex(0)
-            self.item_search.clear()
-        self.barcode_input.clear()
-        self._load_session_details(session_id)
-        self._show_scan_result(result, barcode, item=item, extra=extra)
-        self._select_barcode_row(barcode, result)
-        self.barcode_input.setFocus()
+        finally:
+            self._barcode_processing = False
 
     def count_selected_item(self):
         item = self._active_count_item()

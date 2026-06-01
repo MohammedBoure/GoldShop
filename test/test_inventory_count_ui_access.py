@@ -125,13 +125,19 @@ class InventoryCountUiAccessTests(unittest.TestCase):
             "count_status": "FOUND",
             "location_name": "Vitrine",
         }
+        count_calls = []
+
+        def count_barcode(*args, **kwargs):
+            count_calls.append((args, kwargs))
+            return "COUNTED"
+
         inventory_counts = SimpleNamespace(
             list_sessions=lambda **_kwargs: [session],
             get_session=lambda _count_id: session,
             get_count_items=lambda *_args, **_kwargs: [counted_item],
             get_extra_items=lambda *_args, **_kwargs: [],
             get_adjustments=lambda *_args, **_kwargs: [],
-            count_barcode=lambda *_args, **_kwargs: "COUNTED",
+            count_barcode=count_barcode,
         )
         manager = SimpleNamespace(
             inventory_counts=inventory_counts,
@@ -143,9 +149,10 @@ class InventoryCountUiAccessTests(unittest.TestCase):
             view.refresh_data()
             view.open_selected_session()
             view.barcode_input.setText("ABC-001")
-            view.count_barcode()
+            view._auto_count_barcode()
 
             self.assertEqual(view.stack.currentIndex(), 1)
+            self.assertEqual(len(count_calls), 1)
             self.assertIn("ABC-001", view.lbl_scan_status.text())
             self.assertIn("Bracelet test", view.lbl_scan_product.text())
             self.assertIn("5.000 g", view.lbl_scan_expected.text())
