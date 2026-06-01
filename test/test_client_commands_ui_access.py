@@ -48,8 +48,10 @@ class ClientCommandsUiAccessTests(unittest.TestCase):
     def test_client_commands_view_and_editor_build_with_manager_services(self):
         from ui.widgets.client_commands.client_commands_view import (
             ClientCommandEditorDialog,
+            ClientCommandPaymentDialog,
             ClientCommandsView,
         )
+        from PySide6.QtWidgets import QDialog
 
         manager = SimpleNamespace(
             client_commands=SimpleNamespace(get_commands=lambda **_kwargs: []),
@@ -65,8 +67,22 @@ class ClientCommandsUiAccessTests(unittest.TestCase):
         view = ClientCommandsView(manager)
         try:
             self.assertEqual(view.table.columnCount(), 12)
+            self.assertEqual(view.btn_new.property("permission_key"), "client_command_create")
+            self.assertEqual(view.btn_new.property("ui_element_type"), "action")
+            self.assertEqual(view.btn_payment.property("permission_key"), "client_command_payment")
+            self.assertEqual(view.btn_inventory.property("permission_key"), "client_command_inventory")
+
+            scoped = view._bind_dialog(QDialog(view), "client_command_view", "Details commande client")
+            try:
+                self.assertEqual(scoped.property("permission_scope_key"), "client_command_view")
+                self.assertEqual(scoped.property("permission_scope_label"), "Details commande client")
+            finally:
+                scoped.deleteLater()
+
             dialog = ClientCommandEditorDialog(manager)
             try:
+                self.assertEqual(dialog.btn_save.property("permission_key"), "client_command_create")
+                self.assertEqual(dialog.btn_save.property("ui_element_type"), "action")
                 dialog.client_combo.setCurrentIndex(1)
                 dialog.product_name.setText("Bague speciale")
                 dialog.item_type.setCurrentIndex(1)
@@ -80,6 +96,32 @@ class ClientCommandsUiAccessTests(unittest.TestCase):
                 self.assertIn("margin_type", payload)
             finally:
                 dialog.deleteLater()
+
+            edit_dialog = ClientCommandEditorDialog(
+                manager,
+                command={
+                    "client_id": 7,
+                    "product_name": "Bague speciale",
+                    "item_type": "PIECE",
+                    "quantity": 1,
+                    "total_amount": 25000,
+                    "status": "PENDING",
+                },
+            )
+            try:
+                self.assertEqual(edit_dialog.btn_save.property("permission_key"), "client_command_update")
+            finally:
+                edit_dialog.deleteLater()
+
+            payment_dialog = ClientCommandPaymentDialog(
+                manager,
+                {"client_id": 7, "total_amount": 25000, "paid_amount": 10000},
+            )
+            try:
+                self.assertEqual(payment_dialog.btn_save.property("permission_key"), "client_command_payment")
+                self.assertEqual(payment_dialog.btn_save.property("ui_element_type"), "action")
+            finally:
+                payment_dialog.deleteLater()
         finally:
             view.deleteLater()
 

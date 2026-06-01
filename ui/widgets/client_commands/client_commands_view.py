@@ -247,10 +247,15 @@ class ClientCommandEditorDialog(QDialog):
         layout.addWidget(scroll, 1)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        self.btn_save = buttons.button(QDialogButtonBox.Save)
+        save_key = "client_command_update" if self.command else "client_command_create"
+        self.btn_save.setProperty("permission_key", save_key)
+        self.btn_save.setProperty("permission_label", "Enregistrer commande client")
+        self.btn_save.setProperty("ui_element_type", "action")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         for button in buttons.buttons():
-            apply_touch_button_defaults(button, primary=button == buttons.button(QDialogButtonBox.Save))
+            apply_touch_button_defaults(button, primary=button == self.btn_save)
         layout.addWidget(buttons)
         self._on_item_type_changed()
         self._on_payment_method_changed()
@@ -536,10 +541,14 @@ class ClientCommandPaymentDialog(QDialog):
         layout.addLayout(form)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        self.btn_save = buttons.button(QDialogButtonBox.Save)
+        self.btn_save.setProperty("permission_key", "client_command_payment")
+        self.btn_save.setProperty("permission_label", "Enregistrer paiement commande")
+        self.btn_save.setProperty("ui_element_type", "action")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         for button in buttons.buttons():
-            apply_touch_button_defaults(button, primary=button == buttons.button(QDialogButtonBox.Save))
+            apply_touch_button_defaults(button, primary=button == self.btn_save)
         layout.addWidget(buttons)
 
     def _load_sources(self):
@@ -783,8 +792,17 @@ class ClientCommandsView(QWidget):
         button.setIcon(qta.icon(icon, color="#0f8f83"))
         button.setProperty("permission_key", permission_key)
         button.setProperty("permission_label", text)
+        button.setProperty("ui_element_type", "action")
         apply_touch_button_defaults(button, primary=primary, danger=danger)
         return button
+
+    def _bind_dialog(self, dialog, permission_key, label):
+        binder = getattr(self.window(), "_bind_scoped_dialog", None)
+        if callable(binder):
+            return binder(dialog, permission_key, label)
+        dialog.setProperty("permission_scope_key", permission_key)
+        dialog.setProperty("permission_scope_label", label)
+        return dialog
 
     def _command_service(self):
         return getattr(self.manager, "client_commands", None)
@@ -872,7 +890,11 @@ class ClientCommandsView(QWidget):
         self.btn_delivered.setEnabled(has_command and status != "CANCELLED")
 
     def new_command(self):
-        dialog = ClientCommandEditorDialog(self.manager, self)
+        dialog = self._bind_dialog(
+            ClientCommandEditorDialog(self.manager, self),
+            "client_command_create",
+            "Nouvelle commande client",
+        )
         if dialog.exec() != QDialog.Accepted:
             return
         try:
@@ -892,7 +914,11 @@ class ClientCommandsView(QWidget):
         if not command:
             return
         full_command = self.manager.client_commands.get_command(int(command["id"]), include_payments=False) or command
-        dialog = ClientCommandEditorDialog(self.manager, self, command=full_command)
+        dialog = self._bind_dialog(
+            ClientCommandEditorDialog(self.manager, self, command=full_command),
+            "client_command_update",
+            "Modifier commande client",
+        )
         if dialog.exec() != QDialog.Accepted:
             return
         try:
@@ -909,7 +935,11 @@ class ClientCommandsView(QWidget):
         command = self._selected_command()
         if not command:
             return
-        dialog = ClientCommandPaymentDialog(self.manager, command, self)
+        dialog = self._bind_dialog(
+            ClientCommandPaymentDialog(self.manager, command, self),
+            "client_command_payment",
+            "Paiement commande client",
+        )
         if dialog.exec() != QDialog.Accepted:
             return
         try:
@@ -927,7 +957,11 @@ class ClientCommandsView(QWidget):
         command = self._selected_command()
         if not command:
             return
-        ClientCommandDetailsDialog(self.manager, int(command["id"]), self).exec()
+        self._bind_dialog(
+            ClientCommandDetailsDialog(self.manager, int(command["id"]), self),
+            "client_command_view",
+            "Details commande client",
+        ).exec()
 
     def create_inventory(self):
         command = self._selected_command()
