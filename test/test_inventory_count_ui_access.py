@@ -80,6 +80,8 @@ class InventoryCountUiAccessTests(unittest.TestCase):
         view = InventoryCountView(manager, {"id": 7, "role": "Admin"})
         try:
             self.assertEqual(view.sessions_table.columnCount(), 10)
+            self.assertEqual(view.checked_items_table.columnCount(), 10)
+            self.assertEqual(view.remaining_items_table.columnCount(), 10)
             self.assertEqual(view.items_table.columnCount(), 10)
             self.assertEqual(view.extras_table.columnCount(), 9)
             self.assertEqual(view.adjustments_table.columnCount(), 8)
@@ -93,6 +95,80 @@ class InventoryCountUiAccessTests(unittest.TestCase):
             self.assertEqual(view.stack.currentIndex(), 0)
             view.open_selected_session()
             self.assertEqual(view.stack.currentIndex(), 1)
+        finally:
+            view.deleteLater()
+
+    def test_counting_tab_splits_checked_remaining_and_all_items(self):
+        from ui.widgets.inventory_count import InventoryCountView
+
+        session = {
+            "id": 1,
+            "display_number": "INV-CNT-000001",
+            "status": "COUNTING",
+            "expected_item_count": 2,
+            "counted_item_count": 1,
+            "missing_item_count": 0,
+            "different_item_count": 0,
+            "extra_item_count": 0,
+            "expected_weight": 8,
+            "counted_weight": 5,
+            "started_at": "2026-06-01 10:00",
+        }
+        checked_item = {
+            "id": 44,
+            "count_id": 1,
+            "inventory_id": 9,
+            "snapshot_barcode": "ABC-001",
+            "snapshot_name": "Bracelet test",
+            "snapshot_item_type": "WEIGHT",
+            "expected_remaining_weight": 5,
+            "counted_weight": 5,
+            "difference_weight": 0,
+            "count_status": "FOUND",
+        }
+        remaining_item = {
+            "id": 45,
+            "count_id": 1,
+            "inventory_id": 10,
+            "snapshot_barcode": "ABC-002",
+            "snapshot_name": "Bague test",
+            "snapshot_item_type": "WEIGHT",
+            "expected_remaining_weight": 3,
+            "counted_weight": 0,
+            "difference_weight": 3,
+            "count_status": "NOT_COUNTED",
+        }
+        calls = []
+
+        def get_count_items(*_args, **kwargs):
+            calls.append(kwargs)
+            return [checked_item, remaining_item]
+
+        inventory_counts = SimpleNamespace(
+            list_sessions=lambda **_kwargs: [session],
+            get_session=lambda _count_id: session,
+            get_count_items=get_count_items,
+            get_extra_items=lambda *_args, **_kwargs: [],
+            get_adjustments=lambda *_args, **_kwargs: [],
+        )
+        manager = SimpleNamespace(
+            inventory_counts=inventory_counts,
+            storage_locations=SimpleNamespace(get_all_locations=lambda: []),
+        )
+
+        view = InventoryCountView(manager, {"id": 7, "role": "Admin"})
+        try:
+            view.refresh_data()
+            view.open_selected_session()
+
+            self.assertTrue(all(call.get("status") is None for call in calls))
+            self.assertEqual(view.checked_items_table.rowCount(), 1)
+            self.assertEqual(view.remaining_items_table.rowCount(), 1)
+            self.assertEqual(view.items_table.rowCount(), 2)
+
+            view.item_status.setCurrentIndex(1)
+            self.assertEqual(view.items_table.rowCount(), 1)
+            self.assertIn("ABC-001", view.items_table.item(0, 1).text())
         finally:
             view.deleteLater()
 
@@ -153,6 +229,8 @@ class InventoryCountUiAccessTests(unittest.TestCase):
 
             self.assertEqual(view.stack.currentIndex(), 1)
             self.assertEqual(len(count_calls), 1)
+            self.assertEqual(view.count_lists_tabs.currentIndex(), 0)
+            self.assertEqual(view.checked_items_table.currentRow(), 0)
             self.assertIn("ABC-001", view.lbl_scan_status.text())
             self.assertIn("Bracelet test", view.lbl_scan_product.text())
             self.assertIn("5.000 g", view.lbl_scan_expected.text())
