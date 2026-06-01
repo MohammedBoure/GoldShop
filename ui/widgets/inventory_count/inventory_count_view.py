@@ -1,0 +1,1253 @@
+from __future__ import annotations
+
+from typing import Any, Dict, Optional
+
+import qtawesome as qta
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QScrollArea,
+    QSpinBox,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ui.deferred_loading import defer_initial_load
+from ui.touch_design import (
+    apply_touch_button_defaults,
+    apply_touch_input_defaults,
+    apply_touch_table_defaults,
+)
+from ui.widgets.inventory.touch_product_entry import wrap_with_numpad
+
+
+SESSION_STATUSES = [
+    ("Tous", None),
+    ("Brouillon", "DRAFT"),
+    ("Comptage", "COUNTING"),
+    ("Revue", "REVIEW"),
+    ("Cloture", "CLOSED"),
+    ("Annule", "CANCELLED"),
+]
+
+ITEM_STATUSES = [
+    ("Tous", None),
+    ("Non compte", "NOT_COUNTED"),
+    ("Trouve", "FOUND"),
+    ("Manquant", "MISSING"),
+    ("Different", "DIFFERENT"),
+    ("Ignore", "IGNORED"),
+]
+
+EXTRA_STATUSES = [
+    ("Tous", None),
+    ("Nouveau", "NEW"),
+    ("Lie au stock", "LINKED"),
+    ("Ignore", "IGNORED"),
+]
+
+ITEM_TYPE_LABELS = {"WEIGHT": "Poids", "PIECE": "Piece"}
+SESSION_STATUS_LABELS = {
+    "DRAFT": "Brouillon",
+    "COUNTING": "Comptage",
+    "REVIEW": "Revue",
+    "CLOSED": "Cloture",
+    "CANCELLED": "Annule",
+}
+ITEM_STATUS_LABELS = {
+    "NOT_COUNTED": "Non compte",
+    "FOUND": "Trouve",
+    "MISSING": "Manquant",
+    "DIFFERENT": "Different",
+    "IGNORED": "Ignore",
+}
+
+
+def _as_float(value) -> float:
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _as_int(value) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _fmt_weight(value) -> str:
+    return f"{_as_float(value):,.3f} g"
+
+
+def _fmt_qty(value) -> str:
+    return f"{_as_int(value)} pcs"
+
+
+def _item_measure(row: Dict[str, Any], prefix: str) -> str:
+    item_type = str(row.get(f"{prefix}_item_type") or row.get("snapshot_item_type") or "WEIGHT").upper()
+    if item_type == "PIECE":
+        return _fmt_qty(row.get(f"{prefix}_quantity") or row.get("expected_remaining_quantity"))
+    return _fmt_weight(row.get(f"{prefix}_weight") or row.get("expected_remaining_weight"))
+
+
+class NewInventoryCountDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Nouvel inventaire physique")
+        self.setMinimumSize(560, 360)
+        self._init_ui()
+
+    def _init_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setSpacing(12)
+
+        title = QLabel("Nouvelle session de comptage")
+        title.setObjectName("pageTitle")
+        layout.addWidget(title)
+
+        info = QLabel(
+            "La session va prendre une photo du stock attendu. "
+            "Chaque article du stock ne pourra etre compte qu'une seule fois dans cette session."
+        )
+        info.setWordWrap(True)
+        info.setObjectName("mutedLabel")
+        layout.addWidget(info)
+
+        self.auto_snapshot = QCheckBox("Creer automatiquement la liste complete du stock")
+        self.auto_snapshot.setChecked(True)
+        self.allow_parallel = QCheckBox("Autoriser plusieurs inventaires ouverts")
+        self.allow_parallel.setChecked(False)
+        self.notes = QTextEdit()
+        self.notes.setPlaceholderText("Notes internes...")
+        apply_touch_input_defaults(self.notes)
+
+        layout.addWidget(self.auto_snapshot)
+        layout.addWidget(self.allow_parallel)
+        layout.addWidget(QLabel("Notes:"))
+        layout.addWidget(self.notes, 1)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Save).setText("Creer")
+        buttons.button(QDialogButtonBox.Cancel).setText("Annuler")
+        for button in buttons.buttons():
+            apply_touch_button_defaults(button, primary=button == buttons.button(QDialogButtonBox.Save))
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def payload(self) -> Dict[str, Any]:
+        return {
+            "notes": self.notes.toPlainText().strip(),
+            "auto_snapshot": self.auto_snapshot.isChecked(),
+            "allow_parallel": self.allow_parallel.isChecked(),
+        }
+
+
+class InventoryAdjustmentDialog(QDialog):
+    def __init__(self, manager, parent=None, item: Optional[dict] = None, extra: Optional[dict] = None):
+        super().__init__(parent)
+        self.manager = manager
+        self.item = dict(item or {})
+        self.extra = dict(extra or {})
+        self.setWindowTitle("Correction inventaire")
+        self.setMinimumSize(620, 440)
+        self._init_ui()
+        self._load_locations()
+        self._prefill()
+
+    def _init_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setSpacing(12)
+
+        self.summary = QLabel("")
+        self.summary.setWordWrap(True)
+        self.summary.setObjectName("sectionTitle")
+        layout.addWidget(self.summary)
+
+        form_box = QFrame()
+        form_box.setObjectName("panel")
+        form = QFormLayout(form_box)
+        form.setContentsMargins(12, 12, 12, 12)
+        form.setSpacing(10)
+
+        self.action = QComboBox()
+        if self.extra:
+            self.action.addItem("Creer produit stock depuis cet element", "CREATE_INVENTORY")
+            self.action.addItem("Ignorer cet element", "IGNORE")
+        else:
+            self.action.addItem("Marquer comme perdu", "MARK_LOST")
+            self.action.addItem("Corriger le poids reel", "UPDATE_WEIGHT")
+            self.action.addItem("Corriger la quantite reelle", "UPDATE_QUANTITY")
+            self.action.addItem("Changer emplacement", "UPDATE_LOCATION")
+            self.action.addItem("Ignorer dans ce comptage", "IGNORE")
+
+        self.weight = self._double_spin(" g", maximum=999999)
+        self.quantity = QSpinBox()
+        self.quantity.setRange(0, 999999)
+        self.location = QComboBox()
+        self.location.addItem("Aucun changement", None)
+        self.notes = QTextEdit()
+        self.notes.setPlaceholderText("Motif ou note de correction...")
+        self.notes.setMaximumHeight(100)
+
+        for widget in (self.action, self.weight, self.quantity, self.location, self.notes):
+            apply_touch_input_defaults(widget)
+
+        form.addRow("Action:", self.action)
+        form.addRow("Poids:", wrap_with_numpad(self, self.weight, "Poids corrige", allow_decimal=True))
+        form.addRow("Quantite:", wrap_with_numpad(self, self.quantity, "Quantite corrigee", allow_decimal=False))
+        form.addRow("Emplacement:", self.location)
+        form.addRow("Notes:", self.notes)
+        layout.addWidget(form_box)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Save).setText("Appliquer")
+        buttons.button(QDialogButtonBox.Cancel).setText("Annuler")
+        for button in buttons.buttons():
+            apply_touch_button_defaults(button, primary=button == buttons.button(QDialogButtonBox.Save))
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    @staticmethod
+    def _double_spin(suffix="", decimals=3, maximum=999999):
+        spin = QDoubleSpinBox()
+        spin.setDecimals(decimals)
+        spin.setRange(0, maximum)
+        spin.setSuffix(suffix)
+        spin.setSingleStep(0.1)
+        return spin
+
+    def _load_locations(self):
+        service = getattr(self.manager, "storage_locations", None)
+        if service is None:
+            return
+        try:
+            rows = service.get_all_locations() if hasattr(service, "get_all_locations") else []
+        except Exception:
+            rows = []
+        for row in rows or []:
+            self.location.addItem(str(row.get("name") or row.get("id")), row.get("id"))
+
+    def _prefill(self):
+        source = self.extra or self.item
+        name = source.get("observed_name") or source.get("snapshot_name") or ""
+        barcode = source.get("observed_barcode") or source.get("snapshot_barcode") or ""
+        self.summary.setText(f"{barcode or '-'} | {name or '-'}")
+        self.weight.setValue(_as_float(
+            source.get("observed_weight")
+            or source.get("counted_weight")
+            or source.get("expected_remaining_weight")
+        ))
+        self.quantity.setValue(_as_int(
+            source.get("observed_quantity")
+            or source.get("counted_quantity")
+            or source.get("expected_remaining_quantity")
+            or 1
+        ))
+        location_id = source.get("location_id") or source.get("snapshot_location_id")
+        if location_id:
+            for index in range(self.location.count()):
+                if self.location.itemData(index) == location_id:
+                    self.location.setCurrentIndex(index)
+                    break
+
+    def action_type(self) -> str:
+        return str(self.action.currentData() or "IGNORE")
+
+    def payload(self) -> Dict[str, Any]:
+        return {
+            "weight": self.weight.value(),
+            "remaining_weight": self.weight.value(),
+            "quantity": self.quantity.value(),
+            "remaining_quantity": self.quantity.value(),
+            "location_id": self.location.currentData(),
+            "name": self.extra.get("observed_name"),
+            "barcode": self.extra.get("observed_barcode"),
+            "item_type": self.extra.get("observed_item_type") or self.item.get("snapshot_item_type") or "WEIGHT",
+            "category_id": self.extra.get("category_id") or self.item.get("snapshot_category_id"),
+            "metal_type_id": self.extra.get("metal_type_id") or self.item.get("snapshot_metal_type_id"),
+        }
+
+    def notes_text(self) -> str:
+        return self.notes.toPlainText().strip()
+
+
+class InventoryCountView(QWidget):
+    def __init__(self, manager, current_user: Optional[dict] = None):
+        super().__init__()
+        self.manager = manager
+        self.current_user = current_user or {}
+        self.current_session: Dict[str, Any] = {}
+        self._init_ui()
+        defer_initial_load(self, self.refresh_data)
+
+    def _init_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
+
+        header = QHBoxLayout()
+        title = QLabel("Inventaire physique")
+        title.setObjectName("pageTitle")
+        header.addWidget(title)
+        header.addStretch()
+
+        self.btn_new = self._button("Nouvelle session", "fa5s.plus-circle", "inventory_count_create", primary=True)
+        self.btn_refresh = self._button("Actualiser", "fa5s.sync-alt", "inventory_count_view")
+        self.btn_start = self._button("Demarrer", "fa5s.play", "inventory_count_count")
+        self.btn_review = self._button("Revue", "fa5s.tasks", "inventory_count_review")
+        self.btn_close = self._button("Cloturer", "fa5s.check-circle", "inventory_count_close")
+        self.btn_cancel = self._button("Annuler", "fa5s.times-circle", "inventory_count_close", danger=True)
+        self.btn_delete = self._button("Supprimer brouillon", "fa5s.trash", "inventory_count_delete", danger=True)
+        for button in (
+            self.btn_new,
+            self.btn_refresh,
+            self.btn_start,
+            self.btn_review,
+            self.btn_close,
+            self.btn_cancel,
+            self.btn_delete,
+        ):
+            header.addWidget(button)
+        layout.addLayout(header)
+
+        summary_panel = QFrame()
+        summary_panel.setObjectName("panel")
+        summary_layout = QGridLayout(summary_panel)
+        summary_layout.setContentsMargins(10, 10, 10, 10)
+        summary_layout.setHorizontalSpacing(12)
+        summary_layout.setVerticalSpacing(8)
+        self.lbl_session = self._metric_label("Session: -")
+        self.lbl_expected = self._metric_label("Attendus: 0")
+        self.lbl_counted = self._metric_label("Comptes: 0")
+        self.lbl_missing = self._metric_label("Manquants: 0")
+        self.lbl_diff = self._metric_label("Differences: 0")
+        self.lbl_extra = self._metric_label("En trop: 0")
+        self.lbl_weight = self._metric_label("Poids: 0.000 g")
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        for label in (
+            self.lbl_session,
+            self.lbl_expected,
+            self.lbl_counted,
+            self.lbl_missing,
+            self.lbl_diff,
+            self.lbl_extra,
+            self.lbl_weight,
+        ):
+            label.setProperty("ui_element_type", "display_field")
+        summary_layout.addWidget(self.lbl_session, 0, 0, 1, 2)
+        summary_layout.addWidget(self.lbl_expected, 0, 2)
+        summary_layout.addWidget(self.lbl_counted, 0, 3)
+        summary_layout.addWidget(self.lbl_missing, 0, 4)
+        summary_layout.addWidget(self.lbl_diff, 1, 0)
+        summary_layout.addWidget(self.lbl_extra, 1, 1)
+        summary_layout.addWidget(self.lbl_weight, 1, 2, 1, 2)
+        summary_layout.addWidget(self.progress, 1, 4)
+        layout.addWidget(summary_panel)
+
+        splitter = QSplitter(Qt.Horizontal)
+        splitter.addWidget(self._build_sessions_panel())
+        splitter.addWidget(self._build_detail_panel())
+        splitter.setSizes([360, 1000])
+        layout.addWidget(splitter, 1)
+
+        self._connect_signals()
+        self._update_actions()
+
+    @staticmethod
+    def _metric_label(text):
+        label = QLabel(text)
+        label.setMinimumHeight(34)
+        return label
+
+    def _build_sessions_panel(self):
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 8, 0)
+        layout.setSpacing(8)
+
+        filters = QFrame()
+        filters.setObjectName("panel")
+        filter_layout = QVBoxLayout(filters)
+        filter_layout.setContentsMargins(10, 10, 10, 10)
+        filter_layout.setSpacing(8)
+        self.session_status = QComboBox()
+        for label, value in SESSION_STATUSES:
+            self.session_status.addItem(label, value)
+        self.session_search = QLineEdit()
+        self.session_search.setPlaceholderText("Numero ou notes...")
+        for widget in (self.session_status, self.session_search):
+            apply_touch_input_defaults(widget)
+        filter_layout.addWidget(QLabel("Sessions"))
+        filter_layout.addWidget(self.session_status)
+        filter_layout.addWidget(self.session_search)
+        layout.addWidget(filters)
+
+        self.sessions_table = QTableWidget(0, 6)
+        self.sessions_table.setHorizontalHeaderLabels(["ID", "Numero", "Etat", "Debut", "Prog.", "Ecarts"])
+        self.sessions_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.sessions_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.sessions_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.sessions_table.setColumnHidden(0, True)
+        apply_touch_table_defaults(self.sessions_table)
+        layout.addWidget(self.sessions_table, 1)
+        return panel
+
+    def _build_detail_panel(self):
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.tabs.addTab(self._build_count_tab(), qta.icon("fa5s.barcode"), "Comptage")
+        self.tabs.addTab(self._build_difference_tab(), qta.icon("fa5s.exclamation-triangle"), "Ecarts")
+        self.tabs.addTab(self._build_extra_tab(), qta.icon("fa5s.plus-square"), "Elements en trop")
+        self.tabs.addTab(self._build_adjustment_tab(), qta.icon("fa5s.tools"), "Corrections")
+        layout.addWidget(self.tabs, 1)
+        return panel
+
+    def _build_count_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 8, 0, 0)
+        layout.setSpacing(8)
+
+        barcode_panel = QFrame()
+        barcode_panel.setObjectName("panel")
+        barcode_layout = QHBoxLayout(barcode_panel)
+        barcode_layout.setContentsMargins(10, 10, 10, 10)
+        barcode_layout.setSpacing(8)
+        self.barcode_input = QLineEdit()
+        self.barcode_input.setPlaceholderText("Scanner ou saisir un code-barres...")
+        self.btn_scan = self._button("Compter code", "fa5s.barcode", "inventory_count_count", primary=True)
+        apply_touch_input_defaults(self.barcode_input)
+        barcode_layout.addWidget(QLabel("Code:"))
+        barcode_layout.addWidget(self.barcode_input, 1)
+        barcode_layout.addWidget(self.btn_scan)
+        layout.addWidget(barcode_panel)
+
+        action_panel = QFrame()
+        action_panel.setObjectName("panel")
+        action_layout = QGridLayout(action_panel)
+        action_layout.setContentsMargins(10, 10, 10, 10)
+        action_layout.setSpacing(8)
+        self.item_status = QComboBox()
+        for label, value in ITEM_STATUSES:
+            self.item_status.addItem(label, value)
+        self.item_search = QLineEdit()
+        self.item_search.setPlaceholderText("Chercher article, barcode...")
+        self.counted_weight = self._double_spin(" g", maximum=999999)
+        self.counted_quantity = QSpinBox()
+        self.counted_quantity.setRange(0, 999999)
+        self.btn_count_selected = self._button("Compter selection", "fa5s.check", "inventory_count_count", primary=True)
+        self.btn_missing = self._button("Manquant", "fa5s.question-circle", "inventory_count_count")
+        self.btn_ignore_item = self._button("Ignorer", "fa5s.ban", "inventory_count_count")
+        self.btn_reset_item = self._button("Reset", "fa5s.undo", "inventory_count_count")
+        for widget in (self.item_status, self.item_search, self.counted_weight, self.counted_quantity):
+            apply_touch_input_defaults(widget)
+        action_layout.addWidget(QLabel("Etat:"), 0, 0)
+        action_layout.addWidget(self.item_status, 0, 1)
+        action_layout.addWidget(QLabel("Recherche:"), 0, 2)
+        action_layout.addWidget(self.item_search, 0, 3, 1, 3)
+        action_layout.addWidget(QLabel("Poids:"), 1, 0)
+        action_layout.addWidget(wrap_with_numpad(self, self.counted_weight, "Poids compte", allow_decimal=True), 1, 1)
+        action_layout.addWidget(QLabel("Quantite:"), 1, 2)
+        action_layout.addWidget(wrap_with_numpad(self, self.counted_quantity, "Quantite comptee", allow_decimal=False), 1, 3)
+        action_layout.addWidget(self.btn_count_selected, 1, 4)
+        action_layout.addWidget(self.btn_missing, 1, 5)
+        action_layout.addWidget(self.btn_ignore_item, 2, 4)
+        action_layout.addWidget(self.btn_reset_item, 2, 5)
+        layout.addWidget(action_panel)
+
+        self.items_table = QTableWidget(0, 10)
+        self.items_table.setHorizontalHeaderLabels([
+            "ID",
+            "Barcode",
+            "Article",
+            "Type",
+            "Attendu",
+            "Compte",
+            "Ecart",
+            "Etat",
+            "Emplacement",
+            "Stock",
+        ])
+        self.items_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.items_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.items_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.items_table.setColumnHidden(0, True)
+        apply_touch_table_defaults(self.items_table)
+        layout.addWidget(self.items_table, 1)
+        return page
+
+    def _build_difference_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 8, 0, 0)
+        layout.setSpacing(8)
+        self.difference_table = QTableWidget(0, 10)
+        self.difference_table.setHorizontalHeaderLabels([
+            "ID",
+            "Barcode",
+            "Article",
+            "Type",
+            "Attendu",
+            "Compte",
+            "Ecart",
+            "Etat",
+            "Emplacement",
+            "Stock",
+        ])
+        self.difference_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.difference_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.difference_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.difference_table.setColumnHidden(0, True)
+        apply_touch_table_defaults(self.difference_table)
+        layout.addWidget(self.difference_table, 1)
+
+        row = QHBoxLayout()
+        self.btn_mark_lost = self._button("Marquer perdu", "fa5s.times-circle", "inventory_count_adjust", danger=True)
+        self.btn_adjust_item = self._button("Corriger selection", "fa5s.tools", "inventory_count_adjust", primary=True)
+        row.addStretch()
+        row.addWidget(self.btn_mark_lost)
+        row.addWidget(self.btn_adjust_item)
+        layout.addLayout(row)
+        return page
+
+    def _build_extra_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 8, 0, 0)
+        layout.setSpacing(8)
+
+        form_panel = QFrame()
+        form_panel.setObjectName("panel")
+        form = QGridLayout(form_panel)
+        form.setContentsMargins(10, 10, 10, 10)
+        form.setSpacing(8)
+        self.extra_status = QComboBox()
+        for label, value in EXTRA_STATUSES:
+            self.extra_status.addItem(label, value)
+        self.extra_barcode = QLineEdit()
+        self.extra_name = QLineEdit()
+        self.extra_type = QComboBox()
+        self.extra_type.addItem("Poids", "WEIGHT")
+        self.extra_type.addItem("Piece", "PIECE")
+        self.extra_weight = self._double_spin(" g", maximum=999999)
+        self.extra_quantity = QSpinBox()
+        self.extra_quantity.setRange(1, 999999)
+        self.extra_quantity.setValue(1)
+        self.btn_add_extra = self._button("Ajouter element", "fa5s.plus", "inventory_count_extra", primary=True)
+        for widget in (
+            self.extra_status,
+            self.extra_barcode,
+            self.extra_name,
+            self.extra_type,
+            self.extra_weight,
+            self.extra_quantity,
+        ):
+            apply_touch_input_defaults(widget)
+        form.addWidget(QLabel("Filtre:"), 0, 0)
+        form.addWidget(self.extra_status, 0, 1)
+        form.addWidget(QLabel("Barcode:"), 0, 2)
+        form.addWidget(self.extra_barcode, 0, 3)
+        form.addWidget(QLabel("Nom:"), 0, 4)
+        form.addWidget(self.extra_name, 0, 5)
+        form.addWidget(QLabel("Type:"), 1, 0)
+        form.addWidget(self.extra_type, 1, 1)
+        form.addWidget(QLabel("Poids:"), 1, 2)
+        form.addWidget(wrap_with_numpad(self, self.extra_weight, "Poids element", allow_decimal=True), 1, 3)
+        form.addWidget(QLabel("Quantite:"), 1, 4)
+        form.addWidget(wrap_with_numpad(self, self.extra_quantity, "Quantite element", allow_decimal=False), 1, 5)
+        form.addWidget(self.btn_add_extra, 1, 6)
+        layout.addWidget(form_panel)
+
+        self.extras_table = QTableWidget(0, 9)
+        self.extras_table.setHorizontalHeaderLabels([
+            "ID",
+            "Barcode",
+            "Article",
+            "Type",
+            "Poids",
+            "Qte",
+            "Etat",
+            "Lien stock",
+            "Notes",
+        ])
+        self.extras_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.extras_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.extras_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.extras_table.setColumnHidden(0, True)
+        apply_touch_table_defaults(self.extras_table)
+        layout.addWidget(self.extras_table, 1)
+
+        row = QHBoxLayout()
+        self.btn_create_from_extra = self._button("Creer stock", "fa5s.box-open", "inventory_count_adjust", primary=True)
+        self.btn_adjust_extra = self._button("Corriger element", "fa5s.tools", "inventory_count_adjust")
+        self.btn_ignore_extra = self._button("Ignorer element", "fa5s.ban", "inventory_count_adjust", danger=True)
+        row.addStretch()
+        row.addWidget(self.btn_create_from_extra)
+        row.addWidget(self.btn_adjust_extra)
+        row.addWidget(self.btn_ignore_extra)
+        layout.addLayout(row)
+        return page
+
+    def _build_adjustment_tab(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 8, 0, 0)
+        layout.setSpacing(8)
+        self.adjustments_table = QTableWidget(0, 8)
+        self.adjustments_table.setHorizontalHeaderLabels([
+            "ID",
+            "Date",
+            "Action",
+            "Article",
+            "Item",
+            "Extra",
+            "Utilisateur",
+            "Notes",
+        ])
+        self.adjustments_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.adjustments_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        self.adjustments_table.horizontalHeader().setSectionResizeMode(7, QHeaderView.Stretch)
+        self.adjustments_table.setColumnHidden(0, True)
+        apply_touch_table_defaults(self.adjustments_table)
+        layout.addWidget(self.adjustments_table, 1)
+        return page
+
+    @staticmethod
+    def _double_spin(suffix="", decimals=3, maximum=999999):
+        spin = QDoubleSpinBox()
+        spin.setDecimals(decimals)
+        spin.setRange(0, maximum)
+        spin.setSuffix(suffix)
+        spin.setSingleStep(0.1)
+        return spin
+
+    def _button(self, text, icon, permission_key, primary=False, danger=False):
+        button = QPushButton(text)
+        button.setIcon(qta.icon(icon, color="#0f8f83"))
+        button.setProperty("permission_key", permission_key)
+        button.setProperty("permission_label", text)
+        button.setProperty("ui_element_type", "action")
+        apply_touch_button_defaults(button, primary=primary, danger=danger)
+        return button
+
+    def _bind_dialog(self, dialog, permission_key, label):
+        binder = getattr(self.window(), "_bind_scoped_dialog", None)
+        if callable(binder):
+            return binder(dialog, permission_key, label)
+        dialog.setProperty("permission_scope_key", permission_key)
+        dialog.setProperty("permission_scope_label", label)
+        return dialog
+
+    def _connect_signals(self):
+        self.btn_new.clicked.connect(self.new_session)
+        self.btn_refresh.clicked.connect(self.refresh_data)
+        self.btn_start.clicked.connect(self.start_session)
+        self.btn_review.clicked.connect(self.send_to_review)
+        self.btn_close.clicked.connect(self.close_session)
+        self.btn_cancel.clicked.connect(self.cancel_session)
+        self.btn_delete.clicked.connect(self.delete_draft_session)
+        self.session_status.currentIndexChanged.connect(self.refresh_data)
+        self.session_search.returnPressed.connect(self.refresh_data)
+        self.sessions_table.itemSelectionChanged.connect(self._on_session_selected)
+        self.btn_scan.clicked.connect(self.count_barcode)
+        self.barcode_input.returnPressed.connect(self.count_barcode)
+        self.item_status.currentIndexChanged.connect(self.refresh_items)
+        self.item_search.returnPressed.connect(self.refresh_items)
+        self.items_table.itemSelectionChanged.connect(self._on_count_item_selected)
+        self.difference_table.itemSelectionChanged.connect(self._on_difference_item_selected)
+        self.btn_count_selected.clicked.connect(self.count_selected_item)
+        self.btn_missing.clicked.connect(self.mark_selected_missing)
+        self.btn_ignore_item.clicked.connect(self.ignore_selected_item)
+        self.btn_reset_item.clicked.connect(self.reset_selected_item)
+        self.btn_mark_lost.clicked.connect(self.mark_selected_lost)
+        self.btn_adjust_item.clicked.connect(self.adjust_selected_item)
+        self.extra_status.currentIndexChanged.connect(self.refresh_extras)
+        self.btn_add_extra.clicked.connect(self.add_extra_item)
+        self.btn_create_from_extra.clicked.connect(self.create_stock_from_extra)
+        self.btn_adjust_extra.clicked.connect(self.adjust_selected_extra)
+        self.btn_ignore_extra.clicked.connect(self.ignore_selected_extra)
+        self.extras_table.itemSelectionChanged.connect(self._update_actions)
+
+    def _service(self):
+        return getattr(self.manager, "inventory_counts", None)
+
+    def _user_id(self):
+        return self.current_user.get("id")
+
+    def refresh_data(self):
+        service = self._service()
+        if service is None:
+            QMessageBox.warning(self, "Inventaire physique", "Service inventaire physique indisponible.")
+            return
+        selected_id = self.current_session_id()
+        try:
+            rows = service.list_sessions(
+                status=self.session_status.currentData(),
+                search_text=self.session_search.text().strip(),
+                limit=300,
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Inventaire physique", str(exc))
+            rows = []
+
+        self.sessions_table.setRowCount(0)
+        target_row = 0
+        for row_data in rows:
+            row = self._append_session(row_data)
+            if selected_id and int(row_data.get("id") or 0) == int(selected_id):
+                target_row = row
+        if self.sessions_table.rowCount() > 0:
+            self.sessions_table.selectRow(target_row)
+        else:
+            self.current_session = {}
+            self._clear_details()
+        self._update_actions()
+
+    def load_data(self):
+        self.refresh_data()
+
+    def refresh_all_data(self):
+        self.refresh_data()
+
+    def _append_session(self, session: Dict[str, Any]) -> int:
+        row = self.sessions_table.rowCount()
+        self.sessions_table.insertRow(row)
+        expected = _as_int(session.get("expected_item_count"))
+        counted = _as_int(session.get("counted_item_count"))
+        progress = f"{counted}/{expected}" if expected else "0/0"
+        diffs = (
+            _as_int(session.get("missing_item_count"))
+            + _as_int(session.get("different_item_count"))
+            + _as_int(session.get("extra_item_count"))
+        )
+        values = [
+            session.get("id"),
+            session.get("display_number") or session.get("count_number") or "",
+            SESSION_STATUS_LABELS.get(str(session.get("status") or ""), str(session.get("status") or "")),
+            str(session.get("started_at") or "")[:16],
+            progress,
+            str(diffs),
+        ]
+        for column, value in enumerate(values):
+            item = QTableWidgetItem(str(value or ""))
+            if column == 0:
+                item.setData(Qt.UserRole, session)
+            self.sessions_table.setItem(row, column, item)
+        return row
+
+    def current_session_id(self):
+        if self.current_session:
+            return self.current_session.get("id")
+        row = self.sessions_table.currentRow()
+        if row < 0:
+            return None
+        item = self.sessions_table.item(row, 0)
+        data = item.data(Qt.UserRole) if item else None
+        return data.get("id") if isinstance(data, dict) else None
+
+    def _on_session_selected(self):
+        session = self._selected_session()
+        if not session:
+            self.current_session = {}
+            self._clear_details()
+            return
+        self.current_session = dict(session)
+        self._load_session_details(int(session["id"]))
+
+    def _selected_session(self):
+        row = self.sessions_table.currentRow()
+        if row < 0:
+            return None
+        item = self.sessions_table.item(row, 0)
+        data = item.data(Qt.UserRole) if item else None
+        return data if isinstance(data, dict) else None
+
+    def _load_session_details(self, count_id: int):
+        service = self._service()
+        if service is None:
+            return
+        try:
+            session = service.get_session(count_id) or self.current_session
+        except Exception:
+            session = self.current_session
+        self.current_session = dict(session or {})
+        self._update_summary()
+        self.refresh_items()
+        self.refresh_extras()
+        self.refresh_adjustments()
+        self._update_actions()
+
+    def _update_summary(self):
+        session = self.current_session or {}
+        number = session.get("display_number") or session.get("count_number") or session.get("id") or "-"
+        status = SESSION_STATUS_LABELS.get(str(session.get("status") or ""), str(session.get("status") or "-"))
+        expected = _as_int(session.get("expected_item_count"))
+        counted = _as_int(session.get("counted_item_count"))
+        missing = _as_int(session.get("missing_item_count"))
+        different = _as_int(session.get("different_item_count"))
+        extra = _as_int(session.get("extra_item_count"))
+        expected_weight = _as_float(session.get("expected_weight"))
+        counted_weight = _as_float(session.get("counted_weight"))
+        percent = int((counted / expected) * 100) if expected else 0
+        self.lbl_session.setText(f"Session: {number} | {status}")
+        self.lbl_expected.setText(f"Attendus: {expected}")
+        self.lbl_counted.setText(f"Comptes: {counted}")
+        self.lbl_missing.setText(f"Manquants: {missing}")
+        self.lbl_diff.setText(f"Differences: {different}")
+        self.lbl_extra.setText(f"En trop: {extra}")
+        self.lbl_weight.setText(f"Poids: {_fmt_weight(counted_weight)} / {_fmt_weight(expected_weight)}")
+        self.progress.setValue(percent)
+
+    def _clear_details(self):
+        self._update_summary()
+        for table in (self.items_table, self.difference_table, self.extras_table, self.adjustments_table):
+            table.setRowCount(0)
+
+    def refresh_items(self):
+        session_id = self.current_session_id()
+        if not session_id:
+            self.items_table.setRowCount(0)
+            self.difference_table.setRowCount(0)
+            return
+        service = self._service()
+        try:
+            rows = service.get_count_items(
+                session_id,
+                status=self.item_status.currentData(),
+                search_text=self.item_search.text().strip(),
+                limit=1000,
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Inventaire physique", str(exc))
+            rows = []
+        self.items_table.setRowCount(0)
+        self.difference_table.setRowCount(0)
+        for row_data in rows:
+            self._append_count_item(self.items_table, row_data)
+            if str(row_data.get("count_status") or "") in {"MISSING", "DIFFERENT"}:
+                self._append_count_item(self.difference_table, row_data)
+        self._update_actions()
+
+    def _append_count_item(self, table: QTableWidget, item_data: Dict[str, Any]) -> int:
+        row = table.rowCount()
+        table.insertRow(row)
+        item_type = str(item_data.get("snapshot_item_type") or "WEIGHT").upper()
+        expected = _fmt_qty(item_data.get("expected_remaining_quantity")) if item_type == "PIECE" else _fmt_weight(item_data.get("expected_remaining_weight"))
+        counted = ""
+        if item_data.get("count_status") != "NOT_COUNTED":
+            counted = _fmt_qty(item_data.get("counted_quantity")) if item_type == "PIECE" else _fmt_weight(item_data.get("counted_weight"))
+        difference = _fmt_qty(item_data.get("difference_quantity")) if item_type == "PIECE" else _fmt_weight(item_data.get("difference_weight"))
+        values = [
+            item_data.get("id"),
+            item_data.get("snapshot_barcode") or "",
+            item_data.get("snapshot_name") or "",
+            ITEM_TYPE_LABELS.get(item_type, item_type),
+            expected,
+            counted,
+            difference,
+            ITEM_STATUS_LABELS.get(str(item_data.get("count_status") or ""), str(item_data.get("count_status") or "")),
+            item_data.get("location_name") or item_data.get("snapshot_location_id") or "",
+            item_data.get("inventory_id") or "",
+        ]
+        for column, value in enumerate(values):
+            cell = QTableWidgetItem(str(value or ""))
+            if column == 0:
+                cell.setData(Qt.UserRole, item_data)
+            if column in {4, 5, 6}:
+                cell.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            table.setItem(row, column, cell)
+        return row
+
+    def refresh_extras(self):
+        session_id = self.current_session_id()
+        if not session_id:
+            self.extras_table.setRowCount(0)
+            return
+        service = self._service()
+        try:
+            rows = service.get_extra_items(session_id, status=self.extra_status.currentData(), limit=1000)
+        except Exception as exc:
+            QMessageBox.critical(self, "Inventaire physique", str(exc))
+            rows = []
+        self.extras_table.setRowCount(0)
+        for row_data in rows:
+            self._append_extra(row_data)
+        self._update_actions()
+
+    def _append_extra(self, extra: Dict[str, Any]) -> int:
+        row = self.extras_table.rowCount()
+        self.extras_table.insertRow(row)
+        values = [
+            extra.get("id"),
+            extra.get("observed_barcode") or "",
+            extra.get("observed_name") or "",
+            ITEM_TYPE_LABELS.get(str(extra.get("observed_item_type") or "WEIGHT"), str(extra.get("observed_item_type") or "")),
+            _fmt_weight(extra.get("observed_weight")),
+            _fmt_qty(extra.get("observed_quantity")),
+            str(extra.get("status") or ""),
+            extra.get("linked_inventory_id") or "",
+            extra.get("notes") or "",
+        ]
+        for column, value in enumerate(values):
+            cell = QTableWidgetItem(str(value or ""))
+            if column == 0:
+                cell.setData(Qt.UserRole, extra)
+            if column in {4, 5}:
+                cell.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            self.extras_table.setItem(row, column, cell)
+        return row
+
+    def refresh_adjustments(self):
+        session_id = self.current_session_id()
+        if not session_id:
+            self.adjustments_table.setRowCount(0)
+            return
+        service = self._service()
+        try:
+            rows = service.get_adjustments(session_id)
+        except Exception:
+            rows = []
+        self.adjustments_table.setRowCount(0)
+        for adjustment in rows:
+            row = self.adjustments_table.rowCount()
+            self.adjustments_table.insertRow(row)
+            values = [
+                adjustment.get("id"),
+                str(adjustment.get("created_at") or adjustment.get("applied_at") or "")[:16],
+                adjustment.get("action_type") or "",
+                adjustment.get("inventory_name") or adjustment.get("inventory_id") or "",
+                adjustment.get("count_item_id") or "",
+                adjustment.get("extra_item_id") or "",
+                adjustment.get("applied_by_username") or adjustment.get("applied_by_user_id") or "",
+                adjustment.get("notes") or "",
+            ]
+            for column, value in enumerate(values):
+                cell = QTableWidgetItem(str(value or ""))
+                if column == 0:
+                    cell.setData(Qt.UserRole, adjustment)
+                self.adjustments_table.setItem(row, column, cell)
+
+    def _selected_count_item(self, table: Optional[QTableWidget] = None):
+        table = table or self.items_table
+        row = table.currentRow()
+        if row < 0:
+            return None
+        cell = table.item(row, 0)
+        data = cell.data(Qt.UserRole) if cell else None
+        return data if isinstance(data, dict) else None
+
+    def _active_count_item(self):
+        if self.tabs.currentIndex() == 1:
+            return self._selected_count_item(self.difference_table) or self._selected_count_item(self.items_table)
+        return self._selected_count_item(self.items_table) or self._selected_count_item(self.difference_table)
+
+    def _selected_extra(self):
+        row = self.extras_table.currentRow()
+        if row < 0:
+            return None
+        cell = self.extras_table.item(row, 0)
+        data = cell.data(Qt.UserRole) if cell else None
+        return data if isinstance(data, dict) else None
+
+    def _on_count_item_selected(self):
+        item = self._selected_count_item(self.items_table)
+        self._fill_count_controls(item)
+        self._update_actions()
+
+    def _on_difference_item_selected(self):
+        item = self._selected_count_item(self.difference_table)
+        self._fill_count_controls(item)
+        self._update_actions()
+
+    def _fill_count_controls(self, item: Optional[Dict[str, Any]]):
+        if not item:
+            return
+        item_type = str(item.get("snapshot_item_type") or "WEIGHT").upper()
+        if item_type == "PIECE":
+            self.counted_quantity.setValue(_as_int(item.get("counted_quantity") or item.get("expected_remaining_quantity")))
+            self.counted_weight.setValue(0)
+        else:
+            self.counted_weight.setValue(_as_float(item.get("counted_weight") or item.get("expected_remaining_weight")))
+            self.counted_quantity.setValue(0)
+
+    def new_session(self):
+        dialog = self._bind_dialog(NewInventoryCountDialog(self), "inventory_count_create", "Nouvel inventaire")
+        if dialog.exec() != QDialog.Accepted:
+            return
+        service = self._service()
+        payload = dialog.payload()
+        count_id = service.create_session(user_id=self._user_id(), **payload)
+        if not count_id:
+            QMessageBox.warning(
+                self,
+                "Inventaire physique",
+                "Impossible de creer la session. Une session ouverte existe peut-etre deja.",
+            )
+            return
+        self.refresh_data()
+
+    def start_session(self):
+        self._call_session_action("start_session", "Demarrer cette session ?")
+
+    def send_to_review(self):
+        self._call_session_action("send_to_review", "Envoyer en revue et marquer les non comptes comme manquants ?")
+
+    def close_session(self):
+        self._call_session_action("close_session", "Cloturer l'inventaire ? Les elements non comptes seront marques manquants.", user_id=True)
+
+    def cancel_session(self):
+        self._call_session_action("cancel_session", "Annuler cette session ?", user_id=True)
+
+    def delete_draft_session(self):
+        self._call_session_action("delete_draft_session", "Supprimer ce brouillon ?", confirm_only_draft=True)
+
+    def _call_session_action(self, method_name, question, user_id=False, confirm_only_draft=False):
+        session_id = self.current_session_id()
+        if not session_id:
+            return
+        if confirm_only_draft and str(self.current_session.get("status") or "") != "DRAFT":
+            QMessageBox.warning(self, "Inventaire physique", "Seuls les brouillons peuvent etre supprimes.")
+            return
+        reply = QMessageBox.question(self, "Inventaire physique", question, QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if reply != QMessageBox.Yes:
+            return
+        service = self._service()
+        method = getattr(service, method_name)
+        ok = method(session_id, self._user_id()) if user_id else method(session_id)
+        if not ok:
+            QMessageBox.critical(self, "Inventaire physique", "Operation impossible.")
+            return
+        self.refresh_data()
+
+    def count_barcode(self):
+        session_id = self.current_session_id()
+        barcode = self.barcode_input.text().strip()
+        if not session_id or not barcode:
+            return
+        result = self._service().count_barcode(session_id, barcode, user_id=self._user_id())
+        if not result:
+            QMessageBox.warning(self, "Inventaire physique", "Code non traite.")
+            return
+        self.barcode_input.clear()
+        self._load_session_details(session_id)
+        if result == "EXTRA":
+            self.tabs.setCurrentIndex(2)
+
+    def count_selected_item(self):
+        item = self._active_count_item()
+        if not item:
+            return
+        item_type = str(item.get("snapshot_item_type") or "WEIGHT").upper()
+        ok = self._service().count_item(
+            int(item["id"]),
+            counted_weight=self.counted_weight.value() if item_type == "WEIGHT" else None,
+            counted_quantity=self.counted_quantity.value() if item_type == "PIECE" else None,
+            user_id=self._user_id(),
+        )
+        if not ok:
+            QMessageBox.critical(self, "Inventaire physique", "Impossible de compter l'article.")
+            return
+        self._load_session_details(self.current_session_id())
+
+    def mark_selected_missing(self):
+        item = self._active_count_item()
+        if item and self._service().mark_item_missing(int(item["id"]), user_id=self._user_id()):
+            self._load_session_details(self.current_session_id())
+
+    def ignore_selected_item(self):
+        item = self._active_count_item()
+        if item and self._service().ignore_count_item(int(item["id"]), user_id=self._user_id()):
+            self._load_session_details(self.current_session_id())
+
+    def reset_selected_item(self):
+        item = self._active_count_item()
+        if item and self._service().reset_count_item(int(item["id"])):
+            self._load_session_details(self.current_session_id())
+
+    def add_extra_item(self):
+        session_id = self.current_session_id()
+        if not session_id:
+            return
+        extra_id = self._service().add_extra_item(
+            session_id,
+            observed_barcode=self.extra_barcode.text().strip() or None,
+            observed_name=self.extra_name.text().strip() or None,
+            observed_item_type=self.extra_type.currentData(),
+            observed_weight=self.extra_weight.value(),
+            observed_quantity=self.extra_quantity.value(),
+            user_id=self._user_id(),
+        )
+        if not extra_id:
+            QMessageBox.critical(self, "Inventaire physique", "Impossible d'ajouter l'element en trop.")
+            return
+        self.extra_barcode.clear()
+        self.extra_name.clear()
+        self.extra_weight.setValue(0)
+        self.extra_quantity.setValue(1)
+        self._load_session_details(session_id)
+
+    def create_stock_from_extra(self):
+        extra = self._selected_extra()
+        session_id = self.current_session_id()
+        if not extra or not session_id:
+            return
+        reply = QMessageBox.question(
+            self,
+            "Inventaire physique",
+            "Creer un article stock a partir de cet element physique ?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        adjustment_id = self._service().apply_adjustment(
+            session_id,
+            "CREATE_INVENTORY",
+            extra_item_id=int(extra["id"]),
+            payload={
+                "name": extra.get("observed_name"),
+                "barcode": extra.get("observed_barcode"),
+                "item_type": extra.get("observed_item_type"),
+                "weight": extra.get("observed_weight"),
+                "quantity": extra.get("observed_quantity"),
+                "category_id": extra.get("category_id"),
+                "metal_type_id": extra.get("metal_type_id"),
+                "location_id": extra.get("location_id"),
+            },
+            user_id=self._user_id(),
+        )
+        if not adjustment_id:
+            QMessageBox.critical(self, "Inventaire physique", "Impossible de creer le stock.")
+            return
+        self._load_session_details(session_id)
+
+    def ignore_selected_extra(self):
+        extra = self._selected_extra()
+        if extra and self._service().ignore_extra_item(int(extra["id"])):
+            self._load_session_details(self.current_session_id())
+
+    def mark_selected_lost(self):
+        item = self._active_count_item()
+        session_id = self.current_session_id()
+        if not item or not session_id:
+            return
+        reply = QMessageBox.question(
+            self,
+            "Inventaire physique",
+            "Marquer cet article comme perdu dans le stock ?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        adjustment_id = self._service().apply_adjustment(
+            session_id,
+            "MARK_LOST",
+            count_item_id=int(item["id"]),
+            user_id=self._user_id(),
+        )
+        if not adjustment_id:
+            QMessageBox.critical(self, "Inventaire physique", "Correction impossible.")
+            return
+        self._load_session_details(session_id)
+
+    def adjust_selected_item(self):
+        item = self._active_count_item()
+        if item:
+            self._open_adjustment_dialog(item=item)
+
+    def adjust_selected_extra(self):
+        extra = self._selected_extra()
+        if extra:
+            self._open_adjustment_dialog(extra=extra)
+
+    def _open_adjustment_dialog(self, item=None, extra=None):
+        session_id = self.current_session_id()
+        if not session_id:
+            return
+        dialog = self._bind_dialog(
+            InventoryAdjustmentDialog(self.manager, self, item=item, extra=extra),
+            "inventory_count_adjust",
+            "Correction inventaire",
+        )
+        if dialog.exec() != QDialog.Accepted:
+            return
+        adjustment_id = self._service().apply_adjustment(
+            session_id,
+            dialog.action_type(),
+            count_item_id=int(item["id"]) if item else None,
+            extra_item_id=int(extra["id"]) if extra else None,
+            payload=dialog.payload(),
+            user_id=self._user_id(),
+            notes=dialog.notes_text(),
+        )
+        if not adjustment_id:
+            QMessageBox.critical(self, "Inventaire physique", "Correction impossible.")
+            return
+        self._load_session_details(session_id)
+
+    def _update_actions(self):
+        has_session = bool(self.current_session_id())
+        status = str((self.current_session or {}).get("status") or "").upper()
+        open_for_count = has_session and status in {"DRAFT", "COUNTING", "REVIEW"}
+        is_draft = status == "DRAFT"
+        is_closed = status in {"CLOSED", "CANCELLED"}
+        has_item = bool(self._active_count_item())
+        has_extra = bool(self._selected_extra())
+
+        self.btn_start.setEnabled(has_session and is_draft)
+        self.btn_review.setEnabled(has_session and status in {"DRAFT", "COUNTING"})
+        self.btn_close.setEnabled(has_session and status in {"DRAFT", "COUNTING", "REVIEW"})
+        self.btn_cancel.setEnabled(has_session and not is_closed)
+        self.btn_delete.setEnabled(has_session and is_draft)
+        for button in (
+            self.btn_scan,
+            self.btn_count_selected,
+            self.btn_missing,
+            self.btn_ignore_item,
+            self.btn_reset_item,
+            self.btn_add_extra,
+        ):
+            button.setEnabled(open_for_count)
+        self.btn_count_selected.setEnabled(open_for_count and has_item)
+        self.btn_missing.setEnabled(open_for_count and has_item)
+        self.btn_ignore_item.setEnabled(open_for_count and has_item)
+        self.btn_reset_item.setEnabled(open_for_count and has_item)
+        self.btn_mark_lost.setEnabled(open_for_count and has_item)
+        self.btn_adjust_item.setEnabled(open_for_count and has_item)
+        self.btn_create_from_extra.setEnabled(open_for_count and has_extra)
+        self.btn_adjust_extra.setEnabled(open_for_count and has_extra)
+        self.btn_ignore_extra.setEnabled(open_for_count and has_extra)

@@ -210,6 +210,7 @@ class MainWindowPermissionsMixin:
             10: "nav_market",
             11: "nav_versement",
             12: "nav_client_commands",
+            13: "nav_inventory_count",
         }.get(page_id)
 
     def _page_permission_label(self, page_id):
@@ -227,6 +228,7 @@ class MainWindowPermissionsMixin:
             10: "Marche",
             11: "Versements & Dettes",
             12: "Commandes Client",
+            13: "Inventaire Physique",
         }.get(page_id)
 
     def _open_first_available_page(self):

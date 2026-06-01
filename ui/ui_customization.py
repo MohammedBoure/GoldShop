@@ -42,6 +42,7 @@ DEFAULT_SIDEBAR_ITEMS = [
     {"page_id": 2, "key": "nav_sales", "label": "Point de Vente (POS)", "icon": "fa5s.cash-register"},
     {"page_id": 11, "key": "nav_versement", "label": "Versements & Dettes", "icon": "fa5s.hand-holding-usd"},
     {"page_id": 12, "key": "nav_client_commands", "label": "Commandes Client", "icon": "fa5s.clipboard-list"},
+    {"page_id": 13, "key": "nav_inventory_count", "label": "Inventaire Physique", "icon": "fa5s.tasks"},
     {"page_id": 3, "key": "nav_partners", "label": "Partenaires", "icon": "fa5s.users"},
     {"page_id": 4, "key": "nav_services", "label": "Atelier", "icon": "fa5s.tools"},
     {"page_id": 5, "key": "nav_finance", "label": "Finance", "icon": "fa5s.wallet"},
@@ -55,7 +56,14 @@ DEFAULT_SIDEBAR_GROUPS = [
     {
         "id": "main",
         "label": "Principal",
-        "items": ["nav_dashboard", "nav_sales", "nav_versement", "nav_client_commands", "nav_inventory"],
+        "items": [
+            "nav_dashboard",
+            "nav_sales",
+            "nav_versement",
+            "nav_client_commands",
+            "nav_inventory",
+            "nav_inventory_count",
+        ],
     },
     {
         "id": "management",
