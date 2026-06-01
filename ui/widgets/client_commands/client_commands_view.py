@@ -21,7 +21,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
-    QSpinBox,
     QTabWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -32,6 +31,7 @@ from PySide6.QtWidgets import (
 import qtawesome as qta
 
 from ui.dialogs.client_selection import ClientSelectionDialog
+from ui.dialogs.supplier_selection import SupplierSelectionDialog
 from ui.deferred_loading import defer_initial_load
 from ui.touch_design import (
     apply_touch_button_defaults,
@@ -131,6 +131,7 @@ class ClientCommandEditorDialog(QDialog):
         self.command = dict(command or {})
         self.vkb = None
         self._selected_client = {}
+        self._selected_supplier = {}
         self.setWindowTitle("Modifier commande client" if self.command else "Nouvelle commande client")
         self.setMinimumSize(940, 640)
         self._resize_for_touch_screen()
@@ -207,31 +208,29 @@ class ClientCommandEditorDialog(QDialog):
         self._add_grid_row(command_grid, 1, "Date livraison:", self.expected_delivery, "Etat initial:", self.status_combo)
         client_layout.addWidget(command_box)
 
-        self.barcode = QLineEdit()
         self.product_name = QLineEdit()
-        self.item_type = QComboBox()
-        self.item_type.addItem("Poids", "WEIGHT")
-        self.item_type.addItem("Piece", "PIECE")
         self.category_combo = QComboBox()
         self.metal_combo = QComboBox()
-        self.location_combo = QComboBox()
         self.supplier_combo = QComboBox()
-        self.image_url = QLineEdit()
+        self.supplier_combo.setVisible(False)
+        self.supplier_display = QLineEdit()
+        self.supplier_display.setReadOnly(True)
+        self.supplier_display.setPlaceholderText("Aucun fournisseur choisi")
+        self.btn_select_supplier = QPushButton("Choisir")
+        self.btn_select_supplier.setIcon(qta.icon("fa5s.truck", color="#0f8f83"))
+        apply_touch_button_defaults(self.btn_select_supplier)
+        self.btn_select_supplier.clicked.connect(self._open_supplier_selection)
+        supplier_selector = self._supplier_selector_widget()
 
         product_box = QGroupBox("Produit commande")
         product_grid = QGridLayout(product_box)
         product_grid.setVerticalSpacing(10)
         product_grid.setHorizontalSpacing(12)
-        self._add_grid_row(product_grid, 0, "Code-barres:", self.barcode, "Produit:", self.product_name)
-        self._add_grid_row(product_grid, 1, "Type:", self.item_type, "Categorie:", self.category_combo)
-        self._add_grid_row(product_grid, 2, "Metal:", self.metal_combo, "Emplacement:", self.location_combo)
-        self._add_grid_row(product_grid, 3, "Fournisseur:", self.supplier_combo, "Image:", self.image_url)
+        self._add_grid_row(product_grid, 0, "Produit:", self.product_name, "Categorie:", self.category_combo)
+        self._add_grid_row(product_grid, 1, "Metal:", self.metal_combo, "Fournisseur:", supplier_selector)
         product_layout.addWidget(product_box)
 
         self.weight = self._double_spin(" g", decimals=3, maximum=99999)
-        self.quantity = QSpinBox()
-        self.quantity.setMinimum(1)
-        self.quantity.setMaximum(999999)
         self.metal_cost = self._double_spin(" DA/g")
         self.labor_cost = self._double_spin(" DA/g")
         self.total_cost = self._double_spin(" DA")
@@ -251,40 +250,32 @@ class ClientCommandEditorDialog(QDialog):
             0,
             "Poids:",
             self._numpad_row(self.weight, "Poids", allow_decimal=True),
-            "Quantite:",
-            self._numpad_row(self.quantity, "Quantite", allow_decimal=False),
+            "Cout metal:",
+            self._numpad_row(self.metal_cost, "Cout metal", allow_decimal=True),
         )
         self._add_grid_row(
             pricing_grid,
             1,
-            "Cout metal:",
-            self._numpad_row(self.metal_cost, "Cout metal", allow_decimal=True),
             "Facon:",
             self._numpad_row(self.labor_cost, "Cout facon", allow_decimal=True),
+            "Type marge:",
+            self.margin_type,
         )
         self._add_grid_row(
             pricing_grid,
             2,
+            "Marge:",
+            self._numpad_row(self.profit_margin, "Marge", allow_decimal=True),
             "Cout total:",
             self._numpad_row(self.total_cost, "Cout total", allow_decimal=True),
-            "Cout initial:",
-            self._numpad_row(self.initial_cost, "Cout initial", allow_decimal=True),
         )
         self._add_grid_row(
             pricing_grid,
             3,
-            "Type marge:",
-            self.margin_type,
-            "Marge:",
-            self._numpad_row(self.profit_margin, "Marge", allow_decimal=True),
-        )
-        self._add_grid_row(
-            pricing_grid,
-            4,
+            "Cout initial:",
+            self._numpad_row(self.initial_cost, "Cout initial", allow_decimal=True),
             "Prix vente / total:",
             self._numpad_row(self.selling_price, "Prix vente", allow_decimal=True),
-            "",
-            None,
         )
         pricing_layout.addWidget(pricing_box)
 
@@ -331,15 +322,10 @@ class ClientCommandEditorDialog(QDialog):
             self.product_name,
             self.expected_delivery,
             self.status_combo,
-            self.barcode,
-            self.item_type,
             self.weight,
-            self.quantity,
             self.category_combo,
             self.metal_combo,
-            self.location_combo,
-            self.supplier_combo,
-            self.image_url,
+            self.supplier_display,
             self.metal_cost,
             self.labor_cost,
             self.total_cost,
@@ -355,7 +341,6 @@ class ClientCommandEditorDialog(QDialog):
         ):
             apply_touch_input_defaults(widget)
 
-        self.item_type.currentIndexChanged.connect(self._on_item_type_changed)
         for spin in (self.weight, self.metal_cost, self.labor_cost, self.profit_margin):
             spin.valueChanged.connect(self.calculate_totals)
         self.margin_type.currentIndexChanged.connect(self._on_margin_type_changed)
@@ -393,7 +378,7 @@ class ClientCommandEditorDialog(QDialog):
         for button in buttons.buttons():
             apply_touch_button_defaults(button, primary=button == self.btn_save)
         layout.addWidget(buttons)
-        self._on_item_type_changed()
+        self.calculate_totals()
         self._on_payment_method_changed()
         self._update_tab_nav()
 
@@ -418,6 +403,16 @@ class ClientCommandEditorDialog(QDialog):
         row.addWidget(self.client_combo)
         return container
 
+    def _supplier_selector_widget(self):
+        container = QWidget()
+        row = QHBoxLayout(container)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
+        row.addWidget(self.supplier_display, 1)
+        row.addWidget(self.btn_select_supplier)
+        row.addWidget(self.supplier_combo)
+        return container
+
     def _client_selection_manager(self):
         customers = getattr(self.manager, "customers", None)
         if customers is not None and hasattr(customers, "get_clients_paginated"):
@@ -434,6 +429,16 @@ class ClientCommandEditorDialog(QDialog):
         client = self._get_client_record(client_id)
         self._set_selected_client(client_id, self._client_label(client), client)
 
+    def _open_supplier_selection(self):
+        dialog = SupplierSelectionDialog(self.manager, self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        supplier_id = dialog.get_selected_supplier_id()
+        if not supplier_id:
+            return
+        supplier = self._get_supplier_record(supplier_id)
+        self._set_selected_supplier(supplier_id, self._supplier_label(supplier), supplier)
+
     def _get_client_record(self, client_id):
         for service in (
             getattr(self.manager, "customers", None),
@@ -449,12 +454,35 @@ class ClientCommandEditorDialog(QDialog):
                         return row
         return {"id": client_id, "name": f"Client #{client_id}"}
 
+    def _get_supplier_record(self, supplier_id):
+        service = getattr(self.manager, "suppliers", None)
+        if service is not None:
+            for method_name in ("get_supplier_by_id", "get_supplier"):
+                method = getattr(service, method_name, None)
+                if callable(method):
+                    row = method(supplier_id)
+                    if row:
+                        return row
+            if hasattr(service, "get_all_suppliers"):
+                for row in service.get_all_suppliers() or []:
+                    if int(row.get("id") or 0) == int(supplier_id or 0):
+                        return row
+        return {"id": supplier_id, "name": f"Fournisseur #{supplier_id}"}
+
     @staticmethod
     def _client_label(client):
         if not client:
             return ""
         phone = str(client.get("phone") or "").strip()
         name = str(client.get("name") or client.get("client_name") or client.get("id") or "").strip()
+        return f"{name} - {phone}" if phone else name
+
+    @staticmethod
+    def _supplier_label(supplier):
+        if not supplier:
+            return ""
+        phone = str(supplier.get("phone") or "").strip()
+        name = str(supplier.get("name") or supplier.get("supplier_name") or supplier.get("id") or "").strip()
         return f"{name} - {phone}" if phone else name
 
     def _set_selected_client(self, client_id, label="", client=None):
@@ -472,6 +500,21 @@ class ClientCommandEditorDialog(QDialog):
         self.client_combo.blockSignals(blocked)
         self.client_display.setText(label)
         self._load_free_sources()
+
+    def _set_selected_supplier(self, supplier_id, label="", supplier=None):
+        supplier_id = int(supplier_id) if supplier_id else None
+        supplier = dict(supplier or {})
+        if supplier_id and "id" not in supplier:
+            supplier["id"] = supplier_id
+        if not label:
+            label = self._supplier_label(supplier) or (f"Fournisseur #{supplier_id}" if supplier_id else "")
+        self._selected_supplier = supplier
+        blocked = self.supplier_combo.blockSignals(True)
+        self.supplier_combo.clear()
+        self.supplier_combo.addItem(label or "Aucun fournisseur", supplier_id)
+        self.supplier_combo.setCurrentIndex(0)
+        self.supplier_combo.blockSignals(blocked)
+        self.supplier_display.setText(label)
 
     def _go_previous_tab(self):
         self.tabs.setCurrentIndex(max(0, self.tabs.currentIndex() - 1))
@@ -564,6 +607,7 @@ class ClientCommandEditorDialog(QDialog):
 
     def _load_references(self):
         self._set_selected_client(None, "")
+        self._set_selected_supplier(None, "")
         try:
             self._load_combo(self.category_combo, self.manager.categories.get_all_categories())
         except Exception:
@@ -574,16 +618,6 @@ class ClientCommandEditorDialog(QDialog):
         except Exception:
             self.metal_combo.clear()
             self.metal_combo.addItem("Aucun", None)
-        try:
-            self._load_combo(self.location_combo, self.manager.storage_locations.get_all_locations())
-        except Exception:
-            self.location_combo.clear()
-            self.location_combo.addItem("Aucun", None)
-        try:
-            self._load_combo(self.supplier_combo, self.manager.suppliers.get_all_suppliers())
-        except Exception:
-            self.supplier_combo.clear()
-            self.supplier_combo.addItem("Aucun", None)
         self._load_payment_locations()
         self._load_free_sources()
 
@@ -602,22 +636,17 @@ class ClientCommandEditorDialog(QDialog):
     def _populate_command(self, command):
         client_id = command.get("client_id")
         self._set_selected_client(client_id, self._client_label(command), command)
+        self._set_selected_supplier(command.get("supplier_id"), self._supplier_label(command), command)
         self.client_combo.setEnabled(False)
         self.client_display.setEnabled(False)
         self.btn_select_client.setEnabled(False)
         self._set_date(self.command_date, command.get("command_date"))
         self._set_date(self.expected_delivery, command.get("expected_delivery_date"))
         self._set_combo_data(self.status_combo, command.get("status"))
-        self.barcode.setText(str(command.get("barcode") or ""))
         self.product_name.setText(str(command.get("product_name") or ""))
-        self._set_combo_data(self.item_type, command.get("item_type") or "WEIGHT")
         self._set_combo_data(self.category_combo, command.get("category_id"))
         self._set_combo_data(self.metal_combo, command.get("metal_type_id"))
-        self._set_combo_data(self.location_combo, command.get("location_id"))
-        self._set_combo_data(self.supplier_combo, command.get("supplier_id"))
-        self.image_url.setText(str(command.get("image_url") or ""))
         self.weight.setValue(_as_float(command.get("weight")))
-        self.quantity.setValue(max(1, int(command.get("quantity") or 1)))
         self.metal_cost.setValue(_as_float(command.get("metal_cost_per_gram")))
         self.labor_cost.setValue(_as_float(command.get("labor_cost_per_gram")))
         self.total_cost.setValue(_as_float(command.get("total_cost")))
@@ -627,7 +656,7 @@ class ClientCommandEditorDialog(QDialog):
         self.selling_price.setValue(_as_float(command.get("selling_price") or command.get("total_amount")))
         self.notes.setPlainText(str(command.get("notes") or ""))
         self.payment_box.setVisible(False)
-        self._on_item_type_changed()
+        self.calculate_totals()
 
     def _load_payment_locations(self):
         self.payment_location.clear()
@@ -652,19 +681,6 @@ class ClientCommandEditorDialog(QDialog):
         except Exception:
             pass
 
-    def _on_item_type_changed(self):
-        is_weight = self.item_type.currentData() == "WEIGHT"
-        self.weight.setEnabled(is_weight)
-        self.quantity.setEnabled(not is_weight)
-        self.metal_cost.setEnabled(is_weight)
-        self.labor_cost.setEnabled(is_weight)
-        self.margin_type.setEnabled(is_weight)
-        self.profit_margin.setEnabled(is_weight)
-        self.selling_price.setReadOnly(is_weight)
-        if is_weight:
-            self.quantity.setValue(1)
-            self.calculate_totals()
-
     def _on_margin_type_changed(self):
         self.profit_margin.setSuffix(" %" if self.margin_type.currentData() == "PERCENTAGE" else " DA/g")
         self.calculate_totals()
@@ -677,8 +693,6 @@ class ClientCommandEditorDialog(QDialog):
             self.initial_payment.setValue(0)
 
     def calculate_totals(self):
-        if self.item_type.currentData() != "WEIGHT":
-            return
         weight = self.weight.value()
         metal = self.metal_cost.value()
         labor = self.labor_cost.value()
@@ -696,32 +710,31 @@ class ClientCommandEditorDialog(QDialog):
         product_name = self.product_name.text().strip()
         total_amount = self.selling_price.value()
         initial_payment = self.initial_payment.value()
-        item_type = self.item_type.currentData()
         if not client_id:
             raise ValueError("Veuillez choisir un client.")
         if not product_name:
             raise ValueError("Veuillez saisir le nom du produit.")
         if total_amount <= 0:
             raise ValueError("Le prix total doit etre positif.")
-        if item_type == "WEIGHT" and self.weight.value() <= 0:
+        if self.weight.value() <= 0:
             raise ValueError("Le poids doit etre positif.")
         if initial_payment > total_amount:
             raise ValueError("L'avance ne peut pas depasser le prix total.")
         payload = {
             "client_id": int(client_id),
-            "barcode": self.barcode.text().strip() or None,
+            "barcode": None,
             "product_name": product_name,
             "command_date": self.command_date.date().toString("yyyy-MM-dd"),
             "expected_delivery_date": self.expected_delivery.date().toString("yyyy-MM-dd"),
             "status": self.status_combo.currentData(),
-            "item_type": item_type,
-            "weight": self.weight.value() if item_type == "WEIGHT" else None,
-            "quantity": self.quantity.value(),
+            "item_type": "WEIGHT",
+            "weight": self.weight.value(),
+            "quantity": 1,
             "category_id": self.category_combo.currentData(),
             "metal_type_id": self.metal_combo.currentData(),
-            "location_id": self.location_combo.currentData(),
+            "location_id": None,
             "supplier_id": self.supplier_combo.currentData(),
-            "image_url": self.image_url.text().strip() or None,
+            "image_url": None,
             "metal_cost_per_gram": self.metal_cost.value(),
             "labor_cost_per_gram": self.labor_cost.value(),
             "total_cost": self.total_cost.value(),
@@ -934,10 +947,8 @@ class ClientCommandDetailsDialog(QDialog):
         )
         info_values = [
             ("Produit", command.get("product_name") or ""),
-            ("Code-barres", command.get("barcode") or ""),
-            ("Type", command.get("item_type") or ""),
             ("Poids", f"{_as_float(command.get('weight')):,.3f} g"),
-            ("Quantite", command.get("quantity") or ""),
+            ("Fournisseur", command.get("supplier_name") or command.get("supplier_id") or ""),
             ("Cout metal", f"{_fmt_money(command.get('metal_cost_per_gram'))} DA/g"),
             ("Facon", f"{_fmt_money(command.get('labor_cost_per_gram'))} DA/g"),
             ("Cout total", f"{_fmt_money(command.get('total_cost'))} DA"),

@@ -66,7 +66,10 @@ class ClientCommandsUiAccessTests(unittest.TestCase):
             metal_types=SimpleNamespace(get_all_metal_types=lambda: [{"id": 1, "name": "Or 18K"}]),
             storage_locations=SimpleNamespace(get_all_locations=lambda: [{"id": 3, "name": "Vitrine"}]),
             treasury=SimpleNamespace(get_all_locations=lambda only_active=True: [{"id": 5, "name": "Caisse"}]),
-            suppliers=SimpleNamespace(get_all_suppliers=lambda: [{"id": 4, "name": "Atelier"}]),
+            suppliers=SimpleNamespace(
+                get_all_suppliers=lambda: [{"id": 4, "name": "Atelier", "phone": "021"}],
+                get_supplier_by_id=lambda supplier_id: {"id": supplier_id, "name": "Atelier", "phone": "021"},
+            ),
         )
 
         view = ClientCommandsView(manager)
@@ -92,6 +95,7 @@ class ClientCommandsUiAccessTests(unittest.TestCase):
                 self.assertEqual(dialog.btn_keyboard.toolTip(), "Clavier")
                 self.assertEqual(dialog.btn_keyboard.focusPolicy(), Qt.NoFocus)
                 self.assertGreaterEqual(dialog.btn_select_client.minimumHeight(), 48)
+                self.assertGreaterEqual(dialog.btn_select_supplier.minimumHeight(), 48)
                 self.assertTrue(dialog.btn_next.isEnabled())
                 dialog.tabs.setCurrentIndex(dialog.tabs.count() - 1)
                 self.assertFalse(dialog.btn_next.isEnabled())
@@ -109,13 +113,31 @@ class ClientCommandsUiAccessTests(unittest.TestCase):
                     dialog._open_client_selection()
                 self.assertEqual(dialog.client_combo.currentData(), 7)
                 self.assertIn("Client A", dialog.client_display.text())
+                with patch(
+                    "ui.widgets.client_commands.client_commands_view.SupplierSelectionDialog"
+                ) as selection_dialog:
+                    selection_dialog.return_value.exec.return_value = QDialog.Accepted
+                    selection_dialog.return_value.get_selected_supplier_id.return_value = 4
+                    dialog._open_supplier_selection()
+                self.assertEqual(dialog.supplier_combo.currentData(), 4)
+                self.assertIn("Atelier", dialog.supplier_display.text())
+                self.assertFalse(hasattr(dialog, "barcode"))
+                self.assertFalse(hasattr(dialog, "location_combo"))
+                self.assertFalse(hasattr(dialog, "image_url"))
+                self.assertFalse(hasattr(dialog, "item_type"))
                 dialog.product_name.setText("Bague speciale")
-                dialog.item_type.setCurrentIndex(1)
+                dialog.weight.setValue(1.25)
                 dialog.selling_price.setValue(25000)
                 payload = dialog.get_payload()
                 self.assertEqual(payload["client_id"], 7)
                 self.assertEqual(payload["product_name"], "Bague speciale")
                 self.assertEqual(payload["total_amount"], 25000)
+                self.assertIsNone(payload["barcode"])
+                self.assertEqual(payload["item_type"], "WEIGHT")
+                self.assertEqual(payload["quantity"], 1)
+                self.assertIsNone(payload["location_id"])
+                self.assertEqual(payload["supplier_id"], 4)
+                self.assertIsNone(payload["image_url"])
                 self.assertIn("metal_cost_per_gram", payload)
                 self.assertIn("labor_cost_per_gram", payload)
                 self.assertIn("margin_type", payload)
@@ -127,7 +149,8 @@ class ClientCommandsUiAccessTests(unittest.TestCase):
                 command={
                     "client_id": 7,
                     "product_name": "Bague speciale",
-                    "item_type": "PIECE",
+                    "item_type": "WEIGHT",
+                    "weight": 1.25,
                     "quantity": 1,
                     "total_amount": 25000,
                     "status": "PENDING",
@@ -170,8 +193,8 @@ class ClientCommandsUiAccessTests(unittest.TestCase):
         dialog = ClientCommandEditorDialog(manager)
         try:
             dialog._set_selected_client(7, "Client A")
-            dialog.item_type.setCurrentIndex(1)
             dialog.product_name.setText("Commande test")
+            dialog.weight.setValue(1.0)
             dialog.selling_price.setValue(10000)
             dialog.initial_payment.setValue(5000)
 

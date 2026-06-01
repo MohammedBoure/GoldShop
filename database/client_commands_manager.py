@@ -517,11 +517,13 @@ class ClientCommandsManager:
                 cursor.execute(
                     """
                     SELECT cc.*, c.name AS client_name, c.phone AS client_phone,
+                           sup.name AS supplier_name, sup.phone AS supplier_phone,
                            i.barcode AS linked_inventory_barcode,
                            s.facture_number AS linked_facture_number,
                            s.facture_sequence AS linked_facture_sequence
                     FROM ClientCommands cc
                     LEFT JOIN Clients c ON c.id = cc.client_id
+                    LEFT JOIN Suppliers sup ON sup.id = cc.supplier_id
                     LEFT JOIN Inventory i ON i.id = cc.linked_inventory_id
                     LEFT JOIN Sales s ON s.id = cc.linked_sale_id
                     WHERE cc.id = %s
@@ -583,9 +585,11 @@ class ClientCommandsManager:
                 cursor = conn.cursor(dictionary=True)
                 cursor.execute(
                     f"""
-                    SELECT cc.*, c.name AS client_name, c.phone AS client_phone
+                    SELECT cc.*, c.name AS client_name, c.phone AS client_phone,
+                           sup.name AS supplier_name, sup.phone AS supplier_phone
                     FROM ClientCommands cc
                     LEFT JOIN Clients c ON c.id = cc.client_id
+                    LEFT JOIN Suppliers sup ON sup.id = cc.supplier_id
                     {where}
                     ORDER BY
                         cc.expected_delivery_date IS NULL,
