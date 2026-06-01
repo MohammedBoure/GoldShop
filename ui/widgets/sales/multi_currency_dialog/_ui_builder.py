@@ -295,7 +295,7 @@ class PaymentUiBuilder:
             "font-size: 18px; font-weight: bold; color: #27ae60;"
             "border: 2px solid #2ecc71; border-radius: 6px; padding: 5px; background-color: white;"
         )
-        d.spin_wallet.valueChanged.connect(d.calculate_current_state)
+        d.spin_wallet.valueChanged.connect(d.on_wallet_changed)
 
         btn_max = QPushButton("Utiliser Max")
         btn_max.setCursor(Qt.PointingHandCursor)
@@ -304,6 +304,15 @@ class PaymentUiBuilder:
             "background-color: #27ae60; color: white; font-weight: bold; border-radius: 6px; padding: 8px;"
         )
         btn_max.clicked.connect(d.use_max_wallet)
+
+        btn_detail = QPushButton("Detailler")
+        btn_detail.setCursor(Qt.PointingHandCursor)
+        btn_detail.setFixedWidth(110)
+        btn_detail.setStyleSheet(
+            "background-color: #ffffff; color: #1e8449; font-weight: bold;"
+            "border: 1px solid #27ae60; border-radius: 6px; padding: 8px;"
+        )
+        btn_detail.clicked.connect(d.open_wallet_source_selection)
 
         lbl_deduire = QLabel("A utiliser:")
         lbl_deduire.setStyleSheet(
@@ -316,6 +325,7 @@ class PaymentUiBuilder:
         w_lay.addWidget(lbl_deduire)
         w_lay.addWidget(d.spin_wallet)
         w_lay.addWidget(btn_max)
+        w_lay.addWidget(btn_detail)
         return frame
 
     def build_wallet_section_v2(self) -> QFrame:
@@ -357,7 +367,7 @@ class PaymentUiBuilder:
             "font-size: 18px; font-weight: bold; color: #27ae60;"
             "border: 2px solid #2ecc71; border-radius: 6px; padding: 5px; background-color: white;"
         )
-        d.spin_wallet.valueChanged.connect(d.calculate_current_state)
+        d.spin_wallet.valueChanged.connect(d.on_wallet_changed)
 
         btn_max = QPushButton("Utiliser max")
         btn_max.setCursor(Qt.PointingHandCursor)
@@ -366,6 +376,15 @@ class PaymentUiBuilder:
             "background-color: #27ae60; color: white; font-weight: bold; border-radius: 6px; padding: 8px;"
         )
         btn_max.clicked.connect(d.use_max_wallet)
+
+        btn_detail = QPushButton("Detailler")
+        btn_detail.setCursor(Qt.PointingHandCursor)
+        btn_detail.setFixedWidth(110)
+        btn_detail.setStyleSheet(
+            "background-color: #ffffff; color: #1e8449; font-weight: bold;"
+            "border: 1px solid #27ae60; border-radius: 6px; padding: 8px;"
+        )
+        btn_detail.clicked.connect(d.open_wallet_source_selection)
 
         lbl_deduire = QLabel("A utiliser:")
         lbl_deduire.setStyleSheet(
@@ -378,6 +397,7 @@ class PaymentUiBuilder:
         top_row.addWidget(lbl_deduire)
         top_row.addWidget(d.spin_wallet)
         top_row.addWidget(btn_max)
+        top_row.addWidget(btn_detail)
         w_lay.addLayout(top_row)
 
         bottom_row = QHBoxLayout()

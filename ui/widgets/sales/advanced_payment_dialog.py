@@ -69,8 +69,10 @@ class AdvancedPaymentDialog(QDialog):
             self._deposit_weight_for_amount(dep, self._deposit_remaining_amount(dep))
             for dep in self.available_deposits
         ), 3)
+        self.manual_wallet_plan = None
         self.weighted_wallet_plan = None
         self.weighted_wallet_conversions = []
+        self._updating_wallet_spin = False
         
         # Fetch available purities
         self.metal_purities = {}
@@ -251,11 +253,18 @@ class AdvancedPaymentDialog(QDialog):
         btn_wallet_max.setToolTip("Utiliser le solde libre disponible")
         apply_touch_button_defaults(btn_wallet_max)
         btn_wallet_max.clicked.connect(self.use_max_wallet)
+        btn_wallet_detail = QPushButton("Detailler")
+        btn_wallet_detail.setEnabled(self.wallet_balance > 0.005)
+        btn_wallet_detail.setToolTip("Choisir les sources du versement libre")
+        apply_touch_button_defaults(btn_wallet_detail)
+        btn_wallet_detail.clicked.connect(self.open_wallet_source_selection)
         wallet_info = QLabel(
             f"Solde libre: {self.wallet_balance:,.2f} DA"
             + (f" | {self.wallet_weight_balance:.3f} g" if self.wallet_weight_balance > 0.0005 else "")
         )
         wallet_info.setStyleSheet("color: #2c3e50; font-weight: bold;")
+        self.lbl_wallet_detail = QLabel("")
+        self.lbl_wallet_detail.setStyleSheet("color: #596275; font-size: 12px;")
 
         lay_payment.addWidget(QLabel("Espèces / caisse :"))
         lay_payment.addWidget(self.spin_total_paid, 1)
@@ -263,7 +272,9 @@ class AdvancedPaymentDialog(QDialog):
         lay_payment.addWidget(QLabel("Versement libre :"))
         lay_payment.addWidget(self.spin_wallet, 1)
         lay_payment.addWidget(btn_wallet_max)
+        lay_payment.addWidget(btn_wallet_detail)
         lay_payment.addWidget(wallet_info)
+        lay_payment.addWidget(self.lbl_wallet_detail)
         layout.addWidget(group_payment)
 
         # ==========================================
@@ -328,9 +339,10 @@ class AdvancedPaymentDialog(QDialog):
         self.spin_final_price.valueChanged.connect(self.on_final_changed)
         
         self.spin_total_paid.valueChanged.connect(self.update_table_and_calculations)
-        self.spin_wallet.valueChanged.connect(self.update_table_and_calculations)
+        self.spin_wallet.valueChanged.connect(self.on_wallet_changed)
 
         self.update_table_and_calculations()
+        self.update_wallet_detail_label()
 
     # --- Discount Handling Functions ---
     def _wallet_used(self):
@@ -339,11 +351,87 @@ class AdvancedPaymentDialog(QDialog):
             return 0.0
         return float(spin_wallet.value() or 0.0)
 
+    @staticmethod
+    def _wallet_plan_amount(plan):
+        return round(
+            sum(float(entry.get('amount') or 0.0) for entry in (plan or {}).get('entries', [])),
+            2,
+        )
+
+    @staticmethod
+    def _wallet_plan_weight(plan):
+        return round(
+            sum(
+                float(entry.get('source_weight') or 0.0)
+                for entry in (plan or {}).get('entries', [])
+                if entry.get('is_weighted')
+            ),
+            3,
+        )
+
+    def _wallet_usage_plan(self, wallet_used):
+        manual_plan = getattr(self, 'manual_wallet_plan', None)
+        if manual_plan and abs(self._wallet_plan_amount(manual_plan) - float(wallet_used or 0.0)) <= 0.01:
+            return manual_plan
+        return self._build_wallet_usage_plan(wallet_used, getattr(self, 'available_deposits', []))
+
+    def update_wallet_detail_label(self):
+        label = getattr(self, 'lbl_wallet_detail', None)
+        if not label:
+            return
+        wallet_used = AdvancedPaymentDialog._wallet_used(self)
+        if wallet_used <= 0.005:
+            label.setText("")
+            return
+        plan = self._wallet_usage_plan(wallet_used)
+        source_count = len(plan.get('entries') or [])
+        weight = self._wallet_plan_weight(plan)
+        prefix = "Detail" if getattr(self, 'manual_wallet_plan', None) else "Auto"
+        label.setText(
+            f"{prefix}: {source_count} source(s)"
+            + (f" | {weight:.3f} g" if weight > 0.0005 else "")
+        )
+
+    def on_wallet_changed(self):
+        if not getattr(self, '_updating_wallet_spin', False):
+            self.manual_wallet_plan = None
+            self.weighted_wallet_plan = None
+            self.weighted_wallet_conversions = []
+        self.update_wallet_detail_label()
+        self.update_table_and_calculations()
+
     def use_max_wallet(self):
         if not hasattr(self, 'spin_wallet'):
             return
+        self.manual_wallet_plan = None
         remaining = max(0.0, float(self.spin_final_price.value() or 0.0) - float(self.spin_total_paid.value() or 0.0))
         self.spin_wallet.setValue(min(float(self.wallet_balance or 0.0), remaining))
+
+    def open_wallet_source_selection(self):
+        if not getattr(self, 'available_deposits', None):
+            return
+        from ui.widgets.sales.wallet_source_selection_dialog import WalletSourceSelectionDialog
+
+        remaining_to_pay = max(
+            0.0,
+            float(self.spin_final_price.value() or 0.0) - float(self.spin_total_paid.value() or 0.0),
+        )
+        current_plan = self._wallet_usage_plan(AdvancedPaymentDialog._wallet_used(self))
+        dlg = WalletSourceSelectionDialog(
+            self.available_deposits,
+            max_amount=min(float(self.wallet_balance or 0.0), remaining_to_pay),
+            current_plan=current_plan,
+            parent=self,
+        )
+        if dlg.exec() != QDialog.Accepted:
+            return
+        self.manual_wallet_plan = dlg.get_plan()
+        amount = self._wallet_plan_amount(self.manual_wallet_plan)
+        self._updating_wallet_spin = True
+        self.spin_wallet.setValue(amount)
+        self._updating_wallet_spin = False
+        self.update_wallet_detail_label()
+        self.update_table_and_calculations()
 
     def on_ref_price_changed(self):
         # Keep the active discount mode to recalculate when gold price changes
@@ -683,7 +771,7 @@ class AdvancedPaymentDialog(QDialog):
                 return
 
             wallet_plan = (
-                self._build_wallet_usage_plan(wallet_used, getattr(self, 'available_deposits', []))
+                self._wallet_usage_plan(wallet_used)
                 if wallet_used > 0.005 else {'weighted_amount': 0.0, 'weighted_weight': 0.0, 'entries': []}
             )
             self.weighted_wallet_plan = wallet_plan

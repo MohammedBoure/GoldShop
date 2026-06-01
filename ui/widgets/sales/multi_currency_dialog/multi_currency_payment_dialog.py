@@ -51,9 +51,11 @@ class MultiCurrencyPaymentDialog(QDialog):
         self.total_paid_dzd    = 0.0
         self.is_forced_paid    = False
         self.vkb               = None
+        self.manual_wallet_plan = None
         self.weighted_wallet_plan = None
         self.weighted_wallet_conversions = []
         self._conversion_state_key = None
+        self._updating_wallet_spin = False
 
         self.total_weight = sum(
             float(item.get('cart_sold_weight') or 0.0) for item in self.cart_items
@@ -186,6 +188,13 @@ class MultiCurrencyPaymentDialog(QDialog):
         return self.spin_wallet.value() if hasattr(self, 'spin_wallet') else 0.0
 
     @staticmethod
+    def _wallet_plan_amount(plan: Dict) -> float:
+        return round(
+            sum(float(entry.get('amount') or 0.0) for entry in (plan or {}).get('entries', [])),
+            2,
+        )
+
+    @staticmethod
     def _deposit_remaining_amount(dep) -> float:
         remaining = dep.get('remaining_amount')
         if remaining is not None:
@@ -207,6 +216,10 @@ class MultiCurrencyPaymentDialog(QDialog):
         return 0.0
 
     def _build_wallet_usage_plan(self, wallet_used: float) -> Dict:
+        manual_plan = getattr(self, 'manual_wallet_plan', None)
+        if manual_plan and abs(self._wallet_plan_amount(manual_plan) - float(wallet_used or 0.0)) <= 0.01:
+            return manual_plan
+
         plan = {'weighted_amount': 0.0, 'weighted_weight': 0.0, 'entries': []}
         remaining = float(wallet_used or 0)
         for dep in self.available_deposits:
@@ -260,7 +273,37 @@ class MultiCurrencyPaymentDialog(QDialog):
     # ------------------------------------------------------------------
 
     def use_max_wallet(self):
+        self.manual_wallet_plan = None
         self.spin_wallet.setValue(min(self.wallet_balance, self.net_to_pay_base))
+
+    def on_wallet_changed(self):
+        if not getattr(self, '_updating_wallet_spin', False):
+            self.manual_wallet_plan = None
+            self.weighted_wallet_plan = None
+            self.weighted_wallet_conversions = []
+            self._conversion_state_key = None
+        self.calculate_current_state()
+
+    def open_wallet_source_selection(self):
+        if not self.available_deposits:
+            return
+        from ui.widgets.sales.wallet_source_selection_dialog import WalletSourceSelectionDialog
+
+        max_amount = min(self.wallet_balance, self.net_to_pay_base)
+        current_plan = self._build_wallet_usage_plan(self._current_wallet_used())
+        dlg = WalletSourceSelectionDialog(
+            self.available_deposits,
+            max_amount=max_amount,
+            current_plan=current_plan,
+            parent=self,
+        )
+        if dlg.exec() != QDialog.Accepted:
+            return
+        self.manual_wallet_plan = dlg.get_plan()
+        self._updating_wallet_spin = True
+        self.spin_wallet.setValue(self._wallet_plan_amount(self.manual_wallet_plan))
+        self._updating_wallet_spin = False
+        self.calculate_current_state()
 
     def solder_row(self, row_index: int):
         rows = self._read_currency_rows()

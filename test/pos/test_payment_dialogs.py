@@ -20,6 +20,7 @@ except ModuleNotFoundError:
 from ui.widgets.sales.multi_currency_dialog._payment_calculator import PaymentCalculator
 from ui.widgets.sales.multi_currency_dialog.multi_currency_payment_dialog import MultiCurrencyPaymentDialog
 from ui.widgets.sales.payment_distribution_dialog import PaymentDistributionDialog
+from ui.widgets.sales.wallet_source_selection_dialog import WalletSourceSelectionDialog
 from ui.widgets.sales.weighted_versement_conversion_dialog import WeightedVersementConversionDialog
 from ui.touch_design import TOUCH_BUTTON_HEIGHT
 
@@ -230,6 +231,7 @@ class WeightedConversionLogicTests(unittest.TestCase):
 class MultiPaymentHarness:
     _deposit_remaining_amount = staticmethod(MultiCurrencyPaymentDialog._deposit_remaining_amount)
     _deposit_weight_for_amount = staticmethod(MultiCurrencyPaymentDialog._deposit_weight_for_amount)
+    _wallet_plan_amount = staticmethod(MultiCurrencyPaymentDialog._wallet_plan_amount)
     _build_wallet_usage_plan = MultiCurrencyPaymentDialog._build_wallet_usage_plan
     _current_conversion_key = MultiCurrencyPaymentDialog._current_conversion_key
     _update_summary_strip = MultiCurrencyPaymentDialog._update_summary_strip
@@ -258,6 +260,7 @@ class MultiPaymentHarness:
         self.available_deposits = []
         self.calculator = PaymentCalculator(100, 10, tolerance=10)
         self.is_forced_paid = False
+        self.manual_wallet_plan = None
         self.weighted_wallet_plan = None
         self.weighted_wallet_conversions = []
         self._conversion_state_key = None
@@ -280,6 +283,10 @@ class MultiPaymentHarness:
 
 
 class MultiCurrencyPaymentDialogTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
     def test_wallet_weight_balance_supports_rate_and_legacy_purchase_ratio(self):
         weight = MultiCurrencyPaymentDialog._wallet_weight_balance([
             {"remaining_amount": 40, "metal_rate_at_payment": 20},
@@ -318,6 +325,54 @@ class MultiCurrencyPaymentDialogTests(unittest.TestCase):
 
         self.assertIsNone(plan["entries"][0]["source_payment_id"])
         self.assertEqual(plan["entries"][0]["source_free_versement_id"], 12)
+
+    def test_wallet_plan_uses_manual_source_selection_when_present(self):
+        dialog = MultiPaymentHarness()
+        dialog.available_deposits = [
+            {"id": 1, "remaining_amount": 5000},
+            {"id": 2, "remaining_amount": 5000, "metal_rate_at_payment": 10000},
+        ]
+        dialog.manual_wallet_plan = {
+            "weighted_amount": 5000.0,
+            "weighted_weight": 0.5,
+            "entries": [
+                {"source_payment_id": 1, "amount": 5000.0, "source_weight": 0.0, "is_weighted": False},
+                {"source_payment_id": 2, "amount": 5000.0, "source_weight": 0.5, "is_weighted": True},
+            ],
+        }
+
+        plan = dialog._build_wallet_usage_plan(10000)
+
+        self.assertEqual([entry["source_payment_id"] for entry in plan["entries"]], [1, 2])
+        self.assertEqual(plan["weighted_amount"], 5000.0)
+        self.assertEqual(plan["weighted_weight"], 0.5)
+
+    def test_wallet_source_selection_dialog_builds_mixed_cash_and_weight_plan(self):
+        dialog = WalletSourceSelectionDialog(
+            [
+                {"id": 1, "remaining_amount": 10000},
+                {
+                    "id": 2,
+                    "source_free_versement_id": 22,
+                    "remaining_amount": 10000,
+                    "metal_rate_at_payment": 10000,
+                    "metal_purity_at_payment": 750,
+                },
+            ],
+            max_amount=10000,
+        )
+        self.addCleanup(dialog.close)
+
+        dialog.rows[0]["amount_spin"].setValue(5000)
+        dialog.rows[1]["weight_spin"].setValue(0.5)
+
+        plan = dialog.get_plan()
+
+        self.assertEqual([entry["amount"] for entry in plan["entries"]], [5000.0, 5000.0])
+        self.assertFalse(plan["entries"][0]["is_weighted"])
+        self.assertTrue(plan["entries"][1]["is_weighted"])
+        self.assertEqual(plan["entries"][1]["source_free_versement_id"], 22)
+        self.assertEqual(plan["weighted_weight"], 0.5)
 
     def test_conversion_key_changes_with_payment_and_cart_assignment(self):
         dialog = MultiPaymentHarness()
