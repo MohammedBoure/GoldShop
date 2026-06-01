@@ -360,27 +360,13 @@ class InventoryCountView(QWidget):
 
         header = QHBoxLayout()
         self.btn_back_sessions = self._button("Sessions", "fa5s.arrow-left", "inventory_count_view")
-        self.btn_start = self._button("Demarrer", "fa5s.play", "inventory_count_count")
-        self.btn_review = self._button("Revue", "fa5s.tasks", "inventory_count_review")
-        self.btn_close = self._button("Cloturer", "fa5s.check-circle", "inventory_count_close")
-        self.btn_cancel = self._button("Annuler", "fa5s.times-circle", "inventory_count_close", danger=True)
-        self.btn_delete = self._button("Supprimer brouillon", "fa5s.trash", "inventory_count_delete", danger=True)
         self.detail_title = QLabel("Session de comptage")
         self.detail_title.setObjectName("pageTitle")
         header.addWidget(self.btn_back_sessions)
         header.addWidget(self.detail_title)
         header.addStretch()
-        for button in (
-            self.btn_start,
-            self.btn_review,
-            self.btn_close,
-            self.btn_cancel,
-            self.btn_delete,
-        ):
-            header.addWidget(button)
         layout.addLayout(header)
 
-        layout.addWidget(self._build_summary_panel())
         layout.addWidget(self._build_detail_panel(), 1)
         return page
 
@@ -484,13 +470,7 @@ class InventoryCountView(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
 
-        self.tabs = QTabWidget()
-        self.tabs.setDocumentMode(True)
-        self.tabs.addTab(self._build_count_tab(), qta.icon("fa5s.barcode"), "Comptage")
-        self.tabs.addTab(self._build_difference_tab(), qta.icon("fa5s.exclamation-triangle"), "Ecarts")
-        self.tabs.addTab(self._build_extra_tab(), qta.icon("fa5s.plus-square"), "Elements en trop")
-        self.tabs.addTab(self._build_adjustment_tab(), qta.icon("fa5s.tools"), "Corrections")
-        layout.addWidget(self.tabs, 1)
+        layout.addWidget(self._build_count_tab(), 1)
         return panel
 
     def _build_count_tab(self):
@@ -506,7 +486,7 @@ class InventoryCountView(QWidget):
         barcode_layout.setSpacing(8)
         self.barcode_input = QLineEdit()
         self.barcode_input.setPlaceholderText("Scanner ou saisir un code-barres...")
-        self.btn_scan = self._button("Compter code", "fa5s.barcode", "inventory_count_count", primary=True)
+        self.btn_scan = self._button("Compter", "fa5s.barcode", "inventory_count_count", primary=True)
         apply_touch_input_defaults(self.barcode_input)
         barcode_layout.addWidget(QLabel("Code:"))
         barcode_layout.addWidget(self.barcode_input, 1)
@@ -542,43 +522,12 @@ class InventoryCountView(QWidget):
         scan_layout.addWidget(self.lbl_scan_inventory, 1, 3, 1, 3)
         layout.addWidget(self.scan_panel)
 
-        action_panel = QFrame()
-        action_panel.setObjectName("panel")
-        action_layout = QGridLayout(action_panel)
-        action_layout.setContentsMargins(10, 10, 10, 10)
-        action_layout.setSpacing(8)
-        self.item_status = QComboBox()
-        for label, value in ITEM_STATUSES:
-            self.item_status.addItem(label, value)
-        self.counted_weight = self._double_spin(" g", maximum=999999)
-        self.counted_quantity = QSpinBox()
-        self.counted_quantity.setRange(0, 999999)
-        self.btn_count_selected = self._button("Compter selection", "fa5s.check", "inventory_count_count", primary=True)
-        self.btn_missing = self._button("Manquant", "fa5s.question-circle", "inventory_count_count")
-        self.btn_ignore_item = self._button("Ignorer", "fa5s.ban", "inventory_count_count")
-        self.btn_reset_item = self._button("Reset", "fa5s.undo", "inventory_count_count")
-        for widget in (self.item_status, self.counted_weight, self.counted_quantity):
-            apply_touch_input_defaults(widget)
-        action_layout.addWidget(QLabel("Filtre:"), 0, 0)
-        action_layout.addWidget(self.item_status, 0, 1, 1, 3)
-        action_layout.addWidget(QLabel("Poids:"), 1, 0)
-        action_layout.addWidget(wrap_with_numpad(self, self.counted_weight, "Poids compte", allow_decimal=True), 1, 1)
-        action_layout.addWidget(QLabel("Quantite:"), 1, 2)
-        action_layout.addWidget(wrap_with_numpad(self, self.counted_quantity, "Quantite comptee", allow_decimal=False), 1, 3)
-        action_layout.addWidget(self.btn_count_selected, 1, 4)
-        action_layout.addWidget(self.btn_missing, 1, 5)
-        action_layout.addWidget(self.btn_ignore_item, 2, 4)
-        action_layout.addWidget(self.btn_reset_item, 2, 5)
-        layout.addWidget(action_panel)
-
         self.count_lists_tabs = QTabWidget()
         self.count_lists_tabs.setDocumentMode(True)
         self.checked_items_table = self._create_count_items_table()
         self.remaining_items_table = self._create_count_items_table()
-        self.items_table = self._create_count_items_table()
-        self.count_lists_tabs.addTab(self.checked_items_table, qta.icon("fa5s.check-circle"), "Controlees")
+        self.count_lists_tabs.addTab(self.checked_items_table, qta.icon("fa5s.check-circle"), "Scannes")
         self.count_lists_tabs.addTab(self.remaining_items_table, qta.icon("fa5s.hourglass-half"), "Restants")
-        self.count_lists_tabs.addTab(self.items_table, qta.icon("fa5s.list"), "Tous")
         layout.addWidget(self.count_lists_tabs, 1)
         return page
 
@@ -766,35 +715,15 @@ class InventoryCountView(QWidget):
         self.btn_refresh.clicked.connect(self.refresh_data)
         self.btn_open_session.clicked.connect(self.open_selected_session)
         self.btn_back_sessions.clicked.connect(self.back_to_sessions)
-        self.btn_start.clicked.connect(self.start_session)
-        self.btn_review.clicked.connect(self.send_to_review)
-        self.btn_close.clicked.connect(self.close_session)
-        self.btn_cancel.clicked.connect(self.cancel_session)
-        self.btn_delete.clicked.connect(self.delete_draft_session)
         self.session_status.currentIndexChanged.connect(self.refresh_data)
         self.session_search.returnPressed.connect(self.refresh_data)
         self.sessions_table.itemSelectionChanged.connect(self._on_session_selected)
         self.btn_scan.clicked.connect(self.count_barcode)
         self.barcode_input.returnPressed.connect(self.count_barcode)
         self.barcode_input.textChanged.connect(self._on_barcode_text_changed)
-        self.item_status.currentIndexChanged.connect(self.refresh_items)
         self.checked_items_table.itemSelectionChanged.connect(self._on_count_item_selected)
         self.remaining_items_table.itemSelectionChanged.connect(self._on_count_item_selected)
-        self.items_table.itemSelectionChanged.connect(self._on_count_item_selected)
         self.count_lists_tabs.currentChanged.connect(self._update_actions)
-        self.difference_table.itemSelectionChanged.connect(self._on_difference_item_selected)
-        self.btn_count_selected.clicked.connect(self.count_selected_item)
-        self.btn_missing.clicked.connect(self.mark_selected_missing)
-        self.btn_ignore_item.clicked.connect(self.ignore_selected_item)
-        self.btn_reset_item.clicked.connect(self.reset_selected_item)
-        self.btn_mark_lost.clicked.connect(self.mark_selected_lost)
-        self.btn_adjust_item.clicked.connect(self.adjust_selected_item)
-        self.extra_status.currentIndexChanged.connect(self.refresh_extras)
-        self.btn_add_extra.clicked.connect(self.add_extra_item)
-        self.btn_create_from_extra.clicked.connect(self.create_stock_from_extra)
-        self.btn_adjust_extra.clicked.connect(self.adjust_selected_extra)
-        self.btn_ignore_extra.clicked.connect(self.ignore_selected_extra)
-        self.extras_table.itemSelectionChanged.connect(self._update_actions)
 
     def _service(self):
         return getattr(self.manager, "inventory_counts", None)
@@ -938,14 +867,16 @@ class InventoryCountView(QWidget):
         self.current_session = dict(session or {})
         self._update_summary()
         self.refresh_items()
-        self.refresh_extras()
-        self.refresh_adjustments()
         self._update_actions()
 
     def _update_summary(self):
         session = self.current_session or {}
         number = session.get("display_number") or session.get("count_number") or session.get("id") or "-"
         status = SESSION_STATUS_LABELS.get(str(session.get("status") or ""), str(session.get("status") or "-"))
+        if hasattr(self, "detail_title"):
+            self.detail_title.setText(f"Session: {number} | {status}")
+        if not hasattr(self, "lbl_session"):
+            return
         expected = _as_int(session.get("expected_item_count"))
         counted = _as_int(session.get("counted_item_count"))
         missing = _as_int(session.get("missing_item_count"))
@@ -966,15 +897,10 @@ class InventoryCountView(QWidget):
     def _clear_details(self):
         self._update_summary()
         self._clear_scan_result()
-        for table in (
-            self.checked_items_table,
-            self.remaining_items_table,
-            self.items_table,
-            self.difference_table,
-            self.extras_table,
-            self.adjustments_table,
-        ):
-            table.setRowCount(0)
+        for table_name in ("checked_items_table", "remaining_items_table"):
+            table = getattr(self, table_name, None)
+            if table is not None:
+                table.setRowCount(0)
 
     def _clear_scan_result(self):
         if not hasattr(self, "lbl_scan_status"):
@@ -1014,8 +940,6 @@ class InventoryCountView(QWidget):
         if not session_id:
             self.checked_items_table.setRowCount(0)
             self.remaining_items_table.setRowCount(0)
-            self.items_table.setRowCount(0)
-            self.difference_table.setRowCount(0)
             return
         service = self._service()
         try:
@@ -1030,19 +954,12 @@ class InventoryCountView(QWidget):
             rows = []
         self.checked_items_table.setRowCount(0)
         self.remaining_items_table.setRowCount(0)
-        self.items_table.setRowCount(0)
-        self.difference_table.setRowCount(0)
-        filter_value = self.item_status.currentData()
         for row_data in rows:
             status = str(row_data.get("count_status") or "").upper()
             if self._is_checked_item_status(status):
                 self._append_count_item(self.checked_items_table, row_data)
             if status == "NOT_COUNTED":
                 self._append_count_item(self.remaining_items_table, row_data)
-            if self._item_matches_filter(row_data, filter_value):
-                self._append_count_item(self.items_table, row_data)
-            if status in {"MISSING", "DIFFERENT"}:
-                self._append_count_item(self.difference_table, row_data)
         self._update_actions()
 
     @staticmethod
@@ -1211,16 +1128,11 @@ class InventoryCountView(QWidget):
 
     def _select_barcode_row(self, barcode: str, result: str):
         if result == "EXTRA":
-            self.tabs.setCurrentIndex(2)
-            return self._select_table_row_by_barcode(self.extras_table, barcode, 1)
-        self.tabs.setCurrentIndex(0)
+            return False
         self.count_lists_tabs.setCurrentIndex(0)
         selected = self._select_table_row_by_barcode(self.checked_items_table, barcode, 1)
-        self._select_table_row_by_barcode(self.items_table, barcode, 1)
         if not selected:
             selected = self._select_table_row_by_barcode(self.remaining_items_table, barcode, 1)
-        if not selected:
-            self._select_table_row_by_barcode(self.difference_table, barcode, 1)
         return selected
 
     @staticmethod
@@ -1267,7 +1179,7 @@ class InventoryCountView(QWidget):
                 self.adjustments_table.setItem(row, column, cell)
 
     def _selected_count_item(self, table: Optional[QTableWidget] = None):
-        table = table or self.items_table
+        table = table or self.checked_items_table
         row = table.currentRow()
         if row < 0:
             return None
@@ -1276,23 +1188,17 @@ class InventoryCountView(QWidget):
         return data if isinstance(data, dict) else None
 
     def _active_count_table(self):
-        if self.tabs.currentIndex() == 1:
-            return self.difference_table
-        if self.tabs.currentIndex() == 0 and hasattr(self, "count_lists_tabs"):
+        if hasattr(self, "count_lists_tabs"):
             table = self.count_lists_tabs.currentWidget()
             if isinstance(table, QTableWidget):
                 return table
-        return self.items_table
+        return self.checked_items_table
 
     def _active_count_item(self):
-        if self.tabs.currentIndex() == 1:
-            return self._selected_count_item(self.difference_table) or self._selected_count_item(self.items_table)
         for table in (
             self._active_count_table(),
             self.checked_items_table,
             self.remaining_items_table,
-            self.items_table,
-            self.difference_table,
         ):
             item = self._selected_count_item(table)
             if item:
@@ -1311,7 +1217,6 @@ class InventoryCountView(QWidget):
         sender = self.sender()
         table = sender if isinstance(sender, QTableWidget) else self._active_count_table()
         item = self._selected_count_item(table)
-        self._fill_count_controls(item)
         self._update_actions()
 
     def _on_difference_item_selected(self):
@@ -1406,10 +1311,6 @@ class InventoryCountView(QWidget):
                 self.barcode_input.setFocus()
                 return
             item, extra = self._fetch_scan_record(session_id, barcode, result)
-            if result == "EXTRA":
-                self.extra_status.setCurrentIndex(0)
-            else:
-                self.item_status.setCurrentIndex(0)
             self.barcode_input.clear()
             self._load_session_details(session_id)
             self._show_scan_result(result, barcode, item=item, extra=extra)
@@ -1574,32 +1475,6 @@ class InventoryCountView(QWidget):
         has_session = bool(self.current_session_id())
         status = str((self.current_session or {}).get("status") or "").upper()
         open_for_count = has_session and status in {"DRAFT", "COUNTING", "REVIEW"}
-        is_draft = status == "DRAFT"
-        is_closed = status in {"CLOSED", "CANCELLED"}
-        has_item = bool(self._active_count_item())
-        has_extra = bool(self._selected_extra())
 
         self.btn_open_session.setEnabled(has_session)
-        self.btn_start.setEnabled(has_session and is_draft)
-        self.btn_review.setEnabled(has_session and status in {"DRAFT", "COUNTING"})
-        self.btn_close.setEnabled(has_session and status in {"DRAFT", "COUNTING", "REVIEW"})
-        self.btn_cancel.setEnabled(has_session and not is_closed)
-        self.btn_delete.setEnabled(has_session and is_draft)
-        for button in (
-            self.btn_scan,
-            self.btn_count_selected,
-            self.btn_missing,
-            self.btn_ignore_item,
-            self.btn_reset_item,
-            self.btn_add_extra,
-        ):
-            button.setEnabled(open_for_count)
-        self.btn_count_selected.setEnabled(open_for_count and has_item)
-        self.btn_missing.setEnabled(open_for_count and has_item)
-        self.btn_ignore_item.setEnabled(open_for_count and has_item)
-        self.btn_reset_item.setEnabled(open_for_count and has_item)
-        self.btn_mark_lost.setEnabled(open_for_count and has_item)
-        self.btn_adjust_item.setEnabled(open_for_count and has_item)
-        self.btn_create_from_extra.setEnabled(open_for_count and has_extra)
-        self.btn_adjust_extra.setEnabled(open_for_count and has_extra)
-        self.btn_ignore_extra.setEnabled(open_for_count and has_extra)
+        self.btn_scan.setEnabled(open_for_count)
