@@ -127,7 +127,6 @@ class DailySalesUI:
         self.combo_document_filter.addItem("Tous sauf crédit", "ALL")
         self.combo_document_filter.addItem("Factures", "FACTURE")
         self.combo_document_filter.addItem("Versements produit", "VERSEMENT_PRODUIT")
-        self.combo_document_filter.addItem("Versements poids", "VERSEMENT_POIDS")
         self.combo_document_filter.addItem("Versements libres", "VERSEMENT_LIBRE")
         self.combo_document_filter.addItem("Crédit client", "CREDIT_CLIENT")
         self.combo_document_filter.currentIndexChanged.connect(lambda: self.load_sales(reset=True))

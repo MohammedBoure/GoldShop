@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Dict, List, Optional
 
 from .operations import ensure_versement_number, normalize_document_number
-from .operations import VERSEMENT_LIBRE, VERSEMENT_POIDS, VERSEMENT_PRODUIT
+from .operations import VERSEMENT_LIBRE, VERSEMENT_PRODUIT
 
 
 class ClientVersementWorkflowMixin:
@@ -188,7 +188,7 @@ class ClientVersementWorkflowMixin:
                     JOIN ClientVersements v ON v.id = i.versement_id
                     WHERE i.inventory_id = %s
                       {client_filter}
-                      AND v.versement_type IN ('VERSEMENT_PRODUIT', 'VERSEMENT_POIDS')
+                      AND v.versement_type = 'VERSEMENT_PRODUIT'
                       AND v.status IN ('OPEN', 'PAID')
                       AND v.linked_sale_id IS NULL
                     ORDER BY v.opened_at DESC, v.id DESC
@@ -230,7 +230,7 @@ class ClientVersementWorkflowMixin:
                         END AS available_weight
                     FROM ClientVersements v
                     WHERE v.client_id = %s
-                      AND v.versement_type IN ('VERSEMENT_LIBRE', 'VERSEMENT_POIDS')
+                      AND v.versement_type = 'VERSEMENT_LIBRE'
                       AND v.status IN ('OPEN', 'PAID')
                       AND v.linked_sale_id IS NULL
                       AND v.source_free_versement_id IS NULL
@@ -291,7 +291,7 @@ class ClientVersementWorkflowMixin:
             FOR UPDATE
         """, (versement_id,))
         source = cursor.fetchone()
-        if not source or str(source.get("versement_type") or "").upper() not in {VERSEMENT_LIBRE, VERSEMENT_POIDS}:
+        if not source or str(source.get("versement_type") or "").upper() != VERSEMENT_LIBRE:
             return False
         total_amount = Decimal(str(source.get("total_amount") or 0))
         used_amount = Decimal(str(source.get("used_amount") or 0))

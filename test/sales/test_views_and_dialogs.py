@@ -919,7 +919,7 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.assertIn("Reglement credit client", dialog.table.item(0, 2).text())
         self.assertFalse(dialog.btn_print.isEnabled())
 
-    def test_add_weighted_free_versement_creates_weight_document(self):
+    def test_add_weighted_free_versement_creates_free_document_with_weight(self):
         client_payments = SimpleNamespace(
             create_versement=MagicMock(return_value=88),
             create_free_versement=MagicMock(return_value=77),
@@ -954,7 +954,7 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         client_payments.create_versement.assert_called_once()
         kwargs = client_payments.create_versement.call_args.kwargs
         self.assertEqual(kwargs["client_id"], 8)
-        self.assertEqual(kwargs["versement_type"], "VERSEMENT_POIDS")
+        self.assertEqual(kwargs["versement_type"], "VERSEMENT_LIBRE")
         self.assertEqual(kwargs["total_amount"], 2500.0)
         self.assertEqual(kwargs["total_weight"], 0.25)
         self.assertEqual(kwargs["initial_payment_amount"], 2500.0)

@@ -2,7 +2,7 @@ from decimal import Decimal
 from typing import Optional
 
 from .constants import PRODUCT_PAYMENT_TYPE, VERSEMENT_DOCUMENT_TYPES
-from .operations import VERSEMENT_LIBRE, VERSEMENT_POIDS, VERSEMENT_PRODUIT
+from .operations import VERSEMENT_LIBRE, VERSEMENT_PRODUIT
 
 
 class ClientPaymentBaseMixin:
@@ -50,8 +50,9 @@ class ClientPaymentBaseMixin:
         aliases = {
             "PRODUCT": VERSEMENT_PRODUIT,
             "PRODUIT": VERSEMENT_PRODUIT,
-            "POIDS": VERSEMENT_POIDS,
-            "WEIGHT": VERSEMENT_POIDS,
+            "POIDS": VERSEMENT_LIBRE,
+            "WEIGHT": VERSEMENT_LIBRE,
+            "VERSEMENT_POIDS": VERSEMENT_LIBRE,
             "FREE": VERSEMENT_LIBRE,
             "LIBRE": VERSEMENT_LIBRE,
         }

@@ -31,13 +31,11 @@ logger = logging.getLogger("JEWELLERY_SYS")
 
 FREE_VERSEMENT_DOCUMENT_TYPE = "VERSEMENT_LIBRE"
 PRODUCT_VERSEMENT_DOCUMENT_TYPE = "VERSEMENT_PRODUIT"
-WEIGHT_VERSEMENT_DOCUMENT_TYPE = "VERSEMENT_POIDS"
 VERSEMENT_DOCUMENT_TYPE = "VERSEMENT"
 FACTURE_DOCUMENT_TYPE = "FACTURE"
 CREDIT_CLIENT_DOCUMENT_TYPE = "CREDIT_CLIENT"
 TOP_LEVEL_VERSEMENT_TYPES = {
     PRODUCT_VERSEMENT_DOCUMENT_TYPE,
-    WEIGHT_VERSEMENT_DOCUMENT_TYPE,
     FREE_VERSEMENT_DOCUMENT_TYPE,
 }
 PRODUCT_VERSEMENT_PAYMENT_TYPES = {
@@ -161,9 +159,7 @@ class DailySalesActions:
             primary_number = display_number or f"#{sale_id:05d}"
             id_text = f"{primary_number}\n{row_type}"
         elif is_versement_document:
-            if versement_type == WEIGHT_VERSEMENT_DOCUMENT_TYPE:
-                row_type = "Versement poids"
-            elif versement_type == PRODUCT_VERSEMENT_DOCUMENT_TYPE:
+            if versement_type == PRODUCT_VERSEMENT_DOCUMENT_TYPE:
                 row_type = "Versement produit"
             else:
                 row_type = "Versement"
@@ -395,7 +391,7 @@ class DailySalesActions:
                     v.status AS document_status,
                     v.source_free_versement_id,
                     v.linked_sale_id,
-                    CASE WHEN v.versement_type IN ('{PRODUCT_VERSEMENT_DOCUMENT_TYPE}', '{WEIGHT_VERSEMENT_DOCUMENT_TYPE}') THEN 1 ELSE 0 END AS product_versement_count,
+                    CASE WHEN v.versement_type = '{PRODUCT_VERSEMENT_DOCUMENT_TYPE}' THEN 1 ELSE 0 END AS product_versement_count,
                     0 AS period_versement_count,
                     1 AS is_payment_activity,
                     CASE WHEN v.versement_type = '{FREE_VERSEMENT_DOCUMENT_TYPE}' THEN 1 ELSE 0 END AS is_free_versement_activity,
@@ -742,12 +738,10 @@ class DailySalesActions:
         versement_type = str(sale.get("versement_type") or "").upper()
         if document_type == VERSEMENT_DOCUMENT_TYPE and versement_type in {
             PRODUCT_VERSEMENT_DOCUMENT_TYPE,
-            WEIGHT_VERSEMENT_DOCUMENT_TYPE,
         }:
             return True
         if bool(sale.get("is_payment_activity")) and versement_type in {
             PRODUCT_VERSEMENT_DOCUMENT_TYPE,
-            WEIGHT_VERSEMENT_DOCUMENT_TYPE,
         }:
             return True
         for key in ("product_versement_count", "period_versement_count"):

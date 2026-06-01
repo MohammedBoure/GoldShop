@@ -46,7 +46,6 @@ from ui.tools.invoice_generator import (
 
 VERSEMENT_LIBRE = "VERSEMENT_LIBRE"
 VERSEMENT_PRODUIT = "VERSEMENT_PRODUIT"
-VERSEMENT_POIDS = "VERSEMENT_POIDS"
 CREDIT_CLIENT = "CREDIT_CLIENT"
 PRODUCT_PAYMENT_TYPES = {
     "ACOMPTE_PRODUIT",
@@ -1066,8 +1065,6 @@ class PaymentHistoryDialog(QDialog):
         versement_type = str(self.sale_details.get("versement_type") or "").upper()
         if versement_type == VERSEMENT_LIBRE:
             return "Versement libre"
-        if versement_type == VERSEMENT_POIDS:
-            return "Versement poids"
         if versement_type == VERSEMENT_PRODUIT:
             return "Versement produit"
         return "Versement"
@@ -1467,13 +1464,13 @@ class PaymentHistoryDialog(QDialog):
             notes = f"{notes} | {weight_note}" if notes else weight_note
             cash_transaction = self._cash_transaction(
                 data,
-                f"Versement poids | {notes}",
+                f"Versement Libre | {notes}",
                 transaction_type="VERSEMENT_PAYMENT",
             )
             if hasattr(self.manager.client_payments, "create_versement"):
                 versement_id = self.manager.client_payments.create_versement(
                     client_id=self.client_id,
-                    versement_type=VERSEMENT_POIDS,
+                    versement_type=VERSEMENT_LIBRE,
                     total_amount=data["amount"],
                     total_weight=purchased_weight,
                     initial_payment_amount=data["amount"],

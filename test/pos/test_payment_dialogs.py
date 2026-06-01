@@ -428,7 +428,7 @@ class MultiCurrencyPaymentDialogTests(unittest.TestCase):
                 "source_free_versement_id": 22,
                 "remaining_amount": 5000,
                 "available_weight": 1.0,
-                "versement_type": "VERSEMENT_POIDS",
+                "versement_type": "VERSEMENT_LIBRE",
             }],
             max_amount=5000,
         )

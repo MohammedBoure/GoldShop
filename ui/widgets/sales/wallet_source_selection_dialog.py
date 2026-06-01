@@ -100,11 +100,11 @@ class WalletSourceSelectionDialog(QDialog):
         if dep.get("parent_free_versement_id"):
             return False
         versement_type = str(dep.get("versement_type") or "").strip().upper()
-        if versement_type and versement_type not in {"VERSEMENT_LIBRE", "VERSEMENT_POIDS"}:
+        if versement_type and versement_type != "VERSEMENT_LIBRE":
             return False
         source_kind = str(dep.get("source_kind") or "").strip().upper()
         payment_type = str(dep.get("payment_type") or "").strip().upper()
-        if source_kind == "CLIENT_VERSEMENT" and payment_type and payment_type not in {"VERSEMENT_LIBRE", "VERSEMENT_POIDS"}:
+        if source_kind == "CLIENT_VERSEMENT" and payment_type and payment_type != "VERSEMENT_LIBRE":
             return False
         return True
 

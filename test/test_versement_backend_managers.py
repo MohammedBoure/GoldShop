@@ -148,9 +148,15 @@ class VersementBackendManagerTests(unittest.TestCase):
         query = cursor.executed[0][0]
         self.assertIn("v.linked_sale_id IS NULL", query)
         self.assertIn("v.source_free_versement_id IS NULL", query)
-        self.assertIn("v.versement_type IN ('VERSEMENT_LIBRE', 'VERSEMENT_POIDS')", query)
+        self.assertIn("v.versement_type = 'VERSEMENT_LIBRE'", query)
         self.assertIn("available_weight", query)
         self.assertIn("v.available_amount > 0.05", query)
+
+    def test_weight_alias_normalizes_to_free_versement(self):
+        manager = ClientPaymentManager(FakeDB())
+
+        self.assertEqual(manager._normalize_versement_type("VERSEMENT_POIDS"), "VERSEMENT_LIBRE")
+        self.assertEqual(manager._normalize_versement_type("WEIGHT"), "VERSEMENT_LIBRE")
 
     def test_create_sale_transaction_rejects_partial_purchase_as_facture(self):
         cursor = ScriptedCursor()
