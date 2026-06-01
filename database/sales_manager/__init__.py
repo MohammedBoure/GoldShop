@@ -37,6 +37,9 @@ class SalesManager:
     def create_sale_transaction(self, client_id, items, discount, paid_amount):
         return self._writer.create_sale_transaction(client_id, items, discount, paid_amount)
 
+    def create_facture_from_versement(self, versement_id: int, user_id: int = None):
+        return self._writer.create_facture_from_versement(versement_id, user_id=user_id)
+
     def delete_sale(self, sale_id: int) -> bool:
         return self._writer.delete_sale(sale_id)
 
@@ -80,6 +83,22 @@ class SalesManager:
     def recalculate_sale_status(self, sale_id: int) -> bool:
         return self._payment.recalculate_sale_status(sale_id)
 
+    def add_versement_payment(self, versement_id: int, amount: float,
+                              paid_weight: float = 0.0, current_gold_rate: float = None,
+                              notes: str = "", cash_transaction: Optional[Dict] = None,
+                              user_id: Optional[int] = None,
+                              source_free_versement_id: Optional[int] = None):
+        return self._payment.add_versement_payment(
+            versement_id,
+            amount,
+            paid_weight=paid_weight,
+            current_gold_rate=current_gold_rate,
+            notes=notes,
+            cash_transaction=cash_transaction,
+            user_id=user_id,
+            source_free_versement_id=source_free_versement_id,
+        )
+
     # ── القراءة ───────────────────────────────────────────────────
     def get_all_sales(self, start_date=None, end_date=None) -> list:
         return self._reader.get_all_sales(start_date, end_date)
@@ -89,6 +108,13 @@ class SalesManager:
 
     def get_sale_details(self, sale_id: int) -> dict:
         return self._reader.get_sale_details(sale_id)
+
+    def get_versement_details(self, versement_id: int) -> dict:
+        return self._reader.get_versement_details(versement_id)
+
+    def get_client_versements(self, client_id: int, versement_type: str = None,
+                              status: str = None) -> list:
+        return self._reader.get_client_versements(client_id, versement_type, status)
 
     def get_unpaid_items_for_client(self, client_id: int) -> list:
         return self._reader.get_unpaid_items_for_client(client_id)

@@ -1,4 +1,5 @@
 import logging
+from PySide6.QtWidgets import QMessageBox
 
 class POSReservedItemHandler:
     """
@@ -16,12 +17,109 @@ class POSReservedItemHandler:
             print(f"[DEBUG-ERROR] Aucune vente trouvée pour l'article {inventory_id}!")
         return sale_id
 
+    @staticmethod
+    def _positive_source_payment_id(source_payment_id):
+        try:
+            source_id = int(source_payment_id or 0)
+        except (TypeError, ValueError):
+            source_id = 0
+        return source_id if source_id > 0 else None
+
+    def _record_reserved_product_payment(self, client_id, inventory_id, old_sale_id,
+                                         amount_paid, applied_discount, paid_weight,
+                                         metal_rate, item, source_payment_id=None,
+                                         source_free_versement_id=None):
+        amount_paid = float(amount_paid or 0)
+        if amount_paid <= 0.005:
+            return True
+        client_versement_id = item.get('client_versement_id')
+        if client_versement_id:
+            location_id = self.session_info.get('location_id')
+            cash_transaction = None
+            if not source_payment_id and not source_free_versement_id and location_id:
+                cash_transaction = {
+                    'location_id': location_id,
+                    'currency_id': 1,
+                    'amount': amount_paid,
+                    'transaction_type': 'VERSEMENT_PAYMENT',
+                    'description': f"Ajouter un paiement au versement #{client_versement_id}",
+                    'session_id': self.session_info.get('id'),
+                }
+            payment_id = self.manager.client_payments.add_versement_payment(
+                int(client_versement_id),
+                amount_paid,
+                paid_weight=max(0.0, float(paid_weight or 0)),
+                currency_id=1,
+                user_id=self.session_info['user_id'],
+                notes=f"Ajouter un paiement au versement: {item.get('name', 'Article')}",
+                source_client_payment_id=self._positive_source_payment_id(source_payment_id),
+                source_free_versement_id=self._positive_source_payment_id(source_free_versement_id),
+                cash_transaction=cash_transaction,
+                inventory_id=inventory_id,
+            )
+            if payment_id and (source_payment_id or source_free_versement_id):
+                source_payment_id = self._positive_source_payment_id(source_payment_id)
+                if source_payment_id:
+                    self.manager.client_payments.consume_payment(source_payment_id, amount_paid)
+                item.setdefault('_converted_source_payments', []).append({
+                    'source_payment_id': source_payment_id,
+                    'source_free_versement_id': self._positive_source_payment_id(source_free_versement_id),
+                    'amount': amount_paid,
+                })
+            return bool(payment_id)
+
+        return self.manager.sales.process_reserved_item_payment(
+            client_id=client_id,
+            inventory_id=inventory_id,
+            old_sale_id=old_sale_id,
+            amount_paid=amount_paid,
+            applied_discount=max(0.0, float(applied_discount or 0)),
+            paid_weight=max(0.0, float(paid_weight or 0)),
+            metal_rate=max(0.0, float(metal_rate or 0)),
+            user_id=self.session_info['user_id'],
+            item_name=item.get('name', 'Article'),
+            source_payment_id=self._positive_source_payment_id(source_payment_id),
+            metal_purity_at_payment=float(item.get('metal_purity_at_sale') or 0),
+        )
+
+    def _offer_facture_for_completed_versement(self, versement_id):
+        if not versement_id:
+            return
+        get_details = getattr(self.manager.sales, "get_versement_details", None)
+        create_facture = getattr(self.manager.sales, "create_facture_from_versement", None)
+        if not get_details or not create_facture:
+            return
+        details = get_details(int(versement_id)) or {}
+        if str(details.get('status') or details.get('versement_status') or '').upper() != 'PAID':
+            return
+        if details.get('linked_sale_id') or details.get('sale_id'):
+            return
+        reply = QMessageBox.question(
+            self,
+            "Versement complet - creer facture",
+            "Versement complet - creer facture ?",
+            QMessageBox.Yes | QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        ok, result = create_facture(int(versement_id), user_id=self.session_info.get('user_id'))
+        if not ok:
+            QMessageBox.warning(self, "Facture", str(result))
+
     def _apply_versement_to_old_sale(self, client_id, item, amount_paid, old_sale_id):
         """
         تجهيز البيانات الحسابية وتمريرها للمدير المالي (SalesManager) 
         لتطبيق الدفعة في معاملة قاعدة بيانات آمنة (Atomic Transaction).
         """
         try:
+            amount_paid = float(amount_paid or 0)
+            if amount_paid <= 0.005:
+                logging.info(
+                    "Skipped reserved item payment without actual amount "
+                    f"(sale={old_sale_id}, item={item.get('id')})."
+                )
+                return True
+
             inventory_id = item['id']
             print(f"\n[DEBUG-POS] === DEBUT _apply_versement_to_old_sale ===")
             print(f"[DEBUG-POS] Sale: {old_sale_id} | Item: {inventory_id} | Payé: {amount_paid}")
@@ -49,15 +147,22 @@ class POSReservedItemHandler:
 
             print(f"[DEBUG-POS] Metal rate: {metal_rate} | Poids calculé: {paid_weight}")
 
-            applications = item.get('wallet_source_applications') or []
+            applications = [
+                app for app in (item.get('wallet_source_applications') or [])
+                if float(app.get('amount') or 0) > 0.005
+            ]
             if applications:
-                total_app_amount = sum(float(app.get('amount') or 0) for app in applications)
-                total_app_weight = sum(float(app.get('applied_weight') or 0) for app in applications)
+                total_app_amount = 0.0
+                total_app_weight = 0.0
                 all_success = True
 
                 for app in applications:
-                    app_amount = float(app.get('amount') or 0)
+                    remaining_to_apply = max(0.0, amount_paid - total_app_amount)
+                    raw_app_amount = float(app.get('amount') or 0)
+                    app_amount = min(raw_app_amount, remaining_to_apply)
                     app_weight = float(app.get('applied_weight') or 0)
+                    if raw_app_amount > 0 and app_amount < raw_app_amount:
+                        app_weight = app_weight * (app_amount / raw_app_amount)
                     if app_amount <= 0:
                         continue
                     app_discount = (
@@ -65,20 +170,17 @@ class POSReservedItemHandler:
                         if amount_paid > 0 else 0.0
                     )
                     app_rate = round((app_amount / app_weight), 2) if app_weight > 0 else effective_rate
-                    ok = self.manager.sales.process_reserved_item_payment(
-                        client_id=client_id,
-                        inventory_id=inventory_id,
-                        old_sale_id=old_sale_id,
-                        amount_paid=app_amount,
-                        applied_discount=app_discount,
-                        paid_weight=app_weight,
-                        metal_rate=app_rate,
-                        user_id=self.session_info['user_id'],
-                        item_name=item.get('name', 'Article'),
+                    ok = self._record_reserved_product_payment(
+                        client_id, inventory_id, old_sale_id,
+                        app_amount, app_discount, app_weight, app_rate, item,
                         source_payment_id=app.get('source_payment_id'),
-                        metal_purity_at_payment=float(item.get('metal_purity_at_sale') or 0)
+                        source_free_versement_id=app.get('source_free_versement_id'),
                     )
                     all_success = all_success and ok
+                    if ok:
+                        app['converted_to_product_payment'] = True
+                    total_app_amount = round(total_app_amount + app_amount, 2)
+                    total_app_weight = round(total_app_weight + app_weight, 3)
 
                 remaining_amount = max(0.0, amount_paid - total_app_amount)
                 remaining_weight = max(0.0, paid_weight - total_app_weight)
@@ -88,45 +190,34 @@ class POSReservedItemHandler:
                         if amount_paid > 0 else 0.0
                     ))
                     rem_rate = round((remaining_amount / remaining_weight), 2) if remaining_weight > 0 else effective_rate
-                    ok = self.manager.sales.process_reserved_item_payment(
-                        client_id=client_id,
-                        inventory_id=inventory_id,
-                        old_sale_id=old_sale_id,
-                        amount_paid=remaining_amount,
-                        applied_discount=rem_discount,
-                        paid_weight=remaining_weight,
-                        metal_rate=rem_rate,
-                        user_id=self.session_info['user_id'],
-                        item_name=item.get('name', 'Article'),
-                        metal_purity_at_payment=float(item.get('metal_purity_at_sale') or 0)
+                    ok = self._record_reserved_product_payment(
+                        client_id, inventory_id, old_sale_id,
+                        remaining_amount, rem_discount, remaining_weight,
+                        rem_rate, item,
                     )
                     all_success = all_success and ok
 
                 if all_success:
+                    self._offer_facture_for_completed_versement(item.get('client_versement_id'))
                     print(f"[DEBUG-POS] === FIN _apply_versement_to_old_sale SUCCÈS ===\n")
                 else:
                     print(f"[DEBUG-POS-ERROR] Echec de la transaction en base de données.")
-                return
+                return all_success
 
             # تمرير المعاملة للمدير المالي لضمان الـ ACID
-            success = self.manager.sales.process_reserved_item_payment(
-                client_id=client_id,
-                inventory_id=inventory_id,
-                old_sale_id=old_sale_id,
-                amount_paid=amount_paid,
-                applied_discount=applied_discount,
-                paid_weight=paid_weight,
-                metal_rate=effective_rate,
-                user_id=self.session_info['user_id'],
-                item_name=item.get('name', 'Article'),
-                metal_purity_at_payment=float(item.get('metal_purity_at_sale') or 0)
+            success = self._record_reserved_product_payment(
+                client_id, inventory_id, old_sale_id,
+                amount_paid, applied_discount, paid_weight, effective_rate, item,
             )
 
             if success:
+                self._offer_facture_for_completed_versement(item.get('client_versement_id'))
                 print(f"[DEBUG-POS] === FIN _apply_versement_to_old_sale SUCCÈS ===\n")
             else:
                 print(f"[DEBUG-POS-ERROR] Echec de la transaction en base de données.")
+            return success
 
         except Exception as e:
             logging.error(f"Erreur _apply_versement_to_old_sale: {e}")
             print(f"[DEBUG-POS-ERROR] Erreur: {e}")
+            return False

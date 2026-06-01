@@ -11,6 +11,20 @@ class POSInventoryLoader:
                self.filter_min_weight, self.filter_max_weight,
                self.btn_weight_filter
     """
+    CACHE_PAGE_LIMIT = 1000
+
+    @staticmethod
+    def _has_real_stock(item):
+        item_type = item.get('item_type', 'WEIGHT')
+        if item_type == 'PIECE':
+            try:
+                return int(item.get('remaining_quantity') or 0) > 0
+            except (TypeError, ValueError):
+                return False
+        try:
+            return float(item.get('remaining_weight') or 0.0) > 0.0
+        except (TypeError, ValueError):
+            return False
 
     # ------------------------------------------------------------------ cache
     def load_inventory_cache(self):
@@ -22,11 +36,25 @@ class POSInventoryLoader:
         )
 
         try:
+            query_options = {
+                "limit": self.CACHE_PAGE_LIMIT,
+                "offset": 0,
+                "show_zero_stock": False,
+                "status_filter": "SELLABLE",
+                "include_totals": False,
+            }
+            if is_filter_active:
+                query_options["min_weight"] = self.filter_min_weight
+                query_options["max_weight"] = self.filter_max_weight
+
             items = self.manager.inventory.get_inventory_paginated(
-                limit=10000, offset=0, show_zero_stock=False
+                **query_options
             )[0]
 
             for item in items:
+                if not self._has_real_stock(item):
+                    continue
+
                 code = str(item.get('barcode') or '').strip()
                 name = str(item.get('name') or '').strip()
 
@@ -40,9 +68,7 @@ class POSInventoryLoader:
 
                 item_type = item.get('item_type', 'WEIGHT')
                 is_weight_item = (item_type == 'WEIGHT')
-                current_weight = float(
-                    item.get('remaining_weight') or item.get('weight') or 0.0
-                )
+                current_weight = float(item.get('remaining_weight') or 0.0)
 
                 if is_filter_active:
                     if not is_weight_item:
@@ -152,7 +178,28 @@ class POSInventoryLoader:
         if item:
             # 2. معالجة حسابات المنتج المحجوز جزئياً (Acompte)
             if item.get('status') == 'Partially_Sold':
-                debt_info = self.manager.sale_items.get_item_debt_details(item['id'])
+                debt_info = None
+                client_payments = getattr(self.manager, "client_payments", None)
+                if client_payments and hasattr(client_payments, "get_open_product_versement_for_inventory"):
+                    versement_info = client_payments.get_open_product_versement_for_inventory(item['id'])
+                    if versement_info:
+                        item_total = float(versement_info.get('item_total_amount') or versement_info.get('total_amount') or 0)
+                        paid_amount = float(versement_info.get('paid_amount') or 0)
+                        debt_info = {
+                            'client_versement_id': versement_info.get('client_versement_id'),
+                            'versement_number': versement_info.get('document_number') or versement_info.get('versement_number'),
+                            'original_agreed_price': item_total,
+                            'original_sold_weight': float(
+                                versement_info.get('item_total_weight')
+                                or versement_info.get('total_weight')
+                                or item.get('remaining_weight')
+                                or item.get('weight')
+                                or 1
+                            ),
+                            'exact_remaining_debt': max(0.0, round(item_total - paid_amount, 2)),
+                        }
+                if not debt_info:
+                    debt_info = self.manager.sale_items.get_item_debt_details(item['id'])
                 if debt_info:
                     item.update(debt_info)
 
@@ -162,6 +209,14 @@ class POSInventoryLoader:
                     self, "Attention",
                     f"L'article '{barcode}' n'est pas disponible pour la vente.\n"
                     f"Statut actuel : {item.get('status')}"
+                )
+                self.force_clear_barcode()
+                return
+
+            if not self._has_real_stock(item):
+                QMessageBox.warning(
+                    self, "Stock indisponible",
+                    f"L'article '{barcode}' n'a plus de stock reel."
                 )
                 self.force_clear_barcode()
                 return

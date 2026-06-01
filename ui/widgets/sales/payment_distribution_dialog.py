@@ -16,6 +16,14 @@ from ui.touch_design import (
 
 
 class PaymentDistributionDialog(QDialog):
+    @staticmethod
+    def requires_distribution(cart_items, total_paid, tolerance: float = 0.05) -> bool:
+        total_paid = float(total_paid or 0)
+        total_cart_price = sum(float(item.get('cart_line_total', 0)) for item in (cart_items or []))
+        if total_paid <= tolerance:
+            return False
+        return total_paid < (total_cart_price - tolerance)
+
     def __init__(self, cart_items, total_paid, parent=None):
         super().__init__(parent)
         self.cart_items = cart_items
@@ -29,7 +37,7 @@ class PaymentDistributionDialog(QDialog):
         self.unpaid_amount = self.total_cart_price - self.total_paid
         self.unpaid_weight = (self.unpaid_amount / self.global_rate) if self.global_rate > 0 else 0.0
 
-        self.setWindowTitle("Distribution du Paiement (Acompte)")
+        self.setWindowTitle("Repartition de l'acompte produit")
         self.resize(950, 550)
 
         self.setWindowFlags(Qt.Dialog | Qt.WindowTitleHint | Qt.CustomizeWindowHint)
@@ -72,7 +80,7 @@ class PaymentDistributionDialog(QDialog):
         self.close_keyboard()
         super().reject()
 
-    def open_numpad_for_spinbox(self, spinbox, title="Montant alloue"):
+    def open_numpad_for_spinbox(self, spinbox, title="Acompte produit"):
         from ui.tools.virtual_numpad import VirtualNumpad
 
         pad = VirtualNumpad(
@@ -84,7 +92,7 @@ class PaymentDistributionDialog(QDialog):
         )
         return pad.exec()
 
-    def create_numpad_button(self, spinbox, title="Montant alloue"):
+    def create_numpad_button(self, spinbox, title="Acompte produit"):
         button = QPushButton("123")
         button.setToolTip("Pavé numérique")
         apply_touch_button_defaults(button)
@@ -98,17 +106,17 @@ class PaymentDistributionDialog(QDialog):
 
         # --- معلومات علوية ---
         info_layout = QHBoxLayout()
-        self.lbl_info = QLabel(f"Montant Payé: {self.total_paid:,.2f} DA")
+        self.lbl_info = QLabel(f"Acompte produit a repartir: {self.total_paid:,.2f} DA")
         self.lbl_info.setStyleSheet("font-size: 18px; font-weight: bold; color: #2980b9; padding: 5px;")
 
         self.lbl_debt = QLabel()
         if self.total_weight > 0:
-            self.lbl_debt.setText(f"Reste Facture (Or): {self.unpaid_weight:,.2f} g")
+            self.lbl_debt.setText(f"Reste versement apres paiement: {self.unpaid_weight:,.2f} g")
         else:
-            self.lbl_debt.setText(f"Reste Facture: {self.unpaid_amount:,.2f} DA")
+            self.lbl_debt.setText(f"Reste versement apres paiement: {self.unpaid_amount:,.2f} DA")
         self.lbl_debt.setStyleSheet("font-size: 18px; font-weight: bold; color: #8e44ad; background-color: #f4ecf8; border-radius: 6px; padding: 8px;")
 
-        self.lbl_remaining = QLabel("Reste à allouer: 0.00 DA")
+        self.lbl_remaining = QLabel("Reste a repartir: 0.00 DA")
         self.lbl_remaining.setStyleSheet("font-size: 18px; font-weight: bold; color: #c0392b; padding: 5px;")
 
         info_layout.addWidget(self.lbl_info)
@@ -121,7 +129,7 @@ class PaymentDistributionDialog(QDialog):
         # --- الجدول ---
         self.table = QTableWidget(len(self.cart_items), 5)
         apply_touch_table_defaults(self.table)
-        self.table.setHorizontalHeaderLabels(["Article (Poids)", "Prix Total", "Montant Alloué (Saisie Rapide)", "Reste (Poids)", "Statut"])
+        self.table.setHorizontalHeaderLabels(["Article (Poids)", "Prix total", "Acompte produit", "Reste produit", "Statut"])
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
@@ -166,17 +174,17 @@ class PaymentDistributionDialog(QDialog):
             # زر إدراج الباقي
             btn_fill_rest = QPushButton("⏬ Reste")
             btn_fill_rest.setCursor(Qt.PointingHandCursor)
-            btn_fill_rest.setToolTip("Insérer tout le montant restant non alloué ici")
+            btn_fill_rest.setToolTip("Repartir ici tout le montant restant de l'acompte produit")
             apply_touch_button_defaults(btn_fill_rest, primary=True)
             btn_fill_rest.setStyleSheet("background-color: #3498db; color: white; font-weight: bold; border-radius: 4px; padding: 0 10px;")
             btn_fill_rest.clicked.connect(lambda checked=False, idx=i: self.fill_remaining_for_item(idx))
 
-            btn_numpad = self.create_numpad_button(spin, f"Montant alloue - {name}")
+            btn_numpad = self.create_numpad_button(spin, f"Acompte produit - {name}")
 
             # زر التصفير
             btn_clear_row = QPushButton("❌")
             btn_clear_row.setCursor(Qt.PointingHandCursor)
-            btn_clear_row.setToolTip("Remettre à zéro")
+            btn_clear_row.setToolTip("Remettre l'acompte produit a zero")
             apply_touch_button_defaults(btn_clear_row, danger=True)
             btn_clear_row.setFixedWidth(48)
             btn_clear_row.setStyleSheet("background-color: #e74c3c; color: white; font-weight: bold; border-radius: 4px;")
@@ -213,12 +221,12 @@ class PaymentDistributionDialog(QDialog):
         btn_kb.setStyleSheet("background-color: #7f8c8d; color: white; font-weight: bold; border-radius: 8px; font-size: 15px; padding: 0 15px;")
         btn_kb.clicked.connect(self.show_virtual_keyboard)
 
-        btn_clear_all = QPushButton("🧹 Tout Vider")
+        btn_clear_all = QPushButton("Vider repartition")
         apply_touch_button_defaults(btn_clear_all, danger=True)
         btn_clear_all.setStyleSheet("background-color: #f39c12; color: white; font-weight: bold; border-radius: 8px; font-size: 15px; padding: 0 15px;")
         btn_clear_all.clicked.connect(self.clear_all)
 
-        btn_auto = QPushButton("🔄 Auto Distribution")
+        btn_auto = QPushButton("Auto repartition")
         apply_touch_button_defaults(btn_auto)
         btn_auto.setStyleSheet("background-color: #34495e; color: white; font-weight: bold; border-radius: 8px; font-size: 15px; padding: 0 15px;")
         btn_auto.clicked.connect(self.auto_distribute)
@@ -228,7 +236,7 @@ class PaymentDistributionDialog(QDialog):
         btn_cancel.setStyleSheet("background-color: white; color: #c0392b; border: 2px solid #c0392b; font-weight: bold; border-radius: 8px; font-size: 15px; padding: 0 20px;")
         btn_cancel.clicked.connect(self.reject)
 
-        btn_ok = QPushButton("✅ Valider l'Acompte")
+        btn_ok = QPushButton("Creer un versement")
         apply_touch_button_defaults(btn_ok, primary=True)
         btn_ok.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; border-radius: 8px; font-size: 16px; padding: 0 20px;")
         btn_ok.clicked.connect(self.validate)
@@ -291,7 +299,7 @@ class PaymentDistributionDialog(QDialog):
     def calculate_remaining(self):
         allocated = sum(spin.value() for spin in self.spinboxes)
         rem = self.total_paid - allocated
-        self.lbl_remaining.setText(f"Reste à allouer: {rem:,.2f} DA")
+        self.lbl_remaining.setText(f"Reste a repartir: {rem:,.2f} DA")
 
         if abs(rem) > 0.01:
             self.lbl_remaining.setStyleSheet("font-size: 18px; font-weight: bold; color: #c0392b; padding: 5px;")
@@ -329,7 +337,13 @@ class PaymentDistributionDialog(QDialog):
         allocated = sum(spin.value() for spin in self.spinboxes)
         # السماح بتجاوز طفيف جداً بسبب الفواصل العشرية
         if abs(self.total_paid - allocated) > 0.05:
-            QMessageBox.warning(self, "Erreur", f"Veuillez allouer la totalité du montant payé ({self.total_paid:,.2f} DA) avant de valider.\nIl reste {self.total_paid - allocated:,.2f} DA à allouer.")
+            QMessageBox.warning(
+                self,
+                "Acompte produit incomplet",
+                f"Veuillez repartir la totalite de l'acompte produit "
+                f"({self.total_paid:,.2f} DA) avant de valider.\n"
+                f"Il reste {self.total_paid - allocated:,.2f} DA a repartir.",
+            )
             return
 
         for i, item in enumerate(self.cart_items):

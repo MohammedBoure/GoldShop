@@ -352,7 +352,20 @@ class MultiCurrencyPaymentDialog(QDialog):
 
         plan = self._build_wallet_usage_plan(self.wallet_used)
         if plan['weighted_amount'] <= 0:
-            self.lbl_wallet_conversion_status.setText("Aucun versement poids utilise.")
+            if self.wallet_used > 0:
+                self.lbl_wallet_conversion_status.setText(
+                    f"Solde libre utilise: {self.wallet_used:,.2f} DA. "
+                    "Ce montant sortira du solde libre et sera lie aux produits."
+                )
+                self.lbl_wallet_conversion_status.setStyleSheet(
+                    "color: #1e8449; font-size: 12px; font-weight: bold;"
+                    "border: none; background: transparent;"
+                )
+            else:
+                self.lbl_wallet_conversion_status.setText("Aucun solde libre utilise.")
+                self.lbl_wallet_conversion_status.setStyleSheet(
+                    "color: #596275; font-size: 12px; border: none; background: transparent;"
+                )
             self.btn_prepare_weight_conversion.hide()
             self.weighted_wallet_conversions = []
             self.weighted_wallet_plan = None
@@ -362,8 +375,9 @@ class MultiCurrencyPaymentDialog(QDialog):
         if not getattr(self, '_last_state_is_full', False):
             self.btn_prepare_weight_conversion.hide()
             self.lbl_wallet_conversion_status.setText(
-                f"Conversion poids prevue apres repartition: "
-                f"{plan['weighted_amount']:,.2f} DA / {plan['weighted_weight']:.3f} g source."
+                f"Solde libre par poids prevu apres repartition: "
+                f"{plan['weighted_amount']:,.2f} DA / {plan['weighted_weight']:.3f} g source. "
+                "Il sera lie aux produits choisis."
             )
             self.lbl_wallet_conversion_status.setStyleSheet(
                 "color: #8e44ad; font-size: 12px; font-weight: bold;"
@@ -379,8 +393,8 @@ class MultiCurrencyPaymentDialog(QDialog):
                 for conv in self.weighted_wallet_conversions
             )
             self.lbl_wallet_conversion_status.setText(
-                f"Conversion preparee: {plan['weighted_amount']:,.2f} DA -> "
-                f"{total_product_weight:.3f} g produit."
+                f"Solde libre prepare: {plan['weighted_amount']:,.2f} DA -> "
+                f"{total_product_weight:.3f} g produit. Il sera lie a la facture."
             )
             self.lbl_wallet_conversion_status.setStyleSheet(
                 "color: #1e8449; font-size: 12px; font-weight: bold;"
@@ -392,8 +406,8 @@ class MultiCurrencyPaymentDialog(QDialog):
         self.weighted_wallet_plan = None
         self._conversion_state_key = None
         self.lbl_wallet_conversion_status.setText(
-            f"Conversion poids a preparer: {plan['weighted_amount']:,.2f} DA / "
-            f"{plan['weighted_weight']:.3f} g source."
+            f"Solde libre par poids a preparer: {plan['weighted_amount']:,.2f} DA / "
+            f"{plan['weighted_weight']:.3f} g source. Il sera lie aux produits."
         )
         self.lbl_wallet_conversion_status.setStyleSheet(
             "color: #8e44ad; font-size: 12px; font-weight: bold;"
@@ -420,9 +434,11 @@ class MultiCurrencyPaymentDialog(QDialog):
         if not state.is_fully_paid:
             # Partial payment — debt remains
             if self.total_weight > 0:
-                self.btn_main_action.setText(f"Valider (Dette: {state.remaining_grams:.3f} g)")
+                self.btn_main_action.setText(
+                    f"Creer un versement ({state.remaining_grams:.3f} g reste)"
+                )
             else:
-                self.btn_main_action.setText("Valider (Reste en Dette)")
+                self.btn_main_action.setText("Creer un versement")
             self.btn_main_action.setStyleSheet(
                 "background-color: #f39c12; color: white; border-radius: 8px;"
                 "font-size: 15px; font-weight: bold;"
@@ -435,7 +451,9 @@ class MultiCurrencyPaymentDialog(QDialog):
 
         elif state.has_change:
             # Overpaid — change to return
-            self.btn_main_action.setText(f"À Rendre : {state.change_amount:,.2f} DA (Confirmer)")
+            self.btn_main_action.setText(
+                f"Confirmer la facture payee - Rendu {state.change_amount:,.2f} DA"
+            )
             self.btn_main_action.setStyleSheet(
                 "background-color: #2980b9; color: white; border-radius: 8px;"
                 "font-size: 16px; font-weight: bold;"
@@ -445,7 +463,7 @@ class MultiCurrencyPaymentDialog(QDialog):
 
         else:
             # Exact payment
-            self.btn_main_action.setText("✅  CONFIRMER LE PAIEMENT")
+            self.btn_main_action.setText("Confirmer la facture payee")
             self.btn_main_action.setStyleSheet(
                 "background-color: #27ae60; color: white; border-radius: 8px;"
                 "font-size: 18px; font-weight: bold;"
@@ -478,6 +496,11 @@ class MultiCurrencyPaymentDialog(QDialog):
             from ..payment_distribution_dialog import PaymentDistributionDialog
         except ImportError:
             from ui.widgets.sales.payment_distribution_dialog import PaymentDistributionDialog
+
+        if not PaymentDistributionDialog.requires_distribution(self.cart_items, total_value):
+            for item in self.cart_items:
+                item['cart_line_total'] = item['original_cart_line_total']
+            return False
 
         dist = PaymentDistributionDialog(self.cart_items, total_value, self)
         if dist.exec() != QDialog.Accepted:
@@ -541,11 +564,18 @@ class MultiCurrencyPaymentDialog(QDialog):
 
     def _confirm_final_payment(self, extra_discount: float) -> bool:
         total_value = self.total_paid_dzd + self.wallet_used
+        remaining = self.net_to_pay_base - (total_value + extra_discount)
+        is_partial = remaining > self.calculator.tolerance
         lines = [
             f"Montant facture: {self.net_to_pay_base:,.2f} DA",
             f"Caisse: {self.total_paid_dzd:,.2f} DA",
-            f"Solde client: {self.wallet_used:,.2f} DA",
         ]
+        if self.wallet_used > 0:
+            lines.append(f"Solde libre utilise: {self.wallet_used:,.2f} DA")
+            lines.append("Ce montant sortira du solde libre et sera lie aux produits.")
+        else:
+            lines.append("Solde libre utilise: 0.00 DA")
+
         if extra_discount > 0:
             lines.append(f"Remise supplementaire: {extra_discount:,.2f} DA")
 
@@ -557,20 +587,25 @@ class MultiCurrencyPaymentDialog(QDialog):
             weighted_amount = float((self.weighted_wallet_plan or {}).get('weighted_amount') or 0)
             source_weight = float((self.weighted_wallet_plan or {}).get('weighted_weight') or 0)
             lines.append(
-                f"Versement poids: {weighted_amount:,.2f} DA / "
+                f"Solde libre par poids: {weighted_amount:,.2f} DA / "
                 f"{source_weight:.3f} g source -> {product_weight:.3f} g produit"
             )
 
-        remaining = self.net_to_pay_base - (total_value + extra_discount)
-        if remaining > self.calculator.tolerance:
+        if is_partial:
+            lines.insert(0, "Cette validation creera un versement.")
             lines.append(f"Reste en dette: {remaining:,.2f} DA")
         elif remaining < -self.calculator.tolerance:
             lines.append(f"Rendu monnaie: {abs(remaining):,.2f} DA")
 
+        title = "Creer un versement" if is_partial else "Confirmation facture payee"
+        question = (
+            "Creer un versement ?"
+            if is_partial else "Confirmer la facture payee ?"
+        )
         reply = QMessageBox.question(
             self,
-            "Confirmation du paiement",
-            "\n".join(lines) + "\n\nValider ce paiement ?",
+            title,
+            "\n".join(lines) + f"\n\n{question}",
             QMessageBox.Yes | QMessageBox.No,
         )
         if reply == QMessageBox.No:
@@ -613,6 +648,11 @@ class MultiCurrencyPaymentDialog(QDialog):
                 from ..payment_distribution_dialog import PaymentDistributionDialog
             except ImportError:
                 from ui.widgets.sales.payment_distribution_dialog import PaymentDistributionDialog
+
+            if not PaymentDistributionDialog.requires_distribution(self.cart_items, total_value):
+                for item in self.cart_items:
+                    item['cart_line_total'] = item['original_cart_line_total']
+                return
 
             # 2. نفتح واجهة التوزيع (الآن ستقرأ الأسعار المخفضة بشكل صحيح)
             dist = PaymentDistributionDialog(self.cart_items, total_value, self)

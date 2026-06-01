@@ -142,7 +142,7 @@ class ClientPaymentManager:
             versement_id = cursor.lastrowid
 
             for item in items or []:
-                self._insert_versement_item(cursor, versement_id, item)
+                self._insert_versement_item(cursor, versement_id, client_id, item)
 
             if initial_payment_dec > 0:
                 self._insert_versement_payment(
@@ -196,7 +196,8 @@ class ClientPaymentManager:
                               cash_transaction: Optional[Dict] = None,
                               source_free_versement_id: Optional[int] = None,
                               source_client_payment_id: Optional[int] = None,
-                              payment_method: Optional[str] = None) -> Optional[int]:
+                              payment_method: Optional[str] = None,
+                              inventory_id: Optional[int] = None) -> Optional[int]:
         """Add an internal PAIEMENT_VERSEMENT to an existing top-level VERSEMENT."""
         conn = None
         try:
@@ -218,6 +219,7 @@ class ClientPaymentManager:
                 source_free_versement_id=source_free_versement_id,
                 source_client_payment_id=source_client_payment_id,
                 payment_method=payment_method,
+                inventory_id=inventory_id,
             )
             conn.commit()
             return payment_id
@@ -229,6 +231,61 @@ class ClientPaymentManager:
         finally:
             if conn:
                 conn.close()
+
+    def get_open_product_versement_for_inventory(self, inventory_id: int,
+                                                 client_id: Optional[int] = None) -> Optional[Dict]:
+        """Return the active top-level product/weight versement that owns an inventory item."""
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor(dictionary=True)
+                params = [inventory_id]
+                client_filter = ""
+                if client_id:
+                    client_filter = "AND v.client_id = %s"
+                    params.append(client_id)
+                cursor.execute(f"""
+                    SELECT
+                        v.id AS client_versement_id,
+                        v.versement_number,
+                        v.versement_sequence,
+                        v.versement_type,
+                        v.client_id,
+                        v.status AS versement_status,
+                        v.total_amount,
+                        v.paid_amount,
+                        v.remaining_amount,
+                        v.total_weight,
+                        v.paid_weight,
+                        v.remaining_weight,
+                        i.id AS versement_item_id,
+                        i.inventory_id,
+                        i.total_amount AS item_total_amount,
+                        i.paid_weight AS item_paid_weight,
+                        i.total_weight AS item_total_weight,
+                        i.remaining_weight AS item_remaining_weight
+                    FROM ClientVersementItems i
+                    JOIN ClientVersements v ON v.id = i.versement_id
+                    WHERE i.inventory_id = %s
+                      {client_filter}
+                      AND v.versement_type IN ('VERSEMENT_PRODUIT', 'VERSEMENT_POIDS')
+                      AND v.status IN ('OPEN', 'PAID')
+                      AND v.linked_sale_id IS NULL
+                    ORDER BY v.opened_at DESC, v.id DESC
+                    LIMIT 1
+                """, tuple(params))
+                row = cursor.fetchone()
+                if not row:
+                    return None
+                row["document_number"] = normalize_document_number(
+                    "VERSEMENT",
+                    row.get("versement_sequence"),
+                    row.get("versement_number"),
+                    row.get("client_versement_id"),
+                )
+                return row
+        except Exception as exc:
+            logging.error(f"Error finding open versement for inventory {inventory_id}: {exc}")
+            return None
 
     def get_available_free_versements(self, client_id: int) -> List[Dict]:
         """Return only available top-level VERSEMENT_LIBRE balances."""
@@ -324,7 +381,8 @@ class ClientPaymentManager:
                                   cash_transaction: Optional[Dict] = None,
                                   source_free_versement_id: Optional[int] = None,
                                   source_client_payment_id: Optional[int] = None,
-                                  payment_method: Optional[str] = None) -> int:
+                                  payment_method: Optional[str] = None,
+                                  inventory_id: Optional[int] = None) -> int:
         amount_dec = self._money(amount)
         paid_weight_dec = self._weight(paid_weight)
         cursor.execute("""
@@ -391,6 +449,42 @@ class ClientPaymentManager:
             versement_id,
         ))
 
+        inventory_id = self._positive_payment_id(inventory_id)
+        if inventory_id and paid_weight_dec > 0:
+            cursor.execute("""
+                UPDATE ClientVersementItems
+                SET paid_weight = LEAST(total_weight, paid_weight + %s),
+                    status = CASE
+                        WHEN total_weight <= 0 OR (paid_weight + %s) >= (total_weight - 0.005)
+                            THEN 'DELIVERED'
+                        ELSE 'OPEN'
+                    END,
+                    updated_at = NOW()
+                WHERE versement_id = %s AND inventory_id = %s
+            """, (
+                float(paid_weight_dec),
+                float(paid_weight_dec),
+                versement_id,
+                inventory_id,
+            ))
+            cursor.execute("""
+                UPDATE Inventory
+                SET remaining_weight = CASE
+                        WHEN item_type = 'WEIGHT' THEN GREATEST(0, remaining_weight - %s)
+                        ELSE remaining_weight
+                    END,
+                    status = CASE
+                        WHEN item_type = 'WEIGHT' AND GREATEST(0, remaining_weight - %s) <= 0.005
+                            THEN 'Sold'
+                        ELSE 'Partially_Sold'
+                    END
+                WHERE id = %s
+            """, (
+                float(paid_weight_dec),
+                float(paid_weight_dec),
+                inventory_id,
+            ))
+
         if cash_transaction is not None:
             location_id = cash_transaction.get("location_id")
             if not location_id:
@@ -404,7 +498,7 @@ class ClientPaymentManager:
             """, (
                 location_id,
                 cash_transaction.get("currency_id") or currency_id or 1,
-                float(amount_dec),
+                float(Decimal(str(cash_transaction.get("amount") or amount_dec))),
                 cash_transaction.get("transaction_type") or "VERSEMENT_PAYMENT",
                 versement.get("versement_type"),
                 cash_transaction.get("description") or f"Paiement versement #{versement_id}",
@@ -423,28 +517,61 @@ class ClientPaymentManager:
         return payment_id
 
     @staticmethod
-    def _insert_versement_item(cursor, versement_id: int, item: Dict) -> None:
+    def _insert_versement_item(cursor, versement_id: int, client_id: int, item: Dict) -> None:
         item_kind = str(item.get("item_kind") or item.get("type") or "PRODUCT").upper()
         if item_kind not in {"PRODUCT", "WEIGHT", "FREE"}:
             item_kind = "PRODUCT"
+        total_amount = Decimal(str(item.get("total_amount") or item.get("sold_price") or item.get("selling_price") or 0))
+        total_weight = Decimal(str(item.get("total_weight") or item.get("sold_weight") or item.get("weight") or 0))
+        paid_weight = Decimal(str(item.get("paid_weight") or item.get("allocated_paid_weight") or 0))
+        item_status = "DELIVERED" if total_weight > 0 and paid_weight >= (total_weight - Decimal("0.005")) else "OPEN"
         cursor.execute("""
             INSERT INTO ClientVersementItems
             (versement_id, inventory_id, item_kind, description, total_amount,
              total_weight, paid_weight, metal_type_id, metal_purity,
              metal_rate_reference, status, notes, created_at, updated_at)
-            VALUES (%s, %s, %s, %s, %s, %s, 0, %s, %s, %s, 'OPEN', %s, NOW(), NOW())
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
         """, (
             versement_id,
             item.get("inventory_id") or item.get("id"),
             item_kind,
             item.get("description") or item.get("name") or item.get("product_name"),
-            float(Decimal(str(item.get("total_amount") or item.get("sold_price") or item.get("selling_price") or 0))),
-            float(Decimal(str(item.get("total_weight") or item.get("sold_weight") or item.get("weight") or 0))),
+            float(total_amount),
+            float(total_weight),
+            float(max(Decimal("0"), min(paid_weight, total_weight)) if total_weight > 0 else Decimal("0")),
             item.get("metal_type_id"),
             float(Decimal(str(item.get("metal_purity") or item.get("purity") or 0))),
             float(Decimal(str(item.get("metal_rate_reference") or item.get("metal_rate") or 0))),
+            item_status,
             item.get("notes"),
         ))
+        inventory_id = item.get("inventory_id") or item.get("id")
+        if inventory_id:
+            paid_weight_to_reserve = float(max(Decimal("0"), min(paid_weight, total_weight)) if total_weight > 0 else Decimal("0"))
+            cursor.execute("""
+                UPDATE Inventory
+                SET remaining_weight = CASE
+                        WHEN item_type = 'WEIGHT' THEN GREATEST(0, remaining_weight - %s)
+                        ELSE remaining_weight
+                    END,
+                    status = CASE
+                        WHEN item_type = 'WEIGHT' AND GREATEST(0, remaining_weight - %s) <= 0.005
+                            THEN 'Sold'
+                        ELSE 'Partially_Sold'
+                    END,
+                    reserved_for_client_id = IF(
+                        item_type = 'WEIGHT' AND GREATEST(0, remaining_weight - %s) <= 0.005,
+                        NULL,
+                        COALESCE(reserved_for_client_id, %s)
+                    )
+                WHERE id = %s
+            """, (
+                paid_weight_to_reserve,
+                paid_weight_to_reserve,
+                paid_weight_to_reserve,
+                client_id,
+                inventory_id,
+            ))
 
     @classmethod
     def _reserve_source_free_payment(cls, cursor, source_payment_id: Optional[int],

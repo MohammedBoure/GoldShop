@@ -43,7 +43,7 @@ class POSCheckoutManager:
         total_weight = sum(float(item.get('cart_sold_weight') or 0) for item in self.cart_items)
 
         msg = QMessageBox(self)
-        msg.setWindowTitle("Confirmation de Paiement Rapide")
+        msg.setWindowTitle("Confirmer la facture payee")
         msg.setText(
             f"<div style='font-size: 15px;'>"
             f"Voulez-vous vraiment valider cette vente immédiatement ?<br><br>"
@@ -93,22 +93,52 @@ class POSCheckoutManager:
             for item in reserved_items:
                 alloc_pay = float(item.get('allocated_payment', 0))
                 if alloc_pay > 0 or item.get('item_discount_ratio', 1.0) < 1.0:
-                    old_sale_id = self.get_old_sale_id(item['id'])
-                    if old_sale_id:
-                        self._apply_versement_to_old_sale(client_id, item, alloc_pay, old_sale_id)
+                    old_sale_id = item.get('original_sale_id') or (
+                        None if item.get('client_versement_id') else self.get_old_sale_id(item['id'])
+                    )
+                    if old_sale_id or item.get('client_versement_id'):
+                        item['_old_sale_id'] = old_sale_id
+                        success = bool(
+                            self._apply_versement_to_old_sale(client_id, item, alloc_pay, old_sale_id)
+                        ) and success
                         if not sale_id:
                             sale_id = old_sale_id
+                        if not success:
+                            break
 
         if success:
-            if net > 0:
+            new_cash_total = sum(float(i.get('allocated_payment', 0)) for i in new_items)
+            if new_cash_total > 0:
                 self.manager.cash_box.add_transaction(
                     location_id=self.session_info['location_id'],
                     currency_id=1,
-                    amount=net,
+                    amount=new_cash_total,
                     transaction_type='SALE',
                     description=f"Vente/Paiement Rapide #{sale_id}",
                     session_id=self.session_info['id'],
-                    related_sale_id=int(sale_id) if sale_id else None
+                    related_sale_id=int(sale_id) if sale_id else None,
+                    client_id=client_id,
+                    client_operation_type='FACTURE_VENTE'
+                )
+            for item in reserved_items:
+                reserved_amount = float(item.get('allocated_payment', 0))
+                if reserved_amount <= 0:
+                    continue
+                if item.get('client_versement_id'):
+                    continue
+                old_sale_id = item.get('_old_sale_id') or self.get_old_sale_id(item['id'])
+                if not old_sale_id:
+                    continue
+                self.manager.cash_box.add_transaction(
+                    location_id=self.session_info['location_id'],
+                    currency_id=1,
+                    amount=reserved_amount,
+                    transaction_type='DEBT_PAYMENT',
+                    description=f"Versement produit - Vente #{old_sale_id}",
+                    session_id=self.session_info['id'],
+                    related_sale_id=int(old_sale_id),
+                    client_id=client_id,
+                    client_operation_type='VERSEMENT_PRODUIT'
                 )
             self.reset_pos(keep_client_id=client_id)
         else:
@@ -133,7 +163,7 @@ class POSCheckoutManager:
         discount_val = self.calculated_discount_amount
         net          = max(0, total_brut - discount_val)
 
-        avail_deps = self.manager.client_payments.get_available_deposits(client_id)
+        avail_deps = self._available_free_balances(client_id)
         currencies = self.manager.currencies.get_all_currencies()
 
         from ..multi_currency_dialog import MultiCurrencyPaymentDialog
@@ -200,6 +230,8 @@ class POSCheckoutManager:
             elif not self._confirm_weighted_wallet_conversion(wallet_plan):
                 self.inp_barcode.setFocus()
                 return
+        if wallet_used > 0:
+            self._assign_wallet_sources_to_items(self.cart_items, wallet_plan)
 
         new_items, reserved_items = self._split_new_reserved()
 
@@ -208,44 +240,61 @@ class POSCheckoutManager:
 
         if new_items:
             paid_for_new = sum(float(i.get('allocated_payment', 0)) for i in new_items)
-            success, sale_id = self.manager.sales.create_sale_transaction(
-                client_id=client_id,
-                items=self._prepare_sale_items(new_items),
-                discount=discount_val + extra_discount,
-                paid_amount=paid_for_new
+            net_for_new = sum(
+                float(i.get('cart_line_total', 0)) * discount_ratio
+                for i in new_items
             )
-            if success:
+            new_sale_is_fully_paid = paid_for_new >= (net_for_new - 0.05)
+            if new_sale_is_fully_paid:
+                success, sale_id = self.manager.sales.create_sale_transaction(
+                    client_id=client_id,
+                    items=self._prepare_sale_items(new_items),
+                    discount=discount_val + extra_discount,
+                    paid_amount=paid_for_new
+                )
                 self._record_payments_for_new_items(
                     new_items, sale_id, client_id, discount_ratio,
-                    sale_is_fully_paid=is_full_payment,
+                    sale_is_fully_paid=new_sale_is_fully_paid,
                 )
+            else:
+                versement_id = self._create_versement_for_new_items(
+                    client_id,
+                    new_items,
+                    discount_ratio,
+                    payments_dict,
+                )
+                success = bool(versement_id)
+                sale_id = None
+        else:
+            new_sale_is_fully_paid = False
 
         if success and reserved_items:
             for item in reserved_items:
                 alloc_pay = float(item.get('allocated_payment', 0))
                 if alloc_pay > 0 or item.get('item_discount_ratio', 1.0) < 1.0:
-                    old_sale_id = self.get_old_sale_id(item['id'])
-                    if old_sale_id:
-                        self._apply_versement_to_old_sale(client_id, item, alloc_pay, old_sale_id)
+                    old_sale_id = item.get('original_sale_id') or (
+                        None if item.get('client_versement_id') else self.get_old_sale_id(item['id'])
+                    )
+                    if old_sale_id or item.get('client_versement_id'):
+                        item['_old_sale_id'] = old_sale_id
+                        success = bool(
+                            self._apply_versement_to_old_sale(client_id, item, alloc_pay, old_sale_id)
+                        ) and success
                         if not sale_id:
                             sale_id = old_sale_id
+                        if not success:
+                            break
 
         if success:
             change_to_return = max(0.0, total_paid - final_net)
 
-            for curr_id, p in payments_dict.items():
-                amount_paid = float(p['amount'])
-                if amount_paid <= 0:
-                    continue
-                self.manager.cash_box.add_transaction(
-                    location_id=self.session_info['location_id'],
-                    currency_id=curr_id,
-                    amount=amount_paid,
-                    transaction_type='SALE',
-                    description=f"Vente/Paiement #{sale_id}",
-                    session_id=self.session_info['id'],
-                    related_sale_id=int(sale_id) if sale_id else None
-                )
+            cashbox_buckets = self._cashbox_document_buckets(
+                new_items,
+                reserved_items,
+                sale_id,
+                new_sale_is_fully_paid,
+            )
+            self._record_cashbox_payments(payments_dict, cashbox_buckets, client_id)
 
             if change_to_return > 0:
                 self.manager.cash_box.add_transaction(
@@ -259,7 +308,14 @@ class POSCheckoutManager:
                 )
 
             if wallet_used > 0:
-                self._consume_wallet(client_id, wallet_used, avail_deps, sale_id)
+                self._consume_wallet(
+                    client_id,
+                    wallet_used,
+                    avail_deps,
+                    sale_id,
+                    already_consumed_sources=self._converted_wallet_source_amounts(self.cart_items),
+                    already_consumed_free_versements=self._converted_free_versement_amounts(self.cart_items),
+                )
 
             self.reset_pos(keep_client_id=client_id)
 
@@ -271,6 +327,20 @@ class POSCheckoutManager:
         for item in self.cart_items:
             (reserved_items if item.get('status') == 'Partially_Sold' else new_items).append(item)
         return new_items, reserved_items
+
+    def _available_free_balances(self, client_id):
+        deposits = list(self.manager.client_payments.get_available_deposits(client_id) or [])
+        getter = getattr(self.manager.client_payments, "get_available_free_versements", None)
+        if getter:
+            for versement in getter(client_id) or []:
+                item = dict(versement)
+                item['source_free_versement_id'] = versement.get('id')
+                item['source_kind'] = 'CLIENT_VERSEMENT'
+                item['payment_type'] = 'VERSEMENT_LIBRE'
+                item['metal_rate_at_payment'] = float(versement.get('metal_rate_reference') or 0)
+                item['purchased_weight'] = float(versement.get('total_weight') or 0)
+                deposits.append(item)
+        return deposits
 
     @staticmethod
     def _deposit_remaining_amount(dep):
@@ -305,8 +375,10 @@ class POSCheckoutManager:
 
             amount_to_use = min(available, remaining)
             weight_to_use = self._deposit_weight_for_amount(dep, amount_to_use)
+            source_free_versement_id = dep.get('source_free_versement_id')
             entry = {
-                'source_payment_id': dep.get('id'),
+                'source_payment_id': None if source_free_versement_id else dep.get('id'),
+                'source_free_versement_id': source_free_versement_id,
                 'amount': round(amount_to_use, 2),
                 'source_weight': round(weight_to_use, 3),
                 'source_rate': float(dep.get('metal_rate_at_payment') or 0),
@@ -441,12 +513,374 @@ class POSCheckoutManager:
                     applied_weight = item_weight * (amount_chunk / item_amount)
                 item.setdefault('wallet_source_applications', []).append({
                     'source_payment_id': source.get('source_payment_id'),
+                    'source_free_versement_id': source.get('source_free_versement_id'),
                     'amount': round(amount_chunk, 2),
                     'applied_weight': round(applied_weight, 3),
                     'source_weight': round(source_weight_chunk, 3),
                     'source_purity': float(source.get('source_purity') or 0),
                     'source_rate': float(source.get('source_rate') or 0),
                 })
+
+    @staticmethod
+    def _positive_source_payment_id(entry):
+        try:
+            source_id = int(entry.get('source_payment_id') or 0)
+        except (TypeError, ValueError):
+            source_id = 0
+        return source_id if source_id > 0 else None
+
+    @staticmethod
+    def _positive_source_free_versement_id(entry):
+        try:
+            source_id = int(entry.get('source_free_versement_id') or 0)
+        except (TypeError, ValueError):
+            source_id = 0
+        return source_id if source_id > 0 else None
+
+    def _converted_wallet_source_amounts(self, items):
+        amounts = {}
+        for item in items or []:
+            for app in item.get('wallet_source_applications') or []:
+                if not app.get('converted_to_product_payment'):
+                    continue
+                source_id = self._positive_source_payment_id(app)
+                if not source_id:
+                    continue
+                amount = float(app.get('amount') or 0)
+                if amount <= 0:
+                    continue
+                amounts[source_id] = round(amounts.get(source_id, 0.0) + amount, 2)
+        return amounts
+
+    def _converted_free_versement_amounts(self, items):
+        amounts = {}
+        for item in items or []:
+            for app in item.get('wallet_source_applications') or []:
+                if not app.get('converted_to_product_payment'):
+                    continue
+                source_id = self._positive_source_free_versement_id(app)
+                if not source_id:
+                    continue
+                amount = float(app.get('amount') or 0)
+                if amount <= 0:
+                    continue
+                amounts[source_id] = round(amounts.get(source_id, 0.0) + amount, 2)
+        return amounts
+
+    @staticmethod
+    def _item_weight_for_payment_amount(item, amount):
+        if item.get('item_type', 'WEIGHT') != 'WEIGHT':
+            return 0.0
+        allocated_amount = float(item.get('allocated_payment') or 0)
+        paid_weight = float(item.get('allocated_paid_weight') or 0)
+        if allocated_amount > 0 and paid_weight > 0:
+            return round(min(paid_weight, paid_weight * (float(amount) / allocated_amount)), 3)
+
+        item_weight = float(item.get('cart_sold_weight') or 0)
+        net_item_price = (
+            float(item.get('cart_line_total') or 0)
+            * float(item.get('item_discount_ratio') or 1.0)
+        )
+        item_rate = (net_item_price / item_weight) if item_weight > 0 else 0.0
+        return round(min(item_weight, float(amount) / item_rate), 3) if item_rate > 0 else 0.0
+
+    def _assign_wallet_sources_to_items(self, items, wallet_plan):
+        source_entries = []
+        for entry in (wallet_plan or {}).get('entries', []):
+            source_id = self._positive_source_payment_id(entry)
+            source_free_versement_id = self._positive_source_free_versement_id(entry)
+            amount = float(entry.get('amount') or 0)
+            if amount <= 0.001 or entry.get('is_weighted'):
+                continue
+            source_entries.append(dict(
+                entry,
+                source_payment_id=source_id,
+                source_free_versement_id=source_free_versement_id,
+                remaining_amount=amount,
+            ))
+
+        if not source_entries:
+            return
+
+        source_idx = 0
+        for item in items:
+            allocated_amount = float(item.get('allocated_payment') or 0)
+            if allocated_amount <= 0.001:
+                continue
+
+            applications = item.setdefault('wallet_source_applications', [])
+            existing_amount = sum(float(app.get('amount') or 0) for app in applications)
+            item_capacity = max(0.0, allocated_amount - existing_amount)
+            while item_capacity > 0.001 and source_idx < len(source_entries):
+                source = source_entries[source_idx]
+                source_remaining = float(source.get('remaining_amount') or 0)
+                if source_remaining <= 0.001:
+                    source_idx += 1
+                    continue
+
+                amount_chunk = min(item_capacity, source_remaining)
+                source['remaining_amount'] = source_remaining - amount_chunk
+                item_capacity -= amount_chunk
+                applications.append({
+                    'source_payment_id': source['source_payment_id'],
+                    'source_free_versement_id': source.get('source_free_versement_id'),
+                    'amount': round(amount_chunk, 2),
+                    'applied_weight': self._item_weight_for_payment_amount(item, amount_chunk),
+                    'source_weight': 0.0,
+                    'source_purity': float(source.get('source_purity') or 0),
+                    'source_rate': float(source.get('source_rate') or 0),
+                })
+
+    @staticmethod
+    def _item_wallet_amount(item):
+        return sum(
+            float(app.get('amount') or 0)
+            for app in (item.get('wallet_source_applications') or [])
+        )
+
+    def _item_cash_amount(self, item):
+        return round(
+            max(
+                0.0,
+                float(item.get('allocated_payment') or 0) - self._item_wallet_amount(item),
+            ),
+            2,
+        )
+
+    @staticmethod
+    def _single_sale_id(sale_ids):
+        clean_ids = {int(sale_id) for sale_id in sale_ids if sale_id}
+        return next(iter(clean_ids)) if len(clean_ids) == 1 else None
+
+    def _cashbox_document_buckets(self, new_items, reserved_items, new_sale_id, new_sale_is_fully_paid):
+        buckets = []
+
+        new_cash_amount = sum(self._item_cash_amount(item) for item in new_items)
+        if new_cash_amount > 0.005 and new_sale_is_fully_paid:
+            buckets.append({
+                'amount': new_cash_amount,
+                'transaction_type': 'SALE',
+                'client_operation_type': 'FACTURE_VENTE',
+                'related_sale_id': int(new_sale_id) if new_sale_id else None,
+                'description': f"Vente/Paiement #{new_sale_id}",
+            })
+
+        reserved_items = [item for item in reserved_items if not item.get('client_versement_id')]
+        reserved_cash_amount = sum(self._item_cash_amount(item) for item in reserved_items)
+        if reserved_cash_amount > 0.005:
+            related_sale_id = self._single_sale_id(item.get('_old_sale_id') for item in reserved_items)
+            buckets.append({
+                'amount': reserved_cash_amount,
+                'transaction_type': 'DEBT_PAYMENT',
+                'client_operation_type': 'VERSEMENT_PRODUIT',
+                'related_sale_id': related_sale_id,
+                'description': (
+                    f"Versement produit - Vente #{related_sale_id}"
+                    if related_sale_id else "Versement produit"
+                ),
+            })
+
+        return buckets
+
+    def _record_cashbox_payments(self, payments_dict, buckets, client_id):
+        active_buckets = [bucket for bucket in buckets if float(bucket.get('amount') or 0) > 0.005]
+        total_bucket_amount = sum(float(bucket['amount']) for bucket in active_buckets)
+        if total_bucket_amount <= 0:
+            return
+
+        for curr_id, payment in payments_dict.items():
+            amount_paid = float(payment.get('amount') or 0)
+            if amount_paid <= 0:
+                continue
+
+            remaining_currency_amount = amount_paid
+            for idx, bucket in enumerate(active_buckets):
+                if idx == len(active_buckets) - 1:
+                    bucket_currency_amount = remaining_currency_amount
+                else:
+                    bucket_ratio = float(bucket['amount']) / total_bucket_amount
+                    bucket_currency_amount = round(amount_paid * bucket_ratio, 3)
+                    remaining_currency_amount = round(
+                        remaining_currency_amount - bucket_currency_amount,
+                        3,
+                    )
+
+                if bucket_currency_amount <= 0:
+                    continue
+                self.manager.cash_box.add_transaction(
+                    location_id=self.session_info['location_id'],
+                    currency_id=curr_id,
+                    amount=bucket_currency_amount,
+                    transaction_type=bucket['transaction_type'],
+                    description=bucket['description'],
+                    session_id=self.session_info['id'],
+                    related_sale_id=bucket.get('related_sale_id'),
+                    client_id=client_id,
+                    client_operation_type=bucket['client_operation_type'],
+                )
+
+    def _versement_item_payload(self, item, discount_ratio):
+        is_weight = item.get('item_type', 'WEIGHT') == 'WEIGHT'
+        total_amount = float(item.get('cart_line_total') or 0) * discount_ratio
+        total_weight = float(item.get('cart_sold_weight') or 0) if is_weight else 0.0
+        item_kind = 'WEIGHT' if is_weight else 'PRODUCT'
+        return {
+            'inventory_id': item.get('id') or item.get('inventory_id'),
+            'item_kind': item_kind,
+            'description': item.get('name') or item.get('product_name') or 'Article',
+            'total_amount': total_amount,
+            'total_weight': total_weight,
+            'paid_weight': 0.0,
+            'metal_type_id': item.get('metal_type_id'),
+            'metal_purity': self._item_purity(item),
+            'metal_rate_reference': (
+                round(total_amount / total_weight, 2)
+                if total_weight > 0 else float(item.get('metal_cost_per_gram') or 0)
+            ),
+            'notes': 'Creer un versement',
+        }
+
+    def _record_versement_cash_payments(self, versement_id, amount_dzd, paid_weight,
+                                        payments_dict, client_id, description,
+                                        inventory_id=None):
+        amount_dzd = round(float(amount_dzd or 0), 2)
+        if amount_dzd <= 0.005:
+            return True
+
+        total_physical_dzd = sum(
+            float(payment.get('amount') or 0) * float(payment.get('rate') or 1)
+            for payment in (payments_dict or {}).values()
+        )
+        if total_physical_dzd <= 0.005:
+            return True
+
+        remaining_base = amount_dzd
+        remaining_weight = max(0.0, float(paid_weight or 0))
+        active_payments = [
+            (currency_id, payment)
+            for currency_id, payment in (payments_dict or {}).items()
+            if float(payment.get('amount') or 0) > 0
+        ]
+        for index, (currency_id, payment) in enumerate(active_payments):
+            native_amount = float(payment.get('amount') or 0)
+            rate = float(payment.get('rate') or 1)
+            payment_base = native_amount * rate
+            if index == len(active_payments) - 1:
+                base_part = remaining_base
+                weight_part = remaining_weight
+                native_part = round(base_part / rate, 3) if rate > 0 else native_amount
+            else:
+                ratio = payment_base / total_physical_dzd
+                base_part = min(remaining_base, round(amount_dzd * ratio, 2))
+                weight_part = min(remaining_weight, round(float(paid_weight or 0) * ratio, 3))
+                native_part = min(native_amount, round(base_part / rate, 3) if rate > 0 else native_amount)
+                remaining_base = round(remaining_base - base_part, 2)
+                remaining_weight = round(max(0.0, remaining_weight - weight_part), 3)
+
+            if base_part <= 0.005:
+                continue
+            payment_id = self.manager.client_payments.add_versement_payment(
+                versement_id,
+                base_part,
+                paid_weight=weight_part,
+                currency_id=currency_id,
+                user_id=self.session_info['user_id'],
+                notes=description,
+                payment_method=payment.get('code'),
+                cash_transaction={
+                    'location_id': self.session_info['location_id'],
+                    'currency_id': currency_id,
+                    'amount': native_part,
+                    'transaction_type': 'VERSEMENT_PAYMENT',
+                    'description': description,
+                    'session_id': self.session_info['id'],
+                },
+                inventory_id=inventory_id,
+            )
+            if not payment_id:
+                return False
+        return True
+
+    def _record_versement_wallet_payments(self, versement_id, items):
+        for item in items:
+            for app in item.get('wallet_source_applications') or []:
+                amount = round(float(app.get('amount') or 0), 2)
+                if amount <= 0.005:
+                    continue
+                source_payment_id = self._positive_source_payment_id(app)
+                source_free_versement_id = self._positive_source_free_versement_id(app)
+                paid_weight = float(app.get('applied_weight') or 0)
+                payment_id = self.manager.client_payments.add_versement_payment(
+                    versement_id,
+                    amount,
+                    paid_weight=paid_weight,
+                    currency_id=1,
+                    user_id=self.session_info['user_id'],
+                    notes=f"Solde libre lie au versement: {item.get('name', 'Article')}",
+                    source_free_versement_id=source_free_versement_id,
+                    source_client_payment_id=source_payment_id,
+                    inventory_id=item.get('id') or item.get('inventory_id'),
+                )
+                if not payment_id:
+                    return False
+                if source_payment_id:
+                    self.manager.client_payments.consume_payment(source_payment_id, amount)
+                app['converted_to_product_payment'] = True
+        return True
+
+    def _create_versement_for_new_items(self, client_id, items, discount_ratio, payments_dict):
+        total_amount = round(
+            sum(float(item.get('cart_line_total') or 0) * discount_ratio for item in items),
+            2,
+        )
+        total_weight = round(
+            sum(
+                float(item.get('cart_sold_weight') or 0)
+                for item in items
+                if item.get('item_type', 'WEIGHT') == 'WEIGHT'
+            ),
+            3,
+        )
+        versement_items = [self._versement_item_payload(item, discount_ratio) for item in items]
+        versement_id = self.manager.client_payments.create_versement(
+            client_id=client_id,
+            versement_type='VERSEMENT_PRODUIT',
+            total_amount=total_amount,
+            total_weight=total_weight,
+            items=versement_items,
+            initial_payment_amount=0.0,
+            currency_id=1,
+            user_id=self.session_info['user_id'],
+            notes='Creer un versement',
+        )
+        if not versement_id:
+            return None
+
+        if not self._record_versement_wallet_payments(versement_id, items):
+            return None
+
+        for item in items:
+            cash_amount = self._item_cash_amount(item)
+            if cash_amount <= 0.005:
+                continue
+            paid_weight = 0.0
+            if item.get('item_type', 'WEIGHT') == 'WEIGHT':
+                paid_weight = max(
+                    0.0,
+                    float(item.get('allocated_paid_weight') or 0)
+                    - float(item.get('weighted_wallet_product_weight') or 0),
+                )
+            if not self._record_versement_cash_payments(
+                versement_id,
+                cash_amount,
+                paid_weight,
+                payments_dict,
+                client_id,
+                f"Creer un versement #{versement_id}",
+                inventory_id=item.get('id') or item.get('inventory_id'),
+            ):
+                return None
+        return versement_id
 
     def _apply_weighted_wallet_to_items(self, items, weighted_amount, weighted_weight):
         weighted_amount = float(weighted_amount or 0)
@@ -499,9 +933,6 @@ class POSCheckoutManager:
 
     def _record_payments_for_new_items(self, items, sale_id, client_id, discount_ratio,
                                        sale_is_fully_paid=False):
-        if sale_is_fully_paid:
-            return
-
         recorded = False
         for item in items:
             alloc_pay = float(item.get('allocated_payment', 0))
@@ -523,17 +954,24 @@ class POSCheckoutManager:
             app_weight = 0.0
 
             for app in applications:
+                source_payment_id = self._positive_source_payment_id(app)
+                if not source_payment_id:
+                    continue
                 amount = round(float(app.get('amount') or 0), 2)
                 weight = round(float(app.get('applied_weight') or 0), 3) if is_w else 0.0
                 if amount <= 0:
                     continue
                 if self._record_payment_row(
                     client_id, sale_id, item, amount, weight, p_type, note,
-                    item_purity, app.get('source_payment_id')
+                    item_purity, source_payment_id
                 ):
                     recorded = True
+                    app['converted_to_product_payment'] = True
                     app_amount += amount
                     app_weight += weight
+
+            if sale_is_fully_paid:
+                continue
 
             remaining_amount = round(max(0.0, alloc_pay - app_amount), 2)
             remaining_weight = round(max(0.0, p_w - app_weight), 3) if is_w else 0.0
@@ -544,7 +982,7 @@ class POSCheckoutManager:
                 ):
                     recorded = True
 
-        if recorded:
+        if recorded and not sale_is_fully_paid:
             self.manager.sales.recalculate_sale_status(sale_id)
 
     def _record_payment_row(self, client_id, sale_id, item, amount, weight,
@@ -568,7 +1006,11 @@ class POSCheckoutManager:
             return True
         return False
 
-    def _consume_wallet(self, client_id, wallet_used, avail_deps, sale_id):
+    def _consume_wallet(self, client_id, wallet_used, avail_deps, sale_id,
+                        already_consumed_sources=None,
+                        already_consumed_free_versements=None):
+        already_consumed_sources = dict(already_consumed_sources or {})
+        already_consumed_free_versements = dict(already_consumed_free_versements or {})
         rem_to_consume = wallet_used
         for dep in avail_deps:
             if rem_to_consume <= 0.001:
@@ -576,9 +1018,56 @@ class POSCheckoutManager:
             available = self._deposit_remaining_amount(dep)
             if available <= 0:
                 continue
+            try:
+                dep_id = int(dep.get('id') or 0)
+            except (TypeError, ValueError):
+                dep_id = 0
+            try:
+                source_free_versement_id = int(dep.get('source_free_versement_id') or 0)
+            except (TypeError, ValueError):
+                source_free_versement_id = 0
+
+            if source_free_versement_id > 0:
+                already_used = min(
+                    available,
+                    rem_to_consume,
+                    float(already_consumed_free_versements.get(source_free_versement_id, 0.0) or 0.0),
+                )
+                if already_used > 0:
+                    rem_to_consume = max(0.0, rem_to_consume - already_used)
+                    available = max(0.0, available - already_used)
+                    already_consumed_free_versements[source_free_versement_id] = max(
+                        0.0,
+                        float(already_consumed_free_versements.get(source_free_versement_id, 0.0) or 0.0) - already_used,
+                    )
+                    if rem_to_consume <= 0.001:
+                        break
+                    if available <= 0.001:
+                        continue
+
+            if dep_id > 0:
+                already_used = min(
+                    available,
+                    rem_to_consume,
+                    float(already_consumed_sources.get(dep_id, 0.0) or 0.0),
+                )
+                if already_used > 0:
+                    rem_to_consume = max(0.0, rem_to_consume - already_used)
+                    available = max(0.0, available - already_used)
+                    already_consumed_sources[dep_id] = max(
+                        0.0,
+                        float(already_consumed_sources.get(dep_id, 0.0) or 0.0) - already_used,
+                    )
+                    if rem_to_consume <= 0.001:
+                        break
+                    if available <= 0.001:
+                        continue
+
             to_use = min(available, rem_to_consume)
 
-            if dep['id'] == -999999:
+            if source_free_versement_id > 0:
+                self.manager.client_payments.consume_free_versement(source_free_versement_id, to_use)
+            elif dep_id == -999999:
                 try:
                     with self.manager.db.get_db_connection() as conn:
                         cursor = conn.cursor()
@@ -594,7 +1083,7 @@ class POSCheckoutManager:
                 except Exception as e:
                     print(f"Erreur retrait portefeuille: {e}")
             else:
-                self.manager.client_payments.consume_payment(dep['id'], to_use)
+                self.manager.client_payments.consume_payment(dep_id, to_use)
 
             rem_to_consume -= to_use
 
