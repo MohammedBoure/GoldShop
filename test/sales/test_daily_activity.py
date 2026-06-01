@@ -22,12 +22,11 @@ class DailySalesActivityTests(unittest.TestCase):
             responses=[[
                 {
                     "id": 9,
-                    "original_sale_in_range": 0,
-                    "period_paid_amount": 15,
-                    "period_cash_amount": 0,
+                    "activity_document_type": "VERSEMENT",
+                    "versement_type": "VERSEMENT_PRODUIT",
                     "activity_date": "2026-05-24 10:05:00",
                     "sale_date": "2026-05-01 12:00:00",
-                    "paid_amount": 0,
+                    "paid_amount": 15,
                 }
             ]]
         )
@@ -47,7 +46,7 @@ class DailySalesActivityTests(unittest.TestCase):
         self.assertNotIn("DATE(payment_date)", query)
         self.assertNotIn("DATE(transaction_date)", query)
         self.assertIn("COALESCE(client_name, 'Passager') LIKE %s", query)
-        self.assertIn("COALESCE(s.source_type, 'NORMAL') = 'NORMAL'", query)
+        self.assertIn("activity_document_type <> 'CREDIT_CLIENT'", query)
         self.assertIn("'VERSEMENT_PRODUIT'", query)
         self.assertNotIn("'DEBT_PAYMENT'", query)
         self.assertIn("LIMIT %s OFFSET %s", query)
@@ -128,7 +127,7 @@ class DailySalesActivityTests(unittest.TestCase):
 
         self.assertEqual(rows[0]["activity_document_type"], "VERSEMENT_LIBRE")
         self.assertTrue(rows[0]["is_free_versement_activity"])
-        self.assertEqual(rows[0]["operation_number"], "VL-000012")
+        self.assertEqual(rows[0]["operation_number"], "V-000012")
         self.assertEqual(rows[0]["remaining_amount"], 5000)
         self.assertFalse(rows[0]["has_product_versement"])
 

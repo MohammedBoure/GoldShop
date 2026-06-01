@@ -366,6 +366,8 @@ class ClientManagerTests(unittest.TestCase):
         cursor = ScriptedCursor(
             responses=[
                 {"code": "DZD", "symbol": "DA"},
+                None,
+                {"receipt_sequence": 11},
                 [],
                 [{"id": 7, "paid_amount": 0, "total_facon": 50}],
                 [],
@@ -378,13 +380,25 @@ class ClientManagerTests(unittest.TestCase):
             "database.client_manager.attach_source_payment_to_operation"
         ):
             self.assertTrue(manager.record_payment(4, 30, 1, "payment"))
-        self.assertEqual(cursor.executed[3][1], (30.0, 7))
-        self.assertIn("payment_status = 'Paid'", cursor.executed[4][0])
+        sale_update = next(
+            (query, params)
+            for query, params in cursor.executed
+            if "UPDATE Sales SET paid_amount = %s" in " ".join(query.split())
+        )
+        self.assertEqual(sale_update[1], (30.0, 7))
+        final_status_update = next(
+            query
+            for query, params in cursor.executed
+            if "UPDATE Sales SET payment_status = 'Paid'" in " ".join(query.split())
+        )
+        self.assertIn("remaining_weight <= 0", final_status_update)
 
     def test_gold_payment_reduces_oldest_remaining_weight(self):
         cursor = ScriptedCursor(
             responses=[
                 {"code": "OR", "symbol": "g"},
+                None,
+                {"receipt_sequence": 11},
                 [],
                 [{"id": 7, "remaining_weight": 5, "paid_weight": 1, "final_amount": 0, "paid_amount": 0, "total_facon": 0}],
                 [],
@@ -397,7 +411,12 @@ class ClientManagerTests(unittest.TestCase):
             "database.client_manager.attach_source_payment_to_operation"
         ):
             self.assertTrue(manager.record_payment(4, 2, 4, "gold"))
-        self.assertEqual(cursor.executed[3][1], (3.0, 3.0, 7))
+        sale_update = next(
+            (query, params)
+            for query, params in cursor.executed
+            if "UPDATE Sales SET remaining_weight = %s, paid_weight = %s" in " ".join(query.split())
+        )
+        self.assertEqual(sale_update[1], (3.0, 3.0, 7))
 
     def test_paginated_client_search_parameterizes_text_and_limits_page(self):
         cursor = ScriptedCursor(responses=[[{"id": 1}]])
@@ -434,6 +453,8 @@ class ClientManagerTests(unittest.TestCase):
         cursor = ScriptedCursor(
             responses=[
                 {"code": "OR", "symbol": "g"},
+                None,
+                {"receipt_sequence": 11},
                 [],
                 [{"id": 7, "remaining_weight": 1, "paid_weight": 0, "final_amount": 0, "paid_amount": 0, "total_facon": 0}],
                 [],
@@ -447,7 +468,12 @@ class ClientManagerTests(unittest.TestCase):
             "database.client_manager.attach_source_payment_to_operation"
         ):
             self.assertTrue(manager.record_payment(4, 3, 4, "gold excess"))
-        self.assertEqual(cursor.executed[4][1], (2.0, 4))
+        balance_update = next(
+            (query, params)
+            for query, params in cursor.executed
+            if "UPDATE PartnerInitialBalances SET initial_amount = initial_amount - %s" in " ".join(query.split())
+        )
+        self.assertEqual(balance_update[1], (2.0, 4))
 
 
 class ClientPaymentManagerTests(unittest.TestCase):

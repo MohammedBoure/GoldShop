@@ -48,7 +48,7 @@ class VersementOperationTests(unittest.TestCase):
     def test_receipt_sequence_is_reserved_only_for_regular_versements(self):
         cursor = ScriptedCursor(responses=[None, {"receipt_sequence": 9}])
 
-        self.assertEqual(ensure_client_payment_receipt(cursor, VERSEMENT_PRODUIT), (9, "VP-000009"))
+        self.assertEqual(ensure_client_payment_receipt(cursor, VERSEMENT_PRODUIT), (9, "V-000009"))
         self.assertEqual(ensure_client_payment_receipt(cursor, FACTURE_VENTE), (None, ""))
         self.assertEqual(ensure_client_payment_receipt(cursor, CREDIT_CLIENT), (None, ""))
         self.assertEqual(len(cursor.executed), 2)

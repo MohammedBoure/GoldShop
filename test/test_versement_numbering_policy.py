@@ -289,9 +289,9 @@ class VersementNumberingPolicyTests(unittest.TestCase):
         cursor = ScriptedCursor(responses=[None, {"receipt_sequence": 15}])
 
         self.assertEqual(ensure_client_payment_receipt(cursor, CREDIT_CLIENT), (None, ""))
-        self.assertEqual(ensure_client_payment_receipt(cursor, VERSEMENT_PRODUIT), (15, "VP-000015"))
+        self.assertEqual(ensure_client_payment_receipt(cursor, VERSEMENT_PRODUIT), (15, "V-000015"))
         self.assertEqual(len(cursor.executed), 2)
-        self.assertIn("ClientVersementReceiptSequence", cursor.executed[0][0])
+        self.assertIn("ClientVersementDocumentSequence", cursor.executed[0][0])
 
         credit_number = format_credit_client_receipt_number(fallback_id=44)
         self.assertEqual(credit_number, "CC-000044")

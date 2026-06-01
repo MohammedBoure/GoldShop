@@ -45,8 +45,8 @@ CREDIT_DOCUMENT_TYPES = frozenset({
     "LEGACY_CLIENT_CREDIT_PAYMENT",
 })
 VERSEMENT_RECEIPT_PREFIXES = {
-    VERSEMENT_LIBRE: "VL",
-    VERSEMENT_PRODUIT: "VP",
+    VERSEMENT_LIBRE: VERSEMENT_DOCUMENT_PREFIX,
+    VERSEMENT_PRODUIT: VERSEMENT_DOCUMENT_PREFIX,
 }
 CLIENT_PAYMENT_RECEIPT_PREFIXES = {
     **VERSEMENT_RECEIPT_PREFIXES,
@@ -227,30 +227,23 @@ def format_credit_client_receipt_number(
 
 
 def ensure_client_payment_receipt(cursor, document_type: str) -> Tuple[Optional[int], str]:
-    """Reserve the legacy ClientPayments VL/VP receipt number only.
+    """Reserve the legacy ClientPayments versement receipt number.
 
     New top-level documents must use ensure_facture_number or
-    ensure_versement_number. Internal PAIEMENT_VERSEMENT rows intentionally do
-    not consume this sequence.
+    ensure_versement_number. Legacy ClientPayments versement rows share the
+    same V-* sequence so VERSEMENT_LIBRE and VERSEMENT_PRODUIT remain globally
+    consecutive. Internal PAIEMENT_VERSEMENT rows intentionally do not consume
+    this sequence.
     """
     dtype = str(document_type or "").upper()
     if dtype not in VERSEMENT_RECEIPT_TYPES:
         return None, ""
     try:
-        cursor.execute(
-            """
-            INSERT INTO ClientVersementReceiptSequence (id, last_value, updated_at)
-            VALUES (1, LAST_INSERT_ID(1), NOW())
-            ON DUPLICATE KEY UPDATE
-                last_value = LAST_INSERT_ID(last_value + 1),
-                updated_at = NOW()
-            """
+        sequence = _reserve_sequence(
+            cursor,
+            "ClientVersementDocumentSequence",
+            "receipt_sequence",
         )
-        cursor.execute("SELECT LAST_INSERT_ID() AS receipt_sequence")
-        sequence = _first_value(cursor.fetchone(), "receipt_sequence")
-        if not sequence:
-            sequence = getattr(cursor, "lastrowid", None)
-        sequence = int(sequence)
         return sequence, format_client_payment_receipt_number(dtype, sequence)
     except Exception as exc:
         LOGGER.warning("Unable to reserve client payment receipt: %s", exc)

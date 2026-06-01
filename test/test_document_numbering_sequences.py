@@ -49,6 +49,16 @@ class DocumentNumberingSequenceTests(unittest.TestCase):
         self.assertNotIn("ClientVersementReceiptSequence", statements)
         self.assertEqual(cursor.executed[-1][1], (1, "V-000001", 5))
 
+    def test_legacy_client_payment_versements_share_document_sequence(self):
+        cursor = ScriptedCursor(responses=[None, {"receipt_sequence": 2}, None, {"receipt_sequence": 3}])
+
+        self.assertEqual(ensure_client_payment_receipt(cursor, VERSEMENT_LIBRE), (2, "V-000002"))
+        self.assertEqual(ensure_client_payment_receipt(cursor, "VERSEMENT_PRODUIT"), (3, "V-000003"))
+
+        statements = "\n".join(query for query, _params in cursor.executed)
+        self.assertIn("ClientVersementDocumentSequence", statements)
+        self.assertNotIn("ClientVersementReceiptSequence", statements)
+
     def test_existing_versement_number_is_preserved_without_reserving(self):
         cursor = ScriptedCursor(responses=[{"versement_sequence": 12, "versement_number": "V-000012"}])
 

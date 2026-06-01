@@ -1076,6 +1076,21 @@ PAYMENT_TABLE_QUERIES = [
        )
        WHERE id = 1;""",
 
+    """UPDATE ClientVersementDocumentSequence
+       SET last_value = GREATEST(
+           last_value,
+           COALESCE((
+               SELECT MAX(versement_sequence)
+               FROM ClientVersements
+           ), 0),
+           COALESCE((
+               SELECT MAX(receipt_sequence)
+               FROM ClientPayments
+               WHERE document_type IN ('VERSEMENT_LIBRE', 'VERSEMENT_PRODUIT')
+           ), 0)
+       )
+       WHERE id = 1;""",
+
     """UPDATE ClientCreditReceiptSequence
        SET last_value = GREATEST(
            last_value,

@@ -53,10 +53,10 @@ class LegacyCreditDatabaseAcceptanceTests(unittest.TestCase):
         cursor = ScriptedCursor(responses=[None, {"receipt_sequence": 4}])
 
         self.assertEqual(ensure_client_payment_receipt(cursor, CREDIT_CLIENT), (None, ""))
-        self.assertEqual(ensure_client_payment_receipt(cursor, VERSEMENT_LIBRE), (4, "VL-000004"))
+        self.assertEqual(ensure_client_payment_receipt(cursor, VERSEMENT_LIBRE), (4, "V-000004"))
 
         self.assertEqual(len(cursor.executed), 2)
-        self.assertIn("ClientVersementReceiptSequence", cursor.executed[0][0])
+        self.assertIn("ClientVersementDocumentSequence", cursor.executed[0][0])
         self.assertIn("LAST_INSERT_ID", cursor.executed[1][0])
 
         credit_number = format_credit_client_receipt_number(fallback_id=18)
