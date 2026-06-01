@@ -481,6 +481,48 @@ class ClientCreditSchemaTests(unittest.TestCase):
         self.assertIn("ALTER TABLE LegacySupplierCreditRows ADD COLUMN ledger_domain", statements)
 
 
+class InventoryCountSchemaTests(unittest.TestCase):
+    def test_schema_defines_full_inventory_count_tables(self):
+        sales_sql = "\n".join(INVENTORY_SALES_TABLE_QUERIES)
+
+        self.assertIn("CREATE TABLE IF NOT EXISTS InventoryCountDocumentSequence", sales_sql)
+        self.assertIn("CREATE TABLE IF NOT EXISTS InventoryCountSessions", sales_sql)
+        self.assertIn("scope ENUM('FULL') NOT NULL DEFAULT 'FULL'", sales_sql)
+        self.assertIn("status ENUM('DRAFT', 'COUNTING', 'REVIEW', 'CLOSED', 'CANCELLED')", sales_sql)
+        self.assertIn("expected_item_count INT NOT NULL DEFAULT 0", sales_sql)
+        self.assertIn("weight_difference DECIMAL(15, 3)", sales_sql)
+
+        self.assertIn("CREATE TABLE IF NOT EXISTS InventoryCountItems", sales_sql)
+        self.assertIn("inventory_id INT NOT NULL", sales_sql)
+        self.assertIn("snapshot_barcode VARCHAR(50) NULL", sales_sql)
+        self.assertIn("snapshot_item_type ENUM('WEIGHT', 'PIECE') NOT NULL DEFAULT 'WEIGHT'", sales_sql)
+        self.assertIn("count_status ENUM('NOT_COUNTED', 'FOUND', 'MISSING', 'DIFFERENT', 'IGNORED')", sales_sql)
+        self.assertIn("UNIQUE KEY uq_inventory_count_item (count_id, inventory_id)", sales_sql)
+        self.assertIn("FOREIGN KEY (inventory_id) REFERENCES Inventory(id) ON DELETE RESTRICT", sales_sql)
+
+        self.assertIn("CREATE TABLE IF NOT EXISTS InventoryCountExtraItems", sales_sql)
+        self.assertIn("UNIQUE KEY uq_inventory_count_extra_barcode (count_id, observed_barcode)", sales_sql)
+        self.assertIn("linked_inventory_id INT NULL", sales_sql)
+
+        self.assertIn("CREATE TABLE IF NOT EXISTS InventoryCountAdjustments", sales_sql)
+        self.assertIn("'MARK_LOST'", sales_sql)
+        self.assertIn("'CREATE_INVENTORY'", sales_sql)
+        self.assertIn("previous_payload_json JSON NULL", sales_sql)
+        self.assertIn("new_payload_json JSON NULL", sales_sql)
+
+    def test_backup_restore_order_respects_inventory_count_dependencies(self):
+        self.assertLess(TABLE_IMPORT_ORDER.index("Inventory"), TABLE_IMPORT_ORDER.index("InventoryCountSessions"))
+        self.assertLess(
+            TABLE_IMPORT_ORDER.index("InventoryCountDocumentSequence"),
+            TABLE_IMPORT_ORDER.index("InventoryCountSessions"),
+        )
+        self.assertLess(TABLE_IMPORT_ORDER.index("InventoryCountSessions"), TABLE_IMPORT_ORDER.index("InventoryCountItems"))
+        self.assertLess(TABLE_IMPORT_ORDER.index("InventoryCountSessions"), TABLE_IMPORT_ORDER.index("InventoryCountExtraItems"))
+        self.assertLess(TABLE_IMPORT_ORDER.index("InventoryCountItems"), TABLE_IMPORT_ORDER.index("InventoryCountAdjustments"))
+        self.assertLess(TABLE_IMPORT_ORDER.index("InventoryCountExtraItems"), TABLE_IMPORT_ORDER.index("InventoryCountAdjustments"))
+        self.assertLess(TABLE_IMPORT_ORDER.index("InventoryCountAdjustments"), TABLE_IMPORT_ORDER.index("Sales"))
+
+
 class ClientCommandSchemaTests(unittest.TestCase):
     def test_schema_defines_client_commands_for_future_product_orders(self):
         sales_sql = "\n".join(INVENTORY_SALES_TABLE_QUERIES)
