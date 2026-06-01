@@ -400,6 +400,7 @@ class AdvancedPaymentHarness:
     update_table_and_calculations = AdvancedPaymentDialog.update_table_and_calculations
     handle_save = AdvancedPaymentDialog.handle_save
     _wallet_used = AdvancedPaymentDialog._wallet_used
+    _cash_paid = AdvancedPaymentDialog._cash_paid
     _wallet_usage_plan = AdvancedPaymentDialog._wallet_usage_plan
     _wallet_plan_amount = staticmethod(AdvancedPaymentDialog._wallet_plan_amount)
     _wallet_plan_weight = staticmethod(AdvancedPaymentDialog._wallet_plan_weight)
@@ -421,6 +422,7 @@ class AdvancedPaymentHarness:
         self.combo_ref_metal = combo_widget(data=750.0)
         self.spin_ref_price = value_widget(100.0)
         self.spin_total_paid = value_widget(90.0)
+        self.allow_cash_payment = True
         self.spin_discount_pct = value_widget(10.0)
         self.spin_discount_value = value_widget(0.0)
         self.spin_final_price = value_widget(0.0)
@@ -433,6 +435,7 @@ class AdvancedPaymentHarness:
 class AdvancedPaymentSaveHarness:
     handle_save = AdvancedPaymentDialog.handle_save
     _wallet_used = AdvancedPaymentDialog._wallet_used
+    _cash_paid = AdvancedPaymentDialog._cash_paid
     _deposit_remaining_amount = staticmethod(AdvancedPaymentDialog._deposit_remaining_amount)
     _deposit_weight_for_amount = staticmethod(AdvancedPaymentDialog._deposit_weight_for_amount)
     _wallet_plan_amount = staticmethod(AdvancedPaymentDialog._wallet_plan_amount)
@@ -467,11 +470,13 @@ class AdvancedPaymentSaveHarness:
     _offer_facture_for_completed_versement = AdvancedPaymentDialog._offer_facture_for_completed_versement
     _apply_versement_to_old_sale = AdvancedPaymentDialog._apply_versement_to_old_sale
 
-    def __init__(self, item, manager, paid=0.0, wallet=0.0, deposits=None):
+    def __init__(self, item, manager, paid=0.0, wallet=0.0, deposits=None,
+                 allow_cash_payment=True):
         date_value = MagicMock()
         date_value.toString.return_value = "2026-05-01 10:30:00"
         self.spin_total_paid = value_widget(paid)
         self.spin_wallet = value_widget(wallet)
+        self.allow_cash_payment = allow_cash_payment
         self.date_edit = SimpleNamespace(dateTime=lambda: date_value)
         self.cart_items = [item]
         self.manager = manager
@@ -588,6 +593,42 @@ class AdvancedPaymentWorkflowTests(unittest.TestCase):
         self.assertEqual(connection.commits, 1)
         self.assertEqual(len(cursor.executed), 2)
         dialog.accept.assert_called_once_with()
+
+    def test_pos_product_versement_requires_free_balance_not_cash(self):
+        item = {
+            "id": 7,
+            "name": "Chain",
+            "barcode": "C-7",
+            "status": "Available",
+            "item_type": "WEIGHT",
+            "cart_sold_weight": 2.0,
+            "calculated_hist_unit_net": 100.0,
+            "calculated_line_net": 200.0,
+            "calculated_purchased_weight": 1.5,
+            "allocated_payment": 150.0,
+            "allocated_paid_weight": 1.5,
+            "calculated_item_discount": 20.0,
+        }
+        manager = SimpleNamespace(
+            sales=MagicMock(),
+            client_payments=MagicMock(),
+            cash_box=MagicMock(),
+            db=FakeDB(FakeConnection(ScriptedCursor())),
+        )
+        dialog = AdvancedPaymentSaveHarness(
+            item,
+            manager,
+            paid=150.0,
+            wallet=0.0,
+            allow_cash_payment=False,
+        )
+
+        with patch("ui.widgets.sales.advanced_payment_dialog.QMessageBox.warning") as warning:
+            dialog.handle_save()
+
+        warning.assert_called_once()
+        manager.sales.create_sale_transaction.assert_not_called()
+        manager.client_payments.create_versement.assert_not_called()
 
     def test_saving_reserved_item_links_existing_sale_payment_and_historic_dates(self):
         item = {
@@ -833,6 +874,7 @@ class AdvancedPaymentWorkflowTests(unittest.TestCase):
     def test_save_rejects_zero_payment_before_any_backend_write(self):
         dialog = SimpleNamespace(
             spin_total_paid=value_widget(0),
+            _cash_paid=lambda: 0.0,
             manager=SimpleNamespace(sales=MagicMock()),
         )
 

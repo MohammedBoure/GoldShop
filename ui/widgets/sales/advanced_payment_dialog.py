@@ -47,7 +47,8 @@ class AdvancedPaymentDialog(QDialog):
     _offer_facture_for_completed_versement = POSReservedItemHandler._offer_facture_for_completed_versement
     _apply_versement_to_old_sale = POSReservedItemHandler._apply_versement_to_old_sale
 
-    def __init__(self, client_data, cart_items, manager, session_info, parent=None):
+    def __init__(self, client_data, cart_items, manager, session_info, parent=None,
+                 allow_cash_payment=True):
         super().__init__(parent)
         self.setWindowTitle(f"Paiement Avancé (Historique) - {client_data.get('name')}")
         self.resize(1050, 800)
@@ -56,6 +57,7 @@ class AdvancedPaymentDialog(QDialog):
         self.client_id = client_data['id']
         self.cart_items = cart_items
         self.session_info = session_info
+        self.allow_cash_payment = bool(allow_cash_payment)
         
         # Active discount mode to prevent recursion
         self.active_discount_mode = 'VALUE'
@@ -266,9 +268,11 @@ class AdvancedPaymentDialog(QDialog):
         self.lbl_wallet_detail = QLabel("")
         self.lbl_wallet_detail.setStyleSheet("color: #596275; font-size: 12px;")
 
-        lay_payment.addWidget(QLabel("Espèces / caisse :"))
+        self.lbl_cash_payment = QLabel("Espèces / caisse :")
+        self.btn_cash_numpad = self.create_numpad_button(self.spin_total_paid, "Montant verse")
+        lay_payment.addWidget(self.lbl_cash_payment)
         lay_payment.addWidget(self.spin_total_paid, 1)
-        lay_payment.addWidget(self.create_numpad_button(self.spin_total_paid, "Montant verse"))
+        lay_payment.addWidget(self.btn_cash_numpad)
         lay_payment.addWidget(QLabel("Versement libre :"))
         lay_payment.addWidget(self.spin_wallet, 1)
         lay_payment.addWidget(btn_wallet_max)
@@ -276,6 +280,13 @@ class AdvancedPaymentDialog(QDialog):
         lay_payment.addWidget(wallet_info)
         lay_payment.addWidget(self.lbl_wallet_detail)
         layout.addWidget(group_payment)
+
+        if not self.allow_cash_payment:
+            self.spin_total_paid.setValue(0.0)
+            self.spin_total_paid.setEnabled(False)
+            self.lbl_cash_payment.hide()
+            self.spin_total_paid.hide()
+            self.btn_cash_numpad.hide()
 
         # ==========================================
         # 4. Details Table & Summary
@@ -351,6 +362,14 @@ class AdvancedPaymentDialog(QDialog):
             return 0.0
         return float(spin_wallet.value() or 0.0)
 
+    def _cash_paid(self):
+        if not getattr(self, 'allow_cash_payment', True):
+            return 0.0
+        spin_cash = getattr(self, 'spin_total_paid', None)
+        if not spin_cash:
+            return 0.0
+        return float(spin_cash.value() or 0.0)
+
     @staticmethod
     def _wallet_plan_amount(plan):
         return round(
@@ -404,7 +423,7 @@ class AdvancedPaymentDialog(QDialog):
         if not hasattr(self, 'spin_wallet'):
             return
         self.manual_wallet_plan = None
-        remaining = max(0.0, float(self.spin_final_price.value() or 0.0) - float(self.spin_total_paid.value() or 0.0))
+        remaining = max(0.0, float(self.spin_final_price.value() or 0.0) - self._cash_paid())
         self.spin_wallet.setValue(min(float(self.wallet_balance or 0.0), remaining))
 
     def open_wallet_source_selection(self):
@@ -414,7 +433,7 @@ class AdvancedPaymentDialog(QDialog):
 
         remaining_to_pay = max(
             0.0,
-            float(self.spin_final_price.value() or 0.0) - float(self.spin_total_paid.value() or 0.0),
+            float(self.spin_final_price.value() or 0.0) - self._cash_paid(),
         )
         current_plan = self._wallet_usage_plan(AdvancedPaymentDialog._wallet_used(self))
         dlg = WalletSourceSelectionDialog(
@@ -454,7 +473,7 @@ class AdvancedPaymentDialog(QDialog):
 
         ref_purity = self.combo_ref_metal.currentData() or 750.0
         ref_price = self.spin_ref_price.value()
-        paid_total = float(self.spin_total_paid.value() or 0.0) + AdvancedPaymentDialog._wallet_used(self)
+        paid_total = self._cash_paid() + AdvancedPaymentDialog._wallet_used(self)
         
         total_brut_all = 0.0
         num_items = len(self.cart_items)
@@ -734,7 +753,7 @@ class AdvancedPaymentDialog(QDialog):
         if callable(update):
             update()
 
-        cash_paid = float(self.spin_total_paid.value() or 0.0)
+        cash_paid = self._cash_paid()
         wallet_used = AdvancedPaymentDialog._wallet_used(self)
         paid_total = cash_paid + wallet_used
         if paid_total <= 0:

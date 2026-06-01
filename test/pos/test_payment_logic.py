@@ -760,6 +760,26 @@ class POSCartLogicTests(unittest.TestCase):
         self.assertEqual(item["cart_unit_price"], 95)
         self.assertEqual(item["cart_line_total"], 95)
 
+    def test_partially_sold_weight_item_uses_existing_versement_remainder(self):
+        harness = CartLogicHarness()
+        harness.add_item_to_cart_logic({
+            "id": 4,
+            "item_type": "WEIGHT",
+            "weight": 10,
+            "remaining_weight": 6,
+            "metal_cost_per_gram": 100,
+            "labor_cost_per_gram": 20,
+            "profit_margin": 0,
+            "margin_type": "FIXED",
+            "status": "Partially_Sold",
+            "exact_remaining_debt": 450,
+        })
+
+        item = harness.cart_items[0]
+        self.assertEqual(item["cart_sold_weight"], 6.0)
+        self.assertEqual(item["cart_max_weight"], 6.0)
+        self.assertEqual(item["cart_line_total"], 450.0)
+
 
 class DiscountLogicHarness(POSDiscountManager):
     def __init__(self, cart_items, mode="NONE"):
@@ -854,6 +874,20 @@ class POSClientLogicTests(unittest.TestCase):
         self.assertIn("6.000 g", balance_text)
         harness.lbl_client_balance.show.assert_called_once_with()
         harness.btn_select_client.setText.assert_called_once_with(" Nadia (Réservé)")
+
+    def test_pos_product_versement_opens_wallet_only_dialog(self):
+        harness = ClientLogicHarness()
+        harness.current_client_id = 7
+        harness.clients_data = [{"id": 7, "name": "Nadia"}]
+        harness.cart_items = [{"id": 4}]
+        harness.session_info = {"id": 10, "user_id": 4}
+        dialog = MagicMock()
+        dialog.exec.return_value = QDialog.Rejected
+
+        with patch("ui.widgets.sales.advanced_payment_dialog.AdvancedPaymentDialog", return_value=dialog) as dialog_cls:
+            harness.open_advanced_payment_dialog()
+
+        self.assertFalse(dialog_cls.call_args.kwargs["allow_cash_payment"])
 
     def test_free_versement_posts_payment_and_cash_entry_atomically(self):
         harness = ClientLogicHarness()

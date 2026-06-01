@@ -29,6 +29,7 @@ class InventoryLoaderHarness(POSInventoryLoader):
         inventory.get_inventory_paginated.return_value = (items or [], 0, 0.0)
         self.manager = SimpleNamespace(
             inventory=inventory,
+            client_payments=MagicMock(),
             sale_items=MagicMock(),
             db=FakeDB(self.connection),
         )
@@ -76,6 +77,7 @@ class POSInventoryBarcodeTests(unittest.TestCase):
         harness = InventoryLoaderHarness()
         item = {"id": 7, "status": "Partially_Sold", "item_type": "WEIGHT", "remaining_weight": 2}
         harness.manager.inventory.get_item_by_barcode.return_value = item
+        harness.manager.client_payments.get_open_product_versement_for_inventory.return_value = None
         harness.manager.sale_items.get_item_debt_details.return_value = {"exact_remaining_debt": 90}
         harness.product_completer.popup.return_value.isVisible.return_value = False
         with patch("ui.widgets.sales.POS.pos_inventory_loader.QTimer.singleShot"):
@@ -83,6 +85,39 @@ class POSInventoryBarcodeTests(unittest.TestCase):
         added = harness.add_item_to_cart_logic.call_args.args[0]
         self.assertEqual(added["exact_remaining_debt"], 90)
         harness.manager.sale_items.get_item_debt_details.assert_called_once_with(7)
+
+    def test_partial_product_versement_uses_versement_item_weight_remainder(self):
+        harness = InventoryLoaderHarness()
+        item = {
+            "id": 7,
+            "status": "Partially_Sold",
+            "item_type": "WEIGHT",
+            "remaining_weight": 10,
+            "weight": 10,
+        }
+        harness.manager.inventory.get_item_by_barcode.return_value = item
+        harness.manager.client_payments.get_open_product_versement_for_inventory.return_value = {
+            "client_versement_id": 44,
+            "document_number": "V-00044",
+            "item_total_amount": 1000,
+            "paid_amount": 400,
+            "item_total_weight": 10,
+            "item_paid_weight": 4,
+            "item_remaining_weight": 6,
+        }
+        harness.product_completer.popup.return_value.isVisible.return_value = False
+
+        with patch("ui.widgets.sales.POS.pos_inventory_loader.QTimer.singleShot"):
+            harness.process_barcode("PART")
+
+        added = harness.add_item_to_cart_logic.call_args.args[0]
+        self.assertEqual(added["client_versement_id"], 44)
+        self.assertEqual(added["versement_number"], "V-00044")
+        self.assertEqual(added["paid_weight"], 4.0)
+        self.assertEqual(added["purchased_weight"], 4.0)
+        self.assertEqual(added["remaining_weight"], 6.0)
+        self.assertEqual(added["exact_remaining_debt"], 600.0)
+        harness.manager.sale_items.get_item_debt_details.assert_not_called()
 
     def test_unavailable_item_warns_and_is_not_added(self):
         harness = InventoryLoaderHarness()

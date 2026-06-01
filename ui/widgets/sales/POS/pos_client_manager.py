@@ -112,7 +112,14 @@ class POSClientManager:
             return
 
         # فتح واجهة الدفع المتقدم
-        dlg = AdvancedPaymentDialog(client_data, self.cart_items, self.manager, self.session_info, self)
+        dlg = AdvancedPaymentDialog(
+            client_data,
+            self.cart_items,
+            self.manager,
+            self.session_info,
+            self,
+            allow_cash_payment=False,
+        )
         
         # إذا تمت العملية بنجاح، نحدث بيانات العميل والسلة
         if dlg.exec() == QDialog.Accepted:

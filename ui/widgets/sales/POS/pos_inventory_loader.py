@@ -185,17 +185,31 @@ class POSInventoryLoader:
                     if versement_info:
                         item_total = float(versement_info.get('item_total_amount') or versement_info.get('total_amount') or 0)
                         paid_amount = float(versement_info.get('paid_amount') or 0)
+                        item_total_weight = float(
+                            versement_info.get('item_total_weight')
+                            or versement_info.get('total_weight')
+                            or item.get('weight')
+                            or item.get('remaining_weight')
+                            or 0
+                        )
+                        item_paid_weight = float(
+                            versement_info.get('item_paid_weight')
+                            or versement_info.get('paid_weight')
+                            or 0
+                        )
+                        item_remaining_weight = float(
+                            versement_info.get('item_remaining_weight')
+                            if versement_info.get('item_remaining_weight') is not None
+                            else max(0.0, item_total_weight - item_paid_weight)
+                        )
                         debt_info = {
                             'client_versement_id': versement_info.get('client_versement_id'),
                             'versement_number': versement_info.get('document_number') or versement_info.get('versement_number'),
                             'original_agreed_price': item_total,
-                            'original_sold_weight': float(
-                                versement_info.get('item_total_weight')
-                                or versement_info.get('total_weight')
-                                or item.get('remaining_weight')
-                                or item.get('weight')
-                                or 1
-                            ),
+                            'original_sold_weight': item_total_weight,
+                            'paid_weight': item_paid_weight,
+                            'purchased_weight': item_paid_weight,
+                            'remaining_weight': item_remaining_weight,
                             'exact_remaining_debt': max(0.0, round(item_total - paid_amount, 2)),
                         }
                 if not debt_info:

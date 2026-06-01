@@ -74,9 +74,11 @@ class POSCartManager:
             price_per_piece     = unit_price_per_gram * unit_weight
 
             if cart_item.get('status') == 'Partially_Sold':
-                # إذا كان محجوزاً، نضرب (الوزن المتبقي × السعر الجديد للغرام)
-                cart_item['cart_line_total'] = unit_price_per_gram * rem_weight
-                cart_item['exact_remaining_debt'] = cart_item['cart_line_total'] # تحديث الدين الوهمي
+                if 'exact_remaining_debt' in cart_item:
+                    cart_item['cart_line_total'] = float(cart_item.get('exact_remaining_debt') or 0.0)
+                else:
+                    cart_item['cart_line_total'] = unit_price_per_gram * rem_weight
+                    cart_item['exact_remaining_debt'] = cart_item['cart_line_total']
             else:
                 # إذا كان متاحاً بالكامل
                 cart_item['cart_line_total'] = unit_price_per_gram * rem_weight
@@ -151,9 +153,16 @@ class POSCartManager:
 
             if is_weight:
                 cart_item['cart_sold_weight'] = val
-                unit_weight      = cart_item.get('cart_unit_weight', 0.0)
-                price_per_piece  = cart_item.get('cart_unit_price', 0.0)
-                price_per_gram   = (price_per_piece / unit_weight) if unit_weight > 0 else 0
+                if cart_item.get('status') == 'Partially_Sold' and 'exact_remaining_debt' in cart_item:
+                    max_weight = float(cart_item.get('cart_max_weight') or 0.0)
+                    price_per_gram = (
+                        float(cart_item.get('exact_remaining_debt') or 0.0) / max_weight
+                        if max_weight > 0 else 0
+                    )
+                else:
+                    unit_weight      = cart_item.get('cart_unit_weight', 0.0)
+                    price_per_piece  = cart_item.get('cart_unit_price', 0.0)
+                    price_per_gram   = (price_per_piece / unit_weight) if unit_weight > 0 else 0
                 cart_item['cart_line_total'] = price_per_gram * val
             else:
                 cart_item['cart_sold_qty']   = val
