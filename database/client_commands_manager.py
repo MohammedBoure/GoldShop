@@ -225,6 +225,7 @@ class ClientCommandsManager:
                        payment_method: Optional[str] = None,
                        source_free_versement_id: Optional[int] = None,
                        source_client_payment_id: Optional[int] = None,
+                       source_amount_to_use: Optional[float] = None,
                        **product_fields) -> Optional[int]:
         """Create a client command and optionally record the first payment."""
         conn = None
@@ -287,6 +288,7 @@ class ClientCommandsManager:
                     cash_transaction=cash_transaction,
                     source_free_versement_id=source_free_versement_id,
                     source_client_payment_id=source_client_payment_id,
+                    source_amount_to_use=source_amount_to_use,
                 )
             conn.commit()
             return command_id
@@ -604,7 +606,7 @@ class ClientCommandsManager:
 
     def update_command(self, command_id: int, **fields) -> bool:
         allowed = {
-            "expected_delivery_date", "status", "total_amount", "barcode",
+            "command_date", "expected_delivery_date", "status", "total_amount", "barcode",
             "product_name", "product_name_id", "category_id", "metal_type_id",
             "item_type", "weight", "quantity", "metal_cost_per_gram",
             "labor_cost_per_gram", "total_cost", "initial_cost", "profit_margin",

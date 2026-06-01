@@ -9,12 +9,15 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFormLayout,
     QFrame,
+    QGridLayout,
+    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
@@ -81,13 +84,16 @@ def _payment_label(status: str) -> str:
 
 
 class ClientCommandEditorDialog(QDialog):
-    def __init__(self, manager, parent=None):
+    def __init__(self, manager, parent=None, command: dict | None = None):
         super().__init__(parent)
         self.manager = manager
-        self.setWindowTitle("Nouvelle commande client")
-        self.setMinimumWidth(720)
+        self.command = dict(command or {})
+        self.setWindowTitle("Modifier commande client" if self.command else "Nouvelle commande client")
+        self.setMinimumSize(980, 720)
         self._init_ui()
         self._load_references()
+        if self.command:
+            self._populate_command(self.command)
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
@@ -98,42 +104,114 @@ class ClientCommandEditorDialog(QDialog):
         title.setObjectName("pageTitle")
         layout.addWidget(title)
 
-        form = QFormLayout()
-        form.setVerticalSpacing(10)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        content = QWidget()
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(0, 0, 0, 0)
+        content_layout.setSpacing(12)
 
         self.client_combo = QComboBox()
-        self.product_name = QLineEdit()
+        self.command_date = QDateEdit(QDate.currentDate())
+        self.command_date.setCalendarPopup(True)
         self.expected_delivery = QDateEdit(QDate.currentDate().addDays(30))
         self.expected_delivery.setCalendarPopup(True)
+        self.status_combo = QComboBox()
+        self.status_combo.addItem("En attente", "PENDING")
+        self.status_combo.addItem("Confirme", "CONFIRMED")
+        self.status_combo.addItem("En fabrication", "IN_PROGRESS")
+        self.status_combo.addItem("Pret", "READY")
+
+        command_box = QGroupBox("Client et suivi")
+        command_grid = QGridLayout(command_box)
+        command_grid.setVerticalSpacing(10)
+        command_grid.setHorizontalSpacing(12)
+        self._add_grid_row(command_grid, 0, "Client:", self.client_combo, "Date commande:", self.command_date)
+        self._add_grid_row(command_grid, 1, "Date livraison:", self.expected_delivery, "Etat initial:", self.status_combo)
+        content_layout.addWidget(command_box)
+
+        self.barcode = QLineEdit()
+        self.product_name = QLineEdit()
         self.item_type = QComboBox()
         self.item_type.addItem("Poids", "WEIGHT")
         self.item_type.addItem("Piece", "PIECE")
-        self.weight = QDoubleSpinBox()
-        self.weight.setDecimals(3)
-        self.weight.setMaximum(99999)
-        self.weight.setSuffix(" g")
-        self.quantity = QSpinBox()
-        self.quantity.setMinimum(1)
-        self.quantity.setMaximum(999999)
         self.category_combo = QComboBox()
         self.metal_combo = QComboBox()
         self.location_combo = QComboBox()
         self.supplier_combo = QComboBox()
-        self.total_amount = QDoubleSpinBox()
-        self.total_amount.setDecimals(2)
-        self.total_amount.setMaximum(999999999)
-        self.total_amount.setSuffix(" DA")
-        self.initial_payment = QDoubleSpinBox()
-        self.initial_payment.setDecimals(2)
-        self.initial_payment.setMaximum(999999999)
-        self.initial_payment.setSuffix(" DA")
+        self.image_url = QLineEdit()
+
+        product_box = QGroupBox("Produit commande")
+        product_grid = QGridLayout(product_box)
+        product_grid.setVerticalSpacing(10)
+        product_grid.setHorizontalSpacing(12)
+        self._add_grid_row(product_grid, 0, "Code-barres:", self.barcode, "Produit:", self.product_name)
+        self._add_grid_row(product_grid, 1, "Type:", self.item_type, "Categorie:", self.category_combo)
+        self._add_grid_row(product_grid, 2, "Metal:", self.metal_combo, "Emplacement:", self.location_combo)
+        self._add_grid_row(product_grid, 3, "Fournisseur:", self.supplier_combo, "Image:", self.image_url)
+        content_layout.addWidget(product_box)
+
+        self.weight = self._double_spin(" g", decimals=3, maximum=99999)
+        self.quantity = QSpinBox()
+        self.quantity.setMinimum(1)
+        self.quantity.setMaximum(999999)
+        self.metal_cost = self._double_spin(" DA/g")
+        self.labor_cost = self._double_spin(" DA/g")
+        self.total_cost = self._double_spin(" DA")
+        self.initial_cost = self._double_spin(" DA")
+        self.margin_type = QComboBox()
+        self.margin_type.addItem("Fixe", "FIXED")
+        self.margin_type.addItem("Pourcentage", "PERCENTAGE")
+        self.profit_margin = self._double_spin(" DA/g")
+        self.selling_price = self._double_spin(" DA")
+
+        pricing_box = QGroupBox("Poids, couts et prix")
+        pricing_grid = QGridLayout(pricing_box)
+        pricing_grid.setVerticalSpacing(10)
+        pricing_grid.setHorizontalSpacing(12)
+        self._add_grid_row(pricing_grid, 0, "Poids:", self.weight, "Quantite:", self.quantity)
+        self._add_grid_row(pricing_grid, 1, "Cout metal:", self.metal_cost, "Facon:", self.labor_cost)
+        self._add_grid_row(pricing_grid, 2, "Cout total:", self.total_cost, "Cout initial:", self.initial_cost)
+        self._add_grid_row(pricing_grid, 3, "Type marge:", self.margin_type, "Marge:", self.profit_margin)
+        self._add_grid_row(pricing_grid, 4, "Prix vente / total:", self.selling_price, "", None)
+        content_layout.addWidget(pricing_box)
+
+        self.initial_payment = self._double_spin(" DA")
+        self.payment_method = QComboBox()
+        self.payment_method.addItem("Aucun paiement initial", "NONE")
+        self.payment_method.addItem("Espece / caisse", "CASH")
+        self.payment_method.addItem("TPE", "TPE")
+        self.payment_method.addItem("Depuis versement libre", "VERSEMENT_LIBRE")
+        self.payment_method.addItem("Autre", "OTHER")
+        self.source_free = QComboBox()
+        self.payment_location = QComboBox()
+        self.btn_pay_all = QPushButton("Utiliser le total")
+        apply_touch_button_defaults(self.btn_pay_all)
+
+        self.payment_box = QGroupBox("Paiement initial")
+        payment_grid = QGridLayout(self.payment_box)
+        payment_grid.setVerticalSpacing(10)
+        payment_grid.setHorizontalSpacing(12)
+        self._add_grid_row(payment_grid, 0, "Avance:", self.initial_payment, "Mode:", self.payment_method)
+        self._add_grid_row(payment_grid, 1, "Versement libre:", self.source_free, "Caisse:", self.payment_location)
+        payment_grid.addWidget(self.btn_pay_all, 2, 2, 1, 2)
+        content_layout.addWidget(self.payment_box)
+
         self.notes = QTextEdit()
         self.notes.setMaximumHeight(90)
+        notes_box = QGroupBox("Notes")
+        notes_layout = QVBoxLayout(notes_box)
+        notes_layout.addWidget(self.notes)
+        content_layout.addWidget(notes_box)
 
         for widget in (
             self.client_combo,
+            self.command_date,
             self.product_name,
             self.expected_delivery,
+            self.status_combo,
+            self.barcode,
             self.item_type,
             self.weight,
             self.quantity,
@@ -141,26 +219,32 @@ class ClientCommandEditorDialog(QDialog):
             self.metal_combo,
             self.location_combo,
             self.supplier_combo,
-            self.total_amount,
+            self.image_url,
+            self.metal_cost,
+            self.labor_cost,
+            self.total_cost,
+            self.initial_cost,
+            self.margin_type,
+            self.profit_margin,
+            self.selling_price,
             self.initial_payment,
+            self.payment_method,
+            self.source_free,
+            self.payment_location,
             self.notes,
         ):
             apply_touch_input_defaults(widget)
 
-        form.addRow("Client:", self.client_combo)
-        form.addRow("Produit:", self.product_name)
-        form.addRow("Date livraison:", self.expected_delivery)
-        form.addRow("Type:", self.item_type)
-        form.addRow("Poids:", self.weight)
-        form.addRow("Quantite:", self.quantity)
-        form.addRow("Categorie:", self.category_combo)
-        form.addRow("Metal:", self.metal_combo)
-        form.addRow("Emplacement stock:", self.location_combo)
-        form.addRow("Fournisseur:", self.supplier_combo)
-        form.addRow("Prix total:", self.total_amount)
-        form.addRow("Avance:", self.initial_payment)
-        form.addRow("Notes:", self.notes)
-        layout.addLayout(form)
+        self.item_type.currentIndexChanged.connect(self._on_item_type_changed)
+        for spin in (self.weight, self.metal_cost, self.labor_cost, self.profit_margin):
+            spin.valueChanged.connect(self.calculate_totals)
+        self.margin_type.currentIndexChanged.connect(self._on_margin_type_changed)
+        self.payment_method.currentIndexChanged.connect(self._on_payment_method_changed)
+        self.client_combo.currentIndexChanged.connect(self._load_free_sources)
+        self.btn_pay_all.clicked.connect(lambda: self.initial_payment.setValue(self.selling_price.value()))
+
+        scroll.setWidget(content)
+        layout.addWidget(scroll, 1)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
@@ -168,6 +252,24 @@ class ClientCommandEditorDialog(QDialog):
         for button in buttons.buttons():
             apply_touch_button_defaults(button, primary=button == buttons.button(QDialogButtonBox.Save))
         layout.addWidget(buttons)
+        self._on_item_type_changed()
+        self._on_payment_method_changed()
+
+    @staticmethod
+    def _double_spin(suffix="", decimals=2, maximum=999999999):
+        spin = QDoubleSpinBox()
+        spin.setDecimals(decimals)
+        spin.setMaximum(maximum)
+        spin.setSuffix(suffix)
+        return spin
+
+    @staticmethod
+    def _add_grid_row(grid, row, label_a, widget_a, label_b="", widget_b=None):
+        grid.addWidget(QLabel(label_a), row, 0)
+        grid.addWidget(widget_a, row, 1)
+        if widget_b is not None:
+            grid.addWidget(QLabel(label_b), row, 2)
+            grid.addWidget(widget_b, row, 3)
 
     def _load_combo(self, combo, rows, label_key="name"):
         combo.clear()
@@ -198,34 +300,190 @@ class ClientCommandEditorDialog(QDialog):
         except Exception:
             self.supplier_combo.clear()
             self.supplier_combo.addItem("Aucun", None)
+        self._load_payment_locations()
+        self._load_free_sources()
+
+    @staticmethod
+    def _set_combo_data(combo, value):
+        index = combo.findData(value)
+        if index >= 0:
+            combo.setCurrentIndex(index)
+
+    @staticmethod
+    def _set_date(edit, value):
+        date = QDate.fromString(str(value or "")[:10], "yyyy-MM-dd")
+        if date.isValid():
+            edit.setDate(date)
+
+    def _populate_command(self, command):
+        self._set_combo_data(self.client_combo, command.get("client_id"))
+        self.client_combo.setEnabled(False)
+        self._set_date(self.command_date, command.get("command_date"))
+        self._set_date(self.expected_delivery, command.get("expected_delivery_date"))
+        self._set_combo_data(self.status_combo, command.get("status"))
+        self.barcode.setText(str(command.get("barcode") or ""))
+        self.product_name.setText(str(command.get("product_name") or ""))
+        self._set_combo_data(self.item_type, command.get("item_type") or "WEIGHT")
+        self._set_combo_data(self.category_combo, command.get("category_id"))
+        self._set_combo_data(self.metal_combo, command.get("metal_type_id"))
+        self._set_combo_data(self.location_combo, command.get("location_id"))
+        self._set_combo_data(self.supplier_combo, command.get("supplier_id"))
+        self.image_url.setText(str(command.get("image_url") or ""))
+        self.weight.setValue(_as_float(command.get("weight")))
+        self.quantity.setValue(max(1, int(command.get("quantity") or 1)))
+        self.metal_cost.setValue(_as_float(command.get("metal_cost_per_gram")))
+        self.labor_cost.setValue(_as_float(command.get("labor_cost_per_gram")))
+        self.total_cost.setValue(_as_float(command.get("total_cost")))
+        self.initial_cost.setValue(_as_float(command.get("initial_cost")))
+        self._set_combo_data(self.margin_type, command.get("margin_type") or "FIXED")
+        self.profit_margin.setValue(_as_float(command.get("profit_margin")))
+        self.selling_price.setValue(_as_float(command.get("selling_price") or command.get("total_amount")))
+        self.notes.setPlainText(str(command.get("notes") or ""))
+        self.payment_box.setVisible(False)
+        self._on_item_type_changed()
+
+    def _load_payment_locations(self):
+        self.payment_location.clear()
+        self.payment_location.addItem("Choisir caisse", None)
+        try:
+            for row in self.manager.treasury.get_all_locations(only_active=True):
+                self.payment_location.addItem(str(row.get("name") or row.get("id")), row.get("id"))
+        except Exception:
+            pass
+
+    def _load_free_sources(self):
+        self.source_free.clear()
+        self.source_free.addItem("Aucun", None)
+        client_id = self.client_combo.currentData()
+        if not client_id:
+            return
+        try:
+            for row in self.manager.client_payments.get_available_free_versements(client_id):
+                amount = _fmt_money(row.get("remaining_amount") or row.get("available_amount"))
+                label = f"{row.get('display_number') or row.get('document_number') or row.get('id')} - {amount} DA"
+                self.source_free.addItem(label, row.get("id"))
+        except Exception:
+            pass
+
+    def _on_item_type_changed(self):
+        is_weight = self.item_type.currentData() == "WEIGHT"
+        self.weight.setEnabled(is_weight)
+        self.quantity.setEnabled(not is_weight)
+        self.metal_cost.setEnabled(is_weight)
+        self.labor_cost.setEnabled(is_weight)
+        self.margin_type.setEnabled(is_weight)
+        self.profit_margin.setEnabled(is_weight)
+        self.selling_price.setReadOnly(is_weight)
+        if is_weight:
+            self.quantity.setValue(1)
+            self.calculate_totals()
+
+    def _on_margin_type_changed(self):
+        self.profit_margin.setSuffix(" %" if self.margin_type.currentData() == "PERCENTAGE" else " DA/g")
+        self.calculate_totals()
+
+    def _on_payment_method_changed(self):
+        method = self.payment_method.currentData()
+        self.source_free.setEnabled(method == "VERSEMENT_LIBRE")
+        self.payment_location.setEnabled(method in {"CASH", "TPE"})
+        if method == "NONE":
+            self.initial_payment.setValue(0)
+
+    def calculate_totals(self):
+        if self.item_type.currentData() != "WEIGHT":
+            return
+        weight = self.weight.value()
+        metal = self.metal_cost.value()
+        labor = self.labor_cost.value()
+        margin = self.profit_margin.value()
+        total_cost = (metal + labor) * weight
+        profit_per_gram = (metal + labor) * (margin / 100.0) if self.margin_type.currentData() == "PERCENTAGE" else margin
+        selling_price = total_cost + (profit_per_gram * weight)
+        for spin, value in ((self.total_cost, total_cost), (self.initial_cost, total_cost), (self.selling_price, selling_price)):
+            blocked = spin.blockSignals(True)
+            spin.setValue(value)
+            spin.blockSignals(blocked)
 
     def get_payload(self) -> dict:
         client_id = self.client_combo.currentData()
         product_name = self.product_name.text().strip()
+        total_amount = self.selling_price.value()
+        initial_payment = self.initial_payment.value()
+        item_type = self.item_type.currentData()
         if not client_id:
             raise ValueError("Veuillez choisir un client.")
         if not product_name:
             raise ValueError("Veuillez saisir le nom du produit.")
-        if self.total_amount.value() <= 0:
+        if total_amount <= 0:
             raise ValueError("Le prix total doit etre positif.")
-        if self.initial_payment.value() > self.total_amount.value():
+        if item_type == "WEIGHT" and self.weight.value() <= 0:
+            raise ValueError("Le poids doit etre positif.")
+        if initial_payment > total_amount:
             raise ValueError("L'avance ne peut pas depasser le prix total.")
-        return {
+        payload = {
             "client_id": int(client_id),
+            "barcode": self.barcode.text().strip() or None,
             "product_name": product_name,
+            "command_date": self.command_date.date().toString("yyyy-MM-dd"),
             "expected_delivery_date": self.expected_delivery.date().toString("yyyy-MM-dd"),
-            "item_type": self.item_type.currentData(),
-            "weight": self.weight.value(),
+            "status": self.status_combo.currentData(),
+            "item_type": item_type,
+            "weight": self.weight.value() if item_type == "WEIGHT" else None,
             "quantity": self.quantity.value(),
             "category_id": self.category_combo.currentData(),
             "metal_type_id": self.metal_combo.currentData(),
             "location_id": self.location_combo.currentData(),
             "supplier_id": self.supplier_combo.currentData(),
-            "total_amount": self.total_amount.value(),
-            "selling_price": self.total_amount.value(),
-            "initial_payment_amount": self.initial_payment.value(),
+            "image_url": self.image_url.text().strip() or None,
+            "metal_cost_per_gram": self.metal_cost.value(),
+            "labor_cost_per_gram": self.labor_cost.value(),
+            "total_cost": self.total_cost.value(),
+            "initial_cost": self.initial_cost.value(),
+            "profit_margin": self.profit_margin.value(),
+            "margin_type": self.margin_type.currentData(),
+            "selling_price": total_amount,
+            "total_amount": total_amount,
+            "initial_payment_amount": initial_payment,
             "notes": self.notes.toPlainText().strip(),
+            "currency_id": 1,
         }
+        if initial_payment <= 0:
+            return payload
+
+        method = self.payment_method.currentData()
+        if method == "NONE":
+            raise ValueError("Veuillez choisir le mode du paiement initial.")
+        payload["payment_method"] = method
+        if method == "VERSEMENT_LIBRE":
+            source_id = self.source_free.currentData()
+            if not source_id:
+                raise ValueError("Veuillez choisir un versement libre.")
+            payload["source_free_versement_id"] = source_id
+            payload["source_amount_to_use"] = initial_payment
+        elif method in {"CASH", "TPE"}:
+            location_id = self.payment_location.currentData()
+            if not location_id:
+                raise ValueError("Veuillez choisir la caisse du paiement initial.")
+            payload["cash_transaction"] = {
+                "location_id": location_id,
+                "currency_id": 1,
+                "transaction_type": "CLIENT_COMMAND_PAYMENT",
+            }
+        return payload
+
+    def get_update_payload(self) -> dict:
+        payload = self.get_payload()
+        for key in (
+            "client_id",
+            "initial_payment_amount",
+            "payment_method",
+            "cash_transaction",
+            "source_free_versement_id",
+            "source_amount_to_use",
+            "currency_id",
+        ):
+            payload.pop(key, None)
+        return payload
 
 
 class ClientCommandPaymentDialog(QDialog):
@@ -356,6 +614,13 @@ class ClientCommandDetailsDialog(QDialog):
         self.summary.setWordWrap(True)
         self.summary.setObjectName("sectionTitle")
         layout.addWidget(self.summary)
+        self.info = QTableWidget(0, 2)
+        self.info.setHorizontalHeaderLabels(["Champ", "Valeur"])
+        self.info.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.info.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.info.setEditTriggers(QTableWidget.NoEditTriggers)
+        apply_touch_table_defaults(self.info)
+        layout.addWidget(self.info)
         self.payments = QTableWidget(0, 6)
         self.payments.setHorizontalHeaderLabels(["Date", "Montant", "Mode", "Source", "Caisse", "Notes"])
         self.payments.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
@@ -376,6 +641,26 @@ class ClientCommandDetailsDialog(QDialog):
             f"Paye: {_fmt_money(command.get('paid_amount'))} DA | "
             f"Etat: {_status_label(command.get('status'))}"
         )
+        info_values = [
+            ("Produit", command.get("product_name") or ""),
+            ("Code-barres", command.get("barcode") or ""),
+            ("Type", command.get("item_type") or ""),
+            ("Poids", f"{_as_float(command.get('weight')):,.3f} g"),
+            ("Quantite", command.get("quantity") or ""),
+            ("Cout metal", f"{_fmt_money(command.get('metal_cost_per_gram'))} DA/g"),
+            ("Facon", f"{_fmt_money(command.get('labor_cost_per_gram'))} DA/g"),
+            ("Cout total", f"{_fmt_money(command.get('total_cost'))} DA"),
+            ("Marge", f"{_fmt_money(command.get('profit_margin'))}"),
+            ("Livraison prevue", str(command.get("expected_delivery_date") or "")[:10]),
+            ("Stock lie", command.get("linked_inventory_barcode") or command.get("linked_inventory_id") or ""),
+            ("Facture liee", command.get("linked_facture_number") or command.get("linked_sale_id") or ""),
+        ]
+        self.info.setRowCount(0)
+        for label, value in info_values:
+            row = self.info.rowCount()
+            self.info.insertRow(row)
+            self.info.setItem(row, 0, QTableWidgetItem(str(label)))
+            self.info.setItem(row, 1, QTableWidgetItem(str(value or "")))
         rows = command.get("payments") or []
         self.payments.setRowCount(0)
         for payment in rows:
@@ -411,11 +696,12 @@ class ClientCommandsView(QWidget):
         header.addStretch()
 
         self.btn_new = self._button("Nouvelle", "fa5s.plus-circle", "client_command_create", primary=True)
+        self.btn_edit = self._button("Modifier", "fa5s.edit", "client_command_update")
         self.btn_payment = self._button("Paiement", "fa5s.hand-holding-usd", "client_command_payment")
         self.btn_details = self._button("Details", "fa5s.info-circle", "client_command_view")
         self.btn_inventory = self._button("Creer stock", "fa5s.box-open", "client_command_inventory")
         self.btn_refresh = self._button("Actualiser", "fa5s.sync-alt", "client_command_view")
-        for button in (self.btn_new, self.btn_payment, self.btn_details, self.btn_inventory, self.btn_refresh):
+        for button in (self.btn_new, self.btn_edit, self.btn_payment, self.btn_details, self.btn_inventory, self.btn_refresh):
             header.addWidget(button)
         layout.addLayout(header)
 
@@ -464,6 +750,7 @@ class ClientCommandsView(QWidget):
         layout.addWidget(self.table, 1)
 
         self.btn_new.clicked.connect(self.new_command)
+        self.btn_edit.clicked.connect(self.edit_command)
         self.btn_payment.clicked.connect(self.add_payment)
         self.btn_details.clicked.connect(self.open_details)
         self.btn_inventory.clicked.connect(self.create_inventory)
@@ -569,6 +856,7 @@ class ClientCommandsView(QWidget):
         payable = has_command and status not in {"CANCELLED", "DELIVERED"} and payment_status != "PAID"
         for button in (
             self.btn_payment,
+            self.btn_edit,
             self.btn_details,
             self.btn_inventory,
             self.btn_progress,
@@ -578,6 +866,7 @@ class ClientCommandsView(QWidget):
         ):
             button.setEnabled(has_command)
         self.btn_payment.setEnabled(payable)
+        self.btn_edit.setEnabled(has_command and status not in {"CANCELLED", "DELIVERED"})
         self.btn_inventory.setEnabled(has_command and not command.get("linked_inventory_id") and status != "CANCELLED")
         self.btn_cancel.setEnabled(has_command and status not in {"CANCELLED", "DELIVERED"})
         self.btn_delivered.setEnabled(has_command and status != "CANCELLED")
@@ -597,6 +886,24 @@ class ClientCommandsView(QWidget):
             return
         self.refresh_data()
         QMessageBox.information(self, "Commandes client", f"Commande #{command_id} enregistree.")
+
+    def edit_command(self):
+        command = self._selected_command()
+        if not command:
+            return
+        full_command = self.manager.client_commands.get_command(int(command["id"]), include_payments=False) or command
+        dialog = ClientCommandEditorDialog(self.manager, self, command=full_command)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        try:
+            ok = self.manager.client_commands.update_command(int(command["id"]), **dialog.get_update_payload())
+        except Exception as exc:
+            QMessageBox.critical(self, "Commandes client", str(exc))
+            return
+        if not ok:
+            QMessageBox.critical(self, "Commandes client", "Impossible de modifier la commande.")
+            return
+        self.refresh_data()
 
     def add_payment(self):
         command = self._selected_command()
@@ -665,4 +972,3 @@ class ClientCommandsView(QWidget):
             )
             return
         self.refresh_data()
-

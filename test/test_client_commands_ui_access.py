@@ -54,9 +54,11 @@ class ClientCommandsUiAccessTests(unittest.TestCase):
         manager = SimpleNamespace(
             client_commands=SimpleNamespace(get_commands=lambda **_kwargs: []),
             clients=SimpleNamespace(get_all_clients=lambda: [{"id": 7, "name": "Client A"}]),
+            client_payments=SimpleNamespace(get_available_free_versements=lambda _client_id: []),
             categories=SimpleNamespace(get_all_categories=lambda: [{"id": 2, "name": "Bagues"}]),
             metal_types=SimpleNamespace(get_all_metal_types=lambda: [{"id": 1, "name": "Or 18K"}]),
             storage_locations=SimpleNamespace(get_all_locations=lambda: [{"id": 3, "name": "Vitrine"}]),
+            treasury=SimpleNamespace(get_all_locations=lambda only_active=True: [{"id": 5, "name": "Caisse"}]),
             suppliers=SimpleNamespace(get_all_suppliers=lambda: [{"id": 4, "name": "Atelier"}]),
         )
 
@@ -67,15 +69,57 @@ class ClientCommandsUiAccessTests(unittest.TestCase):
             try:
                 dialog.client_combo.setCurrentIndex(1)
                 dialog.product_name.setText("Bague speciale")
-                dialog.total_amount.setValue(25000)
+                dialog.item_type.setCurrentIndex(1)
+                dialog.selling_price.setValue(25000)
                 payload = dialog.get_payload()
                 self.assertEqual(payload["client_id"], 7)
                 self.assertEqual(payload["product_name"], "Bague speciale")
                 self.assertEqual(payload["total_amount"], 25000)
+                self.assertIn("metal_cost_per_gram", payload)
+                self.assertIn("labor_cost_per_gram", payload)
+                self.assertIn("margin_type", payload)
             finally:
                 dialog.deleteLater()
         finally:
             view.deleteLater()
+
+    def test_client_command_editor_builds_initial_payment_payloads(self):
+        from ui.widgets.client_commands.client_commands_view import ClientCommandEditorDialog
+
+        manager = SimpleNamespace(
+            clients=SimpleNamespace(get_all_clients=lambda: [{"id": 7, "name": "Client A"}]),
+            client_payments=SimpleNamespace(get_available_free_versements=lambda _client_id: [{
+                "id": 12,
+                "display_number": "V-000012",
+                "remaining_amount": 9000,
+            }]),
+            categories=SimpleNamespace(get_all_categories=lambda: []),
+            metal_types=SimpleNamespace(get_all_metal_types=lambda: []),
+            storage_locations=SimpleNamespace(get_all_locations=lambda: []),
+            treasury=SimpleNamespace(get_all_locations=lambda only_active=True: [{"id": 5, "name": "Caisse"}]),
+            suppliers=SimpleNamespace(get_all_suppliers=lambda: []),
+        )
+
+        dialog = ClientCommandEditorDialog(manager)
+        try:
+            dialog.client_combo.setCurrentIndex(1)
+            dialog.item_type.setCurrentIndex(1)
+            dialog.product_name.setText("Commande test")
+            dialog.selling_price.setValue(10000)
+            dialog.initial_payment.setValue(5000)
+
+            dialog.payment_method.setCurrentIndex(dialog.payment_method.findData("CASH"))
+            dialog.payment_location.setCurrentIndex(1)
+            cash_payload = dialog.get_payload()
+            self.assertEqual(cash_payload["cash_transaction"]["location_id"], 5)
+
+            dialog.payment_method.setCurrentIndex(dialog.payment_method.findData("VERSEMENT_LIBRE"))
+            dialog.source_free.setCurrentIndex(1)
+            free_payload = dialog.get_payload()
+            self.assertEqual(free_payload["source_free_versement_id"], 12)
+            self.assertEqual(free_payload["source_amount_to_use"], 5000)
+        finally:
+            dialog.deleteLater()
 
 
 if __name__ == "__main__":
