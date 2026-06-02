@@ -852,7 +852,7 @@ class PaymentHistoryDialog(QDialog):
 
     def _maximize_to_screen(self):
         screen = self.screen() or QApplication.primaryScreen()
-        if screen is not None:
+        if screen is not None and hasattr(screen, "availableGeometry"):
             self.resize(screen.availableGeometry().size())
         self.setWindowState(self.windowState() | Qt.WindowMaximized)
 
