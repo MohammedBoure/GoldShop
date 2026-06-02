@@ -128,6 +128,21 @@ PERMISSION_TREE = [
         ],
     },
     {
+        "key": "nav_official_suppliers",
+        "label": "Fournisseurs officiels",
+        "icon": "fa5s.file-contract",
+        "children": [
+            {"key": "official_supplier_view", "label": "Consulter fournisseurs officiels", "icon": "fa5s.eye"},
+            {"key": "official_supplier_create", "label": "Creer fournisseur officiel", "icon": "fa5s.plus-circle"},
+            {"key": "official_supplier_update", "label": "Modifier fournisseur officiel", "icon": "fa5s.edit"},
+            {"key": "official_supplier_operation_create", "label": "Creer entree ou sortie officielle", "icon": "fa5s.exchange-alt"},
+            {"key": "official_supplier_operation_update", "label": "Modifier operation officielle", "icon": "fa5s.pen"},
+            {"key": "official_supplier_operation_delete", "label": "Supprimer operation officielle", "icon": "fa5s.trash"},
+            {"key": "official_supplier_summary", "label": "Consulter synthese officielle", "icon": "fa5s.chart-pie"},
+            {"key": "official_supplier_import", "label": "Importer registre officiel Excel", "icon": "fa5s.file-excel"},
+        ],
+    },
+    {
         "key": "nav_partners",
         "label": "Partenaires",
         "icon": "fa5s.users",

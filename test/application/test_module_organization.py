@@ -200,7 +200,7 @@ class UiPackageTests(unittest.TestCase):
         with patch("ui.main_window.QTimer.singleShot"):
             window = MainWindow(manager, current_user)
         try:
-            self.assertEqual(window.content_area.count(), 14)
+            self.assertEqual(window.content_area.count(), 15)
             self.assertTrue(hasattr(window, "setup_duckdns_timer"))
             self.assertTrue(hasattr(window, "refresh_auto_permission_discovery_now"))
         finally:

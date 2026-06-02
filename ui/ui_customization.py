@@ -44,6 +44,7 @@ DEFAULT_SIDEBAR_ITEMS = [
     {"page_id": 12, "key": "nav_client_commands", "label": "Commandes Client", "icon": "fa5s.clipboard-list"},
     {"page_id": 13, "key": "nav_inventory_count", "label": "Inventaire Physique", "icon": "fa5s.tasks"},
     {"page_id": 3, "key": "nav_partners", "label": "Partenaires", "icon": "fa5s.users"},
+    {"page_id": 14, "key": "nav_official_suppliers", "label": "Fournisseurs Officiels", "icon": "fa5s.file-contract"},
     {"page_id": 4, "key": "nav_services", "label": "Atelier", "icon": "fa5s.tools"},
     {"page_id": 5, "key": "nav_finance", "label": "Finance", "icon": "fa5s.wallet"},
     {"page_id": 8, "key": "nav_reports", "label": "Rapports", "icon": "fa5s.chart-pie"},
@@ -68,7 +69,7 @@ DEFAULT_SIDEBAR_GROUPS = [
     {
         "id": "management",
         "label": "Gestion",
-        "items": ["nav_partners", "nav_services", "nav_finance", "nav_reports", "nav_history"],
+        "items": ["nav_partners", "nav_official_suppliers", "nav_services", "nav_finance", "nav_reports", "nav_history"],
     },
     {
         "id": "system",

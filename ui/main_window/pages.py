@@ -18,7 +18,7 @@ class MainWindowPagesMixin:
     """Lazy page construction and deferred content refreshing."""
 
     def _init_placeholders(self):
-        for index in range(14):
+        for index in range(15):
             label = QLabel(f"Chargement de la page {index}...")
             label.setAlignment(Qt.AlignCenter)
             self.content_area.addWidget(label)
@@ -281,6 +281,15 @@ class MainWindowPagesMixin:
                 "Inventaire Physique",
             )
 
+        elif page_id == 14:
+            from ui.widgets.official_suppliers import OfficialSuppliersView
+
+            widget = self._scope_widget(
+                OfficialSuppliersView(self.data_manager, self.current_user),
+                "nav_official_suppliers",
+                "Fournisseurs Officiels",
+            )
+
         if widget:
             page_scope = self._page_permission_key(page_id)
             if isinstance(widget, QTabWidget):
@@ -314,6 +323,7 @@ class MainWindowPagesMixin:
             11: "nav_versement",
             12: "nav_client_commands",
             13: "nav_inventory_count",
+            14: "nav_official_suppliers",
         }.get(page_id)
 
         if required_perm and not self.has_permission(required_perm):
