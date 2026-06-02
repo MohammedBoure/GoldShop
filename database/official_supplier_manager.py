@@ -541,12 +541,23 @@ class OfficialSupplierManager:
             logging.error("Error loading official supplier monthly summary: %s", exc)
             return []
 
-    def get_totals(self, official_supplier_id: Optional[int] = None) -> Dict[str, Any]:
+    def get_totals(
+        self,
+        official_supplier_id: Optional[int] = None,
+        start_date=None,
+        end_date=None,
+    ) -> Dict[str, Any]:
         filters = []
         params: List[Any] = []
         if official_supplier_id:
             filters.append("official_supplier_id = %s")
             params.append(int(official_supplier_id))
+        if start_date:
+            filters.append("DATE(operation_date) >= %s")
+            params.append(self._date_param(start_date))
+        if end_date:
+            filters.append("DATE(operation_date) <= %s")
+            params.append(self._date_param(end_date))
         where = "WHERE " + " AND ".join(filters) if filters else ""
         try:
             with self.db.get_db_connection() as conn:

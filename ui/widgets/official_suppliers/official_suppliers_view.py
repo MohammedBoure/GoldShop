@@ -71,8 +71,11 @@ class OfficialSuppliersView(QWidget):
     def _expose_legacy_test_aliases(self):
         self.suppliers_table = self.supplier_list.suppliers_table
         self.supplier_search = self.supplier_list.supplier_search
+        self.supplier_tabs = self.supplier_list.tabs
         self.btn_new_supplier = self.supplier_list.btn_new_supplier
         self.btn_edit_supplier = self.supplier_list.btn_edit_supplier
+        self.lbl_global_in_weight = self.supplier_list.lbl_global_in_weight
+        self.lbl_global_out_weight = self.supplier_list.lbl_global_out_weight
         self.operations_table = self.supplier_detail.operations_table
         self.summary_table = self.supplier_detail.summary_table
         self.tabs = self.supplier_detail.tabs
@@ -82,6 +85,7 @@ class OfficialSuppliersView(QWidget):
     def refresh_data(self):
         current_id = int(self.current_supplier.get("id") or 0)
         self.supplier_list.load_suppliers(self._service(), select_id=current_id)
+        self.supplier_list.load_global_statistics()
         self.supplier_detail.refresh_summary()
 
     def _on_supplier_selected(self, supplier):

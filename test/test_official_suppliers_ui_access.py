@@ -45,10 +45,24 @@ class OfficialSuppliersUiAccessTests(unittest.TestCase):
     def test_official_suppliers_view_builds_touch_first_controls(self):
         from ui.widgets.official_suppliers import OfficialSuppliersView
 
+        calls = []
+
+        def get_totals(**kwargs):
+            calls.append(kwargs)
+            return {
+                "incoming_weight_g": 10,
+                "outgoing_weight_g": 4,
+                "net_weight_g": 6,
+                "incoming_amount_da": 1000,
+                "outgoing_amount_da": 400,
+                "net_amount_da": 600,
+                "operation_count": 2,
+            }
+
         service = SimpleNamespace(
             list_official_suppliers=lambda **_kwargs: [],
             list_operations=lambda **_kwargs: [],
-            get_totals=lambda *_args, **_kwargs: {},
+            get_totals=get_totals,
             get_monthly_summary=lambda **_kwargs: [],
         )
         manager = SimpleNamespace(
@@ -63,12 +77,21 @@ class OfficialSuppliersUiAccessTests(unittest.TestCase):
             self.assertEqual(view.operations_table.columnCount(), 10)
             self.assertEqual(view.summary_table.columnCount(), 8)
             self.assertEqual(view.tabs.count(), 2)
+            self.assertEqual(view.supplier_tabs.count(), 2)
+            self.assertEqual(view.supplier_tabs.tabText(0), "Fournisseurs")
+            self.assertEqual(view.supplier_tabs.tabText(1), "Statistiques")
             self.assertEqual(view.btn_new_supplier.property("permission_key"), "official_supplier_create")
             self.assertEqual(view.btn_new_supplier.property("ui_element_type"), "action")
             self.assertEqual(view.btn_incoming.property("permission_key"), "official_supplier_operation_create")
             self.assertEqual(view.btn_import.property("permission_key"), "official_supplier_import")
             self.assertGreaterEqual(view.btn_new_supplier.minimumHeight(), 48)
             self.assertGreaterEqual(view.supplier_search.minimumHeight(), 46)
+
+            view.supplier_list.load_global_statistics()
+            self.assertEqual(view.lbl_global_in_weight.value_label.text(), "10.000 g")
+            self.assertEqual(view.lbl_global_out_weight.value_label.text(), "4.000 g")
+            self.assertIn("start_date", calls[-1])
+            self.assertIn("end_date", calls[-1])
         finally:
             view.deleteLater()
 

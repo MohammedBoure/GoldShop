@@ -89,6 +89,24 @@ class OfficialSupplierManagerTests(unittest.TestCase):
         self.assertIn("ELSE -oso.weight_g", query)
         self.assertEqual(params, (5, 2026, 2))
 
+    def test_totals_support_global_date_range_filters(self):
+        expected = {
+            "incoming_weight_g": Decimal("900.000"),
+            "outgoing_weight_g": Decimal("300.000"),
+            "net_weight_g": Decimal("600.000"),
+        }
+        cursor = ScriptedCursor(responses=[expected])
+        conn = FakeConnection(cursor)
+        manager = OfficialSupplierManager(FakeDB(conn))
+
+        totals = manager.get_totals(start_date="2026-01-01", end_date="2026-01-31")
+
+        query, params = cursor.executed[0]
+        self.assertEqual(totals, expected)
+        self.assertIn("DATE(operation_date) >= %s", query)
+        self.assertIn("DATE(operation_date) <= %s", query)
+        self.assertEqual(params, ("2026-01-01", "2026-01-31"))
+
     def test_parse_ps_dataframe_reads_date_weight_observation_rows(self):
         frame = pd.DataFrame(
             [
