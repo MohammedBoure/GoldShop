@@ -402,4 +402,4 @@ credit legacy بصريا ومعلوماتيا مع الحفاظ على 14 عمو
 - `ClientExcelTab` يجب أن يقرأ من قاعدة البيانات فقط عبر
   `manager.sales.get_excel_style_transactions_paginated`.
 - إن احتجت لدعم `Credit Client 2026.xls` كاملا، ابدأ من
-  `docs/credit-client-2026-coverage-plan.md` ثم طبق هذه الوثيقة لجزء الواجهة.
+  `docs/workflows/03-credit-client-2026-coverage-plan.md` ثم طبق هذه الوثيقة لجزء الواجهة.

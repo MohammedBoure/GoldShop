@@ -112,7 +112,7 @@
 عند استيراد دفتر Excel القديم، لا تعتبر المعاينة اعتمادا. يجب مراجعة كل
 قسم `LOCAL/IMPORT` والأسطر الغامضة وتصدير نتيجة المطابقة قبل النشر.
 الأوراق مثل `TPE` و`OR Casse` ليست موردين ولا تنشر في هذا الدفتر. راجع
-[Runbook نقل دفتر الموردين](supplier-legacy-import-cutover-runbook.md)
+[Runbook نقل دفتر الموردين](../workflows/08-supplier-legacy-import-cutover-runbook.md)
 قبل أي نقل فعلي.
 
 ## المالية والخزينة

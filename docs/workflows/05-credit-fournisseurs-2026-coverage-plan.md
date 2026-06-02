@@ -137,7 +137,7 @@
 ولا يجمع حركات تاريخية تفصيلية على أنها رصيد.
 
 إجراء التنفيذ الفعلي والموافقات والأدلة المطلوبة موثق في
-[`supplier-legacy-import-cutover-runbook.md`](supplier-legacy-import-cutover-runbook.md).
+[`08-supplier-legacy-import-cutover-runbook.md`](08-supplier-legacy-import-cutover-runbook.md).
 
 ## الفجوات المانعة للاستبدال
 

@@ -7,7 +7,7 @@
 
 ## القاعدة الحاكمة
 
-راجع التفاصيل في [versement-numbering-policy.md](versement-numbering-policy.md).
+راجع التفاصيل في [سياسة ترقيم versements](../domains/versements/01-numbering-policy.md).
 
 الخلاصة:
 

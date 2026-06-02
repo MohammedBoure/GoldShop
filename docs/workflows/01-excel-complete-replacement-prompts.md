@@ -88,13 +88,13 @@ Excel الموجودة في exel/ دون إدخال بيانات شخصية أو
 طبق خطة جعل GoldShop بديلا كاملا لجميع ملفات Excel في exel/.
 
 اقرأ أولا:
-- docs/excel-complete-replacement-prompts.md
-- docs/user-guide.md
-- docs/data-model.md
-- docs/development-and-testing.md
-- docs/production-readiness.md
-- docs/credit-fournisseurs-supplier-implementation-prompts.md
-- docs/supplier-legacy-import-cutover-runbook.md
+- docs/workflows/01-excel-complete-replacement-prompts.md
+- docs/official/01-user-guide.md
+- docs/official/08-data-model.md
+- docs/official/09-development-and-testing.md
+- docs/official/10-production-readiness.md
+- docs/workflows/07-credit-fournisseurs-supplier-implementation-prompts.md
+- docs/workflows/08-supplier-legacy-import-cutover-runbook.md
 
 نفذ المراحل X-00 إلى X-13 بالترتيب. كل مرحلة يجب أن تنتهي بتعديل محدود،
 اختبارات مناسبة، تحديث توثيق عند الحاجة، وcommit واحد. لا تنتقل إلى
@@ -717,7 +717,7 @@ docs(excel): add full cutover runbook
    - اختبارات reports.
    - اختبارات permissions.
    - full unittest إن كان ممكنا.
-5. حدث `production-readiness.md` بقرار الحالة.
+5. حدث `docs/official/10-production-readiness.md` بقرار الحالة.
 
 معايير الإعلان:
 - كل ملف Excel له status نهائي.

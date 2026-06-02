@@ -4,7 +4,7 @@
 
 هذه سلسلة prompts جاهزة لإعطائها إلى وكيل برمجي يعمل داخل مستودع
 GoldShop. هدفها تنفيذ الجزء الخاص **بالموردين** من خطة
-[تغطية ملف الموردين](credit-fournisseurs-2026-coverage-plan.md) بصورة
+[تغطية ملف الموردين](05-credit-fournisseurs-2026-coverage-plan.md) بصورة
 متدرجة قابلة للاختبار والمراجعة.
 
 لا تنفذ هذه السلسلة الدفاتر غير الخاصة بالموردين مثل `TPE`,
@@ -18,7 +18,7 @@ GoldShop. هدفها تنفيذ الجزء الخاص **بالموردين** م�
 2. أعط الوكيل prompt واحدا في كل مهمة، واتركه يكمل التعديل والاختبارات
    والـ commit قبل الانتقال إلى التالي.
 3. أرفق دائما الملف المرجعي
-   `docs/credit-fournisseurs-2026-coverage-plan.md` ضمن السياق.
+   `docs/workflows/05-credit-fournisseurs-2026-coverage-plan.md` ضمن السياق.
 4. لا تنفذ الاستيراد المعتمد على قاعدة المتجر الحقيقية قبل إنهاء
    المطابقة والنسخ الاحتياطي في `P-10`.
 5. إذا اتخذ التنفيذ قرارا تصميميا يختلف عن المقترح، يجب توثيق السبب
@@ -47,10 +47,10 @@ GoldShop. هدفها تنفيذ الجزء الخاص **بالموردين** م�
 
 ```text
 أنت تعمل داخل مشروع GoldShop. اقرأ أولا:
-- docs/credit-fournisseurs-2026-coverage-plan.md
-- docs/credit-fournisseurs-supplier-implementation-prompts.md
-- docs/data-model.md
-- docs/development-and-testing.md
+- docs/workflows/05-credit-fournisseurs-2026-coverage-plan.md
+- docs/workflows/07-credit-fournisseurs-supplier-implementation-prompts.md
+- docs/official/08-data-model.md
+- docs/official/09-development-and-testing.md
 
 النطاق في هذه المهمة هو دفتر الموردين فقط. لا تحول أوراق TPE أو OR Casse
 أو BONO أو الأصول/المصاريف العامة إلى SupplierTransactions. حافظ على
@@ -590,7 +590,7 @@ feat(suppliers): enforce audited supplier operation permissions
 
 نفذ الآتي:
 1. راجع جميع commits منذ P-00 مقابل متطلبات الموردين في
-   docs/credit-fournisseurs-2026-coverage-plan.md وحدد ما بقي غير مكتمل.
+   docs/workflows/05-credit-fournisseurs-2026-coverage-plan.md وحدد ما بقي غير مكتمل.
    أصلح النواقص الضرورية ضمن نطاق الموردين.
 2. أنشئ fixture مجهولا يمثل:
    - مورد عادي بوزن وأجرة وتسويات.
@@ -617,7 +617,7 @@ feat(suppliers): enforce audited supplier operation permissions
    - reconciliation وتوقيع نتيجة كل مورد.
    - publish على نسخة اختبار ثم التشغيل.
    - فترة تشغيل متواز وقرار جعل Excel read-only.
-7. حدث docs/data-model.md وuser-guide.md وproduction-readiness.md
+7. حدث docs/official/08-data-model.md وdocs/official/01-user-guide.md وdocs/official/10-production-readiness.md
    وREADME إن أصبح السلوك منفذا فعليا.
 
 شروط الإعلان أن جزء الموردين يغني عن Excel:
@@ -639,9 +639,9 @@ test(suppliers): verify legacy workbook replacement workflow
 
 ```text
 طبّق خطة تغطية جزء الموردين فقط من
-docs/credit-fournisseurs-2026-coverage-plan.md باتباع المراحل
+docs/workflows/05-credit-fournisseurs-2026-coverage-plan.md باتباع المراحل
 P-00 إلى P-10 في
-docs/credit-fournisseurs-supplier-implementation-prompts.md.
+docs/workflows/07-credit-fournisseurs-supplier-implementation-prompts.md.
 
 نفذ مرحلة واحدة في كل commit، ولا تتجاوز إلى المرحلة التالية قبل نجاح
 اختباراتها ومعايير قبولها. لا تستورد بيانات الملف الحقيقي إلى قاعدة

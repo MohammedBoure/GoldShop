@@ -117,4 +117,4 @@ python -m scripts.maintenance.analyze_supplier_workbook `
 يبقى التقرير baseline أداة نطاق أولي، ولا يعد بمفرده إذنا بنشر أي ورقة
 دون mapping واعتماد reconciliation من المستخدم المخول. خطوات نقل الملف
 الحقيقي والنسخ والاستعادة والقطع موثقة في
-`docs/supplier-legacy-import-cutover-runbook.md`.
+`docs/workflows/08-supplier-legacy-import-cutover-runbook.md`.

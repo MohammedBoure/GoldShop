@@ -51,7 +51,7 @@ python main.py
 python -m unittest discover -s test -t .
 ```
 
-راجع [test/README.md](../test/README.md) للتقسيم التفصيلي.
+راجع [test/README.md](../../test/README.md) للتقسيم التفصيلي.
 
 ## اختبارات MySQL الحقيقية
 
@@ -119,7 +119,7 @@ python -m coverage html
 3. حدث `TABLE_IMPORT_ORDER` إذا دخل الجدول في النسخ والاستعادة.
 4. أضف الفهارس التي تحتاجها الاستعلامات المستخدمة.
 5. أضف اختبارات تهيئة أو integration.
-6. حدث [نموذج البيانات](data-model.md).
+6. حدث [نموذج البيانات](08-data-model.md).
 
 ## البناء
 

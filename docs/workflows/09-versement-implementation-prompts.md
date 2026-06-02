@@ -12,9 +12,9 @@
 
 قبل تنفيذ أي prompt من هذه الوثيقة، راجع:
 
-- `docs/versement-numbering-policy.md`
-- `docs/versement-ui-correction-plan.md`
-- `docs/sales-and-versements.md`
+- `docs/domains/versements/01-numbering-policy.md`
+- `docs/domains/versements/02-ui-correction-plan.md`
+- `docs/official/02-sales-and-versements.md`
 
 ## قواعد عامة لكل prompts
 
@@ -562,10 +562,10 @@
 ```text
 بعد تنفيذ أي مرحلة، راجع:
 
-- `docs/versement-numbering-policy.md`
-- `docs/versement-ui-correction-plan.md`
-- `docs/sales-and-versements.md`
-- `docs/versement-implementation-prompts.md`
+- `docs/domains/versements/01-numbering-policy.md`
+- `docs/domains/versements/02-ui-correction-plan.md`
+- `docs/official/02-sales-and-versements.md`
+- `docs/workflows/09-versement-implementation-prompts.md`
 
 المطلوب:
 - إذا تغير قرار تجاري، حدث policy أولا.

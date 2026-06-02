@@ -75,14 +75,14 @@
 
 ```text
 طبق خطة إكمال GoldShop كتجربة شاشة لمس كاملة باتباع
-docs/touch-ux-completion-prompts.md.
+docs/workflows/10-touch-ux-completion-prompts.md.
 
 اقرأ أولا:
-- docs/touch-ux-completion-prompts.md
-- docs/excel-complete-replacement-prompts.md
-- docs/user-guide.md
-- docs/permissions-and-users.md
-- docs/development-and-testing.md
+- docs/workflows/10-touch-ux-completion-prompts.md
+- docs/workflows/01-excel-complete-replacement-prompts.md
+- docs/official/01-user-guide.md
+- docs/official/06-permissions-and-users.md
+- docs/official/09-development-and-testing.md
 
 نفذ prompts TUX-00 إلى TUX-16 بالترتيب. لا تكتف بإصلاح قاعدة البيانات:
 كل مسار يجب أن يكون قابلا للاستعمال من شاشة لمس، مع كيبورد/نمباد في
@@ -770,7 +770,7 @@ perf(ui): improve responsiveness for touch workflows
 يصدر قبل نجاحها أو توثيق النواقص.
 
 نفذ الآتي:
-1. أضف وثيقة `docs/touch-acceptance-checklist.md`.
+1. أضف وثيقة `docs/domains/touch/acceptance-checklist.md`.
 2. يجب أن تحتوي سيناريوهات:
    - تسجيل الدخول.
    - تغيير الحساب.

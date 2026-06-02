@@ -1,73 +1,35 @@
-# وثائق GoldShop
+# GoldShop Documentation
 
-هذا المجلد هو المرجع التشغيلي والتقني لتطبيق GoldShop. توثق الملفات
-السلوك الموجود في الكود، وتفصل بين الوظائف المنفذة والتصاميم المطلوبة قبل
-التشغيل التجاري. آخر تحديث لتصميم `VERSEMENT` المطلوب: **2026-06-01**.
+تم تنظيم التوثيق إلى ثلاثة مسارات حتى يكون من السهل معرفة ما هو توثيق رسمي ثابت وما هو مسار عمل مؤقت أو خطة تنفيذ.
 
-## مسار القراءة
+## Structure
 
-| القارئ | ابدأ من | ثم اقرأ |
-| --- | --- | --- |
-| مستخدم المحل | [دليل المستخدم](user-guide.md) | [المبيعات والدفعات](sales-and-versements.md) |
-| مسؤول التثبيت | [التثبيت والإعداد](installation-and-configuration.md) | [النسخ والتشغيل](backup-and-operations.md) |
-| مسؤول الوصول والصلاحيات | [الويب والأمان](web-api-and-security.md)، [المستخدمون والصلاحيات](permissions-and-users.md) | [جاهزية الإنتاج](production-readiness.md) |
-| مطور | [المعمارية](architecture.md) | [نموذج البيانات](data-model.md)، [التطوير والاختبارات](development-and-testing.md) |
-
-## الفهرس
-
-| الملف | الهدف |
+| Folder | Purpose |
 | --- | --- |
-| [installation-and-configuration.md](installation-and-configuration.md) | تثبيت البيئة، إعداد MySQL، `config.json`، الطابعات وبناء الإصدار التنفيذي |
-| [user-guide.md](user-guide.md) | شرح أقسام الواجهة وسير العمل اليومي في المحل |
-| [sales-and-versements.md](sales-and-versements.md) | التصميم المطلوب لفصل `FACTURE` عن عملية `VERSEMENT` ودفعاتها الداخلية |
-| [versement-numbering-policy.md](versement-numbering-policy.md) | السياسة الجديدة المطلوبة لترقيم `FACTURE` و`VERSEMENT` كسلاسل مستقلة |
-| [versement-ui-correction-plan.md](versement-ui-correction-plan.md) | خطة الواجهات المطلوبة لعرض `FACTURE`, `VERSEMENT`, و`PAIEMENT_VERSEMENT` بدون خلط |
-| [excel-complete-replacement-prompts.md](excel-complete-replacement-prompts.md) | Prompts وخطة قبول لجعل GoldShop بديلا كاملا لكل ملفات Excel داخل `exel/` |
-| [excel-full-coverage-gaps.md](excel-full-coverage-gaps.md) | Gap matrix عملي يحدد النواقص الدقيقة في قاعدة البيانات والواجهات والتقارير قبل إعلان تغطية Excel بالكامل |
-| [credit-client-2026-coverage-plan.md](credit-client-2026-coverage-plan.md) | خطة إضافة تغطية كاملة لملف `Credit Client 2026.xls`: قاعدة البيانات، الاستيراد، المطابقة، الواجهة، التقارير والقطع عن Excel |
-| [touch-ux-completion-prompts.md](touch-ux-completion-prompts.md) | Prompts لإكمال تجربة البرنامج على شاشة لمس مع حوارات كبيرة وكيبورد/نمباد داخل الحوارات |
-| [touch-dialog-gap-inventory.md](touch-dialog-gap-inventory.md) | طريقة جرد حوارات الواجهة وتصنيف نواقص الكيبورد/النمباد/التمرير والتأكيدات لشاشة اللمس |
-| [touch-design-system.md](touch-design-system.md) | ثوابت ودوال تصميم موحدة لأزرار وحقول وجداول شاشة اللمس |
-| [touch-dialog-foundation.md](touch-dialog-foundation.md) | قاعدة `TouchDialogMixin` للكيبورد والنمباد والfooter وتتبع الإغلاق في الحوارات |
-| [touch-auth-workflow.md](touch-auth-workflow.md) | تجربة تسجيل الدخول وتبديل الحسابات على شاشة لمس وحالات الحساب المحفوظ |
-| [touch-pos-workflow.md](touch-pos-workflow.md) | تجربة نقطة البيع على شاشة لمس وأزرار السلة والخصم والدفع |
-| [touch-clients-versements.md](touch-clients-versements.md) | تجربة العملاء والدفعات والرصيد المتاح من شاشة لمس |
-| [touch-inventory-product-entry.md](touch-inventory-product-entry.md) | Touch-first inventory product entry, numpad buttons, supplier receipt confirmation, and after-save options |
-| [touch-supplier-ledger.md](touch-supplier-ledger.md) | Touch-first supplier ledger workflows, receipt and settlement summaries, import mapping messages, and statement controls |
-| [touch-repair-workflow.md](touch-repair-workflow.md) | Touch-first repair and artisan workflow, status confirmations, delivery payment summary, and repair receipt path |
-| [touch-finance-workflows.md](touch-finance-workflows.md) | Touch-first expense, transfer, cashbox movement, and close-session confirmations |
-| [touch-legacy-import-wizard.md](touch-legacy-import-wizard.md) | Touch wizard for legacy Excel staging, mapping, reconciliation, publication guards, and export |
-| [touch-report-export-workflows.md](touch-report-export-workflows.md) | Touch report catalog, financial filters, XLSX/PDF export, print retry messages, and empty report states |
-| [touch-settings-permissions.md](touch-settings-permissions.md) | Touch settings and permissions management, sensitive permission confirmations, and masked secret fields |
-| [credit-fournisseurs-2026-coverage-plan.md](credit-fournisseurs-2026-coverage-plan.md) | تحليل ملف موردين Excel وخطة تغطيته الكاملة والهجرة والمطابقة |
-| [credit-fournisseurs-supplier-implementation-prompts.md](credit-fournisseurs-supplier-implementation-prompts.md) | Prompts متسلسلة لتنفيذ تغطية قسم الموردين من ملف Excel بصورة مدققة |
-| [credit-fournisseurs-supplier-baseline.md](credit-fournisseurs-supplier-baseline.md) | Baseline القراءة فقط ومحلل نطاق أوراق الموردين في ملف Excel |
-| [supplier-legacy-import-cutover-runbook.md](supplier-legacy-import-cutover-runbook.md) | خطوات backup وmapping والمطابقة والنشر والقطع الآمن عن Excel لدفتر الموردين |
-| [architecture.md](architecture.md) | مكونات التطبيق وتدفق التشغيل والملفات الرئيسة |
-| [data-model.md](data-model.md) | الجداول الأساسية والعلاقات والحالات المستخدمة |
-| [web-api-and-security.md](web-api-and-security.md) | واجهة الويب، API، الحماية، اللغات وDuckDNS |
-| [permissions-and-users.md](permissions-and-users.md) | حسابات سطح المكتب وشجرة الصلاحيات والملفات الجاهزة |
-| [backup-and-operations.md](backup-and-operations.md) | النسخ الاحتياطي، الأرشيف، السجلات والصيانة |
-| [development-and-testing.md](development-and-testing.md) | تنظيم الكود، الاختبارات، البناء وإرشادات التغيير |
-| [production-readiness.md](production-readiness.md) | قائمة تحقق ومخاطر يجب إغلاقها قبل نشر فعلي |
+| [official/](official/README.md) | التوثيق الفعلي للبرنامج: التشغيل، المستخدم، قاعدة البيانات، الصلاحيات، الاختبارات، وجاهزية الإنتاج. |
+| [domains/](domains/README.md) | توثيق متخصص حسب مجال داخل البرنامج مثل `versements` وتجربة شاشة اللمس. |
+| [workflows/](workflows/README.md) | وثائق سير العمل المؤقتة، خطط التنفيذ، prompts، وملفات gap analysis. الملفات هنا مرقمة حسب ترتيب العمل. |
+| [dev/](dev/) | ملفات مساعدة للتطوير مثل رسائل commit محفوظة مؤقتا. |
 
-## مصادر الحقيقة في الكود
+## Quick Access
 
-| الموضوع | الملف الرئيس |
+| Need | Start Here |
 | --- | --- |
-| بدء التطبيق | `main.py` |
-| واجهة الويب وAPI | `app.py` |
-| إعدادات ملف JSON | `config.py`, `ui/widgets/settings/settings_tab.py` |
-| اتصال MySQL وتهيئة المخطط | `database/base/connection.py`, `database/base/schema_initializer.py` |
-| المبيعات | `database/sales_manager/` |
-| الدفعات وترقيم الوثائق | `database/client_payment_manager.py`, `database/versement_operations.py` |
-| الطباعة وPDF | `ui/tools/invoice_generator.py`, `ui/tools/print_functions.py` |
-| الصلاحيات | `permissions_catalog.py`, `permission_profiles.py` |
-| النسخ الاحتياطي | `database/base/backup_manager.py`, `database/auto_backup_worker.py` |
-| الاختبارات | `test/README.md` |
+| استخدام البرنامج يوميا | [official/01-user-guide.md](official/01-user-guide.md) |
+| المبيعات، الفواتير، والدفعات | [official/02-sales-and-versements.md](official/02-sales-and-versements.md) |
+| تثبيت وتشغيل النظام | [official/03-installation-and-configuration.md](official/03-installation-and-configuration.md) |
+| النسخ الاحتياطي والتشغيل | [official/04-backup-and-operations.md](official/04-backup-and-operations.md) |
+| الصلاحيات والمستخدمون | [official/06-permissions-and-users.md](official/06-permissions-and-users.md) |
+| نموذج قاعدة البيانات | [official/08-data-model.md](official/08-data-model.md) |
+| التطوير والاختبارات | [official/09-development-and-testing.md](official/09-development-and-testing.md) |
+| جاهزية الإنتاج | [official/10-production-readiness.md](official/10-production-readiness.md) |
+| سياسة ترقيم versements | [domains/versements/01-numbering-policy.md](domains/versements/01-numbering-policy.md) |
+| تجربة شاشة اللمس | [domains/touch/README.md](domains/touch/README.md) |
+| تغطية ملفات Excel والنواقص | [workflows/02-excel-full-coverage-gaps.md](workflows/02-excel-full-coverage-gaps.md) |
 
-## مبدأ التوثيق
+## Rules
 
-لا تعتبر عبارة في هذه الوثائق ضمانا قانونيا أو محاسبيا. التطبيق يتعامل مع
-عمليات الذهب والمخزون والديون، لكن مالك المتجر مسؤول عن التحقق من المتطلبات
-القانونية والضريبية المحلية، وعن النسخ الاحتياطي وأمان الوصول والبيانات.
+- ضع وثائق البرنامج المعتمدة في `official/`.
+- ضع خطط التنفيذ المؤقتة وprompts وrunbooks داخل `workflows/` مع رقم ترتيبي في بداية الاسم.
+- ضع الوثائق المتخصصة التي تخص مجالا واحدا داخل `domains/<domain>/`.
+- عند انتقال وثيقة مؤقتة إلى سياسة معتمدة، انقلها من `workflows/` إلى `official/` أو `domains/` حسب مكانها الطبيعي.
