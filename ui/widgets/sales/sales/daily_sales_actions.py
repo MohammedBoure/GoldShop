@@ -881,7 +881,7 @@ class DailySalesActions:
             btn.setToolTip(tooltip)
             btn.setEnabled(enabled)
             if enabled:
-                btn.clicked.connect(callback)
+                btn.clicked.connect(lambda _checked=False, cb=callback: cb())
             return btn
 
         bl.addWidget(make_btn(

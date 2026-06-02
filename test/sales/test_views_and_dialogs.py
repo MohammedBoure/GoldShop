@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QDateTime, Qt
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QDialog
+from PySide6.QtWidgets import QApplication, QDialog, QPushButton
 
 try:
     import qtawesome  # noqa: F401
@@ -218,6 +218,32 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
         DailySalesActions.print_versement_receipt(view, 321)
 
         view.print_versement_document_receipt.assert_called_once_with(88)
+
+    def test_daily_sales_action_button_preserves_sale_row_on_click(self):
+        sale = {
+            "id": 99,
+            "activity_document_type": "VERSEMENT",
+            "versement_type": "VERSEMENT_PRODUIT",
+            "client_id": 2,
+            "client_name": "Aya",
+        }
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.print_sale = MagicMock()
+        view.show_versement_history = MagicMock()
+        view._print_versement_action_receipt = MagicMock()
+        view.withdraw_free_versement = MagicMock()
+
+        widget = DailySalesActions._build_action_buttons(view, sale)
+        self.addCleanup(widget.deleteLater)
+        print_buttons = [
+            button for button in widget.findChildren(QPushButton)
+            if button.toolTip() == "Imprimer Bon de Versement"
+        ]
+
+        self.assertEqual(len(print_buttons), 1)
+        print_buttons[0].click()
+
+        view._print_versement_action_receipt.assert_called_once_with(sale)
 
     def test_print_free_versement_receipt_uses_free_receipt_template(self):
         payment = {
