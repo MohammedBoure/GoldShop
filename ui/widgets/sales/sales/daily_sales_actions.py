@@ -34,6 +34,14 @@ PRODUCT_VERSEMENT_DOCUMENT_TYPE = "VERSEMENT_PRODUIT"
 VERSEMENT_DOCUMENT_TYPE = "VERSEMENT"
 FACTURE_DOCUMENT_TYPE = "FACTURE"
 CREDIT_CLIENT_DOCUMENT_TYPE = "CREDIT_CLIENT"
+FREE_VERSEMENT_ALIASES = {
+    FREE_VERSEMENT_DOCUMENT_TYPE,
+    "FREE",
+    "LIBRE",
+    "POIDS",
+    "WEIGHT",
+    "VERSEMENT_POIDS",
+}
 TOP_LEVEL_VERSEMENT_TYPES = {
     PRODUCT_VERSEMENT_DOCUMENT_TYPE,
     FREE_VERSEMENT_DOCUMENT_TYPE,
@@ -42,6 +50,7 @@ PRODUCT_VERSEMENT_PAYMENT_TYPES = {
     "ACOMPTE_PRODUIT",
     "PAIEMENT_FACTURE",
     "VERSEMENT_PRODUIT",
+    "PRODUCT",
     "CORRECTION_ADMIN",
 }
 CREDIT_DOCUMENT_TYPES = {"CREDIT_CLIENT"}
@@ -94,7 +103,7 @@ class DailySalesActions:
 
         document_type = str(row.get("activity_document_type") or row.get("document_type") or "").upper()
         if document_type == VERSEMENT_DOCUMENT_TYPE:
-            for key in ("versement_id", "source_id", "id"):
+            for key in ("versement_id", "source_id"):
                 value = cls._positive_id(row.get(key))
                 if value:
                     return value
@@ -650,9 +659,9 @@ class DailySalesActions:
         payment_type = str(row.get("payment_type") or "").upper()
         return (
             bool(row.get("is_free_versement_activity"))
-            or (document_type == VERSEMENT_DOCUMENT_TYPE and versement_type == FREE_VERSEMENT_DOCUMENT_TYPE)
-            or document_type == FREE_VERSEMENT_DOCUMENT_TYPE
-            or payment_type == FREE_VERSEMENT_DOCUMENT_TYPE
+            or (document_type == VERSEMENT_DOCUMENT_TYPE and versement_type in FREE_VERSEMENT_ALIASES)
+            or document_type in FREE_VERSEMENT_ALIASES
+            or payment_type in FREE_VERSEMENT_ALIASES
         )
 
     @staticmethod
@@ -691,6 +700,7 @@ class DailySalesActions:
         document_type = str(payment.get("document_type") or "").upper()
         activity_document_type = str(payment.get("activity_document_type") or "").upper()
         payment_type = str(payment.get("payment_type") or "").upper()
+        versement_type = str(payment.get("versement_type") or "").upper()
         if document_type in CREDIT_DOCUMENT_TYPES or payment_type in CREDIT_PAYMENT_TYPES:
             return False
         if (
@@ -703,9 +713,13 @@ class DailySalesActions:
             return False
         if bool(payment.get("is_free_versement_activity")):
             return True
-        if activity_document_type == FREE_VERSEMENT_DOCUMENT_TYPE:
+        if activity_document_type in FREE_VERSEMENT_ALIASES:
             return True
-        if document_type == FREE_VERSEMENT_DOCUMENT_TYPE or payment_type == FREE_VERSEMENT_DOCUMENT_TYPE:
+        if (
+            document_type in FREE_VERSEMENT_ALIASES
+            or payment_type in FREE_VERSEMENT_ALIASES
+            or versement_type in FREE_VERSEMENT_ALIASES
+        ):
             return True
 
         number = str(payment.get("receipt_number") or payment.get("operation_number") or "").upper()
@@ -789,7 +803,7 @@ class DailySalesActions:
         is_credit_document = document_type == CREDIT_CLIENT_DOCUMENT_TYPE
         is_payment_activity = bool(sale.get("is_payment_activity")) or is_versement_document
         is_free_versement = self._is_free_versement_activity(sale)
-        has_printable_versement = bool(versement_id) and (is_versement_document or bool(sale.get("source_versement_id")))
+        has_printable_versement = is_versement_document or bool(sale.get("source_versement_id"))
         has_product_versement = False if is_free_versement else self._sale_row_has_product_versement(sale)
 
         btn_widget = QWidget()
@@ -839,8 +853,8 @@ class DailySalesActions:
                 "fa5s.file-invoice-dollar",
                 "#16a085" if versement_type == FREE_VERSEMENT_DOCUMENT_TYPE else "#8e44ad",
                 tooltip,
-                lambda vid=versement_id: self.print_versement_document_receipt(vid),
-                enabled=has_printable_versement and bool(versement_id),
+                lambda row=dict(sale): self.print_versement_document_receipt(row),
+                enabled=has_printable_versement,
             ))
             if versement_type == FREE_VERSEMENT_DOCUMENT_TYPE:
                 bl.addWidget(make_btn(
@@ -884,7 +898,7 @@ class DailySalesActions:
             ))
             return btn_widget
         product_versement_callback = (
-            (lambda vid=versement_id: self.print_versement_document_receipt(vid))
+            (lambda row=dict(sale): self.print_versement_document_receipt(row))
             if versement_id
             else (lambda sid=sale_id: self.print_versement_receipt(sid))
         )
@@ -1026,16 +1040,39 @@ class DailySalesActions:
                 QMessageBox.critical(self, "Erreur d'impression", str(e))
 
     def print_versement_document_receipt(self, versement_id: int):
+        row = dict(versement_id) if isinstance(versement_id, dict) else None
+        if row is not None:
+            versement_id = self._printable_versement_id_from_row(row)
+        else:
+            row = None
         try:
             versement_id = int(versement_id or 0)
         except (TypeError, ValueError):
             versement_id = 0
         if versement_id <= 0:
+            if row:
+                if self._is_free_versement_payment(row):
+                    self.print_free_versement_receipt(row)
+                    return
+                sale_id = self._positive_id(row.get("sale_id") or row.get("linked_sale_id"))
+                if not sale_id and str(row.get("activity_document_type") or "").upper() == PRODUCT_VERSEMENT_DOCUMENT_TYPE:
+                    sale_id = self._positive_id(row.get("id") or row.get("source_id"))
+                if sale_id:
+                    self.print_versement_receipt(sale_id)
+                    return
             QMessageBox.information(self, "Bon de Versement", "Aucun versement imprimable n'est lie a cette ligne.")
             return
 
         details = self.manager.sales.get_versement_details(versement_id)
         if not details:
+            if row and self._is_free_versement_payment(row):
+                self.print_free_versement_receipt(row)
+                return
+            if row:
+                sale_id = self._positive_id(row.get("sale_id") or row.get("linked_sale_id"))
+                if sale_id:
+                    self.print_versement_receipt(sale_id)
+                    return
             QMessageBox.information(self, "Bon de Versement", "Versement introuvable.")
             return
 
@@ -1233,6 +1270,11 @@ class DailySalesActions:
     def print_free_versement_receipt(self, payment_row: dict):
         payment = dict(payment_row or {})
         if not self._is_free_versement_payment(payment):
+            versement_type = str(payment.get("versement_type") or "").upper()
+            versement_id = self._printable_versement_id_from_row(payment)
+            if versement_id and versement_type in FREE_VERSEMENT_ALIASES:
+                self.print_versement_document_receipt(versement_id)
+                return
             sale_id = None
             for candidate in (
                 payment.get('sale_id'),

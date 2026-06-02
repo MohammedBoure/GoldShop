@@ -287,6 +287,39 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
         self.assertEqual(data["versements"][0]["amount"], 7000)
         self.assertEqual(data["versements"][0]["operation_number"], "VL-000045")
 
+    def test_print_versement_document_receipt_falls_back_to_free_row_data(self):
+        payment = {
+            "id": 45,
+            "client_id": 2,
+            "client_name": "Aya",
+            "phone": "0555",
+            "activity_document_type": "VERSEMENT",
+            "versement_type": "VERSEMENT_LIBRE",
+            "operation_number": "VL-000045",
+            "display_paid_amount": 7000,
+            "remaining_amount": 7000,
+        }
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.manager = SimpleNamespace()
+
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "ui.widgets.sales.sales.daily_sales_actions.PdfHelper.load_pdf_config",
+            return_value=({"invoice_path": directory}, {}),
+        ), patch(
+            "ui.widgets.sales.sales.daily_sales_actions.ReceiptGenerator.generate_global_versement_receipt",
+            return_value=os.path.join(directory, "free.pdf"),
+        ) as generate, patch(
+            "ui.widgets.sales.sales.daily_sales_actions.QDesktopServices.openUrl",
+        ), patch(
+            "ui.widgets.sales.sales.daily_sales_actions.QMessageBox.information",
+        ) as information:
+            DailySalesActions.print_versement_document_receipt(view, payment)
+
+        information.assert_not_called()
+        data = generate.call_args.args[0]
+        self.assertEqual(data["customer_name"], "Aya")
+        self.assertEqual(data["versements"][0]["document_type"], "VERSEMENT_LIBRE")
+
     def test_print_free_versement_receipt_accepts_legacy_vrs_free_row_with_zero_links(self):
         payment = {
             "id": 46,
@@ -336,6 +369,25 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
 
         with patch("ui.widgets.sales.sales.daily_sales_actions.QMessageBox.information") as information:
             DailySalesActions.print_free_versement_receipt(view, payment)
+
+        view.print_versement_receipt.assert_called_once_with(321)
+        information.assert_not_called()
+
+    def test_print_versement_document_receipt_routes_product_activity_to_sale_receipt(self):
+        payment = {
+            "id": 321,
+            "client_id": 2,
+            "client_name": "Aya",
+            "activity_document_type": "VERSEMENT_PRODUIT",
+            "is_payment_activity": True,
+            "amount": 5000,
+        }
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.manager = SimpleNamespace()
+        view.print_versement_receipt = MagicMock()
+
+        with patch("ui.widgets.sales.sales.daily_sales_actions.QMessageBox.information") as information:
+            DailySalesActions.print_versement_document_receipt(view, payment)
 
         view.print_versement_receipt.assert_called_once_with(321)
         information.assert_not_called()
