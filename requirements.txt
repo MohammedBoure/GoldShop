@@ -4,6 +4,8 @@ mysql-connector-python
 python-dotenv
 SQLAlchemy
 pandas
+xlrd
+openpyxl
 qtawesome
 pyautogui
 requests
