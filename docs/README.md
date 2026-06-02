@@ -23,6 +23,7 @@
 | [versement-numbering-policy.md](versement-numbering-policy.md) | السياسة الجديدة المطلوبة لترقيم `FACTURE` و`VERSEMENT` كسلاسل مستقلة |
 | [versement-ui-correction-plan.md](versement-ui-correction-plan.md) | خطة الواجهات المطلوبة لعرض `FACTURE`, `VERSEMENT`, و`PAIEMENT_VERSEMENT` بدون خلط |
 | [excel-complete-replacement-prompts.md](excel-complete-replacement-prompts.md) | Prompts وخطة قبول لجعل GoldShop بديلا كاملا لكل ملفات Excel داخل `exel/` |
+| [excel-full-coverage-gaps.md](excel-full-coverage-gaps.md) | Gap matrix عملي يحدد النواقص الدقيقة في قاعدة البيانات والواجهات والتقارير قبل إعلان تغطية Excel بالكامل |
 | [credit-client-2026-coverage-plan.md](credit-client-2026-coverage-plan.md) | خطة إضافة تغطية كاملة لملف `Credit Client 2026.xls`: قاعدة البيانات، الاستيراد، المطابقة، الواجهة، التقارير والقطع عن Excel |
 | [touch-ux-completion-prompts.md](touch-ux-completion-prompts.md) | Prompts لإكمال تجربة البرنامج على شاشة لمس مع حوارات كبيرة وكيبورد/نمباد داخل الحوارات |
 | [touch-dialog-gap-inventory.md](touch-dialog-gap-inventory.md) | طريقة جرد حوارات الواجهة وتصنيف نواقص الكيبورد/النمباد/التمرير والتأكيدات لشاشة اللمس |
