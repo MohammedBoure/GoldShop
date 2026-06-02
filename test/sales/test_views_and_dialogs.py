@@ -205,6 +205,20 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
         self.assertEqual(data["remaining_amount"], 15000)
         self.assertEqual(data["remaining_weight"], 1.5)
 
+    def test_print_versement_receipt_uses_source_versement_id_for_linked_sale(self):
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.manager = SimpleNamespace(
+            sales=SimpleNamespace(get_sale_details=MagicMock(return_value={
+                "id": 321,
+                "source_versement_id": 88,
+            })),
+        )
+        view.print_versement_document_receipt = MagicMock()
+
+        DailySalesActions.print_versement_receipt(view, 321)
+
+        view.print_versement_document_receipt.assert_called_once_with(88)
+
     def test_print_free_versement_receipt_uses_free_receipt_template(self):
         payment = {
             "id": 44,

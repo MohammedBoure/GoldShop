@@ -159,6 +159,24 @@ class DailySalesActivityTests(unittest.TestCase):
         self.assertEqual([payment["id"] for payment in product_payments], [1, 4])
         self.assertFalse(DailySalesActions._sale_row_has_product_versement({"product_versement_count": 0}))
         self.assertTrue(DailySalesActions._sale_row_has_product_versement({"product_versement_count": 1}))
+        self.assertTrue(DailySalesActions._sale_row_has_product_versement({"source_versement_id": 77}))
+        self.assertEqual(
+            DailySalesActions._printable_versement_id_from_row({
+                "activity_document_type": "FACTURE",
+                "id": 321,
+                "source_versement_id": 77,
+            }),
+            77,
+        )
+        self.assertEqual(
+            DailySalesActions._printable_versement_id_from_row({
+                "activity_document_type": "VERSEMENT",
+                "id": 88,
+                "source_id": 88,
+                "versement_id": 88,
+            }),
+            88,
+        )
 
     def test_activity_query_clamps_excessive_page_size_and_negative_offset(self):
         cursor = ScriptedCursor(responses=[[]])

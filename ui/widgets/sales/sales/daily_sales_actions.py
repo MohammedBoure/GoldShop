@@ -79,6 +79,32 @@ class DailySalesActions:
                 return f"V-{sequence:06d}"
         return raw
 
+    @staticmethod
+    def _positive_id(value) -> int | None:
+        try:
+            value = int(value or 0)
+        except (TypeError, ValueError):
+            return None
+        return value if value > 0 else None
+
+    @classmethod
+    def _printable_versement_id_from_row(cls, row: dict) -> int | None:
+        if not row:
+            return None
+
+        document_type = str(row.get("activity_document_type") or row.get("document_type") or "").upper()
+        if document_type == VERSEMENT_DOCUMENT_TYPE:
+            for key in ("versement_id", "source_id", "id"):
+                value = cls._positive_id(row.get(key))
+                if value:
+                    return value
+
+        for key in ("source_versement_id", "client_versement_id", "linked_versement_id"):
+            value = cls._positive_id(row.get(key))
+            if value:
+                return value
+        return None
+
     def load_sales(self, reset=True):
         if getattr(self, "is_loading_sales", False):
             return
@@ -179,7 +205,7 @@ class DailySalesActions:
         it_id.setData(Qt.UserRole, sale_id)
         it_id.setData(Qt.UserRole + 1, document_type)
         it_id.setData(Qt.UserRole + 2, sale.get('client_id'))
-        it_id.setData(Qt.UserRole + 3, sale.get('versement_id') or sale.get('source_id') or sale_id)
+        it_id.setData(Qt.UserRole + 3, self._printable_versement_id_from_row(sale) or "")
         it_id.setData(Qt.UserRole + 4, versement_type)
         it_id.setTextAlignment(Qt.AlignCenter)
         if is_free_versement:
@@ -736,6 +762,8 @@ class DailySalesActions:
     def _sale_row_has_product_versement(sale: dict) -> bool:
         document_type = str(sale.get("activity_document_type") or sale.get("document_type") or "").upper()
         versement_type = str(sale.get("versement_type") or "").upper()
+        if DailySalesActions._positive_id(sale.get("source_versement_id")):
+            return True
         if document_type == VERSEMENT_DOCUMENT_TYPE and versement_type in {
             PRODUCT_VERSEMENT_DOCUMENT_TYPE,
         }:
@@ -756,12 +784,12 @@ class DailySalesActions:
         sale_id = sale['id']
         document_type = str(sale.get("activity_document_type") or sale.get("document_type") or FACTURE_DOCUMENT_TYPE).upper()
         versement_type = str(sale.get("versement_type") or "").upper()
-        versement_id = sale.get("versement_id") or sale.get("source_id") or sale_id
+        versement_id = self._printable_versement_id_from_row(sale)
         is_versement_document = document_type == VERSEMENT_DOCUMENT_TYPE
         is_credit_document = document_type == CREDIT_CLIENT_DOCUMENT_TYPE
         is_payment_activity = bool(sale.get("is_payment_activity")) or is_versement_document
         is_free_versement = self._is_free_versement_activity(sale)
-        has_printable_versement = is_versement_document or is_free_versement
+        has_printable_versement = bool(versement_id) and (is_versement_document or bool(sale.get("source_versement_id")))
         has_product_versement = False if is_free_versement else self._sale_row_has_product_versement(sale)
 
         btn_widget = QWidget()
@@ -855,12 +883,17 @@ class DailySalesActions:
                 enabled=self._free_available_amount(sale) > 0.05,
             ))
             return btn_widget
+        product_versement_callback = (
+            (lambda vid=versement_id: self.print_versement_document_receipt(vid))
+            if versement_id
+            else (lambda sid=sale_id: self.print_versement_receipt(sid))
+        )
         bl.addWidget(make_btn("fa5s.list-ul", "#f39c12", "Détails des Versements", lambda: self.show_payment_history(sale_id)))
         bl.addWidget(make_btn(
             "fa5s.file-invoice-dollar",
             "#8e44ad",
             "Imprimer Bon de Versement produit" if has_product_versement else "Aucun versement produit a imprimer",
-            lambda: self.print_versement_receipt(sale_id),
+            product_versement_callback,
             enabled=has_product_versement,
         ))
         bl.addWidget(make_btn("fa5s.undo", "#e74c3c", "Annuler la vente", lambda: self.retour_sale(sale_id)))
@@ -1131,6 +1164,11 @@ class DailySalesActions:
     def print_versement_receipt(self, sale_id: int):
         details = self.manager.sales.get_sale_details(sale_id)
         if not details: return
+        source_versement_id = self._positive_id(details.get("source_versement_id"))
+        if source_versement_id:
+            self.print_versement_document_receipt(source_versement_id)
+            return
+
         product_versements = self._product_versement_history(details.get('payments_history', []))
         if not product_versements:
             QMessageBox.information(
