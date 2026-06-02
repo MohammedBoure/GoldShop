@@ -600,6 +600,32 @@ class ClientCommandSchemaTests(unittest.TestCase):
 
 
 class SupplierOperationLedgerSchemaTests(unittest.TestCase):
+    def test_schema_defines_official_supplier_operations(self):
+        partner_sql = "\n".join(PARTNER_TABLE_QUERIES)
+
+        self.assertIn("CREATE TABLE IF NOT EXISTS OfficialSuppliers", partner_sql)
+        self.assertIn("supplier_id INT NULL", partner_sql)
+        self.assertIn("official_code VARCHAR(50) NULL", partner_sql)
+        self.assertIn("tax_identifier VARCHAR(80) NULL", partner_sql)
+        self.assertIn("uq_official_suppliers_code", partner_sql)
+
+        self.assertIn("CREATE TABLE IF NOT EXISTS OfficialSupplierOperations", partner_sql)
+        self.assertIn("operation_type ENUM('INCOMING', 'OUTGOING') NOT NULL", partner_sql)
+        self.assertIn("weight_g DECIMAL(15, 3) NOT NULL DEFAULT 0", partner_sql)
+        self.assertIn("amount_da DECIMAL(15, 2) NOT NULL DEFAULT 0", partner_sql)
+        self.assertIn("unit_price_per_gram DECIMAL(15, 2)", partner_sql)
+        self.assertIn("source_kind ENUM('MANUAL', 'IMPORT', 'SALE', 'ADJUSTMENT')", partner_sql)
+        self.assertIn("idx_official_supplier_ops_supplier_date", partner_sql)
+        self.assertIn("idx_official_supplier_ops_type_date", partner_sql)
+        self.assertIn("idx_official_supplier_ops_month", partner_sql)
+
+    def test_backup_restore_order_respects_official_supplier_dependencies(self):
+        self.assertLess(TABLE_IMPORT_ORDER.index("Suppliers"), TABLE_IMPORT_ORDER.index("OfficialSuppliers"))
+        self.assertLess(
+            TABLE_IMPORT_ORDER.index("OfficialSuppliers"),
+            TABLE_IMPORT_ORDER.index("OfficialSupplierOperations"),
+        )
+
     def test_schema_defines_account_operation_lines_and_non_destructive_transaction_links(self):
         partner_sql = "\n".join(PARTNER_TABLE_QUERIES)
         treasury_sql = "\n".join(TREASURY_SESSION_TABLE_QUERIES)

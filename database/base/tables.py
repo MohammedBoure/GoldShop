@@ -172,6 +172,55 @@ PARTNER_TABLE_QUERIES = [
         FOREIGN KEY (supplier_id) REFERENCES Suppliers(id) ON DELETE CASCADE,
         FOREIGN KEY (reference_metal_type_id) REFERENCES MetalTypes(id)
     );""",
+    """CREATE TABLE IF NOT EXISTS OfficialSuppliers (
+        id INT PRIMARY KEY AUTO_INCREMENT,
+        supplier_id INT NULL,
+        official_code VARCHAR(50) NULL,
+        name VARCHAR(150) NOT NULL,
+        phone VARCHAR(50) NULL,
+        tax_identifier VARCHAR(80) NULL,
+        register_number VARCHAR(80) NULL,
+        address TEXT NULL,
+        notes TEXT NULL,
+        is_active BOOLEAN DEFAULT TRUE,
+        created_by_user_id INT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uq_official_suppliers_code (official_code),
+        UNIQUE KEY uq_official_suppliers_supplier (supplier_id),
+        KEY idx_official_suppliers_name (name),
+        FOREIGN KEY (supplier_id) REFERENCES Suppliers(id) ON DELETE SET NULL,
+        FOREIGN KEY (created_by_user_id) REFERENCES Users(id) ON DELETE SET NULL
+    );""",
+    """CREATE TABLE IF NOT EXISTS OfficialSupplierOperations (
+        id BIGINT PRIMARY KEY AUTO_INCREMENT,
+        official_supplier_id INT NOT NULL,
+        operation_date DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        operation_type ENUM('INCOMING', 'OUTGOING') NOT NULL,
+        metal_type_id INT NULL,
+        weight_g DECIMAL(15, 3) NOT NULL DEFAULT 0,
+        amount_da DECIMAL(15, 2) NOT NULL DEFAULT 0,
+        unit_price_per_gram DECIMAL(15, 2)
+            GENERATED ALWAYS AS (
+                CASE
+                    WHEN weight_g <> 0 THEN amount_da / weight_g
+                    ELSE 0
+                END
+            ) STORED,
+        document_number VARCHAR(80) NULL,
+        description VARCHAR(255) NULL,
+        notes TEXT NULL,
+        source_kind ENUM('MANUAL', 'IMPORT', 'SALE', 'ADJUSTMENT') NOT NULL DEFAULT 'MANUAL',
+        created_by_user_id INT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        KEY idx_official_supplier_ops_supplier_date (official_supplier_id, operation_date),
+        KEY idx_official_supplier_ops_type_date (operation_type, operation_date),
+        KEY idx_official_supplier_ops_month (operation_date, official_supplier_id, operation_type),
+        FOREIGN KEY (official_supplier_id) REFERENCES OfficialSuppliers(id) ON DELETE CASCADE,
+        FOREIGN KEY (metal_type_id) REFERENCES MetalTypes(id) ON DELETE SET NULL,
+        FOREIGN KEY (created_by_user_id) REFERENCES Users(id) ON DELETE SET NULL
+    );""",
     """CREATE TABLE IF NOT EXISTS LegacyImportBatches (
         id BIGINT PRIMARY KEY AUTO_INCREMENT,
         import_domain ENUM('SUPPLIER_CREDIT', 'CLIENT_CREDIT', 'MIXED_LEGACY', 'OTHER')
