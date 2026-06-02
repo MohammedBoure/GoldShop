@@ -53,7 +53,7 @@ class OfficialSuppliersView(QWidget):
         )
 
         self.splitter = QSplitter(Qt.Horizontal)
-        self.supplier_list = OfficialSupplierListView(self.manager, self)
+        self.supplier_list = OfficialSupplierListView(self.manager, self.current_user, self)
         self.supplier_detail = OfficialSupplierDetailView(self.manager, self.current_user, self)
         self.splitter.addWidget(self.supplier_list)
         self.splitter.addWidget(self.supplier_detail)
@@ -74,6 +74,7 @@ class OfficialSuppliersView(QWidget):
         self.supplier_tabs = self.supplier_list.tabs
         self.btn_new_supplier = self.supplier_list.btn_new_supplier
         self.btn_edit_supplier = self.supplier_list.btn_edit_supplier
+        self.btn_global_outgoing = self.supplier_list.btn_global_outgoing
         self.lbl_global_in_weight = self.supplier_list.lbl_global_in_weight
         self.lbl_global_out_weight = self.supplier_list.lbl_global_out_weight
         self.operations_table = self.supplier_detail.operations_table

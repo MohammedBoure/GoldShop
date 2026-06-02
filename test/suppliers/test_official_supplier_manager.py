@@ -62,12 +62,30 @@ class OfficialSupplierManagerTests(unittest.TestCase):
         query, params = cursor.executed[0]
         self.assertEqual(operation_id, 88)
         self.assertIn("INSERT INTO OfficialSupplierOperations", query)
-        self.assertEqual(params[0], 5)
+        self.assertIsNone(params[0])
         self.assertEqual(params[2], "OUTGOING")
         self.assertEqual(params[4], Decimal("12.345"))
         self.assertEqual(params[5], Decimal("1000.00"))
         self.assertEqual(params[9], "IMPORT")
         self.assertEqual(conn.commits, 1)
+
+    def test_outgoing_operation_is_global_without_supplier_link(self):
+        cursor = ScriptedCursor(lastrowid=89)
+        conn = FakeConnection(cursor)
+        manager = OfficialSupplierManager(FakeDB(conn))
+
+        operation_id = manager.record_outgoing(weight_g="3.500", amount_da="2500")
+
+        _query, params = cursor.executed[0]
+        self.assertEqual(operation_id, 89)
+        self.assertIsNone(params[0])
+        self.assertEqual(params[2], "OUTGOING")
+        self.assertEqual(params[4], Decimal("3.500"))
+
+    def test_incoming_operation_requires_supplier_link(self):
+        manager = OfficialSupplierManager(FakeDB())
+
+        self.assertIsNone(manager.record_incoming(None, weight_g="3.500"))
 
     def test_monthly_summary_calculates_incoming_outgoing_and_net_columns(self):
         expected = [{

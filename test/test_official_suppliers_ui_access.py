@@ -87,6 +87,8 @@ class OfficialSuppliersUiAccessTests(unittest.TestCase):
             self.assertEqual(view.btn_new_supplier.property("permission_key"), "official_supplier_create")
             self.assertEqual(view.btn_new_supplier.property("ui_element_type"), "action")
             self.assertEqual(view.btn_incoming.property("permission_key"), "official_supplier_operation_create")
+            self.assertFalse(hasattr(view.supplier_detail, "btn_outgoing"))
+            self.assertEqual(view.btn_global_outgoing.property("permission_key"), "official_supplier_operation_create")
             self.assertEqual(view.btn_import.property("permission_key"), "official_supplier_import")
             self.assertGreaterEqual(view.btn_new_supplier.minimumHeight(), 48)
             self.assertGreaterEqual(view.supplier_search.minimumHeight(), 46)

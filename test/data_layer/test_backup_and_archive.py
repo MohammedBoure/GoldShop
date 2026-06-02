@@ -610,6 +610,8 @@ class SupplierOperationLedgerSchemaTests(unittest.TestCase):
         self.assertIn("uq_official_suppliers_code", partner_sql)
 
         self.assertIn("CREATE TABLE IF NOT EXISTS OfficialSupplierOperations", partner_sql)
+        self.assertIn("official_supplier_id INT NULL", partner_sql)
+        self.assertIn("MODIFY COLUMN official_supplier_id INT NULL", partner_sql)
         self.assertIn("operation_type ENUM('INCOMING', 'OUTGOING') NOT NULL", partner_sql)
         self.assertIn("weight_g DECIMAL(15, 3) NOT NULL DEFAULT 0", partner_sql)
         self.assertIn("amount_da DECIMAL(15, 2) NOT NULL DEFAULT 0", partner_sql)

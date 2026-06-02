@@ -3,6 +3,7 @@ from __future__ import annotations
 from PySide6.QtCore import QDate
 from PySide6.QtWidgets import (
     QDateEdit,
+    QDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -13,12 +14,14 @@ from PySide6.QtWidgets import (
 from ui.touch_design import apply_touch_input_defaults
 
 from .helpers import fmt_money, fmt_weight, make_action_button
+from .operation_dialog import OfficialOperationDialog
 
 
 class GlobalStatisticsTab(QFrame):
-    def __init__(self, manager, parent=None):
+    def __init__(self, manager, current_user=None, parent=None):
         super().__init__(parent)
         self.manager = manager
+        self.current_user = current_user or {}
         self._init_ui()
         self._connect_signals()
 
@@ -71,7 +74,13 @@ class GlobalStatisticsTab(QFrame):
             "fa5s.calculator",
             "official_supplier_summary",
         )
+        self.btn_global_outgoing = make_action_button(
+            "Sortie officielle",
+            "fa5s.arrow-up",
+            "official_supplier_operation_create",
+        )
         filters.addWidget(self.btn_global_stats_refresh, 2, 0, 1, 2)
+        filters.addWidget(self.btn_global_outgoing, 3, 0, 1, 2)
         return filters
 
     @staticmethod
@@ -93,8 +102,20 @@ class GlobalStatisticsTab(QFrame):
 
     def _connect_signals(self):
         self.btn_global_stats_refresh.clicked.connect(lambda _checked=False: self.load_global_statistics())
+        self.btn_global_outgoing.clicked.connect(self.create_global_outgoing)
         self.global_start_date.dateChanged.connect(lambda _date: self.load_global_statistics())
         self.global_end_date.dateChanged.connect(lambda _date: self.load_global_statistics())
+
+    def create_global_outgoing(self):
+        dialog = OfficialOperationDialog(
+            self.manager,
+            {},
+            operation_type="OUTGOING",
+            current_user=self.current_user,
+            parent=self,
+        )
+        if dialog.exec() == QDialog.Accepted:
+            self.load_global_statistics()
 
     def load_global_statistics(self):
         totals = self.manager.official_suppliers.get_totals(

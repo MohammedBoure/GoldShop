@@ -65,7 +65,8 @@ class OfficialOperationDialog(QDialog):
         layout.setContentsMargins(18, 18, 18, 18)
         layout.setSpacing(12)
 
-        title = QLabel(f"Operation officielle - {self.official_supplier.get('name') or ''}")
+        title_text = self.official_supplier.get("name") or "Sortie officielle globale"
+        title = QLabel(f"Operation officielle - {title_text}")
         title.setObjectName("pageTitle")
         layout.addWidget(title)
 
@@ -176,9 +177,10 @@ class OfficialOperationDialog(QDialog):
         if self.weight_spin.value() <= 0 and self.amount_spin.value() <= 0:
             QMessageBox.warning(self, "Operation officielle", "Veuillez saisir un poids ou un montant.")
             return
+        operation_type = self.type_combo.currentData()
         payload = {
-            "official_supplier_id": int(self.official_supplier.get("id") or 0),
-            "operation_type": self.type_combo.currentData(),
+            "official_supplier_id": int(self.official_supplier.get("id") or 0) if operation_type == "INCOMING" else None,
+            "operation_type": operation_type,
             "weight_g": self.weight_spin.value(),
             "amount_da": self.amount_spin.value(),
             "operation_date": self.date_edit.date().toString("yyyy-MM-dd"),

@@ -96,7 +96,6 @@ class OfficialSupplierDetailView(QWidget):
             "official_supplier_operation_create",
             primary=True,
         )
-        self.btn_outgoing = make_action_button("Sortie", "fa5s.arrow-up", "official_supplier_operation_create")
         self.btn_edit_operation = make_action_button(
             "Modifier operation",
             "fa5s.pen",
@@ -106,7 +105,6 @@ class OfficialSupplierDetailView(QWidget):
         self.btn_import = make_action_button("Importer Excel", "fa5s.file-excel", "official_supplier_import")
         for button in (
             self.btn_incoming,
-            self.btn_outgoing,
             self.btn_edit_operation,
             self.btn_delete_operation,
             self.btn_import,
@@ -127,9 +125,7 @@ class OfficialSupplierDetailView(QWidget):
         filter_layout.setContentsMargins(10, 10, 10, 10)
         filter_layout.setSpacing(8)
         self.operation_type_filter = QComboBox()
-        self.operation_type_filter.addItem("Toutes", None)
         self.operation_type_filter.addItem("Entrees", "INCOMING")
-        self.operation_type_filter.addItem("Sorties", "OUTGOING")
         self.operation_search = QLineEdit()
         self.operation_search.setPlaceholderText("Document ou observation...")
         self.operation_start = QDateEdit(QDate.currentDate().addMonths(-1))
@@ -276,7 +272,6 @@ class OfficialSupplierDetailView(QWidget):
 
     def _connect_signals(self):
         self.btn_incoming.clicked.connect(lambda: self.new_operation("INCOMING"))
-        self.btn_outgoing.clicked.connect(lambda: self.new_operation("OUTGOING"))
         self.btn_edit_operation.clicked.connect(self.edit_operation)
         self.btn_delete_operation.clicked.connect(self.delete_operation)
         self.btn_import.clicked.connect(self.import_excel)
@@ -480,7 +475,7 @@ class OfficialSupplierDetailView(QWidget):
     def _update_actions(self):
         has_supplier = bool(self.current_supplier)
         has_operation = bool(self.selected_operation())
-        for button in (self.btn_incoming, self.btn_outgoing, self.btn_import):
+        for button in (self.btn_incoming, self.btn_import):
             button.setEnabled(has_supplier)
         self.btn_edit_operation.setEnabled(has_operation)
         self.btn_delete_operation.setEnabled(has_operation)

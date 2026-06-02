@@ -194,7 +194,7 @@ PARTNER_TABLE_QUERIES = [
     );""",
     """CREATE TABLE IF NOT EXISTS OfficialSupplierOperations (
         id BIGINT PRIMARY KEY AUTO_INCREMENT,
-        official_supplier_id INT NOT NULL,
+        official_supplier_id INT NULL,
         operation_date DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
         operation_type ENUM('INCOMING', 'OUTGOING') NOT NULL,
         metal_type_id INT NULL,
@@ -221,6 +221,8 @@ PARTNER_TABLE_QUERIES = [
         FOREIGN KEY (metal_type_id) REFERENCES MetalTypes(id) ON DELETE SET NULL,
         FOREIGN KEY (created_by_user_id) REFERENCES Users(id) ON DELETE SET NULL
     );""",
+    """ALTER TABLE OfficialSupplierOperations
+       MODIFY COLUMN official_supplier_id INT NULL;""",
     """CREATE TABLE IF NOT EXISTS LegacyImportBatches (
         id BIGINT PRIMARY KEY AUTO_INCREMENT,
         import_domain ENUM('SUPPLIER_CREDIT', 'CLIENT_CREDIT', 'MIXED_LEGACY', 'OTHER')

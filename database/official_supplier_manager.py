@@ -267,7 +267,7 @@ class OfficialSupplierManager:
 
     def record_operation(
         self,
-        official_supplier_id: int,
+        official_supplier_id: int = None,
         operation_type: str = None,
         weight_g=0,
         amount_da=0,
@@ -280,11 +280,13 @@ class OfficialSupplierManager:
         user_id: Optional[int] = None,
     ) -> Optional[int]:
         """Record one official operation. Weight is stored positive; type carries direction."""
-        supplier_id = self._positive_id(official_supplier_id)
-        if not supplier_id:
-            return None
         signed_weight = self._weight(weight_g)
         operation_type = self._normalize_operation_type(operation_type, signed_weight)
+        supplier_id = self._positive_id(official_supplier_id)
+        if operation_type == "INCOMING" and not supplier_id:
+            return None
+        if operation_type == "OUTGOING":
+            supplier_id = None
         weight = abs(signed_weight)
         amount = abs(self._money(amount_da))
         if weight <= 0 and amount <= 0:
@@ -330,7 +332,7 @@ class OfficialSupplierManager:
             **kwargs,
         )
 
-    def record_outgoing(self, official_supplier_id: int, weight_g, amount_da=0, **kwargs) -> Optional[int]:
+    def record_outgoing(self, official_supplier_id: int = None, weight_g=0, amount_da=0, **kwargs) -> Optional[int]:
         return self.record_operation(
             official_supplier_id,
             operation_type="OUTGOING",
@@ -348,7 +350,7 @@ class OfficialSupplierManager:
                     SELECT oso.*, os.name AS official_supplier_name, mt.name AS metal_type_name,
                            u.username AS created_by_username
                     FROM OfficialSupplierOperations oso
-                    JOIN OfficialSuppliers os ON os.id = oso.official_supplier_id
+                    LEFT JOIN OfficialSuppliers os ON os.id = oso.official_supplier_id
                     LEFT JOIN MetalTypes mt ON mt.id = oso.metal_type_id
                     LEFT JOIN Users u ON u.id = oso.created_by_user_id
                     WHERE oso.id = %s
@@ -404,7 +406,7 @@ class OfficialSupplierManager:
                     f"""
                     SELECT oso.*, os.name AS official_supplier_name, mt.name AS metal_type_name
                     FROM OfficialSupplierOperations oso
-                    JOIN OfficialSuppliers os ON os.id = oso.official_supplier_id
+                    LEFT JOIN OfficialSuppliers os ON os.id = oso.official_supplier_id
                     LEFT JOIN MetalTypes mt ON mt.id = oso.metal_type_id
                     {where}
                     ORDER BY oso.operation_date DESC, oso.id DESC
@@ -431,6 +433,11 @@ class OfficialSupplierManager:
             "source_kind": self._normalize_source_kind,
             "created_by_user_id": self._positive_id,
         }
+        if fields.get("operation_type") is not None:
+            normalized_type = self._normalize_operation_type(fields.get("operation_type"))
+            fields["operation_type"] = normalized_type
+            if normalized_type == "OUTGOING":
+                fields["official_supplier_id"] = None
         assignments = []
         params: List[Any] = []
         for key, normalizer in allowed.items():
@@ -507,7 +514,7 @@ class OfficialSupplierManager:
                     f"""
                     SELECT
                         oso.official_supplier_id,
-                        os.name AS official_supplier_name,
+                        COALESCE(os.name, 'Operation globale') AS official_supplier_name,
                         YEAR(oso.operation_date) AS summary_year,
                         MONTH(oso.operation_date) AS summary_month,
                         SUM(CASE WHEN oso.operation_type = 'INCOMING' THEN oso.weight_g ELSE 0 END)
@@ -528,7 +535,7 @@ class OfficialSupplierManager:
                         END) AS net_amount_da,
                         COUNT(*) AS operation_count
                     FROM OfficialSupplierOperations oso
-                    JOIN OfficialSuppliers os ON os.id = oso.official_supplier_id
+                    LEFT JOIN OfficialSuppliers os ON os.id = oso.official_supplier_id
                     {where}
                     GROUP BY oso.official_supplier_id, os.name,
                              YEAR(oso.operation_date), MONTH(oso.operation_date)

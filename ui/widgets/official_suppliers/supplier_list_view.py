@@ -16,9 +16,10 @@ class OfficialSupplierListView(QWidget):
     editRequested = Signal(dict)
     refreshRequested = Signal()
 
-    def __init__(self, manager, parent=None):
+    def __init__(self, manager, current_user=None, parent=None):
         super().__init__(parent)
         self.manager = manager
+        self.current_user = current_user or {}
         self.current_supplier = {}
         self._init_ui()
         self._connect_signals()
@@ -51,7 +52,7 @@ class OfficialSupplierListView(QWidget):
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(True)
         self.registry_tab = SupplierRegistryTab(self)
-        self.global_statistics_tab = GlobalStatisticsTab(self.manager, self)
+        self.global_statistics_tab = GlobalStatisticsTab(self.manager, self.current_user, self)
         self.tabs.addTab(self.registry_tab, "Fournisseurs")
         self.tabs.addTab(self.global_statistics_tab, "Statistiques")
         layout.addWidget(self.tabs, 1)
@@ -70,6 +71,7 @@ class OfficialSupplierListView(QWidget):
         self.global_start_date = self.global_statistics_tab.global_start_date
         self.global_end_date = self.global_statistics_tab.global_end_date
         self.btn_global_stats_refresh = self.global_statistics_tab.btn_global_stats_refresh
+        self.btn_global_outgoing = self.global_statistics_tab.btn_global_outgoing
         self.lbl_global_in_weight = self.global_statistics_tab.lbl_global_in_weight
         self.lbl_global_out_weight = self.global_statistics_tab.lbl_global_out_weight
         self.lbl_global_net_weight = self.global_statistics_tab.lbl_global_net_weight
