@@ -97,6 +97,11 @@ class DailySalesActions:
         return value if value > 0 else None
 
     @staticmethod
+    def _looks_like_facture_number(value) -> bool:
+        text = str(value or "").strip().upper()
+        return text.startswith("F-")
+
+    @staticmethod
     def _versement_log_context(row: dict | None, **extra) -> dict:
         keys = (
             "id",
@@ -176,7 +181,11 @@ class DailySalesActions:
             details["sale_id"] = sale_id
 
         facture_number = str(row.get("document_number") or row.get("display_number") or "").strip()
-        if facture_number and not str(details.get("facture_number") or "").strip():
+        existing_facture_number = str(details.get("facture_number") or "").strip()
+        if (
+            cls._looks_like_facture_number(facture_number)
+            and not cls._looks_like_facture_number(existing_facture_number)
+        ):
             details["facture_number"] = facture_number
 
     def _print_versement_action_receipt(self, sale: dict):
@@ -286,8 +295,7 @@ class DailySalesActions:
         else:
             row_type = "Facture"
             display_number = str(sale.get("document_number") or sale.get("display_number") or "").strip()
-            primary_number = display_number or f"#{sale_id:05d}"
-            id_text = f"{primary_number}\n{row_type}"
+            id_text = f"{display_number}\n{row_type}" if display_number else row_type
         it_id = QTableWidgetItem(id_text)
         it_id.setData(Qt.UserRole, sale_id)
         it_id.setData(Qt.UserRole + 1, document_type)
@@ -445,7 +453,16 @@ class DailySalesActions:
                     c.phone AS phone,
                     s.sale_date,
                     s.sale_date AS activity_date,
-                    s.facture_number AS document_number,
+                    COALESCE(
+                        CASE
+                            WHEN NULLIF(s.facture_number, '') LIKE 'F-%'
+                                THEN s.facture_number
+                        END,
+                        CASE
+                            WHEN COALESCE(s.facture_sequence, 0) > 0
+                                THEN CONCAT('F-', LPAD(s.facture_sequence, 6, '0'))
+                        END
+                    ) AS document_number,
                     s.facture_sequence AS document_sequence,
                     CASE
                         WHEN COALESCE(s.source_type, 'NORMAL') IN ('LEGACY_CLIENT_CREDIT', 'LEGACY_OPENING_BALANCE')

@@ -400,6 +400,12 @@ class SaleReaderTests(unittest.TestCase):
         self.assertEqual(rows, [row])
         self.assertIn("FROM Sales s", query)
         self.assertIn("WHERE s.client_id IS NOT NULL", query)
+        self.assertIn("NULLIF(s.facture_number, '') LIKE 'F-%'", query)
+        self.assertIn("CONCAT('F-', LPAD(s.facture_sequence, 6, '0'))", query)
+        self.assertIn("CONCAT('F-', LPAD(MAX(s.facture_sequence), 6, '0'))", query)
+        self.assertNotIn("LPAD(s.id, 5, '0') AS facture_number", query)
+        self.assertNotIn("LPAD(cp.sale_id, 5, '0') END AS facture_number", query)
+        self.assertNotIn("'Facture N° ', LPAD(cp.sale_id", query)
         self.assertNotIn("OR EXISTS (SELECT 1 FROM ClientPayments cp WHERE cp.sale_id = s.id)", query)
 
     def test_transaction_listing_supports_used_free_versements_and_linked_versements(self):

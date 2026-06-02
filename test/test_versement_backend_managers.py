@@ -286,6 +286,34 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertEqual(details["items"][0]["description"], "Ring")
         self.assertEqual(details["payments_history"][0]["payment_document_type"], "PAIEMENT_VERSEMENT")
 
+    def test_reader_finds_facture_link_from_sale_source_versement_id(self):
+        cursor = ScriptedCursor(responses=[
+            {
+                "id": 41,
+                "document_type": "VERSEMENT",
+                "document_sequence": 8,
+                "document_number": "",
+                "versement_sequence": 8,
+                "versement_number": "",
+                "linked_sale_id": None,
+                "sale_id": 55,
+                "facture_number": "F-000004",
+                "client_id": 9,
+                "client_name": "Aya",
+            },
+            [],
+            [],
+        ])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        details = reader.get_versement_details(41)
+
+        self.assertEqual(details["document_number"], "V-000008")
+        self.assertEqual(details["sale_id"], 55)
+        self.assertEqual(details["linked_sale_id"], 55)
+        self.assertEqual(details["facture_number"], "F-000004")
+        self.assertIn("s2.source_versement_id = v.id", cursor.executed[0][0])
+
     def test_cash_box_links_internal_payment_without_reserving_document_numbers(self):
         cursor = ScriptedCursor(lastrowid=91)
         conn = FakeConnection(cursor)

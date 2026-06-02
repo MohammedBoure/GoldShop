@@ -113,7 +113,7 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertNotIn("BON DE VERSEMENT", html)
         self.assertTrue(os.path.basename(output_path).endswith("_Facture_N00007.pdf"))
 
-    def test_product_versement_uses_its_number_and_shows_facture_reference(self):
+    def test_product_versement_uses_its_number_without_inventing_facture_reference(self):
         data = {
             "customer_name": "Aya",
             "sale_id": 7,
@@ -141,7 +141,7 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertEqual(html.count("VRS-000004"), 1)
         self.assertNotIn("[DOC:7]", html)
         self.assertNotIn("Versement N", html)
-        self.assertIn("Facture N&deg;: 00007", html)
+        self.assertNotIn("Facture N&deg;", html)
 
     def test_product_versement_prefers_facture_number_reference(self):
         data = {
@@ -196,6 +196,33 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertNotIn("Facture N&deg;: V-000016", html)
         self.assertNotIn("Facture N&deg;:", html)
 
+    def test_product_versement_ignores_legacy_numeric_facture_reference(self):
+        data = {
+            "customer_name": "Aya",
+            "sale_id": 7,
+            "facture_number": "00007",
+            "items": [],
+            "total_price": 100,
+            "total_weight": 0,
+            "versements": [
+                {
+                    "operation_number": "V-000016",
+                    "amount": 20,
+                    "payment_date": "2026-06-03 01:22:00",
+                }
+            ],
+        }
+        html, _output_path, _result = self._capture_html(
+            lambda directory: invoice_generator.ReceiptGenerator.generate_product_versement_receipt(
+                data,
+                os.path.join(directory, "receipt.pdf"),
+            )
+        )
+
+        self.assertIn("[DOC:V-000016]", html)
+        self.assertNotIn("Facture N&deg;: 00007", html)
+        self.assertNotIn("Facture N&deg;:", html)
+
     def test_product_versement_uses_only_system_operation_number(self):
         html, _output_path, _result = self._capture_html(
             lambda directory: invoice_generator.ReceiptGenerator.generate_product_versement_receipt(
@@ -220,7 +247,7 @@ class InvoicePdfIdentityTests(unittest.TestCase):
 
         self.assertIn("[DOC:VRS-000004]", html)
         self.assertEqual(html.count("VRS-000004"), 1)
-        self.assertIn("Facture N&deg;: 00007", html)
+        self.assertNotIn("Facture N&deg;", html)
 
     def test_product_versement_uses_declared_remaining_totals(self):
         html, _output_path, _result = self._capture_html(
@@ -397,7 +424,7 @@ class VersementDocumentNumberTests(unittest.TestCase):
         self.assertEqual(first.executed[1][1], ("VRS-000001", 1))
         self.assertEqual(second.executed[1][1], ("VRS-000002", 2))
 
-    def test_product_receipt_filename_keeps_both_document_references(self):
+    def test_product_receipt_filename_keeps_real_facture_reference_only(self):
         filename = invoice_generator.build_product_versement_filename(
             {
                 "sale_id": 25,
@@ -407,7 +434,18 @@ class VersementDocumentNumberTests(unittest.TestCase):
         )
         self.assertEqual(
             filename,
-            "2026-05-24_19-00-00_Versement_Produit_VRS-000003_Facture_N00025.pdf",
+            "2026-05-24_19-00-00_Versement_Produit_VRS-000003.pdf",
+        )
+        self.assertEqual(
+            invoice_generator.build_product_versement_filename(
+                {
+                    "sale_id": 25,
+                    "facture_number": "F-000025",
+                    "versements": [{"operation_number": "VRS-000003"}],
+                },
+                "2026-05-24_19-00-00",
+            ),
+            "2026-05-24_19-00-00_Versement_Produit_VRS-000003_Facture_F-000025.pdf",
         )
         self.assertEqual(
             invoice_generator.build_product_versement_filename(

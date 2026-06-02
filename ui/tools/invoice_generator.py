@@ -51,6 +51,11 @@ def _looks_like_versement_number(value) -> bool:
     return text.startswith(("V-", "VL-", "VP-", "VRS-", "VERSEMENT"))
 
 
+def _looks_like_facture_number(value) -> bool:
+    text = str(value or "").strip().upper()
+    return text.startswith("F-")
+
+
 def _safe_float(value, default=0.0):
     try:
         return float(value if value not in (None, "") else default)
@@ -462,16 +467,15 @@ def _facture_reference_number(data):
         or data.get("invoice_number")
         or ""
     ).strip()
-    if facture_number and not _looks_like_versement_number(facture_number):
+    if _looks_like_facture_number(facture_number):
         return facture_number
-    return _formatted_sale_number(data.get("sale_id"))
+    return ""
 
 
 def _sale_reference_html(sale_id, f_norm, facture_number=""):
     sale_number = str(facture_number or "").strip()
-    if _looks_like_versement_number(sale_number):
+    if not _looks_like_facture_number(sale_number):
         sale_number = ""
-    sale_number = sale_number or _formatted_sale_number(sale_id)
     if not sale_number:
         return ""
     return (
@@ -483,15 +487,14 @@ def _sale_reference_html(sale_id, f_norm, facture_number=""):
 def build_product_versement_filename(data, timestamp=""):
     """Build a receipt filename identified by the versement, with its sale reference."""
     operation_number = _versement_operation_number(data)
-    sale_number = _formatted_sale_number(data.get("sale_id"))
-    document_number = operation_number or (f"N{sale_number}" if sale_number else "Sans_Numero")
+    document_number = operation_number or "Sans_Numero"
     document_number = _safe_document_part(document_number)
     prefix = f"{timestamp}_" if timestamp else ""
     facture_number = str(data.get("facture_number") or "").strip()
-    if facture_number and not _looks_like_versement_number(facture_number):
+    if _looks_like_facture_number(facture_number):
         sale_suffix = f"_Facture_{_safe_document_part(facture_number)}"
     else:
-        sale_suffix = f"_Facture_N{sale_number}" if sale_number else ""
+        sale_suffix = ""
     return f"{prefix}Versement_Produit_{document_number}{sale_suffix}.pdf"
 
 

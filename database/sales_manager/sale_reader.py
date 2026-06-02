@@ -131,7 +131,24 @@ class SaleReader:
                         v.versement_number AS document_number,
                         c.name AS client_name,
                         c.phone AS client_phone,
-                        COALESCE(s_linked.facture_number, s_source.facture_number) AS facture_number,
+                        COALESCE(
+                            CASE
+                                WHEN NULLIF(s_linked.facture_number, '') LIKE 'F-%'
+                                    THEN s_linked.facture_number
+                            END,
+                            CASE
+                                WHEN COALESCE(s_linked.facture_sequence, 0) > 0
+                                    THEN CONCAT('F-', LPAD(s_linked.facture_sequence, 6, '0'))
+                            END,
+                            CASE
+                                WHEN NULLIF(s_source.facture_number, '') LIKE 'F-%'
+                                    THEN s_source.facture_number
+                            END,
+                            CASE
+                                WHEN COALESCE(s_source.facture_sequence, 0) > 0
+                                    THEN CONCAT('F-', LPAD(s_source.facture_sequence, 6, '0'))
+                            END
+                        ) AS facture_number,
                         COALESCE(s_linked.id, s_source.id) AS sale_id
                     FROM ClientVersements v
                     LEFT JOIN Clients c ON c.id = v.client_id
@@ -198,7 +215,24 @@ class SaleReader:
                         v.versement_sequence AS document_sequence,
                         v.versement_number AS document_number,
                         c.name AS client_name,
-                        COALESCE(s_linked.facture_number, s_source.facture_number) AS facture_number,
+                        COALESCE(
+                            CASE
+                                WHEN NULLIF(s_linked.facture_number, '') LIKE 'F-%'
+                                    THEN s_linked.facture_number
+                            END,
+                            CASE
+                                WHEN COALESCE(s_linked.facture_sequence, 0) > 0
+                                    THEN CONCAT('F-', LPAD(s_linked.facture_sequence, 6, '0'))
+                            END,
+                            CASE
+                                WHEN NULLIF(s_source.facture_number, '') LIKE 'F-%'
+                                    THEN s_source.facture_number
+                            END,
+                            CASE
+                                WHEN COALESCE(s_source.facture_sequence, 0) > 0
+                                    THEN CONCAT('F-', LPAD(s_source.facture_sequence, 6, '0'))
+                            END
+                        ) AS facture_number,
                         COALESCE(s_linked.id, s_source.id) AS sale_id
                     FROM ClientVersements v
                     LEFT JOIN Clients c ON c.id = v.client_id
@@ -508,13 +542,32 @@ class SaleReader:
                     SELECT * FROM (
                         -- 1. Facture documents
                         SELECT
-                            LPAD(s.id, 5, '0') AS NO,
+                            COALESCE(
+                                CASE
+                                    WHEN NULLIF(s.facture_number, '') LIKE 'F-%'
+                                        THEN s.facture_number
+                                END,
+                                CASE
+                                    WHEN COALESCE(s.facture_sequence, 0) > 0
+                                        THEN CONCAT('F-', LPAD(s.facture_sequence, 6, '0'))
+                                END,
+                                ''
+                            ) AS NO,
                             'SALE' AS record_type,
                             'FACTURE' AS document_type,
                             {sale_client_document_type} AS client_document_type,
                             NULL AS versement_type,
                             s.id AS sale_id,
-                            LPAD(s.id, 5, '0') AS facture_number,
+                            COALESCE(
+                                CASE
+                                    WHEN NULLIF(s.facture_number, '') LIKE 'F-%'
+                                        THEN s.facture_number
+                                END,
+                                CASE
+                                    WHEN COALESCE(s.facture_sequence, 0) > 0
+                                        THEN CONCAT('F-', LPAD(s.facture_sequence, 6, '0'))
+                                END
+                            ) AS facture_number,
                             NULL AS payment_id,
                             NULL AS operation_number,
                             NULL AS receipt_number,
@@ -572,7 +625,19 @@ class SaleReader:
                                 ELSE 'FACTURE'
                             END AS versement_type,
                             cp.sale_id AS sale_id,
-                            CASE WHEN cp.sale_id IS NULL THEN NULL ELSE LPAD(cp.sale_id, 5, '0') END AS facture_number,
+                            CASE
+                                WHEN cp.sale_id IS NULL THEN NULL
+                                ELSE COALESCE(
+                                    MAX(CASE
+                                        WHEN NULLIF(s.facture_number, '') LIKE 'F-%'
+                                            THEN s.facture_number
+                                    END),
+                                    CASE
+                                        WHEN COALESCE(MAX(s.facture_sequence), 0) > 0
+                                            THEN CONCAT('F-', LPAD(MAX(s.facture_sequence), 6, '0'))
+                                    END
+                                )
+                            END AS facture_number,
                             MIN(cp.id) AS payment_id,
                             COALESCE(
                                 MAX(NULLIF(cp.receipt_number, '')),
@@ -589,7 +654,32 @@ class SaleReader:
                                 WHEN {payment_client_document_type} = 'CREDIT_CLIENT' THEN 'Credit client'
                                 WHEN cp.sale_id IS NULL THEN 'Versement libre'
                                 ELSE CONCAT(
-                                    'Facture N° ', LPAD(cp.sale_id, 5, '0'), ' - ',
+                                    CASE
+                                        WHEN COALESCE(
+                                            MAX(CASE
+                                                WHEN NULLIF(s.facture_number, '') LIKE 'F-%'
+                                                    THEN s.facture_number
+                                            END),
+                                            CASE
+                                                WHEN COALESCE(MAX(s.facture_sequence), 0) > 0
+                                                    THEN CONCAT('F-', LPAD(MAX(s.facture_sequence), 6, '0'))
+                                            END
+                                        ) IS NULL THEN ''
+                                        ELSE CONCAT(
+                                            'Facture N° ',
+                                            COALESCE(
+                                                MAX(CASE
+                                                    WHEN NULLIF(s.facture_number, '') LIKE 'F-%'
+                                                        THEN s.facture_number
+                                                END),
+                                                CASE
+                                                    WHEN COALESCE(MAX(s.facture_sequence), 0) > 0
+                                                        THEN CONCAT('F-', LPAD(MAX(s.facture_sequence), 6, '0'))
+                                                END
+                                            ),
+                                            ' - '
+                                        )
+                                    END,
                                     COALESCE((
                                         SELECT GROUP_CONCAT(inv.name SEPARATOR ' + ')
                                         FROM SaleItems si JOIN Inventory inv ON si.inventory_id = inv.id
