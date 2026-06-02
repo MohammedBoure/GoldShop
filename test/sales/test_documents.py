@@ -113,6 +113,27 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertNotIn("BON DE VERSEMENT", html)
         self.assertTrue(os.path.basename(output_path).endswith("_Facture_N00007.pdf"))
 
+    def test_facture_pdf_prefers_official_facture_number_over_sale_id(self):
+        html, output_path, _result = self._capture_html(
+            lambda _directory: invoice_generator.generate_invoice_pdf(
+                sale_id=321,
+                facture_number="F-000006",
+                client_name="Aya",
+                items=[],
+                total_brut=100,
+                discount=0,
+                net=100,
+                paid=100,
+                remainder=0,
+                payments_history=[],
+            )
+        )
+
+        self.assertIn("FACTURE", html)
+        self.assertIn("[DOC:F-000006]", html)
+        self.assertNotIn("[DOC:321]", html)
+        self.assertTrue(os.path.basename(output_path).endswith("_Facture_F-000006.pdf"))
+
     def test_product_versement_uses_its_number_without_inventing_facture_reference(self):
         data = {
             "customer_name": "Aya",
@@ -495,6 +516,17 @@ class VersementDocumentNumberTests(unittest.TestCase):
         )
 
         self.assertEqual(numbers, ("00025", "", ""))
+
+    def test_thermal_facture_prefers_official_facture_number(self):
+        numbers = print_functions._thermal_document_numbers(
+            {
+                "sale_id": 321,
+                "facture_number": "F-000006",
+            },
+            "Facture",
+        )
+
+        self.assertEqual(numbers, ("F-000006", "", ""))
 
     def test_thermal_versement_kind_and_validation_follow_document_policy(self):
         self.assertEqual(

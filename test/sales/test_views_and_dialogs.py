@@ -219,6 +219,66 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
 
         view.print_versement_document_receipt.assert_called_once_with(88)
 
+    def test_print_sale_passes_official_facture_number_to_pdf(self):
+        details = {
+            "id": 321,
+            "facture_number": "F-000006",
+            "client_name": "Aya",
+            "total_amount": 100,
+            "final_amount": 100,
+            "paid_amount": 100,
+            "items": [{"item_name": "Bague", "sold_weight": 1.0, "sold_price": 100, "item_paid_weight": 1.0}],
+            "payments_history": [],
+        }
+        dialog = MagicMock()
+        dialog.exec.return_value = QDialog.Accepted
+        dialog.get_modified_items.return_value = details["items"]
+        dialog.should_show_history.return_value = False
+        dialog.get_printable_payment_history.return_value = []
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.manager = SimpleNamespace(sales=SimpleNamespace(get_sale_details=MagicMock(return_value=details)))
+        view.chk_show_discount = SimpleNamespace(isChecked=lambda: True)
+
+        with patch(
+            "ui.widgets.sales.sales.daily_sales_actions.InvoiceItemsDialog",
+            return_value=dialog,
+        ), patch(
+            "ui.widgets.sales.sales.daily_sales_actions.generate_invoice_pdf",
+        ) as generate:
+            DailySalesActions.print_sale(view, 321, False)
+
+        self.assertEqual(generate.call_args.kwargs["facture_number"], "F-000006")
+
+    def test_print_sale_passes_official_facture_number_to_thermal_printer(self):
+        details = {
+            "id": 321,
+            "facture_number": "F-000006",
+            "client_name": "Aya",
+            "total_amount": 100,
+            "final_amount": 100,
+            "paid_amount": 100,
+            "items": [{"item_name": "Bague", "sold_weight": 1.0, "sold_price": 100, "item_paid_weight": 1.0}],
+            "payments_history": [],
+        }
+        dialog = MagicMock()
+        dialog.exec.return_value = QDialog.Accepted
+        dialog.get_modified_items.return_value = details["items"]
+        dialog.should_show_history.return_value = False
+        dialog.get_printable_payment_history.return_value = []
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.manager = SimpleNamespace(sales=SimpleNamespace(get_sale_details=MagicMock(return_value=details)))
+        view.chk_show_discount = SimpleNamespace(isChecked=lambda: True)
+
+        with patch(
+            "ui.widgets.sales.sales.daily_sales_actions.InvoiceItemsDialog",
+            return_value=dialog,
+        ), patch(
+            "ui.tools.print_functions.print_thermal_facture",
+        ) as print_thermal:
+            DailySalesActions.print_sale(view, 321, True)
+
+        self.assertEqual(print_thermal.call_args.args[0]["facture_number"], "F-000006")
+
     def test_print_versement_document_receipt_preserves_facture_reference_from_source_sale_row(self):
         details = {
             "id": 7,

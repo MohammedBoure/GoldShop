@@ -150,10 +150,20 @@ def _thermal_display_number(number):
     return f"{int(number):05d}" if str(number).isdigit() else str(number or "")
 
 
+def _thermal_facture_number(data):
+    number = str(
+        data.get("facture_number")
+        or data.get("invoice_number")
+        or data.get("sale_number")
+        or ""
+    ).strip()
+    return number if number.upper().startswith("F-") else ""
+
+
 def _thermal_document_numbers(data, doc_type):
     """Return the printed number, linked sale reference, and versement number."""
     if doc_type == "Facture":
-        primary_number = data.get('sale_id', data.get('id', '0'))
+        primary_number = _thermal_facture_number(data) or data.get('sale_id', data.get('id', '0'))
         return _thermal_display_number(primary_number), "", ""
 
     if doc_type == "CreditClient":

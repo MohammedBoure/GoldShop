@@ -1061,6 +1061,7 @@ class DailySalesActions:
         global_net = float(details.get('final_amount', details.get('net_to_pay', global_brut)))
         paid = float(details.get('paid_amount', details.get('paid', 0)))
         client_name = details.get('client_name') or 'Passager'
+        facture_number = str(details.get('facture_number') or details.get('document_number') or '').strip()
         
         items = []
         total_weight = 0.0
@@ -1102,6 +1103,7 @@ class DailySalesActions:
                 paid=paid, remainder=remainder, show_discount=show_disc and (global_brut > global_net),
                 payments_history=printable_history,
                 exact_paid_weight=total_paid_weight,
+                facture_number=facture_number,
             )
         else:
             from ui.tools.print_functions import print_thermal_facture
@@ -1112,6 +1114,7 @@ class DailySalesActions:
                 
             thermal_data = {
                 'sale_id': sale_id,
+                'facture_number': facture_number,
                 'date': details.get('sale_date', ''),
                 'client_name': client_name,
                 'items': items,

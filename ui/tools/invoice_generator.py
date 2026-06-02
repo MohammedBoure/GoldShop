@@ -212,7 +212,21 @@ class PdfHelper:
 # ==========================================
 # 1. MAIN INVOICE GENERATOR (Sales / Factures)
 # ==========================================
-def generate_invoice_pdf(sale_id, client_name, items, total_brut, discount, net, paid, remainder, show_discount=True, payments_history=None, exact_paid_weight=0.0, exact_remaining_weight=None):
+def generate_invoice_pdf(
+    sale_id,
+    client_name,
+    items,
+    total_brut,
+    discount,
+    net,
+    paid,
+    remainder,
+    show_discount=True,
+    payments_history=None,
+    exact_paid_weight=0.0,
+    exact_remaining_weight=None,
+    facture_number="",
+):
     if payments_history is None: payments_history = []
     
     global_cfg, pdf_cfg = PdfHelper.load_pdf_config()
@@ -237,6 +251,12 @@ def generate_invoice_pdf(sale_id, client_name, items, total_brut, discount, net,
     # A sale remains a facture even while it still has an outstanding balance.
     title = pdf_cfg["texts"].get("title_facture", "FACTURE")
     file_prefix = "Facture"
+    official_facture_number = (
+        str(facture_number or "").strip()
+        if _looks_like_facture_number(facture_number)
+        else ""
+    )
+    invoice_number = official_facture_number or sale_id
     
     logo_html = PdfHelper.get_logo_html(pdf_cfg["logo"])
     align_opt = pdf_cfg["logo"].get("align", "À gauche du nom")
@@ -245,7 +265,7 @@ def generate_invoice_pdf(sale_id, client_name, items, total_brut, discount, net,
     block_logo_top = f"<div style='text-align:center; margin-bottom:10px;'>{logo_html}</div>" if align_opt == "Au-dessus du nom (Centré)" and logo_html else ""
 
     qr_html = PdfHelper.build_qr_html(pdf_cfg)
-    header_extras = PdfHelper.build_document_code_html(pdf_cfg, sale_id, f_norm)
+    header_extras = PdfHelper.build_document_code_html(pdf_cfg, invoice_number, f_norm)
 
     show_code = pdf_cfg["display"].get("show_item_code_column", True)
     code_format = pdf_cfg["display"].get("item_code_format", "Code-Barres")
@@ -395,7 +415,15 @@ def generate_invoice_pdf(sale_id, client_name, items, total_brut, discount, net,
     safe_client_name = re.sub(r'[\\/*?:"<>|]', "", client_name).strip() or "Client_Inconnu"
     client_dir = os.path.join(invoice_dir, safe_client_name)
     os.makedirs(client_dir, exist_ok=True)
-    pdf_path = os.path.abspath(os.path.join(client_dir, f"{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}_{file_prefix}_N{sale_id:05d}.pdf"))
+    invoice_file_number = (
+        _safe_document_part(invoice_number)
+        if official_facture_number
+        else f"N{_safe_document_part(_formatted_sale_number(sale_id) or sale_id)}"
+    )
+    pdf_path = os.path.abspath(os.path.join(
+        client_dir,
+        f"{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}_{file_prefix}_{invoice_file_number}.pdf",
+    ))
 
     printer = QPrinter()
     printer.setOutputFormat(QPrinter.PdfFormat)
