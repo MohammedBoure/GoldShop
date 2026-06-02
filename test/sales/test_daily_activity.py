@@ -177,6 +177,21 @@ class DailySalesActivityTests(unittest.TestCase):
             }),
             88,
         )
+        self.assertEqual(
+            DailySalesActions._printable_versement_id_from_row({
+                "activity_document_type": "VERSEMENT",
+                "versement_type": "VERSEMENT_PRODUIT",
+                "id": 99,
+            }),
+            99,
+        )
+        self.assertIsNone(
+            DailySalesActions._printable_versement_id_from_row({
+                "activity_document_type": "VERSEMENT",
+                "versement_type": "VERSEMENT_LIBRE",
+                "id": 45,
+            })
+        )
 
     def test_activity_query_clamps_excessive_page_size_and_negative_offset(self):
         cursor = ScriptedCursor(responses=[[]])

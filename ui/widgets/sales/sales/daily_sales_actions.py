@@ -102,11 +102,14 @@ class DailySalesActions:
             return None
 
         document_type = str(row.get("activity_document_type") or row.get("document_type") or "").upper()
+        versement_type = str(row.get("versement_type") or "").upper()
         if document_type == VERSEMENT_DOCUMENT_TYPE:
             for key in ("versement_id", "source_id"):
                 value = cls._positive_id(row.get(key))
                 if value:
                     return value
+            if versement_type not in FREE_VERSEMENT_ALIASES:
+                return cls._positive_id(row.get("id"))
 
         for key in ("source_versement_id", "client_versement_id", "linked_versement_id"):
             value = cls._positive_id(row.get(key))
