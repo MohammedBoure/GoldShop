@@ -45,7 +45,13 @@ class OfficialSuppliersUiAccessTests(unittest.TestCase):
     def test_official_suppliers_view_builds_touch_first_controls(self):
         from ui.widgets.official_suppliers import OfficialSuppliersView
         from ui.widgets.official_suppliers.global_statistics_tab import GlobalStatisticsTab
+        from ui.widgets.official_suppliers.operation_form import OfficialOperationForm
+        from ui.widgets.official_suppliers.supplier_editor_form import OfficialSupplierEditorForm
+        from ui.widgets.official_suppliers.supplier_identity_panel import SupplierIdentityPanel
+        from ui.widgets.official_suppliers.supplier_operations_tab import SupplierOperationsTab
         from ui.widgets.official_suppliers.supplier_registry_tab import SupplierRegistryTab
+        from ui.widgets.official_suppliers.supplier_summary_tab import SupplierSummaryTab
+        from PySide6.QtWidgets import QWidget
 
         calls = []
 
@@ -84,6 +90,11 @@ class OfficialSuppliersUiAccessTests(unittest.TestCase):
             self.assertEqual(view.supplier_tabs.tabText(1), "Statistiques")
             self.assertIsInstance(view.supplier_list.registry_tab, SupplierRegistryTab)
             self.assertIsInstance(view.supplier_list.global_statistics_tab, GlobalStatisticsTab)
+            self.assertIsInstance(view.supplier_detail.identity_panel, SupplierIdentityPanel)
+            self.assertIsInstance(view.supplier_detail.operations_tab, SupplierOperationsTab)
+            self.assertIsInstance(view.supplier_detail.summary_tab, SupplierSummaryTab)
+            self.assertTrue(issubclass(OfficialOperationForm, QWidget))
+            self.assertTrue(issubclass(OfficialSupplierEditorForm, QWidget))
             self.assertEqual(view.btn_new_supplier.property("permission_key"), "official_supplier_create")
             self.assertEqual(view.btn_new_supplier.property("ui_element_type"), "action")
             self.assertEqual(view.btn_incoming.property("permission_key"), "official_supplier_operation_create")
