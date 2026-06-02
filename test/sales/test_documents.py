@@ -143,6 +143,59 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertNotIn("Versement N", html)
         self.assertIn("Facture N&deg;: 00007", html)
 
+    def test_product_versement_prefers_facture_number_reference(self):
+        data = {
+            "customer_name": "Aya",
+            "sale_id": 321,
+            "facture_number": "F-000006",
+            "items": [],
+            "total_price": 100,
+            "total_weight": 0,
+            "versements": [
+                {
+                    "operation_number": "V-000016",
+                    "amount": 20,
+                    "payment_date": "2026-06-03 01:22:00",
+                }
+            ],
+        }
+        html, _output_path, _result = self._capture_html(
+            lambda directory: invoice_generator.ReceiptGenerator.generate_product_versement_receipt(
+                data,
+                os.path.join(directory, "receipt.pdf"),
+            )
+        )
+
+        self.assertIn("[DOC:V-000016]", html)
+        self.assertIn("Facture N&deg;: F-000006", html)
+        self.assertNotIn("Facture N&deg;: 00321", html)
+
+    def test_product_versement_never_uses_versement_number_as_facture_reference(self):
+        data = {
+            "customer_name": "Aya",
+            "sale_id": "V-000016",
+            "items": [],
+            "total_price": 100,
+            "total_weight": 0,
+            "versements": [
+                {
+                    "operation_number": "V-000016",
+                    "amount": 20,
+                    "payment_date": "2026-06-03 01:22:00",
+                }
+            ],
+        }
+        html, _output_path, _result = self._capture_html(
+            lambda directory: invoice_generator.ReceiptGenerator.generate_product_versement_receipt(
+                data,
+                os.path.join(directory, "receipt.pdf"),
+            )
+        )
+
+        self.assertIn("[DOC:V-000016]", html)
+        self.assertNotIn("Facture N&deg;: V-000016", html)
+        self.assertNotIn("Facture N&deg;:", html)
+
     def test_product_versement_uses_only_system_operation_number(self):
         html, _output_path, _result = self._capture_html(
             lambda directory: invoice_generator.ReceiptGenerator.generate_product_versement_receipt(

@@ -131,16 +131,25 @@ class SaleReader:
                         v.versement_number AS document_number,
                         c.name AS client_name,
                         c.phone AS client_phone,
-                        s.facture_number,
-                        s.id AS sale_id
+                        COALESCE(s_linked.facture_number, s_source.facture_number) AS facture_number,
+                        COALESCE(s_linked.id, s_source.id) AS sale_id
                     FROM ClientVersements v
                     LEFT JOIN Clients c ON c.id = v.client_id
-                    LEFT JOIN Sales s ON s.id = v.linked_sale_id
+                    LEFT JOIN Sales s_linked ON s_linked.id = v.linked_sale_id
+                    LEFT JOIN Sales s_source ON s_source.id = (
+                        SELECT s2.id
+                        FROM Sales s2
+                        WHERE s2.source_versement_id = v.id
+                        ORDER BY s2.sale_date DESC, s2.id DESC
+                        LIMIT 1
+                    )
                     WHERE v.id = %s
                 """, (versement_id,))
                 versement = cursor.fetchone()
                 if not versement:
                     return None
+                if versement.get("sale_id") and not versement.get("linked_sale_id"):
+                    versement["linked_sale_id"] = versement.get("sale_id")
                 self._normalize_document_numbers([versement])
 
                 cursor.execute("""
@@ -189,16 +198,27 @@ class SaleReader:
                         v.versement_sequence AS document_sequence,
                         v.versement_number AS document_number,
                         c.name AS client_name,
-                        s.facture_number,
-                        s.id AS sale_id
+                        COALESCE(s_linked.facture_number, s_source.facture_number) AS facture_number,
+                        COALESCE(s_linked.id, s_source.id) AS sale_id
                     FROM ClientVersements v
                     LEFT JOIN Clients c ON c.id = v.client_id
-                    LEFT JOIN Sales s ON s.id = v.linked_sale_id
+                    LEFT JOIN Sales s_linked ON s_linked.id = v.linked_sale_id
+                    LEFT JOIN Sales s_source ON s_source.id = (
+                        SELECT s2.id
+                        FROM Sales s2
+                        WHERE s2.source_versement_id = v.id
+                        ORDER BY s2.sale_date DESC, s2.id DESC
+                        LIMIT 1
+                    )
                     WHERE {' AND '.join(filters)}
                     ORDER BY v.opened_at DESC, v.id DESC
                 """
                 cursor.execute(query, tuple(params))
-                return self._normalize_document_numbers(cursor.fetchall())
+                rows = cursor.fetchall()
+                for row in rows or []:
+                    if row.get("sale_id") and not row.get("linked_sale_id"):
+                        row["linked_sale_id"] = row.get("sale_id")
+                return self._normalize_document_numbers(rows)
         except Exception as e:
             logger.error(f"Erreur get_client_versements: {e}")
             return []

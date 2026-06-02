@@ -1605,6 +1605,8 @@ class PaymentHistoryDialog(QDialog):
             payments = []
             versement_number = _top_level_versement_number(details, self.versement_id)
             versement_type = str(details.get("versement_type") or VERSEMENT_PRODUIT).upper()
+            facture_number = str(details.get("facture_number") or "").strip()
+            linked_sale_id = details.get("linked_sale_id") or details.get("sale_id")
             for payment in self.payments:
                 row = dict(payment)
                 row["operation_number"] = versement_number
@@ -1647,7 +1649,8 @@ class PaymentHistoryDialog(QDialog):
             client_name = details.get("client_name") or self._client_name(self.client_id) or "Passager"
             data = {
                 "customer_name": client_name,
-                "sale_id": details.get("linked_sale_id") or details.get("sale_id") or versement_number or self.versement_id,
+                "sale_id": linked_sale_id,
+                "facture_number": facture_number,
                 "items": items_for_pdf,
                 "total_price": float(details.get("total_amount") or 0),
                 "total_weight": float(details.get("total_weight") or 0),
@@ -1708,6 +1711,7 @@ class PaymentHistoryDialog(QDialog):
         data = {
             "customer_name": client_name,
             "sale_id": self.sale_id,
+            "facture_number": details.get("facture_number") or "",
             "items": items_for_pdf,
             "total_price": total_price,
             "total_weight": real_total_weight,

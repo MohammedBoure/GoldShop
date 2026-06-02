@@ -46,6 +46,11 @@ def _safe_document_part(value, fallback="Sans_Numero"):
     return text or fallback
 
 
+def _looks_like_versement_number(value) -> bool:
+    text = str(value or "").strip().upper()
+    return text.startswith(("V-", "VL-", "VP-", "VRS-", "VERSEMENT"))
+
+
 def _safe_float(value, default=0.0):
     try:
         return float(value if value not in (None, "") else default)
@@ -442,14 +447,31 @@ def _payment_operation_prefix(payment, f_norm, document_operation_number=""):
 def _formatted_sale_number(sale_id):
     if sale_id in (None, "", 0, "0"):
         return ""
+    if _looks_like_versement_number(sale_id):
+        return ""
     try:
         return f"{int(sale_id):05d}"
     except (TypeError, ValueError):
         return str(sale_id or "").strip()
 
 
-def _sale_reference_html(sale_id, f_norm):
-    sale_number = _formatted_sale_number(sale_id)
+def _facture_reference_number(data):
+    facture_number = str(
+        data.get("facture_number")
+        or data.get("sale_number")
+        or data.get("invoice_number")
+        or ""
+    ).strip()
+    if facture_number and not _looks_like_versement_number(facture_number):
+        return facture_number
+    return _formatted_sale_number(data.get("sale_id"))
+
+
+def _sale_reference_html(sale_id, f_norm, facture_number=""):
+    sale_number = str(facture_number or "").strip()
+    if _looks_like_versement_number(sale_number):
+        sale_number = ""
+    sale_number = sale_number or _formatted_sale_number(sale_id)
     if not sale_number:
         return ""
     return (
@@ -465,7 +487,11 @@ def build_product_versement_filename(data, timestamp=""):
     document_number = operation_number or (f"N{sale_number}" if sale_number else "Sans_Numero")
     document_number = _safe_document_part(document_number)
     prefix = f"{timestamp}_" if timestamp else ""
-    sale_suffix = f"_Facture_N{sale_number}" if sale_number else ""
+    facture_number = str(data.get("facture_number") or "").strip()
+    if facture_number and not _looks_like_versement_number(facture_number):
+        sale_suffix = f"_Facture_{_safe_document_part(facture_number)}"
+    else:
+        sale_suffix = f"_Facture_N{sale_number}" if sale_number else ""
     return f"{prefix}Versement_Produit_{document_number}{sale_suffix}.pdf"
 
 
@@ -769,7 +795,11 @@ class ReceiptGenerator:
 
         receipt_number = _versement_receipt_display_number(data)
         header_extras = PdfHelper.build_document_code_html(pdf_cfg, receipt_number, f_norm)
-        sale_reference_html = _sale_reference_html(sale_id, f_norm)
+        sale_reference_html = _sale_reference_html(
+            sale_id,
+            f_norm,
+            _facture_reference_number(data),
+        )
 
         th_code = f'<th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Code Produit</th>' if show_code else ""
         quantity_summary_html = ""

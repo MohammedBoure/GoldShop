@@ -219,6 +219,58 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
 
         view.print_versement_document_receipt.assert_called_once_with(88)
 
+    def test_print_versement_document_receipt_preserves_facture_reference_from_source_sale_row(self):
+        details = {
+            "id": 7,
+            "client_name": "Aya",
+            "document_number": "V-000016",
+            "versement_number": "V-000016",
+            "versement_type": "VERSEMENT_PRODUIT",
+            "total_amount": 248196.73,
+            "paid_amount": 248196.73,
+            "remaining_amount": 0,
+            "total_weight": 5.499,
+            "paid_weight": 5.499,
+            "remaining_weight": 0,
+            "items": [],
+            "payments_history": [{
+                "id": 12,
+                "amount_base": 248196.73,
+                "paid_weight": 5.499,
+                "payment_date": datetime.datetime(2026, 6, 3, 1, 22),
+            }],
+        }
+        row = {
+            "id": 321,
+            "source_id": 321,
+            "sale_id": 321,
+            "activity_document_type": "FACTURE",
+            "document_number": "F-000006",
+            "display_number": "F-000006",
+            "source_versement_id": 7,
+        }
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.manager = SimpleNamespace(
+            sales=SimpleNamespace(get_versement_details=MagicMock(return_value=details)),
+        )
+
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "ui.widgets.sales.sales.daily_sales_actions.PdfHelper.load_pdf_config",
+            return_value=({"invoice_path": directory}, {}),
+        ), patch(
+            "ui.widgets.sales.sales.daily_sales_actions.ReceiptGenerator.generate_product_versement_receipt",
+            return_value=os.path.join(directory, "receipt.pdf"),
+        ) as generate, patch(
+            "ui.widgets.sales.sales.daily_sales_actions.QDesktopServices.openUrl",
+        ):
+            DailySalesActions.print_versement_document_receipt(view, row)
+
+        data = generate.call_args.args[0]
+        self.assertEqual(data["sale_id"], 321)
+        self.assertEqual(data["facture_number"], "F-000006")
+        self.assertEqual(data["versements"][0]["operation_number"], "V-000016")
+        self.assertEqual(details["linked_sale_id"], 321)
+
     def test_daily_sales_action_button_preserves_sale_row_on_click(self):
         sale = {
             "id": 99,

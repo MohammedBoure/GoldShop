@@ -159,6 +159,26 @@ class DailySalesActions:
                 return value
         return None
 
+    @classmethod
+    def _merge_facture_reference_from_row(cls, details: dict, row: dict | None, versement_id: int) -> None:
+        if not details or not row:
+            return
+        document_type = str(row.get("activity_document_type") or row.get("document_type") or "").upper()
+        if document_type != FACTURE_DOCUMENT_TYPE:
+            return
+        row_versement_id = cls._positive_id(row.get("source_versement_id"))
+        if not row_versement_id or row_versement_id != cls._positive_id(versement_id):
+            return
+
+        sale_id = cls._positive_id(row.get("sale_id") or row.get("id") or row.get("source_id"))
+        if sale_id and not cls._positive_id(details.get("linked_sale_id") or details.get("sale_id")):
+            details["linked_sale_id"] = sale_id
+            details["sale_id"] = sale_id
+
+        facture_number = str(row.get("document_number") or row.get("display_number") or "").strip()
+        if facture_number and not str(details.get("facture_number") or "").strip():
+            details["facture_number"] = facture_number
+
     def _print_versement_action_receipt(self, sale: dict):
         row = dict(sale or {})
         versement_id = self._printable_versement_id_from_row(row)
@@ -1185,6 +1205,7 @@ class DailySalesActions:
             QMessageBox.information(self, "Bon de Versement", "Versement introuvable.")
             return
 
+        self._merge_facture_reference_from_row(details, row, versement_id)
         versement_type = str(details.get("versement_type") or "").upper()
         self._log_versement_event(
             "info",
@@ -1193,6 +1214,8 @@ class DailySalesActions:
             resolved_versement_id=versement_id,
             loaded_versement_type=versement_type,
             loaded_document_number=details.get("document_number") or details.get("versement_number"),
+            loaded_facture_number=details.get("facture_number"),
+            loaded_linked_sale_id=details.get("linked_sale_id") or details.get("sale_id"),
         )
         if versement_type == FREE_VERSEMENT_DOCUMENT_TYPE:
             self._print_top_level_free_versement(details)
@@ -1250,7 +1273,8 @@ class DailySalesActions:
 
         data = {
             "customer_name": client_name,
-            "sale_id": details.get("linked_sale_id") or details.get("sale_id") or self._top_level_versement_number(details) or details.get("id"),
+            "sale_id": self._positive_id(details.get("linked_sale_id") or details.get("sale_id")),
+            "facture_number": str(details.get("facture_number") or "").strip(),
             "items": items_for_pdf,
             "total_price": float(details.get("total_amount") or 0),
             "total_weight": float(details.get("total_weight") or 0),
@@ -1358,6 +1382,7 @@ class DailySalesActions:
         remaining_weight = float(details.get('remaining_weight') or max(0.0, real_total_weight - total_paid_weight))
         data = {
             'customer_name': client_name, 'sale_id': sale_id, 'items': items_for_pdf,
+            'facture_number': details.get('facture_number') or '',
             'total_price': total_price, 'total_weight': real_total_weight,
             'total_quantity': total_quantity,
             'total_paid': paid_amount,
