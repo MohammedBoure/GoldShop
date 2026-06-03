@@ -349,15 +349,35 @@ class POSUIBuilder:
         main_layout.addWidget(self.cart_table, stretch=1)
 
         # ---- Bottom (Totals + Checkout Buttons) ----
-        bottom_layout = QHBoxLayout()
+        payment_bar = QFrame()
+        payment_bar.setObjectName("pos_payment_bar")
+        payment_bar.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        payment_bar.setStyleSheet("""
+            QFrame#pos_payment_bar {
+                background-color: transparent;
+                border: none;
+            }
+        """)
+        self.payment_bottom_frame = payment_bar
+
+        bottom_layout = QHBoxLayout(payment_bar)
         bottom_layout.setContentsMargins(0, 5, 0, 0)
         bottom_layout.setSpacing(15)
 
         btns_frame = QFrame()
         btns_frame.setObjectName("pos_checkout_buttons")
         btns_frame.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
+        btns_frame.setFixedWidth(272)
+        btns_frame.setStyleSheet(f"""
+            QFrame#pos_checkout_buttons {{
+                background-color: {colors["surface_alt"]};
+                border: none;
+                border-radius: 2px;
+            }}
+        """)
+        self.checkout_buttons_frame = btns_frame
         btns_layout = QHBoxLayout(btns_frame)
-        btns_layout.setContentsMargins(0, 0, 0, 0)
+        btns_layout.setContentsMargins(12, 12, 12, 12)
         btns_layout.setSpacing(8)
 
         btn_direct = POSUIBuilder._pos_filled_icon_button(
@@ -385,18 +405,38 @@ class POSUIBuilder:
             button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
             button.setIconSize(QSize(36, 36))
 
-        btns_layout.addWidget(btn_direct, alignment=Qt.AlignVCenter)
-        btns_layout.addWidget(btn_multi, alignment=Qt.AlignVCenter)
-        bottom_layout.addWidget(btns_frame)
+        btns_layout.addStretch(1)
+        btns_layout.addWidget(btn_direct, alignment=Qt.AlignCenter)
+        btns_layout.addWidget(btn_multi, alignment=Qt.AlignCenter)
+        btns_layout.addStretch(1)
 
         # Totals box
         totals_box = QGroupBox("Facturation")
+        self.totals_box = totals_box
         totals_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        totals_box.setStyleSheet("""
-            QGroupBox { font-weight: bold; font-size: 15px; border: 2px solid #dcdde1;
-                        border-radius: 8px; margin-top: 5px; padding-top: 5px; }
-            QGroupBox::title { subcontrol-origin: margin; left: 10px;
-                               padding: 0 5px; top: -8px; }
+        totals_box.setStyleSheet(f"""
+            QGroupBox {{
+                background-color: {colors["surface"]};
+                color: {colors["text"]};
+                font-weight: 800;
+                font-size: 15px;
+                border: none;
+                border-radius: 2px;
+                margin-top: 6px;
+                padding-top: 8px;
+            }}
+            QGroupBox::title {{
+                subcontrol-origin: margin;
+                left: 12px;
+                padding: 0 6px;
+                top: -7px;
+                color: {colors["muted"]};
+                background: transparent;
+            }}
+            QGroupBox QLabel {{
+                background: transparent;
+                border: none;
+            }}
         """)
         t_lay = QGridLayout(totals_box)
         t_lay.setContentsMargins(15, 15, 15, 10)
@@ -486,7 +526,8 @@ class POSUIBuilder:
         t_lay.addWidget(net_container,          1, 3, 2, 1)
 
         bottom_layout.addWidget(totals_box, stretch=1)
-        main_layout.addLayout(bottom_layout)
+        bottom_layout.addWidget(btns_frame, alignment=Qt.AlignVCenter)
+        main_layout.addWidget(payment_bar)
 
         self.inp_barcode.setFocus()
         QTimer.singleShot(0, self.load_inventory_cache)
