@@ -22,26 +22,29 @@ class InventoryListTab(QWidget):
     request_history = Signal(str)
 
     # أسماء الأعمدة وأرقامها الثابتة
-    COL_ID        = 0
-    COL_BARCODE   = 1
-    COL_NAME      = 2
-    COL_CATEGORY  = 3
-    COL_METAL     = 4
-    COL_WEIGHT    = 5
-    COL_REM_W     = 6
-    COL_LABOR     = 7
-    COL_MTYPE     = 8
-    COL_MARGIN    = 9
-    COL_PRICE     = 10
-    COL_RESERVED  = 11
-    COL_STATUS    = 12
-    COL_ACTIONS   = 13
+    COL_SELECT    = 0
+    COL_ID        = 1
+    COL_BARCODE   = 2
+    COL_NAME      = 3
+    COL_CATEGORY  = 4
+    COL_METAL     = 5
+    COL_WEIGHT    = 6
+    COL_REM_W     = 7
+    COL_LABOR     = 8
+    COL_MTYPE     = 9
+    COL_MARGIN    = 10
+    COL_PRICE     = 11
+    COL_RESERVED  = 12
+    COL_STATUS    = 13
+    COL_ACTIONS   = 14
 
     COLUMNS = [
         "ID", "Code-barres", "Article", "Catégorie", "Métal",
         "Poids U.", "Pds Reste", "Coût Façon", "Type Marge", "Marge",
         "P.Vente", "Réservé", "Statut", "Actions"
     ]
+
+    COLUMNS = [""] + COLUMNS
 
     def __init__(self, manager):
         super().__init__()
@@ -50,10 +53,11 @@ class InventoryListTab(QWidget):
         self.offset      = 0
         self.is_loading  = False
         self.all_loaded  = False
-        self.sort_col    = 0
+        self.sort_col    = self.COL_ID
         self.sort_dir    = "DESC"
         self._total_count = 0
         self._total_weight = 0.0
+        self.selected_items = {}
         self._print_icon = qta.icon("fa5s.print", color="#34495e")
         self.filter_min_weight = None  # تمت الإضافة لحفظ الحد الأدنى
         self.filter_max_weight = None  # تمت الإضافة لحفظ الحد الأقصى
@@ -145,6 +149,32 @@ class InventoryListTab(QWidget):
         self.btn_weight_filter.clicked.connect(self._open_weight_filter_dialog)
         toolbar.addWidget(self.btn_weight_filter)
 
+        self.btn_select_visible = QPushButton("Tout selectionner")
+        self.btn_select_visible.setFixedHeight(35)
+        self.btn_select_visible.setIcon(qta.icon("fa5s.check-square", color="#16a085"))
+        self.btn_select_visible.setStyleSheet("color: #16a085; font-weight: bold; border: 1px solid #16a085; padding: 5px 10px; border-radius: 4px;")
+        self.btn_select_visible.clicked.connect(self.toggle_visible_selection)
+        toolbar.addWidget(self.btn_select_visible)
+
+        self.btn_bulk_print = QPushButton("Imprimer selection")
+        self.btn_bulk_print.setFixedHeight(35)
+        self.btn_bulk_print.setIcon(qta.icon("fa5s.print", color="#2c3e50"))
+        self.btn_bulk_print.setEnabled(False)
+        self.btn_bulk_print.clicked.connect(self.print_selected_items)
+        toolbar.addWidget(self.btn_bulk_print)
+
+        self.btn_bulk_delete = QPushButton("Supprimer selection")
+        self.btn_bulk_delete.setFixedHeight(35)
+        self.btn_bulk_delete.setIcon(qta.icon("fa5s.trash-alt", color="#c0392b"))
+        self.btn_bulk_delete.setEnabled(False)
+        self.btn_bulk_delete.setStyleSheet("color: #c0392b; font-weight: bold; border: 1px solid #c0392b; padding: 5px 10px; border-radius: 4px;")
+        self.btn_bulk_delete.clicked.connect(self.delete_selected_items)
+        toolbar.addWidget(self.btn_bulk_delete)
+
+        self.lbl_bulk_count = QLabel("0 selection")
+        self.lbl_bulk_count.setStyleSheet("color: #16a085; font-size: 12px; font-weight: bold;")
+        toolbar.addWidget(self.lbl_bulk_count)
+
         self.btn_update_price = QPushButton("Maj Cours Or")
         self.btn_update_price.setFixedHeight(35)
         self.btn_update_price.setIcon(qta.icon("fa5s.chart-line", color="#d35400"))
@@ -180,6 +210,7 @@ class InventoryListTab(QWidget):
         h = self.table.horizontalHeader()
         h.setSectionResizeMode(QHeaderView.Interactive)
         widths = {
+            self.COL_SELECT: 42,
             self.COL_ID: 65,
             self.COL_BARCODE: 130,
             self.COL_CATEGORY: 135,
@@ -196,7 +227,9 @@ class InventoryListTab(QWidget):
         for col, width in widths.items():
             self.table.setColumnWidth(col, width)
         h.setSectionResizeMode(self.COL_NAME, QHeaderView.Stretch)
+        h.setSectionResizeMode(self.COL_SELECT, QHeaderView.Fixed)
         h.setSectionResizeMode(self.COL_ACTIONS, QHeaderView.Fixed)
+        self.table.setColumnWidth(self.COL_SELECT, 42)
         self.table.setColumnWidth(self.COL_ACTIONS, 60)
 
         self.table.verticalHeader().setDefaultSectionSize(40)
@@ -207,7 +240,7 @@ class InventoryListTab(QWidget):
 
         h.setSectionsClickable(True)
         h.setSortIndicatorShown(True)
-        h.setSortIndicator(0, Qt.DescendingOrder)
+        h.setSortIndicator(self.COL_ID, Qt.DescendingOrder)
         h.sectionClicked.connect(self._handle_header_sort)
 
         self.table.clicked.connect(self._on_table_click)
@@ -231,6 +264,8 @@ class InventoryListTab(QWidget):
         self.filter_category.blockSignals(False)
 
     def reset_and_load(self):
+        self.selected_items.clear()
+        self._update_bulk_actions()
         self.table.setSortingEnabled(False)
         self.table.clearContents()
         self.table.setRowCount(0)
@@ -313,6 +348,22 @@ class InventoryListTab(QWidget):
         for i, item in enumerate(items):
             row = start_row + i
             i_type = item.get('item_type', 'WEIGHT')
+            item_id = item.get('id')
+
+            chk_select = QCheckBox()
+            chk_select.setCursor(Qt.PointingHandCursor)
+            chk_select.setToolTip("Selectionner pour action groupée")
+            chk_select.setChecked(item_id in self.selected_items)
+            chk_select.stateChanged.connect(
+                lambda _state, d=item, cb=chk_select: self._set_item_selected(d, cb.isChecked())
+            )
+            select_container = QWidget()
+            select_container.setStyleSheet("background-color: transparent;")
+            select_layout = QHBoxLayout(select_container)
+            select_layout.setContentsMargins(0, 0, 0, 0)
+            select_layout.setAlignment(Qt.AlignCenter)
+            select_layout.addWidget(chk_select)
+            self.table.setCellWidget(row, self.COL_SELECT, select_container)
 
             self.table.setItem(row, self.COL_ID,
                 SortableTableWidgetItem(str(item.get('id')), item.get('id')))
@@ -420,8 +471,62 @@ class InventoryListTab(QWidget):
     # Interactions
     # ------------------------------------------------------------------
 
+    def _selected_items_list(self):
+        return list(self.selected_items.values())
+
+    def _set_item_selected(self, item: dict, checked: bool):
+        item_id = item.get('id')
+        if item_id is None:
+            return
+        if checked:
+            self.selected_items[item_id] = item
+        else:
+            self.selected_items.pop(item_id, None)
+        self._update_bulk_actions()
+
+    def _update_bulk_actions(self):
+        count = len(getattr(self, "selected_items", {}))
+        if hasattr(self, "lbl_bulk_count"):
+            self.lbl_bulk_count.setText(f"{count} selection" if count <= 1 else f"{count} selections")
+        if hasattr(self, "btn_bulk_print"):
+            self.btn_bulk_print.setEnabled(count > 0)
+        if hasattr(self, "btn_bulk_delete"):
+            self.btn_bulk_delete.setEnabled(count > 0)
+
+    def toggle_visible_selection(self):
+        visible_items = []
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, self.COL_NAME)
+            if item and item.data(Qt.UserRole):
+                visible_items.append(item.data(Qt.UserRole))
+        if not visible_items:
+            return
+
+        should_select = any(item.get('id') not in self.selected_items for item in visible_items)
+        for item in visible_items:
+            item_id = item.get('id')
+            if item_id is None:
+                continue
+            if should_select:
+                self.selected_items[item_id] = item
+            else:
+                self.selected_items.pop(item_id, None)
+        self._sync_selection_checkboxes()
+        self._update_bulk_actions()
+
+    def _sync_selection_checkboxes(self):
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, self.COL_NAME)
+            item_data = item.data(Qt.UserRole) if item else None
+            container = self.table.cellWidget(row, self.COL_SELECT)
+            checkbox = container.findChild(QCheckBox) if container else None
+            if checkbox and item_data:
+                checkbox.blockSignals(True)
+                checkbox.setChecked(item_data.get('id') in self.selected_items)
+                checkbox.blockSignals(False)
+
     def _handle_header_sort(self, logical_index: int):
-        if logical_index == self.COL_ACTIONS:
+        if logical_index in (self.COL_SELECT, self.COL_ACTIONS):
             return
         if self.sort_col == logical_index:
             self.sort_dir = "DESC" if self.sort_dir == "ASC" else "ASC"
@@ -439,7 +544,9 @@ class InventoryListTab(QWidget):
         if max_val > 0 and value >= (max_val * 0.9):
             self.load_batch()
 
-    def _on_table_click(self):
+    def _on_table_click(self, index=None):
+        if index is not None and index.column() in (self.COL_SELECT, self.COL_ACTIONS):
+            return
         row = self.table.currentRow()
         if row < 0:
             return
@@ -461,6 +568,98 @@ class InventoryListTab(QWidget):
         from ui.dialogs.printer_label import LabelPrintPreviewDialog
 
         LabelPrintPreviewDialog(label_config, item_data, self).exec()
+
+    def print_selected_items(self):
+        items = self._selected_items_list()
+        if not items:
+            QMessageBox.warning(self, "Attention", "Selectionnez au moins un article.")
+            return
+
+        label_config = load_label_config(self)
+        if label_config is None:
+            return
+        printer_name = label_config.get("printer_name")
+        if not printer_name:
+            QMessageBox.warning(self, "Erreur", "Aucune imprimante d'étiquettes n'est sélectionnée.")
+            return
+
+        from ui.dialogs.printer_label import LocalLabelPrinter
+
+        printed = 0
+        failures = []
+        for item in items:
+            try:
+                img = LocalLabelPrinter.create_jewelry_label(label_config, item)
+                raw_data = LocalLabelPrinter.get_tspl_for_image(label_config, img, 1)
+                success, message = LocalLabelPrinter.send_to_printer(printer_name, raw_data)
+                if success:
+                    printed += 1
+                else:
+                    failures.append(f"{item.get('barcode') or item.get('id')}: {message}")
+            except Exception as exc:
+                failures.append(f"{item.get('barcode') or item.get('id')}: {exc}")
+
+        if failures:
+            QMessageBox.warning(
+                self,
+                "Impression partielle",
+                f"{printed} etiquette(s) imprimee(s), {len(failures)} echec(s).\n\n"
+                + "\n".join(failures[:8]),
+            )
+        else:
+            QMessageBox.information(self, "Impression", f"{printed} etiquette(s) envoyee(s) a l'imprimante.")
+
+    def _confirm_bulk_delete(self, items):
+        count = len(items)
+        first = QMessageBox.question(
+            self,
+            "Suppression groupee",
+            f"Supprimer {count} article(s) selectionne(s) ?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if first != QMessageBox.Yes:
+            return False
+
+        second = QMessageBox.question(
+            self,
+            "Confirmation finale",
+            "Cette action peut supprimer plusieurs produits du stock.\n"
+            "Confirmez une deuxieme fois la suppression definitive.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        return second == QMessageBox.Yes
+
+    def delete_selected_items(self):
+        items = self._selected_items_list()
+        if not items:
+            QMessageBox.warning(self, "Attention", "Selectionnez au moins un article.")
+            return
+        if not self._confirm_bulk_delete(items):
+            return
+
+        deleted = []
+        failed = []
+        for item in items:
+            item_id = item.get('id')
+            if self.manager.inventory.delete_item(item_id):
+                deleted.append(item)
+            else:
+                failed.append(item)
+
+        self.selected_items.clear()
+        self._update_bulk_actions()
+        self.reset_and_load()
+
+        if failed:
+            QMessageBox.warning(
+                self,
+                "Suppression partielle",
+                f"{len(deleted)} article(s) supprime(s), {len(failed)} echec(s).",
+            )
+        else:
+            QMessageBox.information(self, "Suppression", f"{len(deleted)} article(s) supprime(s).")
 
     def _open_price_update_dialog(self):
         from ui.dialogs.price_update import PriceUpdateDialog

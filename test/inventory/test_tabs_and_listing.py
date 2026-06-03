@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton
+from PySide6.QtWidgets import QApplication, QCheckBox, QDialog, QMessageBox, QPushButton
 
 try:
     import qtawesome as qta
@@ -227,7 +227,68 @@ class InventoryListTabTests(QtWidgetTestCase):
         self.assertEqual(view.table.item(1, view.COL_WEIGHT).text(), "-")
         self.assertEqual(view.table.item(0, view.COL_RESERVED).text(), "Aya")
         self.assertEqual(view.table.item(0, view.COL_NAME).data(Qt.UserRole)["id"], 1)
+        self.assertIsNotNone(view.table.cellWidget(0, view.COL_SELECT))
         self.assertIsNotNone(view.table.cellWidget(1, view.COL_ACTIONS))
+
+    def test_bulk_selection_updates_actions_and_visible_rows(self):
+        view, _manager = self.make_view()
+        view._append_to_table([inventory_item(1), inventory_item(2)])
+
+        checkbox = view.table.cellWidget(0, view.COL_SELECT).findChild(QCheckBox)
+        checkbox.setChecked(True)
+
+        self.assertEqual(list(view.selected_items), [1])
+        self.assertTrue(view.btn_bulk_print.isEnabled())
+        self.assertTrue(view.btn_bulk_delete.isEnabled())
+        self.assertIn("1 selection", view.lbl_bulk_count.text())
+
+        view.toggle_visible_selection()
+        self.assertEqual(set(view.selected_items), {1, 2})
+        view.toggle_visible_selection()
+        self.assertEqual(view.selected_items, {})
+        self.assertFalse(view.btn_bulk_print.isEnabled())
+
+    def test_bulk_print_uses_configured_printer_for_each_selected_item(self):
+        view, _manager = self.make_view()
+        view.selected_items = {1: inventory_item(1), 2: inventory_item(2)}
+        label_config = {
+            "printer_name": "TSC",
+            "label": {"width_mm": 30, "height_mm": 20, "gap_mm": 2},
+            "print_area": {"x_pos_mm": 0, "y_pos_mm": 0},
+            "elements": {},
+        }
+
+        with patch.object(listing_module, "load_label_config", return_value=label_config), patch(
+            "ui.dialogs.printer_label.LocalLabelPrinter.create_jewelry_label", side_effect=["img1", "img2"]
+        ) as create_label, patch(
+            "ui.dialogs.printer_label.LocalLabelPrinter.get_tspl_for_image", side_effect=[b"a", b"b"]
+        ), patch(
+            "ui.dialogs.printer_label.LocalLabelPrinter.send_to_printer", return_value=(True, "ok")
+        ) as send, patch.object(listing_module.QMessageBox, "information") as information:
+            view.print_selected_items()
+
+        self.assertEqual(create_label.call_count, 2)
+        self.assertEqual(send.call_count, 2)
+        information.assert_called_once()
+
+    def test_bulk_delete_requires_two_confirmations_and_refreshes(self):
+        view, manager = self.make_view()
+        view.selected_items = {1: inventory_item(1), 2: inventory_item(2)}
+        manager.inventory.delete_item.return_value = True
+        view.reset_and_load = MagicMock()
+
+        with patch.object(
+            listing_module.QMessageBox,
+            "question",
+            side_effect=[QMessageBox.Yes, QMessageBox.Yes],
+        ) as question, patch.object(listing_module.QMessageBox, "information") as information:
+            view.delete_selected_items()
+
+        self.assertEqual(question.call_count, 2)
+        manager.inventory.delete_item.assert_any_call(1)
+        manager.inventory.delete_item.assert_any_call(2)
+        view.reset_and_load.assert_called_once_with()
+        information.assert_called_once()
 
     def test_sorting_and_near_end_scroll_request_new_content(self):
         view, _manager = self.make_view()
