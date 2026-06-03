@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QDateTime, Qt
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QDialog, QPushButton
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton
 
 try:
     import qtawesome  # noqa: F401
@@ -24,7 +24,11 @@ from ui.widgets.sales.sales.daily_sales_actions import DailySalesActions
 from ui.widgets.sales.sales.daily_sales_dialog import DailySalesDialog
 from ui.widgets.sales.sales.daily_sales_ui import DailySalesUI, SalesPeriodDialog
 from ui.widgets.sales.sales.invoice_dialogs import AddNoteDialog, InvoiceItemsDialog
-from ui.widgets.sales.sales.payment_history_dialog import PaymentHistoryDialog, VersementEntryDialog
+from ui.widgets.sales.sales.payment_history_dialog import (
+    PaymentHistoryDialog,
+    VersementEntryDialog,
+    VersementPaymentReversalDialog,
+)
 from ui.widgets.sales.sales.sale_details_dialog import SaleDetailsDialog
 
 
@@ -1254,6 +1258,139 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         warning.assert_called_once()
         client_payments.create_free_versement.assert_not_called()
         client_payments.create_versement.assert_not_called()
+
+    def test_versement_reversal_dialog_displays_reversible_payment_details(self):
+        payment = {
+            "id": 77,
+            "payment_date": datetime.datetime(2026, 6, 3, 10, 15),
+            "amount_base": 12500,
+            "paid_weight": 2.5,
+            "source_type": "CASH",
+            "payment_method": "CASH",
+            "money_transaction_id": 55,
+            "notes": "Acompte",
+        }
+
+        dialog = VersementPaymentReversalDialog(
+            {"id": 41, "document_number": "V-000041", "client_name": "Aya"},
+            [payment],
+        )
+        self.addCleanup(dialog.close)
+
+        self.assertEqual(dialog.table.rowCount(), 1)
+        self.assertEqual(dialog.table.item(0, 0).text(), "#77")
+        self.assertEqual(dialog.table.item(0, 5).text(), "Mouvement lié")
+        self.assertIn("12,500.00 DA", dialog.lbl_details.text())
+        dialog.inp_reason.setText("Erreur de saisie")
+        self.assertEqual(dialog.selected_payment()["id"], 77)
+        self.assertEqual(dialog.reason(), "Erreur de saisie")
+
+    def test_versement_history_opens_reversal_dialog_and_calls_backend(self):
+        payment = {
+            "id": 77,
+            "payment_document_type": "PAIEMENT_VERSEMENT",
+            "payment_date": datetime.datetime(2026, 6, 3, 10, 15),
+            "amount_base": 12500,
+            "paid_weight": 2.5,
+            "source_type": "CASH",
+            "payment_method": "CASH",
+            "money_transaction_id": 55,
+            "notes": "Acompte",
+        }
+        details = {
+            "id": 41,
+            "client_id": 8,
+            "client_name": "Aya",
+            "document_number": "V-000041",
+            "versement_type": "VERSEMENT_PRODUIT",
+            "status": "PAID",
+            "total_amount": 12500,
+            "paid_amount": 12500,
+            "remaining_amount": 0,
+            "total_weight": 2.5,
+            "paid_weight": 2.5,
+            "remaining_weight": 0,
+            "payments_history": [payment],
+        }
+        reversed_details = dict(details, status="OPEN", paid_amount=0, paid_weight=0, payments_history=[
+            payment,
+            {
+                "id": 91,
+                "amount_base": -12500,
+                "paid_weight": -2.5,
+                "source_type": "CORRECTION",
+                "payment_method": "REVERSAL",
+                "notes": "REVERSAL_OF_CVP:77",
+            },
+        ])
+        sales = SimpleNamespace(get_versement_details=MagicMock(side_effect=[details, reversed_details]))
+        client_payments = SimpleNamespace(reverse_versement_payment=MagicMock(return_value=91))
+        manager = SimpleNamespace(sales=sales, client_payments=client_payments)
+        dialog = PaymentHistoryDialog(None, manager, versement_id=41)
+        self.addCleanup(dialog.close)
+
+        self.assertFalse(dialog.btn_reverse_payment.isHidden())
+        self.assertTrue(dialog.btn_reverse_payment.isEnabled())
+        self.assertIn("(1)", dialog.btn_reverse_payment.text())
+
+        with (
+            patch("ui.widgets.sales.sales.payment_history_dialog.VersementPaymentReversalDialog") as reversal_dialog,
+            patch("ui.widgets.sales.sales.payment_history_dialog.QMessageBox.question", return_value=QMessageBox.Yes),
+            patch("ui.widgets.sales.sales.payment_history_dialog.QMessageBox.information"),
+        ):
+            instance = reversal_dialog.return_value
+            instance.exec.return_value = QDialog.Accepted
+            instance.selected_payment.return_value = payment
+            instance.reason.return_value = "Erreur de saisie"
+
+            dialog._open_reverse_versement_payment_dialog()
+
+        client_payments.reverse_versement_payment.assert_called_once_with(
+            77,
+            user_id=None,
+            reason="Erreur de saisie",
+        )
+        self.assertFalse(dialog.btn_reverse_payment.isEnabled())
+
+    def test_versement_history_hides_already_reversed_payment_from_reversal_list(self):
+        original = {
+            "id": 77,
+            "payment_document_type": "PAIEMENT_VERSEMENT",
+            "amount_base": 12500,
+            "paid_weight": 2.5,
+            "source_type": "CASH",
+            "payment_method": "CASH",
+            "notes": "Acompte",
+        }
+        reversal = {
+            "id": 91,
+            "payment_document_type": "PAIEMENT_VERSEMENT",
+            "amount_base": -12500,
+            "paid_weight": -2.5,
+            "source_type": "CORRECTION",
+            "payment_method": "REVERSAL",
+            "notes": "REVERSAL_OF_CVP:77 | Annulation",
+        }
+        details = {
+            "id": 41,
+            "client_id": 8,
+            "client_name": "Aya",
+            "document_number": "V-000041",
+            "versement_type": "VERSEMENT_PRODUIT",
+            "status": "OPEN",
+            "payments_history": [original, reversal],
+        }
+        manager = SimpleNamespace(
+            sales=SimpleNamespace(get_versement_details=MagicMock(return_value=details)),
+            client_payments=SimpleNamespace(reverse_versement_payment=MagicMock()),
+        )
+
+        dialog = PaymentHistoryDialog(None, manager, versement_id=41)
+        self.addCleanup(dialog.close)
+
+        self.assertEqual(dialog._reversible_versement_payments(), [])
+        self.assertFalse(dialog.btn_reverse_payment.isHidden())
+        self.assertFalse(dialog.btn_reverse_payment.isEnabled())
 
     def test_receipt_request_preserves_sale_id_when_delegating_to_parent(self):
         parent = MagicMock()

@@ -63,6 +63,7 @@ CREDIT_SOURCE_TYPES = {
     "LEGACY_CLIENT_CREDIT",
     "LEGACY_OPENING_BALANCE",
 }
+VERSEMENT_PAYMENT_REVERSAL_MARKER = "REVERSAL_OF_CVP:"
 
 
 def _clean_text(value) -> str:
@@ -209,6 +210,14 @@ def _safe_float(value, default=0.0) -> float:
         return float(value)
     except (TypeError, ValueError):
         return default
+
+
+def _positive_int(value) -> int:
+    try:
+        numeric = int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+    return numeric if numeric > 0 else 0
 
 
 class VersementEntryDialog(QDialog):
@@ -724,6 +733,185 @@ class VersementPaymentEntryDialog(QDialog):
         }
 
 
+class VersementPaymentReversalDialog(QDialog):
+    """Choisir et documenter l'annulation d'un paiement interne de versement."""
+
+    def __init__(self, versement_details: dict, payments: list[dict], parent=None):
+        super().__init__(parent)
+        self.versement_details = versement_details or {}
+        self.payments = [dict(payment) for payment in payments or []]
+        self._selected_payment: dict | None = None
+
+        self.setWindowTitle("Annuler un paiement de versement")
+        self.setMinimumSize(820, 520)
+        self.resize(940, 600)
+        self._build_ui()
+        self._populate_payments()
+        self._sync_selection()
+
+    def _build_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setSpacing(12)
+
+        title = QLabel("Paiements réversibles")
+        title.setObjectName("sectionTitle")
+        title.setFont(QFont("", 16, QFont.Bold))
+        layout.addWidget(title)
+
+        number = _top_level_versement_number(self.versement_details, self.versement_details.get("id"))
+        client = _clean_text(self.versement_details.get("client_name")) or "Client"
+        self.lbl_context = QLabel(f"{number or 'Versement'} | {client}")
+        self.lbl_context.setObjectName("mutedLabel")
+        self.lbl_context.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(self.lbl_context)
+
+        self.table = QTableWidget(0, 7)
+        self.table.setHorizontalHeaderLabels(["Paiement", "Date", "Origine", "Montant", "Poids", "Caisse", "Observation"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SingleSelection)
+        self.table.setFocusPolicy(Qt.NoFocus)
+        apply_touch_table_defaults(self.table)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(6, QHeaderView.Stretch)
+        self.table.itemSelectionChanged.connect(self._sync_selection)
+        layout.addWidget(self.table, 1)
+
+        self.lbl_details = QLabel()
+        self.lbl_details.setObjectName("panel")
+        self.lbl_details.setProperty("ui_element_type", "display_field")
+        self.lbl_details.setWordWrap(True)
+        self.lbl_details.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(self.lbl_details)
+
+        form = QFormLayout()
+        form.setVerticalSpacing(8)
+        self.inp_reason = QLineEdit()
+        apply_touch_input_defaults(self.inp_reason)
+        self.inp_reason.setPlaceholderText("Motif obligatoire de l'annulation...")
+        form.addRow("Motif:", self.inp_reason)
+        layout.addLayout(form)
+
+        buttons = QHBoxLayout()
+        self.btn_cancel = QPushButton("Annuler")
+        apply_touch_button_defaults(self.btn_cancel)
+        self.btn_cancel.clicked.connect(self.reject)
+
+        self.btn_confirm = QPushButton(" Annuler le paiement sélectionné")
+        self.btn_confirm.setIcon(qta.icon("fa5s.undo-alt", color="white"))
+        apply_touch_button_defaults(self.btn_confirm, primary=True)
+        self.btn_confirm.clicked.connect(self.accept)
+
+        buttons.addStretch()
+        buttons.addWidget(self.btn_cancel)
+        buttons.addWidget(self.btn_confirm)
+        layout.addLayout(buttons)
+
+    def _populate_payments(self):
+        self.table.setRowCount(len(self.payments))
+        for row, payment in enumerate(self.payments):
+            pay_id = _positive_int(payment.get("id"))
+            date_val = payment.get("payment_date")
+            date_str = date_val.strftime("%Y-%m-%d %H:%M") if hasattr(date_val, "strftime") else str(date_val or "")
+            amount = _safe_float(payment.get("amount_base") or payment.get("amount"))
+            weight = _safe_float(payment.get("paid_weight") or payment.get("weight") or payment.get("purchased_weight"))
+            source = self._source_label(payment)
+            cash = self._cash_label(payment)
+            note = str(payment.get("notes") or payment.get("note") or "")
+
+            self._set_cell(row, 0, f"#{pay_id}", payment=payment, bold=True)
+            self._set_cell(row, 1, date_str)
+            self._set_cell(row, 2, source)
+            self._set_cell(row, 3, f"{amount:,.2f} DA", align=Qt.AlignRight | Qt.AlignVCenter, bold=True)
+            self._set_cell(row, 4, f"{weight:.3f} g" if weight > 0 else "-", align=Qt.AlignCenter, bold=True)
+            self._set_cell(row, 5, cash)
+            self._set_cell(row, 6, note)
+            self.table.setRowHeight(row, 58)
+
+        if self.payments:
+            self.table.selectRow(0)
+
+    def _set_cell(self, row: int, column: int, text: str, payment: dict | None = None,
+                  align: Qt.AlignmentFlag = Qt.AlignCenter, bold: bool = False):
+        item = QTableWidgetItem(str(text))
+        item.setToolTip(str(text))
+        item.setTextAlignment(align)
+        if bold:
+            item.setFont(QFont("", 11, QFont.Bold))
+        if payment is not None:
+            item.setData(Qt.UserRole, payment)
+        self.table.setItem(row, column, item)
+
+    def _sync_selection(self):
+        payment = self.selected_payment()
+        self._selected_payment = payment
+        self.btn_confirm.setEnabled(bool(payment))
+        if not payment:
+            self.lbl_details.setText("Aucun paiement réversible sélectionné.")
+            return
+
+        pay_id = _positive_int(payment.get("id"))
+        amount = _safe_float(payment.get("amount_base") or payment.get("amount"))
+        weight = _safe_float(payment.get("paid_weight") or payment.get("weight") or payment.get("purchased_weight"))
+        source = self._source_label(payment)
+        cash = self._cash_label(payment)
+        note = str(payment.get("notes") or payment.get("note") or "").strip() or "-"
+        self.lbl_details.setText(
+            f"Paiement #{pay_id} | {source} | {amount:,.2f} DA | {weight:.3f} g\n"
+            f"Caisse: {cash} | Note: {note}"
+        )
+
+    def selected_payment(self) -> dict | None:
+        row = self.table.currentRow()
+        if row < 0:
+            return None
+        item = self.table.item(row, 0)
+        if not item:
+            return None
+        payment = item.data(Qt.UserRole)
+        return dict(payment) if isinstance(payment, dict) else None
+
+    def reason(self) -> str:
+        return self.inp_reason.text().strip()
+
+    def accept(self):
+        if not self.selected_payment():
+            QMessageBox.information(self, "Annulation", "Sélectionnez un paiement à annuler.")
+            return
+        if not self.reason():
+            QMessageBox.warning(self, "Motif requis", "Saisissez le motif de l'annulation.")
+            return
+        super().accept()
+
+    @staticmethod
+    def _source_label(payment: dict) -> str:
+        source_type = str(payment.get("source_type") or "").upper()
+        method = str(payment.get("payment_method") or "").strip()
+        if payment.get("source_free_versement_id") or source_type == VERSEMENT_LIBRE:
+            return "Versement libre"
+        if payment.get("source_client_payment_id"):
+            return "Solde client"
+        if source_type == "MULTI_CURRENCY":
+            return "Multi-devise"
+        if source_type == "CASH":
+            return method or "Caisse"
+        return source_type.replace("_", " ").title() if source_type else (method or "-")
+
+    @staticmethod
+    def _cash_label(payment: dict) -> str:
+        if payment.get("money_transaction_id") or payment.get("cash_transaction_id"):
+            return "Mouvement lié"
+        amount = _safe_float(payment.get("amount_base") or payment.get("amount"))
+        if amount <= 0:
+            return "Sans sortie caisse"
+        if payment.get("source_free_versement_id") or payment.get("source_client_payment_id"):
+            return "Solde interne"
+        return "Recherche auto"
+
+
 class PaymentHistoryDialog(QDialog):
     """
     Fenêtre de détails et versements pour une facture, un crédit publié,
@@ -738,6 +926,7 @@ class PaymentHistoryDialog(QDialog):
         self.client_id = client_id
         self.manager = manager
         self.sale_details: dict = {}
+        self.raw_payments: list[dict] = []
         self.payments: list[dict] = []
 
         self.setObjectName("paymentHistoryDialog")
@@ -833,6 +1022,12 @@ class PaymentHistoryDialog(QDialog):
         apply_touch_button_defaults(self.btn_print)
         self.btn_print.clicked.connect(self.print_receipt_via_parent)
 
+        self.btn_reverse_payment = QPushButton(" Annuler paiement")
+        self.btn_reverse_payment.setIcon(qta.icon("fa5s.undo-alt", color="white"))
+        apply_touch_button_defaults(self.btn_reverse_payment)
+        self.btn_reverse_payment.clicked.connect(self._open_reverse_versement_payment_dialog)
+        self.btn_reverse_payment.hide()
+
         self.btn_create_facture = QPushButton(" Versement complet - creer facture")
         self.btn_create_facture.setIcon(qta.icon("fa5s.file-invoice", color="white"))
         apply_touch_button_defaults(self.btn_create_facture, primary=True)
@@ -845,6 +1040,7 @@ class PaymentHistoryDialog(QDialog):
 
         btn_layout.addWidget(self.btn_add_versement)
         btn_layout.addWidget(self.btn_print)
+        btn_layout.addWidget(self.btn_reverse_payment)
         btn_layout.addWidget(self.btn_create_facture)
         btn_layout.addStretch()
         btn_layout.addWidget(self.btn_close)
@@ -860,6 +1056,7 @@ class PaymentHistoryDialog(QDialog):
         self.sale_details = self._load_details()
         self.client_id = self.client_id or self.sale_details.get("client_id")
         raw_payments = self.sale_details.get("payments_history", []) if self.sale_details else []
+        self.raw_payments = [dict(payment) for payment in raw_payments or []]
         self.payments = self._visible_payments(raw_payments)
         self._populate_header()
         self._populate_items()
@@ -1245,6 +1442,8 @@ class PaymentHistoryDialog(QDialog):
         if self.versement_id:
             is_open = str(self.sale_details.get("status") or "").upper() == "OPEN"
             versement_type = str(self.sale_details.get("versement_type") or "").upper()
+            reversible_count = len(self._reversible_versement_payments())
+            can_reverse = bool(reversible_count and self._has_reverse_versement_backend())
             can_add_payment = (
                 is_open
                 and versement_type != VERSEMENT_LIBRE
@@ -1263,10 +1462,23 @@ class PaymentHistoryDialog(QDialog):
             self.btn_print.setEnabled(True)
             self.btn_print.setText(" Imprimer Bon de Versement")
             self.btn_print.setToolTip("Imprimer le Bon du versement affiche.")
+            self.btn_reverse_payment.setVisible(True)
+            self.btn_reverse_payment.setEnabled(can_reverse)
+            self.btn_reverse_payment.setText(
+                f" Annuler paiement ({reversible_count})"
+                if reversible_count else " Annuler paiement"
+            )
+            if can_reverse:
+                self.btn_reverse_payment.setToolTip("Afficher les paiements réversibles et annuler celui sélectionné.")
+            elif self.sale_details.get("linked_sale_id"):
+                self.btn_reverse_payment.setToolTip("Une facture est déjà liée à ce versement.")
+            else:
+                self.btn_reverse_payment.setToolTip("Aucun paiement interne réversible n'est disponible.")
             self.btn_create_facture.setVisible(can_create_facture)
             self.btn_create_facture.setEnabled(can_create_facture)
             return
         self.btn_create_facture.hide()
+        self.btn_reverse_payment.hide()
         can_add_sale = bool(self.sale_id and self.sale_details and not self._sale_is_paid())
         can_add_free = bool(self.client_id and not self.sale_id)
         self.btn_add_versement.setEnabled(can_add_sale or can_add_free)
@@ -1292,6 +1504,52 @@ class PaymentHistoryDialog(QDialog):
         self.btn_add_versement.setText(label)
         self.btn_print.setText(print_label)
         self.btn_print.setToolTip(print_tooltip)
+
+    def _has_reverse_versement_backend(self) -> bool:
+        client_payments = getattr(self.manager, "client_payments", None)
+        return bool(client_payments and hasattr(client_payments, "reverse_versement_payment"))
+
+    def _reversible_versement_payments(self) -> list[dict]:
+        if not self.versement_id:
+            return []
+        status = str(self.sale_details.get("status") or self.sale_details.get("document_status") or "").upper()
+        if status in {"CANCELLED", "ABANDONED", "INVOICED"}:
+            return []
+        if self.sale_details.get("linked_sale_id"):
+            return []
+
+        reversed_ids = self._locally_reversed_payment_ids()
+        rows = []
+        for payment in self.raw_payments:
+            pay_id = _positive_int(payment.get("id"))
+            if not pay_id or pay_id in reversed_ids:
+                continue
+            if self._is_reversible_versement_payment_row(payment):
+                rows.append(dict(payment))
+        return rows
+
+    def _locally_reversed_payment_ids(self) -> set[int]:
+        reversed_ids = set()
+        pattern = re.compile(rf"{re.escape(VERSEMENT_PAYMENT_REVERSAL_MARKER)}(\d+)")
+        for payment in self.raw_payments:
+            notes = str(payment.get("notes") or payment.get("note") or "")
+            match = pattern.search(notes)
+            if match:
+                reversed_ids.add(int(match.group(1)))
+        return reversed_ids
+
+    @staticmethod
+    def _is_reversible_versement_payment_row(payment: dict) -> bool:
+        source_type = str(payment.get("source_type") or "").upper()
+        payment_method = str(payment.get("payment_method") or "").upper()
+        notes = str(payment.get("notes") or payment.get("note") or "")
+        if source_type == "CORRECTION" or payment_method == "REVERSAL":
+            return False
+        if VERSEMENT_PAYMENT_REVERSAL_MARKER in notes:
+            return False
+        amount = _safe_float(payment.get("amount_base") or payment.get("amount"))
+        weight = _safe_float(payment.get("paid_weight") or payment.get("weight") or payment.get("purchased_weight"))
+        return amount > 0.001 or weight > 0.001
 
     def _sale_is_paid(self) -> bool:
         status = str(self.sale_details.get("payment_status") or "").strip().lower()
@@ -1343,6 +1601,66 @@ class PaymentHistoryDialog(QDialog):
         QMessageBox.information(self, "Facture", f"Facture creee: #{int(sale_id):05d}.")
         self.refresh_data()
         self._refresh_parent_views()
+
+    def _open_reverse_versement_payment_dialog(self):
+        if not self.versement_id or not self._has_reverse_versement_backend():
+            QMessageBox.information(self, "Annulation", "Le module d'annulation des paiements versement n'est pas disponible.")
+            return
+
+        payments = self._reversible_versement_payments()
+        if not payments:
+            QMessageBox.information(self, "Annulation", "Aucun paiement réversible n'est disponible pour ce versement.")
+            return
+
+        dialog = VersementPaymentReversalDialog(self.sale_details, payments, parent=self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+
+        payment = dialog.selected_payment()
+        payment_id = _positive_int((payment or {}).get("id"))
+        if not payment_id:
+            QMessageBox.warning(self, "Annulation", "Paiement sélectionné invalide.")
+            return
+
+        reason = dialog.reason()
+        amount = _safe_float(payment.get("amount_base") or payment.get("amount"))
+        weight = _safe_float(payment.get("paid_weight") or payment.get("weight") or payment.get("purchased_weight"))
+        reply = QMessageBox.question(
+            self,
+            "Confirmer l'annulation",
+            (
+                f"Annuler le paiement #{payment_id} ?\n\n"
+                f"Montant: {amount:,.2f} DA\n"
+                f"Poids: {weight:.3f} g\n"
+                "Une écriture inverse sera enregistrée dans l'historique."
+            ),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+
+        client_payments = self.manager.client_payments
+        try:
+            reversal_id = client_payments.reverse_versement_payment(
+                payment_id,
+                user_id=active_user_id.get(),
+                reason=reason,
+            )
+        except TypeError:
+            reversal_id = client_payments.reverse_versement_payment(payment_id)
+        if not reversal_id:
+            QMessageBox.warning(
+                self,
+                "Annulation",
+                "Impossible d'annuler ce paiement. Il est peut-être déjà annulé ou lié à une facture.",
+            )
+            self.refresh_data()
+            return
+
+        self.refresh_data()
+        self._refresh_parent_views()
+        QMessageBox.information(self, "Annulation", "Paiement annulé et mouvement inverse enregistré.")
 
     def _open_add_versement_dialog(self):
         if self.versement_id:
