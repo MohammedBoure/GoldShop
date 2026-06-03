@@ -452,7 +452,14 @@ class ClientVersementWorkflowMixin:
                 v.used_amount AS versement_used_amount,
                 v.total_weight AS versement_total_weight,
                 v.paid_weight AS versement_paid_weight,
-                v.linked_sale_id
+                v.linked_sale_id,
+                (
+                    SELECT s2.id
+                    FROM Sales s2
+                    WHERE s2.source_versement_id = v.id
+                    ORDER BY s2.sale_date DESC, s2.id DESC
+                    LIMIT 1
+                ) AS source_facture_sale_id
             FROM ClientVersementPayments cvp
             JOIN ClientVersements v ON v.id = cvp.versement_id
             WHERE cvp.id = %s
@@ -471,6 +478,7 @@ class ClientVersementWorkflowMixin:
             "versement_type": payment.get("versement_type"),
             "versement_status": payment.get("versement_status"),
             "linked_sale_id": payment.get("linked_sale_id"),
+            "source_facture_sale_id": payment.get("source_facture_sale_id"),
             "amount": payment.get("amount"),
             "amount_base": payment.get("amount_base"),
             "paid_weight": payment.get("paid_weight"),
@@ -494,9 +502,9 @@ class ClientVersementWorkflowMixin:
         if not payment:
             return "payment_not_found"
         status = str(payment.get("versement_status") or "").upper()
-        if status in {"CANCELLED", "ABANDONED", "INVOICED"}:
+        if status in {"CANCELLED", "ABANDONED"}:
             return "blocked_status"
-        if payment.get("linked_sale_id"):
+        if payment.get("linked_sale_id") or payment.get("source_facture_sale_id"):
             return "linked_sale_id_present"
         source_type = str(payment.get("source_type") or "").upper()
         payment_method = str(payment.get("payment_method") or "").upper()

@@ -1570,18 +1570,22 @@ class PaymentHistoryDialog(QDialog):
             )
             return []
         status = str(self.sale_details.get("status") or self.sale_details.get("document_status") or "").upper()
-        if status in {"CANCELLED", "ABANDONED", "INVOICED"}:
+        if status in {"CANCELLED", "ABANDONED"}:
             _log_payment_history_event(
                 "info",
                 "Versement reversal scan blocked by status",
                 **self._versement_reversal_context(blocker="blocked_status", blocked_status=status),
             )
             return []
-        if self.sale_details.get("linked_sale_id"):
+        if (
+            self.sale_details.get("linked_sale_id")
+            or self.sale_details.get("source_facture_sale_id")
+            or self.sale_details.get("facture_number")
+        ):
             _log_payment_history_event(
                 "info",
                 "Versement reversal scan blocked by linked facture",
-                **self._versement_reversal_context(blocker="linked_sale_id_present"),
+                **self._versement_reversal_context(blocker="linked_sale_id_present", blocked_status=status),
             )
             return []
 

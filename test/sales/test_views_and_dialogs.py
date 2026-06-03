@@ -1480,6 +1480,76 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.assertFalse(dialog.btn_reverse_payment.isHidden())
         self.assertTrue(dialog.btn_reverse_payment.isEnabled())
 
+    def test_versement_history_allows_reversal_for_orphan_invoiced_versement(self):
+        payment = {
+            "id": 77,
+            "payment_document_type": "PAIEMENT_VERSEMENT",
+            "amount_base": 12500,
+            "paid_weight": 0,
+            "source_type": "CASH",
+            "payment_method": "CASH",
+            "notes": "Acompte",
+        }
+        details = {
+            "id": 41,
+            "client_id": 8,
+            "client_name": "Aya",
+            "document_number": "V-000041",
+            "versement_type": "VERSEMENT_PRODUIT",
+            "status": "INVOICED",
+            "sale_id": None,
+            "linked_sale_id": None,
+            "source_facture_sale_id": None,
+            "facture_number": None,
+            "payments_history": [payment],
+        }
+        manager = SimpleNamespace(
+            sales=SimpleNamespace(get_versement_details=MagicMock(return_value=details)),
+            client_payments=SimpleNamespace(reverse_versement_payment=MagicMock()),
+        )
+
+        dialog = PaymentHistoryDialog(None, manager, versement_id=41)
+        self.addCleanup(dialog.close)
+
+        self.assertEqual([row["id"] for row in dialog._reversible_versement_payments()], [77])
+        self.assertFalse(dialog.btn_reverse_payment.isHidden())
+        self.assertTrue(dialog.btn_reverse_payment.isEnabled())
+
+    def test_versement_history_blocks_reversal_when_source_facture_exists(self):
+        payment = {
+            "id": 77,
+            "payment_document_type": "PAIEMENT_VERSEMENT",
+            "amount_base": 12500,
+            "paid_weight": 0,
+            "source_type": "CASH",
+            "payment_method": "CASH",
+            "notes": "Acompte",
+        }
+        details = {
+            "id": 41,
+            "client_id": 8,
+            "client_name": "Aya",
+            "document_number": "V-000041",
+            "versement_type": "VERSEMENT_PRODUIT",
+            "status": "INVOICED",
+            "sale_id": 55,
+            "linked_sale_id": None,
+            "source_facture_sale_id": 55,
+            "facture_number": "F-000055",
+            "payments_history": [payment],
+        }
+        manager = SimpleNamespace(
+            sales=SimpleNamespace(get_versement_details=MagicMock(return_value=details)),
+            client_payments=SimpleNamespace(reverse_versement_payment=MagicMock()),
+        )
+
+        dialog = PaymentHistoryDialog(None, manager, versement_id=41)
+        self.addCleanup(dialog.close)
+
+        self.assertEqual(dialog._reversible_versement_payments(), [])
+        self.assertFalse(dialog.btn_reverse_payment.isHidden())
+        self.assertFalse(dialog.btn_reverse_payment.isEnabled())
+
     def test_receipt_request_preserves_sale_id_when_delegating_to_parent(self):
         parent = MagicMock()
         view = SimpleNamespace(
