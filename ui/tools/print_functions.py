@@ -5,6 +5,7 @@ import io
 import json
 import logging
 import datetime
+import copy
 from PySide6.QtCore import Qt, QRect
 from PySide6.QtGui import QPainter, QFont, QColor, QPen, QImage
 from PySide6.QtPrintSupport import QPrinterInfo, QPrinter
@@ -29,6 +30,11 @@ VERSEMENT_PRODUIT_MARKERS = {
 
 def _thermal_code(value):
     return str(value or "").strip().upper()
+
+
+def _thermal_qr_is_disabled(value):
+    text = _thermal_code(value)
+    return text in {"DESACTIVE", "DÉSACTIVÉ", "DÃ©SACTIVÃ©", "DÃ‰SACTIVÃ‰"}
 
 
 def _thermal_is_credit_client_entry(entry):
@@ -215,6 +221,20 @@ def get_thermal_config():
             with open("config.json", 'r', encoding='utf-8') as f:
                 tc = json.load(f).get("thermal_config", {})
         except: pass
+    if not isinstance(tc, dict):
+        return {}
+
+    themes = tc.get("themes") if isinstance(tc.get("themes"), dict) else {}
+    active_theme = str(tc.get("active_theme") or "").strip()
+    theme = themes.get(active_theme) if active_theme else None
+    if isinstance(theme, dict):
+        merged = copy.deepcopy(tc)
+        for key, value in theme.items():
+            if key not in ("active_theme", "themes"):
+                merged[key] = copy.deepcopy(value)
+        merged["active_theme"] = active_theme
+        merged["themes"] = themes
+        tc = merged
     return tc
 
 
@@ -477,7 +497,7 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
 
     # --- 2. QR CODE & STORE INFO ---
     link = tc.get("qr_link", "")
-    if link and tc.get("qr_pos", "") != "Désactivé":
+    if link and not _thermal_qr_is_disabled(tc.get("qr_pos", "")):
         qr_size = tc.get("qr_size", 70)
         qimg = generate_qr_image(link, qr_size)
         if qimg: painter.drawImage(m, y, qimg)

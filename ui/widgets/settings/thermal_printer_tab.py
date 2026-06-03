@@ -332,7 +332,7 @@ class ThermalPrinterTab(QWidget):
             self.inp_qr_link.setText(theme.get("qr_link", ""))
             self.inp_qr_text.setText(theme.get("qr_text", "JEWELRY AMINE LAOUICI"))
             self.spin_qr_size.setValue(int(theme.get("qr_size", 70)))
-            self._set_combo_text(self.cmb_qr_pos, theme.get("qr_pos", "Haut (Ã€ Gauche)"))
+            self._set_combo_text(self.cmb_qr_pos, theme.get("qr_pos", "Haut (À Gauche)"))
             self.chk_show_barcode.setChecked(bool(theme.get("show_barcode", True)))
             self.spin_barcode_height.setValue(int(theme.get("barcode_height", 50)))
             self.chk_show_item_barcode.setChecked(bool(theme.get("show_item_barcode", True)))
@@ -600,7 +600,8 @@ class ThermalPrinterTab(QWidget):
 
         # --- 2. QR CODE & STORE INFO ---
         link = self.inp_qr_link.text().strip()
-        if link and self.cmb_qr_pos.currentText() != "Désactivé":
+        qr_pos = str(self.cmb_qr_pos.currentText() or "")
+        if link and qr_pos not in {"Désactivé", "DÃ©sactivÃ©", "DÃ‰SACTIVÃ‰"}:
             qr_size = self.spin_qr_size.value()
             qimg = self.generate_qr_image(link, qr_size)
             if qimg: painter.drawImage(m, y, qimg)
@@ -620,7 +621,10 @@ class ThermalPrinterTab(QWidget):
 
         # --- 3. BARCODE ---
         test_mode = self.cmb_test_mode.currentText()
-        inv_num = "FA20260416001" if "Facture" in test_mode else "TR-20260416"
+        is_facture = "Facture" in test_mode
+        is_versement = "Versement" in test_mode
+        inv_num = "F-000006" if is_facture else ("V-000016" if is_versement else "TR-20260416")
+        facture_reference = "F-000006" if is_versement else ""
         
         if self.chk_show_barcode.isChecked():
             bw = int(width * 0.85); bh = self.spin_barcode_height.value()
@@ -635,11 +639,19 @@ class ThermalPrinterTab(QWidget):
                 painter.fillRect(cx - (bw // 2), y, bw, bh, Qt.lightGray)
                 y += bh + 5
             
-        doc_type = "Facture" if "Facture" in test_mode else "Bon de Versement"
+        doc_type = "Facture" if is_facture else ("Bon de Versement Produit" if is_versement else "Transaction Rapide")
         draw_text_center(doc_type, f_norm, bold=True); y += 15
 
         # --- 4. DOC INFO ---
-        draw_text_absolute(f"Facture N° : {inv_num}", m, y, f_small, bold=True)
+        if is_versement:
+            draw_text_absolute(f"Facture N° : {facture_reference}", m, y, f_small, bold=True)
+            y += f_small + 5
+            if not self.chk_show_barcode.isChecked():
+                draw_text_absolute(f"Versement N° : {inv_num}", m, y, f_small, bold=True)
+        elif is_facture:
+            draw_text_absolute(f"Facture N° : {inv_num}", m, y, f_small, bold=True)
+        else:
+            draw_text_absolute(f"Ticket N° : {inv_num}", m, y, f_small, bold=True)
         import datetime
         date_val = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
         date_only = str(date_val).split(' ')[0]

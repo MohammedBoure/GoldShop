@@ -96,7 +96,7 @@ class PdfPrinterTab(QWidget):
             "logo": {"path": "", "width": 100, "use_bw_filter": False, "threshold": 127, "align": "À gauche du nom"},
             "codes": {"qr_link": "", "qr_text": "Notre Page", "qr_size": 60, "show_qr": True, "invoice_barcode_mode": "Code-Barres + Texte"},
             "display": {"show_rc_nif": True, "show_history": True, "show_weight_balance": True, "show_item_note": True, "show_item_code_column": True, "item_code_format": "Code-Barres", "reste_in_weight": True, "item_barcode_w": 70, "item_barcode_h": 20},
-            "texts": {"title_facture": "FACTURE", "title_versement": "BON DE VERSEMENT", "text_arrete": "Arrêté la présente somme de :", "policy_paid": "Le produit vendu n'est ni repris ni échangé.", "policy_debt": "Les versements ne sont ni remboursés ni échangés.", "arabic_paid": "الوزن المدفوع", "arabic_debt": "هذه الوثيقة تثبت الدفعات المسبقة الخاصة بالزبون، ومن الضروري إحضارها."}
+            "texts": {"title_facture": "FACTURE", "title_versement": "BON DE VERSEMENT", "title_versement_libre": "BON DE VERSEMENT LIBRE", "title_versement_produit": "BON DE VERSEMENT SUR PRODUIT", "title_credit_client": "DOCUMENT CREDIT CLIENT", "text_arrete": "Arrêté la présente somme de :", "policy_paid": "Le produit vendu n'est ni repris ni échangé.", "policy_debt": "Les versements ne sont ni remboursés ni échangés.", "arabic_paid": "الوزن المدفوع", "arabic_debt": "هذه الوثيقة تثبت الدفعات المسبقة الخاصة بالزبون، ومن الضروري إحضارها."}
         })
         self.pdf_config = PdfHelper.normalize_pdf_config(self.pdf_config)
         self.config["pdf_config"] = self.pdf_config
@@ -282,6 +282,9 @@ class PdfPrinterTab(QWidget):
         
         self.inp_t_facture = QLineEdit(texts.get("title_facture", "FACTURE"))
         self.inp_t_vers = QLineEdit(texts.get("title_versement", "BON DE VERSEMENT"))
+        self.inp_t_vers_libre = QLineEdit(texts.get("title_versement_libre", "BON DE VERSEMENT LIBRE"))
+        self.inp_t_vers_product = QLineEdit(texts.get("title_versement_produit", "BON DE VERSEMENT SUR PRODUIT"))
+        self.inp_t_credit = QLineEdit(texts.get("title_credit_client", "DOCUMENT CREDIT CLIENT"))
         self.inp_t_arrete = QLineEdit(texts.get("text_arrete", "Arrêté la présente somme de :"))
         self.inp_p_paid = QLineEdit(texts.get("policy_paid", "Le produit vendu n'est ni repris ni échangé."))
         self.inp_p_debt = QLineEdit(texts.get("policy_debt", "Les versements ne sont ni remboursés ni échangés."))
@@ -290,6 +293,9 @@ class PdfPrinterTab(QWidget):
         self.inp_a_debt = QLineEdit(texts.get("arabic_debt", "هذه الوثيقة تثبت الدفعات المسبقة الخاصة بالزبون، ومن الضروري إحضارها.")); self.inp_a_debt.setAlignment(Qt.AlignRight)
         
         f_texts.addRow("Titre Facture:", self.inp_t_facture); f_texts.addRow("Titre Versement:", self.inp_t_vers)
+        f_texts.addRow("Titre Versement libre:", self.inp_t_vers_libre)
+        f_texts.addRow("Titre Versement produit:", self.inp_t_vers_product)
+        f_texts.addRow("Titre Crédit client:", self.inp_t_credit)
         f_texts.addRow("Formule Arrêté:", self.inp_t_arrete)
         f_texts.addRow("Mention (Payé):", self.inp_p_paid); f_texts.addRow("Mention (Dette):", self.inp_p_debt)
         f_texts.addRow("Arabe (Bilan Poids):", self.inp_a_paid); f_texts.addRow("Arabe (Note Dette):", self.inp_a_debt)
@@ -317,7 +323,8 @@ class PdfPrinterTab(QWidget):
 
         for w in [self.cmb_page_size, self.spin_margin, self.spin_qr_size, self.inp_qr_link, self.inp_qr_text, self.cmb_code_format,
                   self.spin_f_shop, self.spin_f_title, self.spin_f_norm, self.spin_f_th, self.spin_f_qr,
-                  self.inp_t_facture, self.inp_t_vers, self.inp_t_arrete, self.inp_p_paid, self.inp_p_debt, self.inp_a_paid, self.inp_a_debt,
+                  self.inp_t_facture, self.inp_t_vers, self.inp_t_vers_libre, self.inp_t_vers_product, self.inp_t_credit,
+                  self.inp_t_arrete, self.inp_p_paid, self.inp_p_debt, self.inp_a_paid, self.inp_a_debt,
                   self.spin_item_bc_w, self.spin_item_bc_h, self.cmb_inv_bc_mode]: 
             try: w.valueChanged.connect(self.generate_preview)
             except: w.currentTextChanged.connect(self.generate_preview) if isinstance(w, QComboBox) else w.textChanged.connect(self.generate_preview)
@@ -381,14 +388,22 @@ class PdfPrinterTab(QWidget):
             "item_barcode_h": self.spin_item_bc_h.value(),
         }
 
+        def _text(name, fallback=""):
+            widget = getattr(self, name, None)
+            return widget.text() if widget is not None else fallback
+
+        title_versement = _text("inp_t_vers", "BON DE VERSEMENT")
         self.pdf_config["texts"] = {
-            "title_facture": self.inp_t_facture.text(),
-            "title_versement": self.inp_t_vers.text(),
-            "text_arrete": self.inp_t_arrete.text(),
-            "policy_paid": self.inp_p_paid.text(),
-            "policy_debt": self.inp_p_debt.text(),
-            "arabic_paid": self.inp_a_paid.text(),
-            "arabic_debt": self.inp_a_debt.text(),
+            "title_facture": _text("inp_t_facture", "FACTURE"),
+            "title_versement": title_versement,
+            "title_versement_libre": _text("inp_t_vers_libre", "BON DE VERSEMENT LIBRE"),
+            "title_versement_produit": _text("inp_t_vers_product", title_versement),
+            "title_credit_client": _text("inp_t_credit", "DOCUMENT CREDIT CLIENT"),
+            "text_arrete": _text("inp_t_arrete", "Arrêté la présente somme de :"),
+            "policy_paid": _text("inp_p_paid", ""),
+            "policy_debt": _text("inp_p_debt", ""),
+            "arabic_paid": _text("inp_a_paid", ""),
+            "arabic_debt": _text("inp_a_debt", ""),
         }
 
     def _collect_theme_from_widgets(self):
@@ -439,6 +454,12 @@ class PdfPrinterTab(QWidget):
             texts = theme.get("texts", {})
             self.inp_t_facture.setText(texts.get("title_facture", "FACTURE"))
             self.inp_t_vers.setText(texts.get("title_versement", "BON DE VERSEMENT"))
+            if hasattr(self, "inp_t_vers_libre"):
+                self.inp_t_vers_libre.setText(texts.get("title_versement_libre", "BON DE VERSEMENT LIBRE"))
+            if hasattr(self, "inp_t_vers_product"):
+                self.inp_t_vers_product.setText(texts.get("title_versement_produit", texts.get("title_versement", "BON DE VERSEMENT")))
+            if hasattr(self, "inp_t_credit"):
+                self.inp_t_credit.setText(texts.get("title_credit_client", "DOCUMENT CREDIT CLIENT"))
             self.inp_t_arrete.setText(texts.get("text_arrete", "Arrete la presente somme de :"))
             self.inp_p_paid.setText(texts.get("policy_paid", "Le produit vendu n'est ni repris ni echange."))
             self.inp_p_debt.setText(texts.get("policy_debt", "Les versements ne sont ni rembourses ni echanges."))
@@ -607,7 +628,14 @@ class PdfPrinterTab(QWidget):
         bc_h = cfg["display"].get("item_barcode_h", 20)
         
         is_paid = "Facture" in self.cmb_preview_type.currentText()
-        title = cfg["texts"].get("title_facture", "FACTURE") if is_paid else cfg["texts"].get("title_versement", "BON DE VERSEMENT")
+        title = (
+            cfg["texts"].get("title_facture", "FACTURE")
+            if is_paid
+            else cfg["texts"].get(
+                "title_versement_produit",
+                cfg["texts"].get("title_versement", "BON DE VERSEMENT"),
+            )
+        )
         text_arrete = cfg["texts"].get("text_arrete", "Arrêté la présente somme de :")
         
         logo_html = ""

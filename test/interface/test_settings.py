@@ -2,6 +2,8 @@ import sys
 import types
 import unittest
 import os
+import json
+import tempfile
 from types import MethodType, SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -42,6 +44,7 @@ from ui.widgets.settings.system_logs_tab import SystemLogsTab
 from ui.widgets.settings.thermal_printer_tab import ThermalPrinterTab
 from ui.widgets.settings.users_view import UsersManagementView
 from ui.widgets.settings.web_access_settings import WebAccessSettingsGroup
+from ui.tools import print_functions
 from ui.ui_customization import (
     DARK_THEME_NAME,
     adapt_inline_stylesheet_for_theme,
@@ -748,6 +751,9 @@ class PrinterSettingsLogicTests(unittest.TestCase):
             spin_item_bc_h=value_widget(20),
             inp_t_facture=text_widget("FACTURE"),
             inp_t_vers=text_widget("BON DE VERSEMENT"),
+            inp_t_vers_libre=text_widget("BON LIBRE"),
+            inp_t_vers_product=text_widget("BON PRODUIT"),
+            inp_t_credit=text_widget("CREDIT CLIENT"),
             inp_t_arrete=text_widget("Total"),
             inp_p_paid=text_widget("Paid"),
             inp_p_debt=text_widget("Debt"),
@@ -762,8 +768,43 @@ class PrinterSettingsLogicTests(unittest.TestCase):
         PdfPrinterTab._write_widgets_to_config(view)
 
         self.assertEqual(view.pdf_config["texts"]["title_versement"], "BON DE VERSEMENT")
+        self.assertEqual(view.pdf_config["texts"]["title_versement_libre"], "BON LIBRE")
+        self.assertEqual(view.pdf_config["texts"]["title_versement_produit"], "BON PRODUIT")
+        self.assertEqual(view.pdf_config["texts"]["title_credit_client"], "CREDIT CLIENT")
         self.assertFalse(view.pdf_config["display"]["show_history"])
         self.assertEqual(view.pdf_config["codes"]["invoice_barcode_mode"], "Texte")
+
+    def test_thermal_runtime_config_uses_active_theme_values(self):
+        original_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as directory:
+            os.chdir(directory)
+            try:
+                with open("config.json", "w", encoding="utf-8") as handle:
+                    json.dump(
+                        {
+                            "thermal_config": {
+                                "active_theme": "Receipt",
+                                "store_name": "Old Store",
+                                "show_barcode": True,
+                                "themes": {
+                                    "Receipt": {
+                                        "store_name": "Active Store",
+                                        "show_barcode": False,
+                                        "qr_pos": "Désactivé",
+                                    }
+                                },
+                            }
+                        },
+                        handle,
+                    )
+
+                config = print_functions.get_thermal_config()
+            finally:
+                os.chdir(original_cwd)
+
+        self.assertEqual(config["store_name"], "Active Store")
+        self.assertFalse(config["show_barcode"])
+        self.assertEqual(config["qr_pos"], "Désactivé")
 
     def test_label_defaults_add_missing_elements_and_remove_invalid_theme(self):
         view = SimpleNamespace(cfg={"themes": {"broken": "value"}, "active_theme": "Custom"})
