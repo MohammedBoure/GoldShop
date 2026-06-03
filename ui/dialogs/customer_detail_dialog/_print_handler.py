@@ -440,7 +440,8 @@ class PrintHandler:
                 net=net or total_paid, paid=total_paid, remainder=remainder,
                 show_discount=user_discount and (total_brut > net),
                 payments_history=final_history,
-                exact_paid_weight=exact_paid_weight
+                exact_paid_weight=exact_paid_weight,
+                printed_at=datetime.datetime.now(),
             )
 
     def _print_single_thermal(self, sale_id, cust_name, is_acompte, is_fully_paid,

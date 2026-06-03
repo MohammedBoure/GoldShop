@@ -62,6 +62,13 @@ def _safe_float(value, default=0.0):
     except (TypeError, ValueError):
         return float(default)
 
+
+def _format_document_datetime(value) -> str:
+    if hasattr(value, "strftime"):
+        return value.strftime("%Y-%m-%d %H:%M")
+    text = str(value or "").strip()
+    return text or datetime.now().strftime("%Y-%m-%d %H:%M")
+
 # ==========================================
 # HELPER CLASS FOR PDF GENERATION (Images & Config)
 # ==========================================
@@ -226,6 +233,7 @@ def generate_invoice_pdf(
     exact_paid_weight=0.0,
     exact_remaining_weight=None,
     facture_number="",
+    printed_at=None,
 ):
     if payments_history is None: payments_history = []
     
@@ -257,6 +265,13 @@ def generate_invoice_pdf(
         else ""
     )
     invoice_number = official_facture_number or sale_id
+    printed_at_value = printed_at or datetime.now()
+    printed_at_text = _format_document_datetime(printed_at_value)
+    printed_at_stamp = (
+        printed_at_value.strftime("%Y-%m-%d_%H-%M-%S")
+        if hasattr(printed_at_value, "strftime")
+        else datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    )
     
     logo_html = PdfHelper.get_logo_html(pdf_cfg["logo"])
     align_opt = pdf_cfg["logo"].get("align", "À gauche du nom")
@@ -384,7 +399,7 @@ def generate_invoice_pdf(
                 <td width="40%" style="text-align:right; border:none; padding:0; vertical-align:top;">
                     <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_grn if is_fully_paid else c_txt};">{title}</div>
                     {header_extras}
-                    <div style="margin-top:5px; font-size:{f_norm}px;">Date: {datetime.now().strftime('%Y-%m-%d %H:%M')}</div>
+                    <div style="margin-top:5px; font-size:{f_norm}px;">Date: {printed_at_text}</div>
                     <div style="margin-top:5px; font-weight:bold; font-size:{f_norm}px;">Client: {client_name}</div>
                 </td>
             </tr>
@@ -422,7 +437,7 @@ def generate_invoice_pdf(
     )
     pdf_path = os.path.abspath(os.path.join(
         client_dir,
-        f"{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}_{file_prefix}_{invoice_file_number}.pdf",
+        f"{printed_at_stamp}_{file_prefix}_{invoice_file_number}.pdf",
     ))
 
     printer = QPrinter()

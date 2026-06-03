@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+import datetime
 from unittest.mock import Mock, patch
 
 from database.versement_operations import ensure_versement_operation
@@ -133,6 +134,27 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertIn("[DOC:F-000006]", html)
         self.assertNotIn("[DOC:321]", html)
         self.assertTrue(os.path.basename(output_path).endswith("_Facture_F-000006.pdf"))
+
+    def test_facture_pdf_date_uses_printed_at_not_sale_creation_date(self):
+        html, output_path, _result = self._capture_html(
+            lambda _directory: invoice_generator.generate_invoice_pdf(
+                sale_id=321,
+                facture_number="F-000006",
+                client_name="Aya",
+                items=[],
+                total_brut=100,
+                discount=0,
+                net=100,
+                paid=100,
+                remainder=0,
+                payments_history=[],
+                printed_at=datetime.datetime(2026, 6, 3, 15, 45, 12),
+            )
+        )
+
+        self.assertIn("Date: 2026-06-03 15:45", html)
+        self.assertNotIn("2026-05-24 09:00", html)
+        self.assertIn("2026-06-03_15-45-12_Facture_F-000006.pdf", output_path)
 
     def test_product_versement_uses_its_number_without_inventing_facture_reference(self):
         data = {

@@ -1217,6 +1217,7 @@ class DailySalesActions:
 
         show_disc = self.chk_show_discount.isChecked()
         remainder = max(0.0, global_net - paid)
+        printed_at = datetime.datetime.now()
 
         if not is_thermal:
             generate_invoice_pdf(
@@ -1226,6 +1227,7 @@ class DailySalesActions:
                 payments_history=printable_history,
                 exact_paid_weight=total_paid_weight,
                 facture_number=facture_number,
+                printed_at=printed_at,
             )
         else:
             from ui.tools.print_functions import print_thermal_facture

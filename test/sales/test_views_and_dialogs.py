@@ -223,6 +223,7 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
         details = {
             "id": 321,
             "facture_number": "F-000006",
+            "sale_date": datetime.datetime(2026, 5, 24, 9, 0),
             "client_name": "Aya",
             "total_amount": 100,
             "final_amount": 100,
@@ -248,6 +249,9 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
             DailySalesActions.print_sale(view, 321, False)
 
         self.assertEqual(generate.call_args.kwargs["facture_number"], "F-000006")
+        self.assertIn("printed_at", generate.call_args.kwargs)
+        self.assertNotEqual(generate.call_args.kwargs["printed_at"], details["sale_date"])
+        self.assertNotIn("sale_date", generate.call_args.kwargs)
 
     def test_print_sale_passes_official_facture_number_to_thermal_printer(self):
         details = {
