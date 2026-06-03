@@ -125,36 +125,11 @@ class TreasuryCard(QFrame):
             row.addStretch()
             row.addWidget(lbl_amt)
             
-            # --- الزر الدائري الجديد (التفاصيل) ---
-            # 🟢 التعديل هنا: إظهار العين فقط إذا كان الكود OR (ذهب) أو ARG (فضة)
-            if bal['code'] in ['OR', 'ARG']:
-                btn_details = QPushButton()
-                btn_details.setIcon(qta.icon("fa5s.eye", color="#3498db"))
-                btn_details.setIconSize(QSize(16, 16))
-                btn_details.setFixedSize(30, 30)
-                btn_details.setCursor(Qt.PointingHandCursor)
-                
-                btn_details.setStyleSheet("""
-                    QPushButton {
-                        background: #f0f8ff; 
-                        border: 1px solid #d6eaf8; 
-                        border-radius: 15px; 
-                        padding: 0px; 
-                        margin: 0px; 
-                        min-height: 0px;
-                    }
-                    QPushButton:hover { background: #d6eaf8; }
-                """)
-                btn_details.setToolTip("Voir le Stock Physique (Pièces)")
-                
+            # Details are available for any gram-based currency balance.
+            if self._is_gram_balance(bal):
                 curr_id = bal.get('currency_id') or bal.get('id')
-                btn_details.clicked.connect(
-                    lambda checked=False, l_id=location_data['id'], c_id=curr_id, c_code=bal['code']: 
-                    self.show_balance_details(l_id, c_id, c_code)
-                )
-                
-                row.addSpacing(10)
-                row.addWidget(btn_details)
+                row.addSpacing(8)
+                row.addWidget(self._build_details_button(location_data['id'], curr_id, bal['code']))
             
             c_layout.addLayout(row)
             
@@ -172,6 +147,39 @@ class TreasuryCard(QFrame):
 
         layout.addWidget(content)
         layout.addStretch()
+
+    def _is_gram_balance(self, balance):
+        symbol = str(balance.get('symbol') or '').strip().lower()
+        code = str(balance.get('code') or '').strip().upper()
+        return symbol == 'g' or code in {'OR', 'ARG', 'OC'}
+
+    def _build_details_button(self, location_id, currency_id, currency_code):
+        btn_details = QPushButton("Détails")
+        btn_details.setObjectName("btn_gram_balance_details")
+        btn_details.setIcon(qta.icon("fa5s.balance-scale", color="#1f6f8b"))
+        btn_details.setIconSize(QSize(20, 20))
+        btn_details.setCursor(Qt.PointingHandCursor)
+        btn_details.setToolTip("Voir le stock physique et les lots titrés")
+        btn_details.setStyleSheet("""
+            QPushButton {
+                background-color: #eef8fb;
+                color: #1f6f8b;
+                border: 1px solid #b9dce8;
+                border-radius: 8px;
+                padding: 0 10px;
+                font-size: 13px;
+                font-weight: bold;
+            }
+            QPushButton:hover { background-color: #d7eef5; border-color: #7fb8c9; }
+            QPushButton:pressed { background-color: #c4e4ee; }
+        """)
+        btn_details.setMinimumSize(104, 48)
+        btn_details.setMaximumHeight(52)
+        btn_details.clicked.connect(
+            lambda checked=False, l_id=location_id, c_id=currency_id, c_code=currency_code:
+            self.show_balance_details(l_id, c_id, c_code)
+        )
+        return btn_details
 
     def show_balance_details(self, location_id, currency_id, currency_code):
         if not currency_id:

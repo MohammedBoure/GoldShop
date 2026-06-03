@@ -15,7 +15,7 @@ class BalanceDetailsDialog(QDialog):
         self.manager = manager
         self.location_id = location_id
         self.currency_id = currency_id
-        self.currency_code = currency_code  # OR أو ARG
+        self.currency_code = currency_code
         
         self.assayed_items_data = []
         self.unassayed_items_data = []
@@ -81,6 +81,25 @@ class BalanceDetailsDialog(QDialog):
         y = screen_geom.y() + (screen_geom.height() - self.height()) // 2
         self.move(x, y)
 
+    def _currency_code_upper(self):
+        return str(self.currency_code or "").strip().upper()
+
+    def _metal_category(self):
+        code = self._currency_code_upper()
+        if code in {"OR", "OC"}:
+            return "GOLD"
+        if code == "ARG":
+            return "SILVER"
+        return ""
+
+    def _metal_display_name(self):
+        code = self._currency_code_upper()
+        if code in {"OR", "OC"}:
+            return "de l'Or"
+        if code == "ARG":
+            return "de l'Argent"
+        return f"du Métal {self.currency_code}"
+
     def create_table(self):
         table = QTableWidget(0, 6)
         table.setHorizontalHeaderLabels([
@@ -111,10 +130,15 @@ class BalanceDetailsDialog(QDialog):
         # --- Header Section ---
         header_layout = QHBoxLayout()
         icon_lbl = QLabel()
-        icon_color = "#f1c40f" if self.currency_code == 'OR' else "#bdc3c7"
+        target_category = self._metal_category()
+        icon_color = "#1f6f8b"
+        if target_category == 'GOLD':
+            icon_color = "#f1c40f"
+        elif target_category == 'SILVER':
+            icon_color = "#bdc3c7"
         icon_lbl.setPixmap(qta.icon("fa5s.balance-scale", color=icon_color).pixmap(32, 32))
         
-        metal_name = "de l'Or" if self.currency_code == 'OR' else "de l'Argent"
+        metal_name = self._metal_display_name()
         title_lbl = QLabel(f"Détails du Stock {metal_name} (Brut / Cassé)")
         title_lbl.setStyleSheet("font-size: 22px; font-weight: 800; color: #2c3e50;")
         
@@ -147,12 +171,13 @@ class BalanceDetailsDialog(QDialog):
         self.combo_target_purity.setCursor(Qt.PointingHandCursor)
         self.combo_target_purity.setStyleSheet("padding: 4px 8px; font-weight: bold; color: #2980b9; border: 1px solid #bdc3c7; border-radius: 4px;")
         
-        # 🟢 تحميل العيارات من قاعدة البيانات بناءً على نوع المعدن (ذهب/فضة)
-        target_category = 'GOLD' if self.currency_code == 'OR' else 'SILVER'
+        # Load purities that match the currency family when it is known.
         try:
             metal_types = self.manager.metal_types.get_all_metal_types()
-            # فلترة المعادن حسب الفئة المطلوبة
-            valid_metals = [m for m in metal_types if m.get('metal_category', '').upper() == target_category]
+            valid_metals = [
+                m for m in metal_types
+                if not target_category or m.get('metal_category', '').upper() == target_category
+            ]
             
             if valid_metals:
                 for m in valid_metals:
@@ -160,12 +185,11 @@ class BalanceDetailsDialog(QDialog):
                     name = m['name']
                     self.combo_target_purity.addItem(f"{name} ({purity})", purity)
             else:
-                # خيارات افتراضية في حال كانت قاعدة البيانات فارغة لتفادي الانهيار
-                default_val = 750.0 if self.currency_code == 'OR' else 925.0
+                default_val = 925.0 if target_category == 'SILVER' else 750.0
                 self.combo_target_purity.addItem(f"Titre par défaut ({default_val})", default_val)
         except Exception as e:
             print(f"Erreur chargement métaux: {e}")
-            default_val = 750.0 if self.currency_code == 'OR' else 925.0
+            default_val = 925.0 if target_category == 'SILVER' else 750.0
             self.combo_target_purity.addItem(f"Titre par défaut ({default_val})", default_val)
             
         self.combo_target_purity.currentIndexChanged.connect(self.update_converted_total)

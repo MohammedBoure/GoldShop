@@ -215,6 +215,20 @@ class BalanceDetailsDialogTests(QtWidgetTestCase):
         self.assertEqual(dialog.lbl_total_unassayed.text(), "Total Net à Titrer : 3.000 g")
         self.assertEqual(dialog.lbl_global_raw.text(), "Poids Net Global (Brut) : 5.000 g")
 
+    def test_oc_details_use_gold_purities(self):
+        cursor = ScriptedCursor(responses=[[]])
+        manager = finance_manager()
+        manager.db = FakeDB(FakeConnection(cursor))
+        manager.metal_types.get_all_metal_types.return_value = [
+            {"name": "Or 750", "purity_value": 750, "metal_category": "GOLD"},
+            {"name": "Argent 925", "purity_value": 925, "metal_category": "SILVER"},
+        ]
+
+        dialog = self.keep_widget(BalanceDetailsDialog(manager, 2, 7, "OC"))
+
+        self.assertEqual(dialog.combo_target_purity.count(), 1)
+        self.assertIn("Or 750", dialog.combo_target_purity.itemText(0))
+
 
 class MetalPiecesViewTests(QtWidgetTestCase):
     def make_view(self):
@@ -593,11 +607,16 @@ class TreasuryDashboardTests(QtWidgetTestCase):
         manager.treasury.get_all_balances.return_value = [
             {
                 "id": 1, "name": "Coffre", "type": "SAFE",
-                "balances": [{"code": "DZD", "amount": 1000}, {"code": "OR", "amount": 2, "currency_id": 4}],
+                "balances": [
+                    {"code": "DZD", "symbol": "DA", "amount": 1000},
+                    {"code": "OR", "symbol": "g", "amount": 2, "currency_id": 4},
+                    {"code": "OC", "symbol": "g", "amount": 1.25, "currency_id": 7},
+                    {"code": "EUR", "symbol": "EUR", "amount": 5, "currency_id": 3},
+                ],
             },
             {
                 "id": 2, "name": "Caisse", "type": "REGISTER",
-                "balances": [{"code": "DZD", "amount": -25}],
+                "balances": [{"code": "DZD", "symbol": "DA", "amount": -25}],
             },
         ]
 
@@ -610,6 +629,17 @@ class TreasuryDashboardTests(QtWidgetTestCase):
         self.assertIn("Caisse", texts)
         self.assertIn("1,000.00", texts)
         self.assertIn("-25.00", texts)
+        detail_buttons = [
+            button for button in dashboard.findChildren(QPushButton)
+            if button.objectName() == "btn_gram_balance_details"
+        ]
+        self.assertEqual(len(detail_buttons), 2)
+        for button in detail_buttons:
+            self.assertEqual(button.toolTip(), "Voir le stock physique et les lots titrés")
+            self.assertGreaterEqual(button.minimumWidth(), 96)
+            self.assertGreaterEqual(button.maximumHeight(), 48)
+            self.assertGreaterEqual(button.iconSize().height(), 20)
+            self.assertIn("padding: 0 10px", button.styleSheet())
 
     def test_empty_or_failed_dashboard_data_does_not_raise(self):
         dashboard, manager = self.make_dashboard()
