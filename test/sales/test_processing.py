@@ -403,10 +403,28 @@ class SaleReaderTests(unittest.TestCase):
         self.assertIn("NULLIF(s.facture_number, '') LIKE 'F-%'", query)
         self.assertIn("CONCAT('F-', LPAD(s.facture_sequence, 6, '0'))", query)
         self.assertIn("CONCAT('F-', LPAD(MAX(s.facture_sequence), 6, '0'))", query)
-        self.assertNotIn("LPAD(s.id, 5, '0') AS facture_number", query)
+        self.assertIn("NULLIF(s.facture_number, '')", query)
+        self.assertIn("LPAD(s.id, 5, '0')", query)
+        self.assertIn("MAX(NULLIF(s.facture_number, ''))", query)
+        self.assertIn("LPAD(MAX(s.id), 5, '0')", query)
         self.assertNotIn("LPAD(cp.sale_id, 5, '0') END AS facture_number", query)
         self.assertNotIn("'Facture N° ', LPAD(cp.sale_id", query)
         self.assertNotIn("OR EXISTS (SELECT 1 FROM ClientPayments cp WHERE cp.sale_id = s.id)", query)
+
+    def test_transaction_listing_prefers_new_facture_numbers_before_legacy_fallbacks(self):
+        cursor = ScriptedCursor(responses=[[], []])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        reader.get_excel_style_transactions_paginated()
+
+        query, _params = cursor.executed[-1]
+        self.assertIn("WHEN NULLIF(s.facture_number, '') LIKE 'F-%'", query)
+        self.assertIn("WHEN COALESCE(s.facture_sequence, 0) > 0", query)
+        self.assertIn("NULLIF(s.facture_number, '')", query)
+        self.assertIn("LPAD(s.id, 5, '0')", query)
+        self.assertIn("WHEN COALESCE(MAX(s.facture_sequence), 0) > 0", query)
+        self.assertIn("MAX(NULLIF(s.facture_number, ''))", query)
+        self.assertIn("LPAD(MAX(s.id), 5, '0')", query)
 
     def test_transaction_listing_supports_used_free_versements_and_linked_versements(self):
         consumed_cursor = ScriptedCursor(responses=[[]])

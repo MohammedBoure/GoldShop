@@ -482,6 +482,34 @@ class SaleReader:
                     "                                CASE WHEN cp.sale_id IS NULL THEN 'VERSEMENT_LIBRE' ELSE 'VERSEMENT_PRODUIT' END\n"
                     "                            )"
                 )
+                sale_facture_number_expr = (
+                    "COALESCE(\n"
+                    "                                CASE\n"
+                    "                                    WHEN NULLIF(s.facture_number, '') LIKE 'F-%'\n"
+                    "                                        THEN s.facture_number\n"
+                    "                                END,\n"
+                    "                                CASE\n"
+                    "                                    WHEN COALESCE(s.facture_sequence, 0) > 0\n"
+                    "                                        THEN CONCAT('F-', LPAD(s.facture_sequence, 6, '0'))\n"
+                    "                                END,\n"
+                    "                                NULLIF(s.facture_number, ''),\n"
+                    "                                LPAD(s.id, 5, '0')\n"
+                    "                            )"
+                )
+                payment_facture_number_expr = (
+                    "COALESCE(\n"
+                    "                                    MAX(CASE\n"
+                    "                                        WHEN NULLIF(s.facture_number, '') LIKE 'F-%'\n"
+                    "                                            THEN s.facture_number\n"
+                    "                                    END),\n"
+                    "                                    CASE\n"
+                    "                                        WHEN COALESCE(MAX(s.facture_sequence), 0) > 0\n"
+                    "                                            THEN CONCAT('F-', LPAD(MAX(s.facture_sequence), 6, '0'))\n"
+                    "                                    END,\n"
+                    "                                    MAX(NULLIF(s.facture_number, '')),\n"
+                    "                                    LPAD(MAX(s.id), 5, '0')\n"
+                    "                                )"
+                )
 
                 if search_text:
                     search_value = f"%{search_text}%"
@@ -542,32 +570,13 @@ class SaleReader:
                     SELECT * FROM (
                         -- 1. Facture documents
                         SELECT
-                            COALESCE(
-                                CASE
-                                    WHEN NULLIF(s.facture_number, '') LIKE 'F-%'
-                                        THEN s.facture_number
-                                END,
-                                CASE
-                                    WHEN COALESCE(s.facture_sequence, 0) > 0
-                                        THEN CONCAT('F-', LPAD(s.facture_sequence, 6, '0'))
-                                END,
-                                ''
-                            ) AS NO,
+                            {sale_facture_number_expr} AS NO,
                             'SALE' AS record_type,
                             'FACTURE' AS document_type,
                             {sale_client_document_type} AS client_document_type,
                             NULL AS versement_type,
                             s.id AS sale_id,
-                            COALESCE(
-                                CASE
-                                    WHEN NULLIF(s.facture_number, '') LIKE 'F-%'
-                                        THEN s.facture_number
-                                END,
-                                CASE
-                                    WHEN COALESCE(s.facture_sequence, 0) > 0
-                                        THEN CONCAT('F-', LPAD(s.facture_sequence, 6, '0'))
-                                END
-                            ) AS facture_number,
+                            {sale_facture_number_expr} AS facture_number,
                             NULL AS payment_id,
                             NULL AS operation_number,
                             NULL AS receipt_number,
@@ -627,16 +636,7 @@ class SaleReader:
                             cp.sale_id AS sale_id,
                             CASE
                                 WHEN cp.sale_id IS NULL THEN NULL
-                                ELSE COALESCE(
-                                    MAX(CASE
-                                        WHEN NULLIF(s.facture_number, '') LIKE 'F-%'
-                                            THEN s.facture_number
-                                    END),
-                                    CASE
-                                        WHEN COALESCE(MAX(s.facture_sequence), 0) > 0
-                                            THEN CONCAT('F-', LPAD(MAX(s.facture_sequence), 6, '0'))
-                                    END
-                                )
+                                ELSE {payment_facture_number_expr}
                             END AS facture_number,
                             MIN(cp.id) AS payment_id,
                             COALESCE(
@@ -655,28 +655,10 @@ class SaleReader:
                                 WHEN cp.sale_id IS NULL THEN 'Versement libre'
                                 ELSE CONCAT(
                                     CASE
-                                        WHEN COALESCE(
-                                            MAX(CASE
-                                                WHEN NULLIF(s.facture_number, '') LIKE 'F-%'
-                                                    THEN s.facture_number
-                                            END),
-                                            CASE
-                                                WHEN COALESCE(MAX(s.facture_sequence), 0) > 0
-                                                    THEN CONCAT('F-', LPAD(MAX(s.facture_sequence), 6, '0'))
-                                            END
-                                        ) IS NULL THEN ''
+                                        WHEN {payment_facture_number_expr} IS NULL THEN ''
                                         ELSE CONCAT(
                                             'Facture N° ',
-                                            COALESCE(
-                                                MAX(CASE
-                                                    WHEN NULLIF(s.facture_number, '') LIKE 'F-%'
-                                                        THEN s.facture_number
-                                                END),
-                                                CASE
-                                                    WHEN COALESCE(MAX(s.facture_sequence), 0) > 0
-                                                        THEN CONCAT('F-', LPAD(MAX(s.facture_sequence), 6, '0'))
-                                                END
-                                            ),
+                                            {payment_facture_number_expr},
                                             ' - '
                                         )
                                     END,
