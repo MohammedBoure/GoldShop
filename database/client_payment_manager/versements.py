@@ -164,8 +164,8 @@ class ClientVersementWorkflowMixin:
         Reverse one internal ClientVersementPayments row without deleting it.
 
         The original payment remains in history. The reversal is represented by a
-        negative ClientVersementPayments row and, for cash-backed payments, a
-        matching negative MoneyTransactions row.
+        negative ClientVersementPayments row. Cashbox movements are not touched
+        here; the operation only removes the selected versement payment effect.
         """
         payment_id = self._positive_payment_id(versement_payment_id)
         if not payment_id:
@@ -222,18 +222,6 @@ class ClientVersementWorkflowMixin:
             )
             if paid_weight_dec > 0 and versement_type != VERSEMENT_LIBRE:
                 self._release_versement_item_weight(cursor, payment, paid_weight_dec)
-
-            if amount_dec > 0 and not self._payment_uses_stored_balance(payment):
-                if not self._record_versement_payment_cash_refund(
-                    cursor,
-                    payment,
-                    amount_dec,
-                    user_id,
-                    reason,
-                    cash_transaction,
-                ):
-                    conn.rollback()
-                    return None
 
             conn.commit()
             return reversal_id
@@ -426,15 +414,6 @@ class ClientVersementWorkflowMixin:
         used_amount = Decimal(str(payment.get("versement_used_amount") or 0))
         new_total = max(Decimal("0.00"), total_amount - amount_dec)
         return used_amount <= (new_total + Decimal("0.05"))
-
-    @classmethod
-    def _payment_uses_stored_balance(cls, payment: Dict) -> bool:
-        source_type = str(payment.get("source_type") or "").upper()
-        return bool(
-            cls._positive_payment_id(payment.get("source_free_versement_id"))
-            or cls._positive_payment_id(payment.get("source_client_payment_id"))
-            or source_type == VERSEMENT_LIBRE
-        )
 
     @classmethod
     def _release_versement_payment_source(cls, cursor, payment: Dict, amount_dec: Decimal) -> bool:
@@ -642,104 +621,6 @@ class ClientVersementWorkflowMixin:
 
         if remaining_to_release > Decimal("0.005"):
             raise ValueError("Versement item paid weight is lower than the reversed payment weight.")
-
-    def _record_versement_payment_cash_refund(self, cursor, payment: Dict,
-                                             amount_dec: Decimal,
-                                             user_id: Optional[int],
-                                             reason: str,
-                                             cash_transaction: Optional[Dict]) -> bool:
-        transactions = self._linked_cash_transactions_for_reversal(cursor, payment)
-        if transactions:
-            for transaction in transactions:
-                amount = Decimal(str(transaction.get("amount") or 0))
-                if amount <= 0:
-                    continue
-                self._insert_versement_refund_transaction(
-                    cursor,
-                    payment,
-                    transaction.get("location_id"),
-                    transaction.get("currency_id") or payment.get("currency_id") or 1,
-                    -abs(amount),
-                    transaction.get("session_id"),
-                    user_id,
-                    reason,
-                )
-            return True
-
-        if not cash_transaction:
-            return False
-        location_id = cash_transaction.get("location_id")
-        if not location_id:
-            return False
-        refund_amount = self._money(cash_transaction.get("amount") or amount_dec)
-        if refund_amount <= 0:
-            return False
-        self._insert_versement_refund_transaction(
-            cursor,
-            payment,
-            location_id,
-            cash_transaction.get("currency_id") or payment.get("currency_id") or 1,
-            -abs(refund_amount),
-            cash_transaction.get("session_id"),
-            user_id,
-            reason or cash_transaction.get("description") or "",
-        )
-        return True
-
-    @staticmethod
-    def _linked_cash_transactions_for_reversal(cursor, payment: Dict) -> List[Dict]:
-        money_transaction_id = payment.get("money_transaction_id")
-        if money_transaction_id:
-            cursor.execute("""
-                SELECT id, location_id, currency_id, amount, session_id
-                FROM MoneyTransactions
-                WHERE id = %s
-                  AND amount > 0
-                FOR UPDATE
-            """, (money_transaction_id,))
-            transaction = cursor.fetchone()
-            if transaction:
-                return [transaction]
-
-        cursor.execute("""
-            SELECT id, location_id, currency_id, amount, session_id
-            FROM MoneyTransactions
-            WHERE related_client_versement_payment_id = %s
-              AND amount > 0
-            FOR UPDATE
-        """, (payment.get("id"),))
-        return cursor.fetchall()
-
-    @staticmethod
-    def _insert_versement_refund_transaction(cursor, payment: Dict,
-                                             location_id: int,
-                                             currency_id: int,
-                                             amount: Decimal,
-                                             session_id,
-                                             user_id: Optional[int],
-                                             reason: str) -> None:
-        reason = str(reason or "").strip()
-        description = f"Annulation paiement versement #{payment.get('id')}"
-        if reason:
-            description = f"{description} | {reason}"
-        cursor.execute("""
-            INSERT INTO MoneyTransactions
-            (transaction_date, location_id, currency_id, amount, transaction_type,
-             client_operation_type, description, session_id, related_client_versement_id,
-             related_client_versement_payment_id, client_id, user_id)
-            VALUES (NOW(), %s, %s, %s, 'REFUND', %s, %s, %s, %s, %s, %s, %s)
-        """, (
-            location_id,
-            currency_id,
-            float(amount),
-            payment.get("versement_type"),
-            description,
-            session_id,
-            payment.get("versement_id"),
-            payment.get("id"),
-            payment.get("versement_client_id"),
-            user_id,
-        ))
 
     @classmethod
     def _reserve_source_free_versement(cls, cursor, versement_id: Optional[int],

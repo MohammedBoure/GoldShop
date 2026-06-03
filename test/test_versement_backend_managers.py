@@ -139,7 +139,7 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertEqual(cursor.executed[2][1], (200.0, 12))
         self.assertEqual(conn.commits, 1)
 
-    def test_reverse_cash_versement_payment_records_negative_payment_and_cash_refund(self):
+    def test_reverse_cash_versement_payment_records_negative_payment_without_cashbox_refund(self):
         cursor = ScriptedCursor(
             responses=[
                 {
@@ -168,7 +168,6 @@ class VersementBackendManagerTests(unittest.TestCase):
                 [],
                 [],
                 [],
-                {"id": 55, "location_id": 2, "currency_id": 1, "amount": 200, "session_id": 8},
             ],
             lastrowid=91,
         )
@@ -181,7 +180,7 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertEqual(reversal_id, 91)
         self.assertIn("INSERT INTO ClientVersementPayments", queries)
         self.assertIn("UPDATE ClientVersements", queries)
-        self.assertIn("INSERT INTO MoneyTransactions", queries)
+        self.assertNotIn("INSERT INTO MoneyTransactions", queries)
         reversal_params = next(
             params for query, params in cursor.executed
             if "INSERT INTO ClientVersementPayments" in query
@@ -189,13 +188,6 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertEqual(reversal_params[1], -200.0)
         self.assertEqual(reversal_params[3], -200.0)
         self.assertIn("REVERSAL_OF_CVP:77", reversal_params[8])
-        money_params = next(
-            params for query, params in cursor.executed
-            if "INSERT INTO MoneyTransactions" in query
-        )
-        self.assertEqual(money_params[2], -200.0)
-        self.assertEqual(money_params[6], 41)
-        self.assertEqual(money_params[7], 77)
         versement_update_params = next(
             params for query, params in cursor.executed
             if "SET paid_amount = %s" in query
@@ -376,7 +368,6 @@ class VersementBackendManagerTests(unittest.TestCase):
                 [],
                 [],
                 [],
-                {"id": 57, "location_id": 2, "currency_id": 1, "amount": 500, "session_id": 8},
             ],
             lastrowid=94,
         )
@@ -391,11 +382,7 @@ class VersementBackendManagerTests(unittest.TestCase):
             if "SET total_amount = %s" in query
         )
         self.assertEqual(total_update_params[:5], (0.0, 0.0, 0.0, 0.0, "CANCELLED"))
-        money_params = next(
-            params for query, params in cursor.executed
-            if "INSERT INTO MoneyTransactions" in query
-        )
-        self.assertEqual(money_params[2], -500.0)
+        self.assertNotIn("INSERT INTO MoneyTransactions", self._queries(cursor))
         self.assertEqual(conn.commits, 1)
 
     def test_available_free_versements_excludes_linked_or_derived_documents(self):

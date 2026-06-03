@@ -13,6 +13,45 @@ def _code(value):
     return str(value or "").strip().upper()
 
 
+def _first_row_value(row, *keys, default=None):
+    for key in keys:
+        value = row.get(key)
+        if value not in (None, ""):
+            return value
+    return default
+
+
+def _row_float(row, *keys, default=0.0):
+    value = _first_row_value(row, *keys)
+    if value is None:
+        return default
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return default
+
+
+def _row_available_amount(row):
+    value = _first_row_value(row, "remaining_amount", "available_amount")
+    if value is not None:
+        try:
+            return float(value or 0)
+        except (TypeError, ValueError):
+            return 0.0
+    return max(0.0, _row_float(row, "amount", "total_amount") - _row_float(row, "used_amount"))
+
+
+def _row_date_value(row):
+    return _first_row_value(
+        row,
+        "payment_date",
+        "opened_at",
+        "created_at",
+        "activity_date",
+        "date",
+    )
+
+
 def _is_credit_client_row(row):
     return (
         _code(row.get("document_type")) == "CREDIT_CLIENT"
@@ -73,24 +112,27 @@ class DataLoader:
             for idx, v in enumerate(d.current_available_versements):
                 d.tbl_active.insertRow(idx)
 
-                date_val = v['payment_date']
+                date_val = _row_date_value(v)
                 date_str = (
                     date_val.strftime("%Y-%m-%d %H:%M")
                     if isinstance(date_val, datetime.datetime)
-                    else str(date_val)
+                    else str(date_val or f"Versement #{v.get('id') or '-'}")
                 )
                 p_name = v.get('product_name')
                 if p_name:
                     date_str += f"\n({p_name})"
-                operation_number = str(v.get('operation_number') or '').strip()
+                operation_number = str(
+                    _first_row_value(v, "operation_number", "display_number", "document_number", default="")
+                    or ""
+                ).strip()
                 if operation_number:
                     date_str = f"{operation_number}\n{date_str}"
 
-                amt  = float(v['amount'])
-                used = float(v['used_amount'])
-                rem  = float(v['remaining_amount'])
+                amt  = _row_float(v, "amount", "total_amount")
+                used = _row_float(v, "used_amount")
+                rem  = _row_available_amount(v)
                 rate = float(v.get('metal_rate_at_payment') or 0)
-                total_weight = float(v.get('purchased_weight') or 0)
+                total_weight = _row_float(v, "purchased_weight", "total_weight", "weight")
                 rem_weight = 0.0
                 if rate > 0:
                     rem_weight = rem / rate

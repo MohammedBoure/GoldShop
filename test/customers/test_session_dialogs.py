@@ -178,6 +178,27 @@ class CustomerDataLoaderTests(QtWidgetTestCase):
         dialog.tbl_active.cellWidget(0, 5).findChild(QPushButton).click()
         dialog._delete_payment.assert_called_once_with(payments.get_available_deposits.return_value[0])
 
+    def test_active_versement_accepts_new_free_versement_shape(self):
+        payments = MagicMock()
+        payments.get_available_deposits.return_value = [{
+            "id": 22,
+            "display_number": "V-000022",
+            "opened_at": datetime.datetime(2026, 6, 3, 11, 30),
+            "total_amount": 1000,
+            "used_amount": 250,
+            "available_amount": 750,
+            "total_weight": 2,
+            "document_type": "VERSEMENT_LIBRE",
+        }]
+        dialog = self._dialog(payments)
+
+        DataLoader(dialog).load_active_versements()
+
+        self.assertIn("V-000022", dialog.tbl_active.item(0, 0).text())
+        self.assertEqual(dialog.tbl_active.item(0, 1).text(), "1,000.00 DA")
+        self.assertEqual(dialog.tbl_active.item(0, 3).text(), "750.00 DA")
+        self.assertEqual(dialog.tbl_active.item(0, 4).text(), "1.500 g")
+
     def test_no_available_versement_disables_global_print_buttons(self):
         payments = MagicMock()
         payments.get_available_deposits.return_value = []
@@ -820,6 +841,22 @@ class CustomerMiniDialogsTests(QtWidgetTestCase):
         self.assertEqual(dialog.get_selected(), [second])
         self.assertIn("40.00 DA", dialog.lbl_total.text())
         self.assertGreaterEqual(dialog.table.verticalHeader().defaultSectionSize(), TOUCH_TABLE_ROW_HEIGHT)
+
+    def test_deposit_selection_accepts_new_free_versement_shape(self):
+        deposit = {
+            "id": 3,
+            "display_number": "V-000003",
+            "opened_at": datetime.datetime(2026, 6, 3, 12, 15),
+            "total_amount": 100,
+            "used_amount": 25,
+            "available_amount": 75,
+        }
+        dialog = DepositSelectionDialog([deposit], [deposit])
+        self.addCleanup(dialog.close)
+
+        self.assertEqual(dialog.get_selected(), [deposit])
+        self.assertIn("75.00 DA", dialog.lbl_total.text())
+        self.assertIn("V-000003", dialog.table.item(0, 1).text())
 
     def test_print_choice_exposes_facture_and_versement_options_separately(self):
         paid_dialog = PrintChoiceDialog(True)

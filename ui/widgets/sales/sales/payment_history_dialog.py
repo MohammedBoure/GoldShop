@@ -1632,7 +1632,7 @@ class PaymentHistoryDialog(QDialog):
                 f"Annuler le paiement #{payment_id} ?\n\n"
                 f"Montant: {amount:,.2f} DA\n"
                 f"Poids: {weight:.3f} g\n"
-                "Une écriture inverse sera enregistrée dans l'historique."
+                "Une écriture d'annulation sera enregistrée dans l'historique du versement."
             ),
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
@@ -1660,7 +1660,7 @@ class PaymentHistoryDialog(QDialog):
 
         self.refresh_data()
         self._refresh_parent_views()
-        QMessageBox.information(self, "Annulation", "Paiement annulé et mouvement inverse enregistré.")
+        QMessageBox.information(self, "Annulation", "Paiement annulé dans l'historique du versement.")
 
     def _open_add_versement_dialog(self):
         if self.versement_id:

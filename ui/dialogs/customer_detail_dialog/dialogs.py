@@ -29,6 +29,53 @@ from ui.touch_design import (
 )
 
 
+def _deposit_first_value(row, *keys, default=None):
+    for key in keys:
+        value = row.get(key)
+        if value not in (None, ""):
+            return value
+    return default
+
+
+def _deposit_remaining_amount(row):
+    value = _deposit_first_value(row, "remaining_amount", "available_amount")
+    if value is None:
+        total = float(row.get("amount") or row.get("total_amount") or 0)
+        used = float(row.get("used_amount") or 0)
+        value = max(0.0, total - used)
+    try:
+        return float(value or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _deposit_display_label(row):
+    date_val = _deposit_first_value(
+        row,
+        "payment_date",
+        "opened_at",
+        "created_at",
+        "activity_date",
+        "date",
+    )
+    if hasattr(date_val, "strftime"):
+        date_str = date_val.strftime("%Y-%m-%d %H:%M")
+    elif date_val:
+        date_str = str(date_val)
+    else:
+        date_str = f"Versement #{row.get('id') or '-'}"
+
+    number = str(
+        _deposit_first_value(row, "display_number", "document_number", "operation_number", default="")
+        or ""
+    ).strip()
+    if number and number not in date_str:
+        date_str = f"{number} - {date_str}"
+    if row.get("product_name"):
+        date_str += f" ({row['product_name']})"
+    return date_str
+
+
 # ─────────────────────────────────────────────────────────
 #  AddNoteDialog
 # ─────────────────────────────────────────────────────────
@@ -337,13 +384,9 @@ class DepositSelectionDialog(QDialog):
             cl.addWidget(chk)
             self.table.setCellWidget(i, 0, chk_w)
 
-            d_val = dep['payment_date']
-            d_str = d_val.strftime("%Y-%m-%d %H:%M") if hasattr(d_val, 'strftime') else str(d_val)
-            if dep.get('product_name'):
-                d_str += f" ({dep['product_name']})"
-            self.table.setItem(i, 1, QTableWidgetItem(d_str))
+            self.table.setItem(i, 1, QTableWidgetItem(_deposit_display_label(dep)))
 
-            rem = float(dep['remaining_amount'])
+            rem = _deposit_remaining_amount(dep)
             it  = QTableWidgetItem(f"{rem:,.2f} DA")
             it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             it.setFont(QFont("", -1, QFont.Bold))
@@ -383,7 +426,7 @@ class DepositSelectionDialog(QDialog):
         for row in range(self.table.rowCount()):
             chk = self.table.cellWidget(row, 0).findChild(QCheckBox)
             if chk and chk.isChecked():
-                total += float(self.available_deposits[row]['remaining_amount'])
+                total += _deposit_remaining_amount(self.available_deposits[row])
         self.lbl_total.setText(f"Total Sélectionné: {total:,.2f} DA")
 
     def get_selected(self):
@@ -701,7 +744,7 @@ class TransactionDialog(QDialog):
             self._update_withdrawal_display()
 
     def _update_withdrawal_display(self):
-        total = sum(float(d['remaining_amount']) for d in self.selected_deposits)
+        total = sum(_deposit_remaining_amount(d) for d in self.selected_deposits)
         self.lbl_sel_total.setText(f"Total à retirer : {total:,.2f} DA")
         self.btn_select.setText(f" Modifier la sélection ({len(self.selected_deposits)} cochés)")
 
@@ -783,7 +826,7 @@ class TransactionDialog(QDialog):
     def get_data(self):
         is_dzd_w = (self.action_type == 'WITHDRAWAL' and self.combo_currency.currentText() == 'DZD')
         if is_dzd_w:
-            amount = sum(float(d['remaining_amount']) for d in self.selected_deposits)
+            amount = sum(_deposit_remaining_amount(d) for d in self.selected_deposits)
         else:
             amount = self._to_float(self.inp_amount.text())
         track_weight = (
