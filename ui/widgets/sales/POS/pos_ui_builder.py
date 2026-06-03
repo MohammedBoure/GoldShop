@@ -361,8 +361,34 @@ class POSUIBuilder:
         self.payment_bottom_frame = payment_bar
 
         bottom_layout = QHBoxLayout(payment_bar)
-        bottom_layout.setContentsMargins(0, 0, 0, 0)
-        bottom_layout.setSpacing(10)
+        bottom_layout.setContentsMargins(6, 0, 8, 8)
+        bottom_layout.setSpacing(8)
+
+        actions_frame = QFrame()
+        actions_frame.setObjectName("pos_payment_actions")
+        actions_frame.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        actions_frame.setStyleSheet(f"""
+            QFrame#pos_payment_actions {{
+                background-color: {colors["surface"]};
+                border: none;
+                border-radius: 3px;
+            }}
+            QFrame#pos_payment_actions QLabel {{
+                background: transparent;
+                border: none;
+            }}
+        """)
+        self.payment_actions_frame = actions_frame
+        actions_layout = QVBoxLayout(actions_frame)
+        actions_layout.setContentsMargins(12, 9, 12, 12)
+        actions_layout.setSpacing(8)
+
+        actions_title = QLabel("Encaissement")
+        actions_title.setAlignment(Qt.AlignCenter)
+        actions_title.setStyleSheet(
+            f"font-size: 12px; font-weight: 800; color: {colors['muted']};"
+        )
+        actions_layout.addWidget(actions_title)
 
         btns_frame = QFrame()
         btns_frame.setObjectName("pos_checkout_buttons")
@@ -374,9 +400,9 @@ class POSUIBuilder:
             }}
         """)
         self.checkout_buttons_frame = btns_frame
-        btns_layout = QVBoxLayout(btns_frame)
+        btns_layout = QHBoxLayout(btns_frame)
         btns_layout.setContentsMargins(0, 0, 0, 0)
-        btns_layout.setSpacing(0)
+        btns_layout.setSpacing(8)
 
         btn_direct = POSUIBuilder._pos_filled_icon_button(
             self,
@@ -401,8 +427,34 @@ class POSUIBuilder:
         for button in (btn_direct, btn_multi):
             button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
 
-        btns_layout.addWidget(btn_direct, alignment=Qt.AlignCenter)
-        btns_layout.addWidget(btn_multi, alignment=Qt.AlignCenter)
+        btn_direct.setStyleSheet("""
+            QPushButton {
+                background-color: #2479ad;
+                color: white;
+                border: none;
+                border-radius: 7px;
+                padding: 0;
+            }
+            QPushButton:hover { background-color: #2d8bc5; }
+            QPushButton:pressed { background-color: #1f6794; }
+            QPushButton:disabled { background-color: #7f8c8d; color: rgba(255, 255, 255, 0.55); }
+        """)
+        btn_multi.setStyleSheet("""
+            QPushButton {
+                background-color: #22a95f;
+                color: white;
+                border: none;
+                border-radius: 7px;
+                padding: 0;
+            }
+            QPushButton:hover { background-color: #2abd6d; }
+            QPushButton:pressed { background-color: #18864b; }
+            QPushButton:disabled { background-color: #7f8c8d; color: rgba(255, 255, 255, 0.55); }
+        """)
+
+        btns_layout.addWidget(btn_direct)
+        btns_layout.addWidget(btn_multi)
+        actions_layout.addWidget(btns_frame, alignment=Qt.AlignCenter)
 
         # Totals box
         totals_box = QGroupBox("Facturation")
@@ -416,8 +468,8 @@ class POSUIBuilder:
                 font-size: 15px;
                 border: none;
                 border-radius: 2px;
-                margin-top: 6px;
-                padding-top: 8px;
+                margin-top: 4px;
+                padding-top: 6px;
             }}
             QGroupBox::title {{
                 subcontrol-origin: margin;
@@ -433,9 +485,9 @@ class POSUIBuilder:
             }}
         """)
         t_lay = QGridLayout(totals_box)
-        t_lay.setContentsMargins(15, 15, 15, 10)
-        t_lay.setVerticalSpacing(10)
-        t_lay.setHorizontalSpacing(20)
+        t_lay.setContentsMargins(18, 14, 18, 12)
+        t_lay.setVerticalSpacing(8)
+        t_lay.setHorizontalSpacing(18)
 
         # عمود يسار
         self.lbl_total_weight         = QLabel("0.00 g")
@@ -445,7 +497,7 @@ class POSUIBuilder:
             "font-size: 15px; font-weight: bold; color: #8e44ad;"
         )
         self.lbl_total_raw.setStyleSheet(
-            "font-size: 16px; font-weight: bold; color: #34495e;"
+            f"font-size: 16px; font-weight: bold; color: {colors['text']};"
         )
         self.lbl_avg_price_per_gram.setStyleSheet(
             "font-size: 14px; font-weight: bold; color: #16a085;"
@@ -460,36 +512,51 @@ class POSUIBuilder:
         # عمود يمين — أزرار التعديل
         lbl_ajustements = QLabel("Ajustements:")
         lbl_ajustements.setStyleSheet(
-            "font-size: 14px; font-weight: bold; color: #7f8c8d;"
+            f"font-size: 13px; font-weight: bold; color: {colors['muted']};"
         )
         edit_buttons_layout = QHBoxLayout()
-        edit_buttons_layout.setSpacing(10)
+        edit_buttons_layout.setContentsMargins(0, 0, 0, 0)
+        edit_buttons_layout.setSpacing(8)
+
+        def adjustment_button_style(accent):
+            return f"""
+                QPushButton {{
+                    background-color: {colors["surface_alt"]};
+                    border: none;
+                    border-left: 3px solid {accent};
+                    border-radius: 4px;
+                    font-size: 14px;
+                    font-weight: 800;
+                    color: {accent};
+                    padding: 0 12px;
+                }}
+                QPushButton:hover {{
+                    background-color: {colors["surface"]};
+                }}
+                QPushButton:pressed {{
+                    background-color: {colors["pressed"]};
+                }}
+            """
 
         self.btn_discount_pct = QPushButton("Remise: 0.00 %")
         apply_touch_button_defaults(self.btn_discount_pct)
         self.btn_discount_pct.setCursor(Qt.PointingHandCursor)
-        self.btn_discount_pct.setStyleSheet(
-            "background-color: #fdf2e9; border: 1px solid #e67e22; border-radius: 6px; "
-            "font-size: 14px; font-weight: bold; color: #e67e22;"
-        )
+        self.btn_discount_pct.setFixedHeight(48)
+        self.btn_discount_pct.setStyleSheet(adjustment_button_style("#e67e22"))
         self.btn_discount_pct.clicked.connect(self.open_numpad_for_discount_pct)
 
         self.btn_price_per_gram = QPushButton("Prix/g: 0.00 DA")
         apply_touch_button_defaults(self.btn_price_per_gram)
         self.btn_price_per_gram.setCursor(Qt.PointingHandCursor)
-        self.btn_price_per_gram.setStyleSheet(
-            "background-color: #f5eef8; border: 1px solid #8e44ad; border-radius: 6px; "
-            "font-size: 14px; font-weight: bold; color: #8e44ad;"
-        )
+        self.btn_price_per_gram.setFixedHeight(48)
+        self.btn_price_per_gram.setStyleSheet(adjustment_button_style("#8e44ad"))
         self.btn_price_per_gram.clicked.connect(self.open_numpad_for_price_per_gram)
 
         self.btn_discount_value = QPushButton("Final: 0.00 DA")
         apply_touch_button_defaults(self.btn_discount_value)
         self.btn_discount_value.setCursor(Qt.PointingHandCursor)
-        self.btn_discount_value.setStyleSheet(
-            "background-color: #ebf5fb; border: 1px solid #2980b9; border-radius: 6px; "
-            "font-size: 14px; font-weight: bold; color: #2980b9;"
-        )
+        self.btn_discount_value.setFixedHeight(48)
+        self.btn_discount_value.setStyleSheet(adjustment_button_style("#2980b9"))
         self.btn_discount_value.clicked.connect(self.open_numpad_for_final_price)
 
         edit_buttons_layout.addWidget(self.btn_discount_pct)
@@ -519,15 +586,17 @@ class POSUIBuilder:
         t_lay.addWidget(QLabel("NET À PAYER:"), 1, 2, 2, 1)
         t_lay.addWidget(net_container,          1, 3, 2, 1)
 
-        checkout_button_side = 112
-        checkout_icon_side = 38
+        checkout_button_width = 118
+        checkout_button_height = 76
+        checkout_icon_side = 36
         for button in (btn_direct, btn_multi):
-            button.setFixedSize(checkout_button_side, checkout_button_side)
+            button.setFixedSize(checkout_button_width, checkout_button_height)
             button.setIconSize(QSize(checkout_icon_side, checkout_icon_side))
-        btns_frame.setFixedSize(checkout_button_side, checkout_button_side * 2)
+        btns_frame.setFixedSize(checkout_button_width * 2 + btns_layout.spacing(), checkout_button_height)
+        actions_frame.setFixedSize(checkout_button_width * 2 + 32 + btns_layout.spacing(), 132)
 
         bottom_layout.addWidget(totals_box, stretch=1)
-        bottom_layout.addWidget(btns_frame, stretch=0, alignment=Qt.AlignVCenter)
+        bottom_layout.addWidget(actions_frame, stretch=0, alignment=Qt.AlignVCenter)
         main_layout.addWidget(payment_bar)
 
         self.inp_barcode.setFocus()
