@@ -79,8 +79,11 @@ REFERENCE_TABLE_QUERIES = [
         name VARCHAR(50),
         symbol VARCHAR(10),
         exchange_rate DECIMAL(15, 4) DEFAULT 1.0000,
-        is_base BOOLEAN DEFAULT FALSE
+        is_base BOOLEAN DEFAULT FALSE,
+        is_active BOOLEAN DEFAULT TRUE
     );""",
+    """ALTER TABLE Currencies
+       ADD COLUMN is_active BOOLEAN DEFAULT TRUE;""",
     """INSERT IGNORE INTO Currencies (id, code, name, symbol, is_base) VALUES
         (1, 'DZD', 'Dinar Algérien', 'DA', TRUE),
         (2, 'USD', 'US Dollar',      '$',  FALSE),

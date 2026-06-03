@@ -164,6 +164,41 @@ class CurrencyAndMetalUITests(unittest.TestCase):
         view.inp_code.setReadOnly.assert_called_once_with(True)
         view.inp_rate.setEnabled.assert_called_once_with(False)
 
+    def test_currency_removal_deactivates_after_mode_and_confirmation(self):
+        view = self._currency_view()
+        view._selected_currency_data = MagicMock(return_value={"id": 8, "code": "EUR"})
+        view._ask_currency_removal_mode = MagicMock(return_value="deactivate")
+        view._confirm_currency_removal = MagicMock(return_value=True)
+        view.manager.currencies.deactivate_currency.return_value = (True, "done")
+
+        with patch("ui.widgets.master_data.currencies_tab.QMessageBox.information") as information:
+            CurrenciesTab.remove_currency(view)
+
+        view._ask_currency_removal_mode.assert_called_once()
+        view._confirm_currency_removal.assert_called_once()
+        view.manager.currencies.deactivate_currency.assert_called_once_with(8)
+        view.manager.currencies.delete_currency_with_operations.assert_not_called()
+        information.assert_called_once()
+        view.clear_form.assert_called_once_with()
+        view.load_data.assert_called_once_with()
+
+    def test_currency_removal_purges_operations_after_second_confirmation(self):
+        view = self._currency_view()
+        currency = {"id": 9, "code": "GBP"}
+        usage = [{"label": "Mouvements de caisse", "count": 3}]
+        view._selected_currency_data = MagicMock(return_value=currency)
+        view._ask_currency_removal_mode = MagicMock(return_value="purge")
+        view._confirm_currency_removal = MagicMock(return_value=True)
+        view.manager.currencies.get_currency_usage.return_value = usage
+        view.manager.currencies.delete_currency_with_operations.return_value = (True, "deleted")
+
+        with patch("ui.widgets.master_data.currencies_tab.QMessageBox.information"):
+            CurrenciesTab.remove_currency(view)
+
+        view.manager.currencies.get_currency_usage.assert_called_once_with(9)
+        view._confirm_currency_removal.assert_called_once_with(currency, "purge", usage)
+        view.manager.currencies.delete_currency_with_operations.assert_called_once_with(9)
+
     def test_metal_creation_turns_blank_invoice_label_into_null(self):
         view = SimpleNamespace(
             manager=SimpleNamespace(metal_types=MagicMock()),

@@ -2,7 +2,7 @@ import datetime
 import unittest
 from unittest.mock import patch
 
-from database.currency_manager import CurrencyManager
+from database.currency_manager import CURRENCY_USAGE_TABLES, CurrencyManager
 from database.gold_deposit_manager import GoldDepositManager
 from database.sale_item_manager import SaleItemManager
 from database.system_log_manager import SystemLogManager
@@ -184,12 +184,13 @@ class SaleItemManagerTests(unittest.TestCase):
 
 class CurrencyAdministrationTests(unittest.TestCase):
     def test_default_currency_seed_adds_only_missing_gold(self):
-        cursor = ScriptedCursor(responses=[(1,), None, []])
+        cursor = ScriptedCursor(responses=[[], [], (1,), None])
         conn = FakeConnection(cursor)
         CurrencyManager(FakeDB(conn))
-        self.assertEqual(len(cursor.executed), 3)
-        self.assertIn("VALUES ('OR'", cursor.executed[2][0])
-        self.assertEqual(conn.commits, 1)
+        self.assertEqual(len(cursor.executed), 6)
+        self.assertIn("ADD COLUMN is_active", cursor.executed[0][0])
+        self.assertIn("VALUES ('OR'", cursor.executed[4][0])
+        self.assertEqual(conn.commits, 2)
 
     def test_add_base_currency_resets_existing_base_first(self):
         cursor = ScriptedCursor()
@@ -199,19 +200,47 @@ class CurrencyAdministrationTests(unittest.TestCase):
         self.assertEqual(cursor.executed[1][1], ("EUR", "Euro", "EUR", 150, True))
 
     def test_delete_protects_system_and_used_currencies(self):
-        system = currency_manager_without_seed(FakeDB(FakeConnection(ScriptedCursor(responses=[("OR",)]))))
+        system = currency_manager_without_seed(
+            FakeDB(FakeConnection(ScriptedCursor(responses=[(4, "OR", False, True)])))
+        )
         self.assertFalse(system.delete_currency(4)[0])
         used = currency_manager_without_seed(
-            FakeDB(FakeConnection(ScriptedCursor(responses=[("EUR",), (1,)])))
+            FakeDB(FakeConnection(ScriptedCursor(responses=[(5, "EUR", False, True), (1,)])))
         )
         self.assertFalse(used.delete_currency(5)[0])
 
     def test_delete_unused_currency_commits(self):
-        cursor = ScriptedCursor(responses=[("EUR",), (0,), []])
+        cursor = ScriptedCursor(responses=[(5, "EUR", False, True)] + [(0,)] * len(CURRENCY_USAGE_TABLES))
         conn = FakeConnection(cursor)
         manager = currency_manager_without_seed(FakeDB(conn))
         self.assertTrue(manager.delete_currency(5)[0])
-        self.assertIn("DELETE FROM Currencies", cursor.executed[2][0])
+        self.assertIn("DELETE FROM Currencies", cursor.executed[-1][0])
+        self.assertEqual(conn.commits, 1)
+
+    def test_deactivate_currency_hides_non_system_currency(self):
+        cursor = ScriptedCursor(responses=[(7, "GBP", False, True)])
+        conn = FakeConnection(cursor)
+        manager = currency_manager_without_seed(FakeDB(conn))
+
+        ok, message = manager.deactivate_currency(7)
+
+        self.assertTrue(ok, message)
+        self.assertIn("SET is_active = FALSE", cursor.executed[1][0])
+        self.assertEqual(cursor.executed[1][1], (7,))
+        self.assertEqual(conn.commits, 1)
+
+    def test_delete_currency_with_operations_removes_linked_rows_first(self):
+        cursor = ScriptedCursor(responses=[(7, "GBP", False, True)], rowcount=2)
+        conn = FakeConnection(cursor)
+        manager = currency_manager_without_seed(FakeDB(conn))
+
+        ok, message = manager.delete_currency_with_operations(7)
+
+        self.assertTrue(ok, message)
+        self.assertEqual(conn.transactions, 1)
+        self.assertIn("DELETE FROM ClientVersementPayments", cursor.executed[1][0])
+        self.assertIn("DELETE FROM Currencies", cursor.executed[-1][0])
+        self.assertEqual(cursor.executed[-1][1], (7,))
         self.assertEqual(conn.commits, 1)
 
     def test_update_exchange_rate_writes_selected_currency(self):
