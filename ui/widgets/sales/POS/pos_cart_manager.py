@@ -58,6 +58,18 @@ class POSCartManager:
             rem_qty    = int(cart_item.get('remaining_quantity') or cart_item.get('quantity') or 1)
             unit_weight = float(cart_item.get('weight') or 0.0)
             rem_weight  = float(cart_item.get('remaining_weight') or cart_item.get('weight') or 0.0)
+            paid_weight = float(cart_item.get('paid_weight') or cart_item.get('purchased_weight') or 0.0)
+            original_weight = float(
+                cart_item.get('original_sold_weight')
+                or cart_item.get('item_total_weight')
+                or cart_item.get('total_weight')
+                or cart_item.get('weight')
+                or unit_weight
+                or rem_weight
+                or 0.0
+            )
+            if cart_item.get('status') == 'Partially_Sold':
+                original_weight = max(original_weight, rem_weight + paid_weight, rem_weight)
 
             metal_cost   = float(cart_item.get('metal_cost_per_gram') or 0)
             labor        = float(cart_item.get('labor_cost_per_gram') or 0)
@@ -87,6 +99,7 @@ class POSCartManager:
             cart_item['cart_max_weight']   = rem_weight
             cart_item['cart_sold_qty']     = 1
             cart_item['cart_unit_weight']  = unit_weight
+            cart_item['cart_original_weight'] = original_weight
             cart_item['cart_sold_weight']  = rem_weight
             cart_item['cart_unit_price']   = price_per_piece
 
@@ -201,7 +214,10 @@ class POSCartManager:
             full_item_display = f"{name_display}\n{details_display}"
 
             if is_weight:
-                dispo_str = f"{item.get('cart_max_weight', 0):.2f} g"
+                display_weight = item.get('cart_max_weight', 0)
+                if item.get('status') == 'Partially_Sold':
+                    display_weight = item.get('cart_original_weight') or item.get('original_sold_weight') or display_weight
+                dispo_str = f"{float(display_weight or 0):.2f} g"
                 vendu_str = f"{item.get('cart_sold_weight', 0):.2f} g"
             else:
                 dispo_str = f"{item.get('cart_max_qty', 0)} pcs"

@@ -14,7 +14,8 @@ except ModuleNotFoundError:
     qtawesome.icon = lambda *_args, **_kwargs: None
     sys.modules["qtawesome"] = qtawesome
 
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QTableWidget
 
 from ui.widgets.sales.multi_currency_dialog._payment_calculator import PaymentCalculator
 from ui.widgets.sales.multi_currency_dialog.multi_currency_payment_dialog import MultiCurrencyPaymentDialog
@@ -727,7 +728,20 @@ class CartLogicHarness(POSCartManager):
         self.refresh_cart = MagicMock()
 
 
+class CartDisplayHarness(POSCartManager):
+    def __init__(self, cart_items):
+        self.cart_items = cart_items
+        self.cart_table = QTableWidget()
+        self.cart_table.setColumnCount(6)
+        self.update_totals = MagicMock()
+        self.inp_barcode = MagicMock()
+
+
 class POSCartLogicTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
     def test_weight_item_percentage_margin_uses_remaining_weight_for_cart_total(self):
         harness = CartLogicHarness()
         harness.add_item_to_cart_logic({
@@ -778,7 +792,50 @@ class POSCartLogicTests(unittest.TestCase):
         item = harness.cart_items[0]
         self.assertEqual(item["cart_sold_weight"], 6.0)
         self.assertEqual(item["cart_max_weight"], 6.0)
+        self.assertEqual(item["cart_original_weight"], 10.0)
         self.assertEqual(item["cart_line_total"], 450.0)
+
+    def test_partially_sold_weight_item_infers_original_weight_from_paid_remainder(self):
+        harness = CartLogicHarness()
+        harness.add_item_to_cart_logic({
+            "id": 4,
+            "item_type": "WEIGHT",
+            "weight": 6,
+            "remaining_weight": 6,
+            "paid_weight": 4,
+            "metal_cost_per_gram": 100,
+            "labor_cost_per_gram": 20,
+            "profit_margin": 0,
+            "margin_type": "FIXED",
+            "status": "Partially_Sold",
+            "exact_remaining_debt": 450,
+        })
+
+        item = harness.cart_items[0]
+        self.assertEqual(item["cart_sold_weight"], 6.0)
+        self.assertEqual(item["cart_max_weight"], 6.0)
+        self.assertEqual(item["cart_original_weight"], 10.0)
+
+    def test_partially_sold_weight_display_separates_original_and_remaining_weight(self):
+        harness = CartDisplayHarness([{
+            "id": 4,
+            "barcode": "R-4",
+            "name": "Reserved Ring",
+            "item_type": "WEIGHT",
+            "status": "Partially_Sold",
+            "cart_original_weight": 10.0,
+            "cart_max_weight": 6.0,
+            "cart_sold_weight": 6.0,
+            "cart_line_total": 450.0,
+        }])
+        self.addCleanup(harness.cart_table.close)
+
+        with patch("ui.widgets.sales.POS.pos_cart_manager.qta.icon", return_value=QIcon()):
+            harness.refresh_cart()
+
+        self.assertEqual(harness.cart_table.item(0, 2).text(), "10.00 g")
+        sell_button = harness.cart_table.cellWidget(0, 3).layout().itemAt(0).widget()
+        self.assertEqual(sell_button.text(), "6.00 g")
 
 
 class DiscountLogicHarness(POSDiscountManager):
