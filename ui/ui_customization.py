@@ -896,6 +896,8 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
     if include_custom:
         custom_qss = str((ui_config or {}).get("custom_qss") or "").strip()
         if custom_qss:
+            if is_dark_theme(ui_config):
+                custom_qss = adapt_inline_stylesheet_for_theme(custom_qss, ui_config)
             stylesheet = f"{stylesheet}\n\n/* User custom QSS */\n{custom_qss}"
     stylesheet = f"""
     {stylesheet}
@@ -1114,43 +1116,19 @@ def adapt_inline_stylesheet_for_theme(stylesheet, ui_config):
         return stylesheet
 
     palette = active_theme(ui_config).get("palette", {})
-    replacements = {
-        "white": palette.get("surface", "#17222c"),
-        "#fff": palette.get("surface", "#17222c"),
-        "#ffffff": palette.get("surface", "#17222c"),
-        "#fafafa": palette.get("surface_alt", "#22303d"),
-        "#fdf2e9": palette.get("surface_alt", "#22303d"),
-        "#fdedec": palette.get("surface_alt", "#22303d"),
-        "#fef9e7": palette.get("surface_alt", "#22303d"),
-        "#f8fbff": palette.get("surface_alt", "#22303d"),
-        "#f8f9fa": palette.get("surface_alt", "#22303d"),
-        "#f4f7fa": palette.get("background", "#111820"),
-        "#f5f5f5": palette.get("surface_alt", "#22303d"),
-        "#f5f7f9": palette.get("background", "#111820"),
-        "#fdfdfd": palette.get("surface", "#17222c"),
-        "#f1f2f6": palette.get("surface_alt", "#22303d"),
-        "#ecf0f1": palette.get("surface_alt", "#22303d"),
-        "#ebf5fb": palette.get("surface_alt", "#22303d"),
-        "#ebdef0": palette.get("surface_alt", "#22303d"),
-        "#eafaf1": palette.get("surface_alt", "#22303d"),
-        "#e8f8f5": palette.get("surface_alt", "#22303d"),
-        "#e8f6f3": palette.get("surface_alt", "#22303d"),
-        "#eef2f5": palette.get("surface_alt", "#22303d"),
-        "#fffaf0": palette.get("surface_alt", "#22303d"),
-        "#fff8e1": palette.get("surface_alt", "#22303d"),
-        "#fff3e0": palette.get("surface_alt", "#22303d"),
-    }
     border = palette.get("border", "#354655")
     text = palette.get("text", "#eef4f8")
+    replacements = _dark_background_replacements(palette)
 
-    def replace_background(match):
-        value = match.group("value").lower()
-        return f"{match.group('prop')}: {replacements.get(value, value)}"
+    def replace_background_declaration(match):
+        prop = match.group("prop")
+        value = match.group("value")
+        adapted = _adapt_dark_background_value(prop, value, palette, replacements)
+        return f"{prop}: {adapted}"
 
-    background_values = "|".join(re.escape(value) for value in sorted(replacements, key=len, reverse=True))
     stylesheet = re.sub(
-        rf"(?P<prop>\bbackground(?:-color)?)\s*:\s*(?P<value>{background_values})\b",
-        replace_background,
+        r"(?P<prop>\b(?:alternate-background-color|selection-background-color|background(?:-color)?))\s*:\s*(?P<value>[^;}]+)",
+        replace_background_declaration,
         stylesheet,
         flags=re.IGNORECASE,
     )
@@ -1179,6 +1157,110 @@ def adapt_inline_stylesheet_for_theme(stylesheet, ui_config):
         stylesheet = re.sub(re.escape(light_border), border, stylesheet, flags=re.IGNORECASE)
 
     return stylesheet
+
+
+def _dark_background_replacements(palette):
+    surface = palette.get("surface", "#17222c")
+    surface_alt = palette.get("surface_alt", "#22303d")
+    background = palette.get("background", "#111820")
+    return {
+        "white": surface,
+        "whitesmoke": surface_alt,
+        "snow": surface_alt,
+        "#fff": surface,
+        "#ffffff": surface,
+        "#fcfcfc": surface,
+        "#fdfdfd": surface,
+        "#fafafa": surface_alt,
+        "#f9f9f9": surface_alt,
+        "#f8fbff": surface_alt,
+        "#f8f9fa": surface_alt,
+        "#f6f8fa": surface_alt,
+        "#f5fbff": surface_alt,
+        "#f5f7f9": background,
+        "#f5f5f5": surface_alt,
+        "#f4f7fa": background,
+        "#f4f6f9": background,
+        "#f4f6f7": surface_alt,
+        "#f4ecf8": surface_alt,
+        "#f1f8ff": surface_alt,
+        "#f1f3f5": surface_alt,
+        "#f1f2f6": surface_alt,
+        "#f0f8ff": surface_alt,
+        "#f0f0f0": surface_alt,
+        "#eef3f7": surface_alt,
+        "#eef2f5": surface_alt,
+        "#ecf0f1": surface_alt,
+        "#ebf5fb": surface_alt,
+        "#ebdef0": surface_alt,
+        "#eafaf1": surface_alt,
+        "#e8f8f5": surface_alt,
+        "#e8f6f3": surface_alt,
+        "#e2e6ea": surface_alt,
+        "#dfe4ea": surface_alt,
+        "#d6eaf8": surface_alt,
+        "#d4efdf": surface_alt,
+        "#fdedec": surface_alt,
+        "#fdf2e9": surface_alt,
+        "#fef9e7": surface_alt,
+        "#fffaf0": surface_alt,
+        "#fff8e1": surface_alt,
+        "#fff3e0": surface_alt,
+        "#ffebee": surface_alt,
+        "#fadbd8": surface_alt,
+    }
+
+
+def _adapt_dark_background_value(prop, value, palette, replacements):
+    raw = str(value or "").strip()
+    lowered = raw.lower()
+    if not raw or lowered in {"none", "transparent"}:
+        return raw
+
+    if "selection-background" in prop.lower():
+        selection = palette.get("selection", "#204f55")
+        return _replace_light_color_tokens(raw, replacements, selection)
+
+    exact = replacements.get(lowered)
+    if exact:
+        return exact
+
+    return _replace_light_color_tokens(raw, replacements, palette.get("surface_alt", "#22303d"))
+
+
+def _replace_light_color_tokens(value, replacements, fallback):
+    def replace_named(match):
+        token = match.group(0)
+        return replacements.get(token.lower(), token)
+
+    value = re.sub(r"\b(?:white|whitesmoke|snow)\b", replace_named, value, flags=re.IGNORECASE)
+
+    def replace_hex(match):
+        token = match.group(0)
+        lowered = token.lower()
+        if lowered in replacements:
+            return replacements[lowered]
+        if _color_luminance(lowered) > 0.78:
+            return fallback
+        return token
+
+    value = re.sub(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})\b", replace_hex, value)
+
+    def replace_rgb(match):
+        token = match.group(0)
+        parts = [float(match.group(name)) for name in ("r", "g", "b")]
+        alpha = match.group("a")
+        if alpha is not None and float(alpha) <= 0.05:
+            return token
+        color = QColor(int(parts[0]), int(parts[1]), int(parts[2]))
+        return fallback if _color_luminance(color.name()) > 0.78 else token
+
+    return re.sub(
+        r"rgba?\(\s*(?P<r>\d{1,3})\s*,\s*(?P<g>\d{1,3})\s*,\s*(?P<b>\d{1,3})(?:\s*,\s*(?P<a>0(?:\.\d+)?|1(?:\.0+)?))?\s*\)",
+        replace_rgb,
+        value,
+        flags=re.IGNORECASE,
+    )
 
 
 def sync_application_inline_styles(app, ui_config):

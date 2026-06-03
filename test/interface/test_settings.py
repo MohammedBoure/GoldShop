@@ -278,8 +278,12 @@ class SettingsTabLogicTests(unittest.TestCase):
             "QFrame { background-color: white; border: 1px solid #dcdde1; }"
             "QLineEdit { background: #ffffff; color: #2c3e50; }"
             "QTableWidget { background-color: #f8f9fa; }"
+            "QTableWidget { alternate-background-color: #f1f2f6; }"
             "QScrollArea { background-color: #f4f7fa; }"
             "QPushButton:hover { background: #fdfdfd; }"
+            "QListWidget::item:hover { background-color:#f1f8ff; }"
+            "QFrame#market { background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #ffffff, stop:1 #f8f9fa); }"
+            "QLabel#rgb { background-color: rgb(255, 255, 255); }"
         )
 
         adapted = adapt_inline_stylesheet_for_theme(stylesheet, ui_config)
@@ -293,6 +297,23 @@ class SettingsTabLogicTests(unittest.TestCase):
         self.assertNotIn("#ffffff", adapted)
         self.assertNotIn("#f4f7fa", adapted)
         self.assertNotIn("#fdfdfd", adapted)
+        self.assertNotIn("#f1f8ff", adapted)
+        self.assertNotIn("rgb(255, 255, 255)", adapted)
+
+    def test_dark_theme_adapts_custom_qss_light_backgrounds(self):
+        config = {
+            "ui_customization": {
+                "active_theme": DARK_THEME_NAME,
+                "custom_qss": "QPushButton:hover { background-color: white; } QWidget#panel { background:#f5fbff; }",
+            }
+        }
+
+        stylesheet = build_application_stylesheet(ensure_ui_customization(config))
+
+        self.assertNotIn("background-color: white", stylesheet)
+        self.assertNotIn("background:#f5fbff", stylesheet)
+        self.assertIn("QPushButton:hover { background-color: #17222c", stylesheet)
+        self.assertIn("QWidget#panel { background: #22303d", stylesheet)
 
     def test_dark_theme_syncs_and_restores_existing_inline_styles(self):
         dark_config = ensure_ui_customization({"ui_customization": {"active_theme": DARK_THEME_NAME}})
