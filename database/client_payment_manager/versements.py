@@ -6,6 +6,9 @@ from .operations import ensure_versement_number, normalize_document_number
 from .operations import VERSEMENT_LIBRE, VERSEMENT_PRODUIT
 
 
+VERSEMENT_PAYMENT_REVERSAL_MARKER = "REVERSAL_OF_CVP:"
+
+
 class ClientVersementWorkflowMixin:
     def create_versement(self, client_id: int, versement_type: str = VERSEMENT_PRODUIT,
                          total_amount: float = 0.0, total_weight: float = 0.0,
@@ -153,6 +156,96 @@ class ClientVersementWorkflowMixin:
             if conn:
                 conn.close()
 
+    def reverse_versement_payment(self, versement_payment_id: int,
+                                  user_id: Optional[int] = None,
+                                  reason: str = "",
+                                  cash_transaction: Optional[Dict] = None) -> Optional[int]:
+        """
+        Reverse one internal ClientVersementPayments row without deleting it.
+
+        The original payment remains in history. The reversal is represented by a
+        negative ClientVersementPayments row and, for cash-backed payments, a
+        matching negative MoneyTransactions row.
+        """
+        payment_id = self._positive_payment_id(versement_payment_id)
+        if not payment_id:
+            return None
+
+        conn = None
+        try:
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+
+            payment = self._load_versement_payment_for_reversal(cursor, payment_id)
+            if not self._is_reversible_versement_payment(payment):
+                conn.rollback()
+                return None
+
+            amount_dec = self._money(payment.get("amount_base") or payment.get("amount"))
+            paid_weight_dec = self._weight(payment.get("paid_weight"))
+            if amount_dec <= 0 and paid_weight_dec <= 0:
+                conn.rollback()
+                return None
+
+            marker = f"{VERSEMENT_PAYMENT_REVERSAL_MARKER}{payment_id}"
+            if self._versement_payment_reversal_exists(cursor, payment, marker):
+                conn.rollback()
+                return None
+
+            versement_type = str(payment.get("versement_type") or "").upper()
+            if versement_type == VERSEMENT_LIBRE and not self._free_versement_can_release(
+                payment,
+                amount_dec,
+            ):
+                conn.rollback()
+                return None
+
+            if not self._release_versement_payment_source(cursor, payment, amount_dec):
+                conn.rollback()
+                return None
+
+            reversal_id = self._insert_versement_payment_reversal_row(
+                cursor,
+                payment,
+                amount_dec,
+                paid_weight_dec,
+                user_id,
+                reason,
+                marker,
+            )
+            self._apply_versement_payment_reversal_totals(
+                cursor,
+                payment,
+                amount_dec,
+                paid_weight_dec,
+            )
+            if paid_weight_dec > 0 and versement_type != VERSEMENT_LIBRE:
+                self._release_versement_item_weight(cursor, payment, paid_weight_dec)
+
+            if amount_dec > 0 and not self._payment_uses_stored_balance(payment):
+                if not self._record_versement_payment_cash_refund(
+                    cursor,
+                    payment,
+                    amount_dec,
+                    user_id,
+                    reason,
+                    cash_transaction,
+                ):
+                    conn.rollback()
+                    return None
+
+            conn.commit()
+            return reversal_id
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            logging.error(f"Error reversing versement payment {versement_payment_id}: {exc}")
+            return None
+        finally:
+            if conn:
+                conn.close()
+
     def get_open_product_versement_for_inventory(self, inventory_id: int,
                                                  client_id: Optional[int] = None) -> Optional[Dict]:
         """Return the active top-level product/weight versement that owns an inventory item."""
@@ -274,6 +367,379 @@ class ClientVersementWorkflowMixin:
         finally:
             if conn:
                 conn.close()
+
+    @staticmethod
+    def _load_versement_payment_for_reversal(cursor, payment_id: int) -> Optional[Dict]:
+        cursor.execute("""
+            SELECT
+                cvp.*,
+                v.client_id AS versement_client_id,
+                v.versement_type,
+                v.status AS versement_status,
+                v.total_amount AS versement_total_amount,
+                v.paid_amount AS versement_paid_amount,
+                v.used_amount AS versement_used_amount,
+                v.total_weight AS versement_total_weight,
+                v.paid_weight AS versement_paid_weight,
+                v.linked_sale_id
+            FROM ClientVersementPayments cvp
+            JOIN ClientVersements v ON v.id = cvp.versement_id
+            WHERE cvp.id = %s
+            FOR UPDATE
+        """, (payment_id,))
+        return cursor.fetchone()
+
+    @staticmethod
+    def _is_reversible_versement_payment(payment: Optional[Dict]) -> bool:
+        if not payment:
+            return False
+        status = str(payment.get("versement_status") or "").upper()
+        if status in {"CANCELLED", "ABANDONED", "INVOICED"}:
+            return False
+        if payment.get("linked_sale_id"):
+            return False
+        source_type = str(payment.get("source_type") or "").upper()
+        payment_method = str(payment.get("payment_method") or "").upper()
+        if source_type == "CORRECTION" or payment_method == "REVERSAL":
+            return False
+        amount = Decimal(str(payment.get("amount_base") or payment.get("amount") or 0))
+        paid_weight = Decimal(str(payment.get("paid_weight") or 0))
+        return amount > 0 or paid_weight > 0
+
+    @staticmethod
+    def _versement_payment_reversal_exists(cursor, payment: Dict, marker: str) -> bool:
+        cursor.execute("""
+            SELECT id
+            FROM ClientVersementPayments
+            WHERE versement_id = %s
+              AND source_type = 'CORRECTION'
+              AND payment_method = 'REVERSAL'
+              AND notes LIKE %s
+            LIMIT 1
+            FOR UPDATE
+        """, (payment.get("versement_id"), f"%{marker}%"))
+        return bool(cursor.fetchone())
+
+    @staticmethod
+    def _free_versement_can_release(payment: Dict, amount_dec: Decimal) -> bool:
+        total_amount = Decimal(str(payment.get("versement_total_amount") or 0))
+        used_amount = Decimal(str(payment.get("versement_used_amount") or 0))
+        new_total = max(Decimal("0.00"), total_amount - amount_dec)
+        return used_amount <= (new_total + Decimal("0.05"))
+
+    @classmethod
+    def _payment_uses_stored_balance(cls, payment: Dict) -> bool:
+        source_type = str(payment.get("source_type") or "").upper()
+        return bool(
+            cls._positive_payment_id(payment.get("source_free_versement_id"))
+            or cls._positive_payment_id(payment.get("source_client_payment_id"))
+            or source_type == VERSEMENT_LIBRE
+        )
+
+    @classmethod
+    def _release_versement_payment_source(cls, cursor, payment: Dict, amount_dec: Decimal) -> bool:
+        source_free_versement_id = cls._positive_payment_id(payment.get("source_free_versement_id"))
+        source_client_payment_id = cls._positive_payment_id(payment.get("source_client_payment_id"))
+        source_type = str(payment.get("source_type") or "").upper()
+        amount = float(amount_dec)
+
+        if source_free_versement_id:
+            cursor.execute("""
+                SELECT id
+                FROM ClientVersements
+                WHERE id = %s
+                FOR UPDATE
+            """, (source_free_versement_id,))
+            if not cursor.fetchone():
+                return False
+            cursor.execute("""
+                UPDATE ClientVersements
+                SET used_amount = GREATEST(0, used_amount - %s),
+                    updated_at = NOW()
+                WHERE id = %s
+            """, (amount, source_free_versement_id))
+            return True
+
+        if source_client_payment_id:
+            cursor.execute("""
+                SELECT id
+                FROM ClientPayments
+                WHERE id = %s
+                FOR UPDATE
+            """, (source_client_payment_id,))
+            if not cursor.fetchone():
+                return False
+            cursor.execute("""
+                UPDATE ClientPayments
+                SET used_amount = GREATEST(0, used_amount - %s)
+                WHERE id = %s
+            """, (amount, source_client_payment_id))
+            return True
+
+        return source_type != VERSEMENT_LIBRE
+
+    @staticmethod
+    def _insert_versement_payment_reversal_row(cursor, payment: Dict,
+                                               amount_dec: Decimal,
+                                               paid_weight_dec: Decimal,
+                                               user_id: Optional[int],
+                                               reason: str,
+                                               marker: str) -> int:
+        reason = str(reason or "").strip()
+        original_notes = str(payment.get("notes") or "").strip()
+        notes = f"{marker} | Annulation paiement #{payment.get('id')}"
+        if reason:
+            notes = f"{notes} | {reason}"
+        if original_notes:
+            notes = f"{notes} | Original: {original_notes}"
+
+        cursor.execute("""
+            INSERT INTO ClientVersementPayments
+            (versement_id, payment_date, amount, currency_id, exchange_rate_at_time,
+             amount_base, paid_weight, payment_method, source_type,
+             source_free_versement_id, source_client_payment_id, legacy_client_payment_id,
+             notes, user_id, created_at, updated_at)
+            VALUES (%s, NOW(), %s, %s, 1.0000, %s, %s, 'REVERSAL',
+                    'CORRECTION', %s, %s, %s, %s, %s, NOW(), NOW())
+        """, (
+            payment.get("versement_id"),
+            -float(amount_dec),
+            payment.get("currency_id") or 1,
+            -float(amount_dec),
+            -float(paid_weight_dec),
+            payment.get("source_free_versement_id"),
+            payment.get("source_client_payment_id"),
+            payment.get("legacy_client_payment_id"),
+            notes,
+            user_id,
+        ))
+        return int(cursor.lastrowid or 0)
+
+    def _apply_versement_payment_reversal_totals(self, cursor, payment: Dict,
+                                                amount_dec: Decimal,
+                                                paid_weight_dec: Decimal) -> None:
+        versement_id = payment.get("versement_id")
+        versement_type = str(payment.get("versement_type") or "").upper()
+        current_paid_amount = Decimal(str(payment.get("versement_paid_amount") or 0))
+        current_paid_weight = Decimal(str(payment.get("versement_paid_weight") or 0))
+        total_amount = Decimal(str(payment.get("versement_total_amount") or 0))
+        total_weight = Decimal(str(payment.get("versement_total_weight") or 0))
+
+        new_paid_amount = max(Decimal("0.00"), current_paid_amount - amount_dec)
+        new_paid_weight = max(Decimal("0.000"), current_paid_weight - paid_weight_dec)
+
+        if versement_type == VERSEMENT_LIBRE:
+            new_total_amount = max(Decimal("0.00"), total_amount - amount_dec)
+            new_total_weight = max(Decimal("0.000"), total_weight - paid_weight_dec)
+            status = "CANCELLED" if (
+                new_total_amount <= Decimal("0.05")
+                and new_total_weight <= Decimal("0.005")
+            ) else "PAID"
+            cursor.execute("""
+                UPDATE ClientVersements
+                SET total_amount = %s,
+                    paid_amount = %s,
+                    total_weight = %s,
+                    paid_weight = %s,
+                    status = %s,
+                    completed_at = IF(%s = 'PAID', COALESCE(completed_at, NOW()), NULL),
+                    cancelled_at = IF(%s = 'CANCELLED', COALESCE(cancelled_at, NOW()), cancelled_at),
+                    updated_at = NOW()
+                WHERE id = %s
+            """, (
+                float(new_total_amount),
+                float(new_paid_amount),
+                float(new_total_weight),
+                float(new_paid_weight),
+                status,
+                status,
+                status,
+                versement_id,
+            ))
+            return
+
+        complete_by_amount = (
+            total_amount <= 0
+            or new_paid_amount >= (total_amount - Decimal("0.05"))
+        )
+        complete_by_weight = (
+            total_weight <= 0
+            or new_paid_weight >= (total_weight - Decimal("0.005"))
+        )
+        status = "PAID" if complete_by_amount and complete_by_weight else "OPEN"
+        cursor.execute("""
+            UPDATE ClientVersements
+            SET paid_amount = %s,
+                paid_weight = %s,
+                status = %s,
+                completed_at = IF(%s = 'PAID', COALESCE(completed_at, NOW()), NULL),
+                updated_at = NOW()
+            WHERE id = %s
+        """, (
+            float(new_paid_amount),
+            float(new_paid_weight),
+            status,
+            status,
+            versement_id,
+        ))
+
+    def _release_versement_item_weight(self, cursor, payment: Dict,
+                                       paid_weight_dec: Decimal) -> None:
+        remaining_to_release = paid_weight_dec
+        cursor.execute("""
+            SELECT id, inventory_id, total_weight, paid_weight
+            FROM ClientVersementItems
+            WHERE versement_id = %s
+              AND paid_weight > 0
+            ORDER BY updated_at DESC, id DESC
+            FOR UPDATE
+        """, (payment.get("versement_id"),))
+        items = cursor.fetchall()
+        for item in items:
+            if remaining_to_release <= Decimal("0.000"):
+                break
+            current_item_paid = Decimal(str(item.get("paid_weight") or 0))
+            release = min(current_item_paid, remaining_to_release)
+            if release <= Decimal("0.000"):
+                continue
+            new_item_paid = max(Decimal("0.000"), current_item_paid - release)
+            item_total_weight = Decimal(str(item.get("total_weight") or 0))
+            item_status = (
+                "DELIVERED"
+                if item_total_weight > 0 and new_item_paid >= (item_total_weight - Decimal("0.005"))
+                else "OPEN"
+            )
+            cursor.execute("""
+                UPDATE ClientVersementItems
+                SET paid_weight = %s,
+                    status = %s,
+                    updated_at = NOW()
+                WHERE id = %s
+            """, (float(new_item_paid), item_status, item.get("id")))
+
+            inventory_id = self._positive_payment_id(item.get("inventory_id"))
+            if inventory_id:
+                cursor.execute("""
+                    UPDATE Inventory
+                    SET remaining_weight = CASE
+                            WHEN item_type = 'WEIGHT'
+                                THEN LEAST(COALESCE(weight, remaining_weight + %s), remaining_weight + %s)
+                            ELSE remaining_weight
+                        END,
+                        status = CASE
+                            WHEN item_type = 'WEIGHT' THEN 'Partially_Sold'
+                            ELSE status
+                        END,
+                        reserved_for_client_id = COALESCE(reserved_for_client_id, %s)
+                    WHERE id = %s
+                """, (
+                    float(release),
+                    float(release),
+                    payment.get("versement_client_id"),
+                    inventory_id,
+                ))
+            remaining_to_release -= release
+
+        if remaining_to_release > Decimal("0.005"):
+            raise ValueError("Versement item paid weight is lower than the reversed payment weight.")
+
+    def _record_versement_payment_cash_refund(self, cursor, payment: Dict,
+                                             amount_dec: Decimal,
+                                             user_id: Optional[int],
+                                             reason: str,
+                                             cash_transaction: Optional[Dict]) -> bool:
+        transactions = self._linked_cash_transactions_for_reversal(cursor, payment)
+        if transactions:
+            for transaction in transactions:
+                amount = Decimal(str(transaction.get("amount") or 0))
+                if amount <= 0:
+                    continue
+                self._insert_versement_refund_transaction(
+                    cursor,
+                    payment,
+                    transaction.get("location_id"),
+                    transaction.get("currency_id") or payment.get("currency_id") or 1,
+                    -abs(amount),
+                    transaction.get("session_id"),
+                    user_id,
+                    reason,
+                )
+            return True
+
+        if not cash_transaction:
+            return False
+        location_id = cash_transaction.get("location_id")
+        if not location_id:
+            return False
+        refund_amount = self._money(cash_transaction.get("amount") or amount_dec)
+        if refund_amount <= 0:
+            return False
+        self._insert_versement_refund_transaction(
+            cursor,
+            payment,
+            location_id,
+            cash_transaction.get("currency_id") or payment.get("currency_id") or 1,
+            -abs(refund_amount),
+            cash_transaction.get("session_id"),
+            user_id,
+            reason or cash_transaction.get("description") or "",
+        )
+        return True
+
+    @staticmethod
+    def _linked_cash_transactions_for_reversal(cursor, payment: Dict) -> List[Dict]:
+        money_transaction_id = payment.get("money_transaction_id")
+        if money_transaction_id:
+            cursor.execute("""
+                SELECT id, location_id, currency_id, amount, session_id
+                FROM MoneyTransactions
+                WHERE id = %s
+                  AND amount > 0
+                FOR UPDATE
+            """, (money_transaction_id,))
+            transaction = cursor.fetchone()
+            if transaction:
+                return [transaction]
+
+        cursor.execute("""
+            SELECT id, location_id, currency_id, amount, session_id
+            FROM MoneyTransactions
+            WHERE related_client_versement_payment_id = %s
+              AND amount > 0
+            FOR UPDATE
+        """, (payment.get("id"),))
+        return cursor.fetchall()
+
+    @staticmethod
+    def _insert_versement_refund_transaction(cursor, payment: Dict,
+                                             location_id: int,
+                                             currency_id: int,
+                                             amount: Decimal,
+                                             session_id,
+                                             user_id: Optional[int],
+                                             reason: str) -> None:
+        reason = str(reason or "").strip()
+        description = f"Annulation paiement versement #{payment.get('id')}"
+        if reason:
+            description = f"{description} | {reason}"
+        cursor.execute("""
+            INSERT INTO MoneyTransactions
+            (transaction_date, location_id, currency_id, amount, transaction_type,
+             client_operation_type, description, session_id, related_client_versement_id,
+             related_client_versement_payment_id, client_id, user_id)
+            VALUES (NOW(), %s, %s, %s, 'REFUND', %s, %s, %s, %s, %s, %s, %s)
+        """, (
+            location_id,
+            currency_id,
+            float(amount),
+            payment.get("versement_type"),
+            description,
+            session_id,
+            payment.get("versement_id"),
+            payment.get("id"),
+            payment.get("versement_client_id"),
+            user_id,
+        ))
 
     @classmethod
     def _reserve_source_free_versement(cls, cursor, versement_id: Optional[int],

@@ -139,6 +139,255 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertEqual(cursor.executed[2][1], (200.0, 12))
         self.assertEqual(conn.commits, 1)
 
+    def test_reverse_cash_versement_payment_records_negative_payment_and_cash_refund(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "id": 77,
+                    "versement_id": 41,
+                    "amount": 200,
+                    "amount_base": 200,
+                    "currency_id": 1,
+                    "paid_weight": 0,
+                    "source_type": "CASH",
+                    "source_free_versement_id": None,
+                    "source_client_payment_id": None,
+                    "legacy_client_payment_id": None,
+                    "money_transaction_id": 55,
+                    "notes": "cash",
+                    "versement_client_id": 9,
+                    "versement_type": "VERSEMENT_PRODUIT",
+                    "versement_status": "PAID",
+                    "versement_total_amount": 800,
+                    "versement_paid_amount": 800,
+                    "versement_used_amount": 0,
+                    "versement_total_weight": 0,
+                    "versement_paid_weight": 0,
+                    "linked_sale_id": None,
+                },
+                [],
+                [],
+                [],
+                {"id": 55, "location_id": 2, "currency_id": 1, "amount": 200, "session_id": 8},
+            ],
+            lastrowid=91,
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        reversal_id = manager.reverse_versement_payment(77, user_id=4, reason="Erreur caisse")
+
+        queries = self._queries(cursor)
+        self.assertEqual(reversal_id, 91)
+        self.assertIn("INSERT INTO ClientVersementPayments", queries)
+        self.assertIn("UPDATE ClientVersements", queries)
+        self.assertIn("INSERT INTO MoneyTransactions", queries)
+        reversal_params = next(
+            params for query, params in cursor.executed
+            if "INSERT INTO ClientVersementPayments" in query
+        )
+        self.assertEqual(reversal_params[1], -200.0)
+        self.assertEqual(reversal_params[3], -200.0)
+        self.assertIn("REVERSAL_OF_CVP:77", reversal_params[8])
+        money_params = next(
+            params for query, params in cursor.executed
+            if "INSERT INTO MoneyTransactions" in query
+        )
+        self.assertEqual(money_params[2], -200.0)
+        self.assertEqual(money_params[6], 41)
+        self.assertEqual(money_params[7], 77)
+        self.assertEqual(conn.commits, 1)
+        self.assertEqual(conn.rollbacks, 0)
+
+    def test_reverse_weight_only_versement_payment_releases_item_without_cash_refund(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "id": 79,
+                    "versement_id": 42,
+                    "amount": 0,
+                    "amount_base": 0,
+                    "currency_id": 1,
+                    "paid_weight": 3.5,
+                    "source_type": "CASH",
+                    "source_free_versement_id": None,
+                    "source_client_payment_id": None,
+                    "legacy_client_payment_id": None,
+                    "money_transaction_id": None,
+                    "notes": "poids",
+                    "versement_client_id": 9,
+                    "versement_type": "VERSEMENT_PRODUIT",
+                    "versement_status": "OPEN",
+                    "versement_total_amount": 0,
+                    "versement_paid_amount": 0,
+                    "versement_used_amount": 0,
+                    "versement_total_weight": 5,
+                    "versement_paid_weight": 3.5,
+                    "linked_sale_id": None,
+                },
+                [],
+                [],
+                [],
+                [{"id": 501, "inventory_id": 1200, "total_weight": 5, "paid_weight": 3.5}],
+            ],
+            lastrowid=95,
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        reversal_id = manager.reverse_versement_payment(79, user_id=4, reason="Poids incorrect")
+
+        queries = self._queries(cursor)
+        self.assertEqual(reversal_id, 95)
+        self.assertIn("INSERT INTO ClientVersementPayments", queries)
+        self.assertIn("UPDATE ClientVersementItems", queries)
+        self.assertIn("UPDATE Inventory", queries)
+        self.assertNotIn("INSERT INTO MoneyTransactions", queries)
+        reversal_params = next(
+            params for query, params in cursor.executed
+            if "INSERT INTO ClientVersementPayments" in query
+        )
+        self.assertEqual(reversal_params[1], -0.0)
+        self.assertEqual(reversal_params[4], -3.5)
+        item_params = next(
+            params for query, params in cursor.executed
+            if "UPDATE ClientVersementItems" in query
+        )
+        self.assertEqual(item_params, (0.0, "OPEN", 501))
+        self.assertEqual(conn.commits, 1)
+
+    def test_reverse_free_source_versement_payment_releases_source_without_cash_refund(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "id": 78,
+                    "versement_id": 41,
+                    "amount": 200,
+                    "amount_base": 200,
+                    "currency_id": 1,
+                    "paid_weight": 0,
+                    "source_type": "VERSEMENT_LIBRE",
+                    "source_free_versement_id": 12,
+                    "source_client_payment_id": None,
+                    "legacy_client_payment_id": None,
+                    "money_transaction_id": None,
+                    "notes": "",
+                    "versement_client_id": 9,
+                    "versement_type": "VERSEMENT_PRODUIT",
+                    "versement_status": "OPEN",
+                    "versement_total_amount": 800,
+                    "versement_paid_amount": 300,
+                    "versement_used_amount": 0,
+                    "versement_total_weight": 0,
+                    "versement_paid_weight": 0,
+                    "linked_sale_id": None,
+                },
+                [],
+                {"id": 12},
+            ],
+            lastrowid=92,
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        reversal_id = manager.reverse_versement_payment(78, user_id=4, reason="Source incorrecte")
+
+        queries = self._queries(cursor)
+        self.assertEqual(reversal_id, 92)
+        self.assertIn("UPDATE ClientVersements\n                SET used_amount = GREATEST(0, used_amount - %s)", queries)
+        self.assertIn("INSERT INTO ClientVersementPayments", queries)
+        self.assertNotIn("INSERT INTO MoneyTransactions", queries)
+        self.assertIn((200.0, 12), [params for _query, params in cursor.executed])
+        self.assertEqual(conn.commits, 1)
+
+    def test_reverse_versement_payment_rejects_existing_reversal_marker(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "id": 77,
+                    "versement_id": 41,
+                    "amount": 200,
+                    "amount_base": 200,
+                    "currency_id": 1,
+                    "paid_weight": 0,
+                    "source_type": "CASH",
+                    "money_transaction_id": 55,
+                    "versement_client_id": 9,
+                    "versement_type": "VERSEMENT_PRODUIT",
+                    "versement_status": "OPEN",
+                    "versement_total_amount": 800,
+                    "versement_paid_amount": 300,
+                    "versement_used_amount": 0,
+                    "versement_total_weight": 0,
+                    "versement_paid_weight": 0,
+                    "linked_sale_id": None,
+                },
+                {"id": 90},
+            ],
+            lastrowid=93,
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        reversal_id = manager.reverse_versement_payment(77, user_id=4)
+
+        queries = self._queries(cursor)
+        self.assertIsNone(reversal_id)
+        self.assertNotIn("INSERT INTO ClientVersementPayments", queries)
+        self.assertEqual(conn.commits, 0)
+        self.assertEqual(conn.rollbacks, 1)
+
+    def test_reverse_free_versement_payment_reduces_available_document_amount(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "id": 80,
+                    "versement_id": 44,
+                    "amount": 500,
+                    "amount_base": 500,
+                    "currency_id": 1,
+                    "paid_weight": 0,
+                    "source_type": "CASH",
+                    "source_free_versement_id": None,
+                    "source_client_payment_id": None,
+                    "legacy_client_payment_id": None,
+                    "money_transaction_id": 57,
+                    "notes": "free deposit",
+                    "versement_client_id": 9,
+                    "versement_type": "VERSEMENT_LIBRE",
+                    "versement_status": "PAID",
+                    "versement_total_amount": 500,
+                    "versement_paid_amount": 500,
+                    "versement_used_amount": 0,
+                    "versement_total_weight": 0,
+                    "versement_paid_weight": 0,
+                    "linked_sale_id": None,
+                },
+                [],
+                [],
+                [],
+                {"id": 57, "location_id": 2, "currency_id": 1, "amount": 500, "session_id": 8},
+            ],
+            lastrowid=94,
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        reversal_id = manager.reverse_versement_payment(80, user_id=4, reason="Depot erronne")
+
+        self.assertEqual(reversal_id, 94)
+        total_update_params = next(
+            params for query, params in cursor.executed
+            if "SET total_amount = %s" in query
+        )
+        self.assertEqual(total_update_params[:5], (0.0, 0.0, 0.0, 0.0, "CANCELLED"))
+        money_params = next(
+            params for query, params in cursor.executed
+            if "INSERT INTO MoneyTransactions" in query
+        )
+        self.assertEqual(money_params[2], -500.0)
+        self.assertEqual(conn.commits, 1)
+
     def test_available_free_versements_excludes_linked_or_derived_documents(self):
         cursor = ScriptedCursor(responses=[[]])
         manager = ClientPaymentManager(FakeDB(FakeConnection(cursor)))
