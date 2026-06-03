@@ -179,7 +179,7 @@ class PaymentUiBuilder:
         header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(2, QHeaderView.Fixed)
         header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(4, QHeaderView.Stretch)
         table.setColumnWidth(2, 230)
 
         table.verticalHeader().setDefaultSectionSize(58)
@@ -467,7 +467,7 @@ class PaymentUiBuilder:
 
         bl = QHBoxLayout(frame)
         bl.setContentsMargins(18, 14, 18, 14)
-        bl.setSpacing(10)
+        bl.setSpacing(6)
 
         btn_cancel = QPushButton("Annuler")
         btn_cancel.setFixedSize(104, 50)
@@ -489,7 +489,7 @@ class PaymentUiBuilder:
 
         d.btn_force_paid = QPushButton("Liquider sans Dette")
         d.btn_force_paid.setFixedHeight(54)
-        d.btn_force_paid.setMinimumWidth(220)
+        d.btn_force_paid.setFixedWidth(220)
         d.btn_force_paid.setCursor(Qt.PointingHandCursor)
         d.btn_force_paid.setStyleSheet(
             "background-color: #8e44ad; color: white; border-radius: 8px;"
@@ -500,8 +500,8 @@ class PaymentUiBuilder:
 
         d.btn_main_action = QPushButton("Calcul...")
         d.btn_main_action.setFixedHeight(54)
-        d.btn_main_action.setMinimumWidth(280)
-        d.btn_main_action.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        d.btn_main_action.setFixedWidth(300)
+        d.btn_main_action.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         d.btn_main_action.setCursor(Qt.PointingHandCursor)
         d.btn_main_action.clicked.connect(d.handle_finish)
         d.btn_main_action.setEnabled(False)

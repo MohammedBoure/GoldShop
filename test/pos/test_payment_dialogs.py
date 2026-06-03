@@ -371,8 +371,13 @@ class MultiCurrencyPaymentDialogTests(unittest.TestCase):
         self.assertEqual(dialog.table.verticalHeader().defaultSectionSize(), 58)
         self.assertLessEqual(dialog.layout().itemAt(0).widget().height(), 86)
         self.assertEqual(dialog.table.horizontalHeader().sectionResizeMode(2), QHeaderView.Fixed)
+        self.assertEqual(dialog.table.horizontalHeader().sectionResizeMode(4), QHeaderView.Stretch)
         self.assertEqual(dialog.table.columnWidth(2), 230)
         self.assertEqual(dialog.spin_wallet.maximumWidth(), 178)
+        bottom_bar = dialog.layout().itemAt(dialog.layout().count() - 1).widget()
+        self.assertEqual(bottom_bar.layout().spacing(), 6)
+        self.assertEqual(dialog.btn_force_paid.maximumWidth(), 220)
+        self.assertEqual(dialog.btn_main_action.maximumWidth(), 300)
 
     def test_wallet_weight_balance_supports_rate_and_legacy_purchase_ratio(self):
         weight = MultiCurrencyPaymentDialog._wallet_weight_balance([
