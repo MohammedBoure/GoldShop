@@ -360,6 +360,7 @@ class TransactionDialog(QDialog):
 
         curr_code = curr_text.split('-')[0].strip()
         self.is_metal = curr_code in ['OR', 'ARG', 'OC']
+        direct_weight_withdrawal = self._is_direct_weight_withdrawal(curr_code)
 
         if self.is_metal:
             if curr_code in ['OR', 'OC']:
@@ -378,13 +379,13 @@ class TransactionDialog(QDialog):
                 self.spin_amount.setSuffix(" g")
                 self.spin_amount.setReadOnly(False)
             else:
-                self.chk_assayed.setVisible(True)
+                self.chk_assayed.setVisible(not direct_weight_withdrawal)
                 self.chk_casse.setVisible(False)
                 self.casse_widget.setVisible(False)
                 self.lbl_converted_info.setVisible(False)
 
                 is_assayed = self.chk_assayed.isChecked()
-                if is_assayed:
+                if is_assayed and not direct_weight_withdrawal:
                     self.lbl_amount.setVisible(False)
                     self.amount_container.setVisible(False)
                     self.lbl_table.setVisible(True)
@@ -418,6 +419,12 @@ class TransactionDialog(QDialog):
             self.spin_amount.setSuffix(" DA" if curr_code == 'DZD' else "")
 
         self.calculate_net_weight()
+
+    def _is_direct_weight_withdrawal(self, curr_code=None):
+        if curr_code is None:
+            curr_text = self.combo_currency.currentText()
+            curr_code = curr_text.split('-')[0].strip() if curr_text else ""
+        return self.t_type == 'OUT' and self.is_metal and curr_code == 'OC'
 
     def open_metal_selection(self):
         loc_id = self.combo_loc.currentData()
@@ -461,7 +468,8 @@ class TransactionDialog(QDialog):
         self.lbl_converted_info.setText(f"⚖️ Poids Comptable ({target_purity}‰) :  <b>{conv_net:.3f} g</b>")
 
     def validate_and_accept(self):
-        if self.t_type == 'OUT' and self.is_metal and self.chk_assayed.isChecked():
+        direct_weight_withdrawal = self._is_direct_weight_withdrawal()
+        if self.t_type == 'OUT' and self.is_metal and self.chk_assayed.isChecked() and not direct_weight_withdrawal:
             if not self.selected_metal_ids:
                 QMessageBox.warning(self, "Erreur", "Veuillez sélectionner au moins une pièce de métal à retirer.")
                 return
@@ -484,6 +492,7 @@ class TransactionDialog(QDialog):
         curr_code = self.combo_currency.currentText().split('-')[0].strip()
         target_purity = self.default_gold_purity if curr_code in ['OR', 'OC'] else self.default_silver_purity
         if target_purity <= 0: target_purity = 730.0
+        direct_weight_withdrawal = self._is_direct_weight_withdrawal(curr_code)
 
         # 🟢 استخدام id المختار من النافذة بدلاً من القائمة المنسدلة
         data = {
@@ -493,10 +502,11 @@ class TransactionDialog(QDialog):
             'desc': base_desc,
             'is_metal': self.is_metal,
             't_type': self.t_type,
-            'is_assayed': self.chk_assayed.isChecked()
+            'is_assayed': self.chk_assayed.isChecked(),
+            'direct_metal_withdrawal': direct_weight_withdrawal
         }
 
-        if self.t_type == 'OUT' and self.is_metal and data['is_assayed']:
+        if self.t_type == 'OUT' and self.is_metal and data['is_assayed'] and not direct_weight_withdrawal:
             data['selected_metal_ids'] = self.selected_metal_ids
             data['amount'] = self.selected_metal_weight
             return data

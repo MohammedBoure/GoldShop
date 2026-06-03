@@ -151,7 +151,9 @@ class TreasuryPageView(QWidget):
                             return 
                             
                     elif op_type == 'OUT':
-                        if data.get('is_assayed'):
+                        if data.get('direct_metal_withdrawal'):
+                            pass
+                        elif data.get('is_assayed'):
                             selected_ids = data.get('selected_metal_ids', [])
                             success, msg = self._consume_assayed_metals(selected_ids)
                             if not success:

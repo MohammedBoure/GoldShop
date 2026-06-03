@@ -151,6 +151,38 @@ class CashBoxViewTests(QtWidgetTestCase):
         )
         view.refresh_all_data.assert_called_once_with()
 
+    def test_direct_oc_weight_out_posts_without_physical_piece_consumption(self):
+        view, manager = self.make_view()
+        view.refresh_all_data = MagicMock()
+        accepted = MagicMock()
+        accepted.exec.return_value = True
+        accepted.get_data.return_value = {
+            "location_id": 2,
+            "currency_id": 7,
+            "amount": 2.75,
+            "desc": "direct oc",
+            "client_id": None,
+            "is_metal": True,
+            "is_assayed": True,
+            "direct_metal_withdrawal": True,
+            "is_fonte": False,
+        }
+
+        with patch.object(cashbox_module, "TransactionDialog", return_value=accepted):
+            view.add_manual_transaction("OUT")
+
+        manager.treasury.consume_metal.assert_not_called()
+        manager.treasury.withdraw_unassayed_metal.assert_not_called()
+        manager.cash_box.add_transaction.assert_called_once_with(
+            location_id=2,
+            currency_id=7,
+            amount=-2.75,
+            transaction_type="WITHDRAWAL",
+            description="direct oc",
+            client_id=None,
+        )
+        view.refresh_all_data.assert_called_once_with()
+
 
 class BalanceDetailsDialogTests(QtWidgetTestCase):
     def test_assayed_and_unassayed_metal_totals_and_conversion_are_displayed(self):

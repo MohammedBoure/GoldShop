@@ -33,6 +33,7 @@ def combo_widget(text="", data=None):
 
 class TransactionHarness:
     on_context_change = TransactionDialog.on_context_change
+    _is_direct_weight_withdrawal = TransactionDialog._is_direct_weight_withdrawal
     toggle_casse = TransactionDialog.toggle_casse
     calculate_net_weight = TransactionDialog.calculate_net_weight
     validate_and_accept = TransactionDialog.validate_and_accept
@@ -113,6 +114,21 @@ class TransactionDialogLogicTests(unittest.TestCase):
         self.assertEqual(data["amount"], 6.25)
         self.assertNotIn("is_fonte", data)
 
+    def test_oc_weight_withdrawal_returns_direct_amount_without_piece_ids(self):
+        dialog = TransactionHarness()
+        dialog.t_type = "OUT"
+        dialog.combo_currency = combo_widget("OC", 7)
+        dialog.chk_assayed.isChecked.return_value = True
+        dialog.spin_amount.value.return_value = 4.2
+        dialog.txt_desc.toPlainText.return_value = "oc sortie"
+
+        data = dialog.get_data()
+
+        self.assertEqual(data["amount"], 4.2)
+        self.assertTrue(data["direct_metal_withdrawal"])
+        self.assertNotIn("selected_metal_ids", data)
+        self.assertEqual(data["desc"], "oc sortie")
+
     def test_standard_cash_entry_returns_direct_amount(self):
         dialog = TransactionHarness()
         dialog.is_metal = False
@@ -126,6 +142,17 @@ class TransactionDialogLogicTests(unittest.TestCase):
         self.assertFalse(data["is_fonte"])
         self.assertEqual(data["desc"], "cash")
         self.assertEqual(data["metal_gross_weight"], 500.0)
+
+    def test_oc_weight_withdrawal_accepts_positive_amount_without_selected_piece(self):
+        dialog = TransactionHarness()
+        dialog.t_type = "OUT"
+        dialog.combo_currency = combo_widget("OC", 7)
+        dialog.chk_assayed.isChecked.return_value = True
+        dialog.spin_amount.value.return_value = 1.5
+
+        dialog.validate_and_accept()
+
+        dialog.accept.assert_called_once_with()
 
     def test_assayed_withdrawal_requires_a_selected_piece(self):
         dialog = TransactionHarness()
@@ -159,6 +186,21 @@ class TransactionDialogLogicTests(unittest.TestCase):
         dialog.chk_assayed.setVisible.assert_called_once_with(True)
         dialog.spin_amount.setSuffix.assert_called_once_with(" g")
         dialog.calculate_net_weight.assert_called_once_with()
+
+    def test_oc_out_context_keeps_weight_input_instead_of_piece_selector(self):
+        dialog = TransactionHarness()
+        dialog.t_type = "OUT"
+        dialog.combo_currency = combo_widget("OC", 7)
+        dialog.chk_assayed.isChecked.return_value = True
+        dialog.calculate_net_weight = MagicMock()
+
+        dialog.on_context_change()
+
+        dialog.chk_assayed.setVisible.assert_called_once_with(False)
+        dialog.lbl_amount.setVisible.assert_called_once_with(True)
+        dialog.amount_container.setVisible.assert_called_once_with(True)
+        dialog.spin_amount.setSuffix.assert_called_once_with(" g")
+        dialog.btn_select_metals.setVisible.assert_called_once_with(False)
 
     def test_cash_context_hides_metal_controls_and_resets_casse(self):
         dialog = TransactionHarness()

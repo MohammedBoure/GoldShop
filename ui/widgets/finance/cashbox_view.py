@@ -374,7 +374,9 @@ class CashBoxView(QWidget):
                             return 
                             
                     elif t_type == 'OUT':
-                        if data.get('is_assayed'):
+                        if data.get('direct_metal_withdrawal'):
+                            pass
+                        elif data.get('is_assayed'):
                             selected_ids = data.get('selected_metal_ids', [])
                             for metal_id in selected_ids:
                                 self.manager.treasury.consume_metal(metal_id)
