@@ -174,11 +174,13 @@ class PaymentUiBuilder:
         table.setMinimumHeight(220)
 
         header = table.horizontalHeader()
+        header.setStretchLastSection(False)
         header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(2, QHeaderView.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.Fixed)
         header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(4, QHeaderView.ResizeToContents)
+        table.setColumnWidth(2, 230)
 
         table.verticalHeader().setDefaultSectionSize(58)
         table.verticalHeader().setVisible(False)
@@ -236,7 +238,7 @@ class PaymentUiBuilder:
             apply_touch_input_defaults(spin_amount)
             spin_amount.setStyleSheet("""
                 QDoubleSpinBox {
-                    font-size: 20px; font-weight: bold; color: #2c3e50;
+                    font-size: 18px; font-weight: bold; color: #2c3e50;
                     border: 2px solid #e0e0e0; border-radius: 10px; padding: 5px;
                 }
                 QDoubleSpinBox:focus { border: 2px solid #3498db; }
@@ -315,7 +317,7 @@ class PaymentUiBuilder:
         d.spin_wallet.setRange(0, min(d.wallet_balance, d.net_to_pay_base))
         d.spin_wallet.setDecimals(2)
         d.spin_wallet.setAlignment(Qt.AlignCenter)
-        d.spin_wallet.setFixedWidth(150)
+        d.spin_wallet.setFixedWidth(172)
         apply_touch_input_defaults(d.spin_wallet)
         d.spin_wallet.setStyleSheet(
             "font-size: 18px; font-weight: bold; color: #27ae60;"
@@ -389,8 +391,8 @@ class PaymentUiBuilder:
         d.spin_wallet.setRange(0, min(d.wallet_balance, d.net_to_pay_base))
         d.spin_wallet.setDecimals(2)
         d.spin_wallet.setAlignment(Qt.AlignCenter)
-        d.spin_wallet.setMinimumWidth(150)
-        d.spin_wallet.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        d.spin_wallet.setFixedWidth(178)
+        d.spin_wallet.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         apply_touch_input_defaults(d.spin_wallet)
         d.spin_wallet.setStyleSheet(
             "font-size: 18px; font-weight: bold; color: #27ae60;"
@@ -464,11 +466,11 @@ class PaymentUiBuilder:
         frame.setFixedHeight(84)
 
         bl = QHBoxLayout(frame)
-        bl.setContentsMargins(24, 14, 24, 14)
-        bl.setSpacing(12)
+        bl.setContentsMargins(18, 14, 18, 14)
+        bl.setSpacing(10)
 
         btn_cancel = QPushButton("Annuler")
-        btn_cancel.setFixedSize(116, 50)
+        btn_cancel.setFixedSize(104, 50)
         btn_cancel.setCursor(Qt.PointingHandCursor)
         btn_cancel.setStyleSheet(
             "background-color: white; border: 1px solid #dcdde1; color: #7f8c8d;"
@@ -477,7 +479,7 @@ class PaymentUiBuilder:
         btn_cancel.clicked.connect(d.reject)
 
         btn_kb = QPushButton("Clavier")
-        btn_kb.setFixedSize(116, 50)
+        btn_kb.setFixedSize(104, 50)
         btn_kb.setCursor(Qt.PointingHandCursor)
         btn_kb.setStyleSheet(
             "background-color: #34495e; color: white; border-radius: 8px;"
@@ -487,7 +489,7 @@ class PaymentUiBuilder:
 
         d.btn_force_paid = QPushButton("Liquider sans Dette")
         d.btn_force_paid.setFixedHeight(54)
-        d.btn_force_paid.setMinimumWidth(260)
+        d.btn_force_paid.setMinimumWidth(220)
         d.btn_force_paid.setCursor(Qt.PointingHandCursor)
         d.btn_force_paid.setStyleSheet(
             "background-color: #8e44ad; color: white; border-radius: 8px;"
@@ -498,7 +500,7 @@ class PaymentUiBuilder:
 
         d.btn_main_action = QPushButton("Calcul...")
         d.btn_main_action.setFixedHeight(54)
-        d.btn_main_action.setMinimumWidth(340)
+        d.btn_main_action.setMinimumWidth(280)
         d.btn_main_action.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         d.btn_main_action.setCursor(Qt.PointingHandCursor)
         d.btn_main_action.clicked.connect(d.handle_finish)

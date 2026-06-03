@@ -103,8 +103,13 @@ class MultiCurrencyPaymentDialog(QDialog):
         screen_width = max(1, available_geometry.width())
         screen_height = max(1, available_geometry.height())
 
-        width = min(screen_width - (margin_x * 2), int(screen_width * 0.96))
-        width = max(420, width) if screen_width >= 444 else max(1, screen_width - (margin_x * 2))
+        available_width = max(1, screen_width - (margin_x * 2))
+        if screen_width < 900:
+            width = available_width
+        else:
+            preferred_width = max(860, int(screen_width * 0.78))
+            width = min(available_width, 1040, preferred_width)
+        width = max(420, width) if screen_width >= 444 else available_width
 
         keyboard_space = cls._keyboard_reserved_height(screen_height)
         height = screen_height - keyboard_space - top_margin
@@ -120,7 +125,7 @@ class MultiCurrencyPaymentDialog(QDialog):
         if not screen:
             return
         target = self._target_dialog_geometry(screen.availableGeometry())
-        self.setMinimumSize(min(720, target.width()), min(420, target.height()))
+        self.setMinimumSize(min(680, target.width()), min(420, target.height()))
         self.setGeometry(target)
 
     @staticmethod

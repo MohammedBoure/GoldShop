@@ -9,7 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtGui import QIcon
 from PySide6.QtCore import Qt, QRect
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton, QHeaderView
 
 try:
     import qtawesome  # noqa: F401
@@ -339,7 +339,7 @@ class MultiCurrencyPaymentDialogTests(unittest.TestCase):
 
         target = MultiCurrencyPaymentDialog._target_dialog_geometry(screen)
 
-        self.assertEqual(target.width(), 1152)
+        self.assertEqual(target.width(), 936)
         self.assertEqual(target.y(), 8)
         self.assertEqual(
             screen.height() - (target.y() + target.height()),
@@ -370,6 +370,9 @@ class MultiCurrencyPaymentDialogTests(unittest.TestCase):
         self.assertEqual(dialog.content_scroll.horizontalScrollBarPolicy(), Qt.ScrollBarAlwaysOff)
         self.assertEqual(dialog.table.verticalHeader().defaultSectionSize(), 58)
         self.assertLessEqual(dialog.layout().itemAt(0).widget().height(), 86)
+        self.assertEqual(dialog.table.horizontalHeader().sectionResizeMode(2), QHeaderView.Fixed)
+        self.assertEqual(dialog.table.columnWidth(2), 230)
+        self.assertEqual(dialog.spin_wallet.maximumWidth(), 178)
 
     def test_wallet_weight_balance_supports_rate_and_legacy_purchase_ratio(self):
         weight = MultiCurrencyPaymentDialog._wallet_weight_balance([
