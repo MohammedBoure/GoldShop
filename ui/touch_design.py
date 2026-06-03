@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Mapping, Optional
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QEvent, QObject, QSize, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QAbstractSpinBox,
@@ -42,6 +42,22 @@ TOUCH_COLORS = {
 
 TOUCH_MODE_CONFIG_KEY = "touch_mode"
 TOUCH_APPLIED_PROPERTY = "_goldshop_touch_defaults_applied"
+TOUCH_MIN_HEIGHT_PROPERTY = "_goldshop_touch_min_height"
+TOUCH_MIN_HEIGHT_FILTER_PROPERTY = "_goldshop_touch_min_height_filter"
+_QWIDGETSIZE_MAX = 16777215
+
+
+class _TouchMinimumHeightFilter(QObject):
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.Polish, QEvent.Show, QEvent.StyleChange, QEvent.FontChange):
+            height = obj.property(TOUCH_MIN_HEIGHT_PROPERTY)
+            try:
+                height = int(height or 0)
+            except (TypeError, ValueError):
+                height = 0
+            if height > 0:
+                _ensure_minimum_height(obj, height)
+        return False
 
 
 def is_touch_mode_enabled(config: Optional[Mapping[str, object]] = None) -> bool:
@@ -55,9 +71,27 @@ def is_touch_mode_enabled(config: Optional[Mapping[str, object]] = None) -> bool
 
 
 def _ensure_minimum_height(widget: QWidget, height: int) -> None:
-    current = widget.minimumHeight()
-    if current < height:
+    if height <= 0:
+        return
+
+    fixed_height = widget.minimumHeight() == widget.maximumHeight()
+    if fixed_height and widget.maximumHeight() < height:
+        widget.setFixedHeight(height)
+        return
+
+    if widget.minimumHeight() < height:
         widget.setMinimumHeight(height)
+    if widget.maximumHeight() != _QWIDGETSIZE_MAX and widget.maximumHeight() < height:
+        widget.setMaximumHeight(height)
+
+
+def _install_touch_minimum_height_filter(widget: QWidget, height: int) -> None:
+    widget.setProperty(TOUCH_MIN_HEIGHT_PROPERTY, int(height))
+    if getattr(widget, TOUCH_MIN_HEIGHT_FILTER_PROPERTY, None) is not None:
+        return
+    event_filter = _TouchMinimumHeightFilter(widget)
+    widget.installEventFilter(event_filter)
+    setattr(widget, TOUCH_MIN_HEIGHT_FILTER_PROPERTY, event_filter)
 
 
 def _append_stylesheet(widget: QWidget, stylesheet: str) -> None:
@@ -68,6 +102,7 @@ def _append_stylesheet(widget: QWidget, stylesheet: str) -> None:
 
 def apply_touch_button_defaults(button: QPushButton, *, primary: bool = False, danger: bool = False) -> QPushButton:
     """Apply touch-friendly minimum size and role properties to a button."""
+    _install_touch_minimum_height_filter(button, TOUCH_BUTTON_HEIGHT)
     _ensure_minimum_height(button, TOUCH_BUTTON_HEIGHT)
     button.setCursor(Qt.PointingHandCursor)
     button.setIconSize(QSize(TOUCH_ICON_SIZE, TOUCH_ICON_SIZE))
@@ -81,6 +116,7 @@ def apply_touch_button_defaults(button: QPushButton, *, primary: bool = False, d
 
 def apply_touch_input_defaults(widget: QWidget) -> QWidget:
     """Apply touch-friendly minimum height to a text, combo, or spin input."""
+    _install_touch_minimum_height_filter(widget, TOUCH_INPUT_HEIGHT)
     _ensure_minimum_height(widget, TOUCH_INPUT_HEIGHT)
     widget.setProperty(TOUCH_APPLIED_PROPERTY, True)
     if isinstance(widget, (QLineEdit, QComboBox, QAbstractSpinBox)):

@@ -374,8 +374,10 @@ class ClientExcelTab(QWidget):
             action_source_info = menu.addAction(qta.icon("fa5s.archive", color="#8e44ad"), "Voir origine crédit")
         action_sale_payments = None
         if sale_id:
-            action_label = "Voir règlements crédit" if is_legacy_credit else "Voir facture et paiements"
-            action_sale_payments = menu.addAction(qta.icon("fa5s.list-ul", color="#0f8f83"), action_label)
+            action_sale_payments = menu.addAction(
+                qta.icon("fa5s.list-ul", color="#0f8f83"),
+                "Voir facture et paiements",
+            )
         action_correct = None
         if self.can_correct_sales and sale_id and not is_legacy_credit:
             menu.addSeparator()

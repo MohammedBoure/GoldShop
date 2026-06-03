@@ -76,7 +76,7 @@ class CashBoxManagerTests(unittest.TestCase):
             cursor.executed[0][1],
             (
                 2, 1, 150, "DEBT_PAYMENT", "VERSEMENT_PRODUIT", "Aya",
-                3, 5, 6, None, None, 7, 8, 9, 10,
+                3, 5, 6, None, None, None, None, 7, 8, 9, 10,
             ),
         )
         self.assertEqual(conn.commits, 1)

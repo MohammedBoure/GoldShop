@@ -76,6 +76,11 @@ class SalesManager:
                                       source_payment_id: int = None,
                                       metal_purity_at_payment: float = 0.0,
                                       source_amount_to_use: float = None) -> bool:
+        if source_amount_to_use is None:
+            return self._payment.process_reserved_item_payment(
+                client_id, inventory_id, old_sale_id, amount_paid,
+                applied_discount, paid_weight, metal_rate, user_id, item_name,
+                source_payment_id, metal_purity_at_payment)
         return self._payment.process_reserved_item_payment(
             client_id, inventory_id, old_sale_id, amount_paid,
             applied_discount, paid_weight, metal_rate, user_id, item_name,
