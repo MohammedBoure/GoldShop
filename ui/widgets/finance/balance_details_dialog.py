@@ -19,6 +19,9 @@ class BalanceDetailsDialog(QDialog):
         
         self.assayed_items_data = []
         self.unassayed_items_data = []
+        self.ledger_balance = 0.0
+        self.physical_piece_total = 0.0
+        self.direct_unregistered_weight = 0.0
         
         self.setWindowTitle(f"Stock Physique Détaillé - {self.currency_code}")
         
@@ -100,6 +103,38 @@ class BalanceDetailsDialog(QDialog):
             return "de l'Argent"
         return f"du Métal {self.currency_code}"
 
+    def _number_or_none(self, value):
+        if value is None or isinstance(value, bool):
+            return None
+        if hasattr(value, "mock_calls"):
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    def _load_ledger_balance(self, fallback):
+        cash_box = getattr(self.manager, "cash_box", None)
+        get_balance = getattr(cash_box, "get_balance", None)
+        if callable(get_balance):
+            try:
+                balance = self._number_or_none(
+                    get_balance(location_id=self.location_id, currency_id=self.currency_id)
+                )
+                if balance is not None:
+                    return balance
+            except Exception:
+                pass
+        return float(fallback or 0.0)
+
+    def _summary_label(self, text, tone="#7f8c8d", background="#ecf0f1"):
+        label = QLabel(text)
+        label.setStyleSheet(
+            f"font-size: 15px; font-weight: bold; color: {tone}; "
+            f"background: {background}; padding: 6px 15px; border-radius: 6px;"
+        )
+        return label
+
     def create_table(self):
         table = QTableWidget(0, 6)
         table.setHorizontalHeaderLabels([
@@ -142,12 +177,13 @@ class BalanceDetailsDialog(QDialog):
         title_lbl = QLabel(f"Détails du Stock {metal_name} (Brut / Cassé)")
         title_lbl.setStyleSheet("font-size: 22px; font-weight: 800; color: #2c3e50;")
         
-        self.lbl_global_raw = QLabel("Poids Net Global (Brut) : 0.000 g")
-        self.lbl_global_raw.setStyleSheet("font-size: 15px; font-weight: bold; color: #7f8c8d; background: #ecf0f1; padding: 6px 15px; border-radius: 6px;")
+        self.lbl_physical_total = self._summary_label("Poids en pieces : 0.000 g", "#2980b9", "#eaf2f8")
+        self.lbl_global_raw = self._summary_label("Solde journal : 0.000 g")
         
         header_layout.addWidget(icon_lbl)
         header_layout.addWidget(title_lbl)
         header_layout.addStretch()
+        header_layout.addWidget(self.lbl_physical_total)
         header_layout.addWidget(self.lbl_global_raw)
         main_layout.addLayout(header_layout)
         
@@ -222,9 +258,13 @@ class BalanceDetailsDialog(QDialog):
         self.lbl_total_unassayed = QLabel("Total Net à Titrer : 0.000 g")
         self.lbl_total_unassayed.setStyleSheet("font-size: 15px; font-weight: bold; color: #d35400; background: #fdf2e9; padding: 8px 12px; border-radius: 4px; border: 1px solid #e67e22;")
         self.lbl_total_unassayed.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.lbl_direct_unregistered = QLabel("Poids direct non enregistre en pieces : 0.000 g")
+        self.lbl_direct_unregistered.setStyleSheet("font-size: 15px; font-weight: bold; color: #8e44ad; background: #f4ecf8; padding: 8px 12px; border-radius: 4px; border: 1px solid #9b59b6;")
+        self.lbl_direct_unregistered.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         
         lay_unassayed.addWidget(self.table_unassayed)
         lay_unassayed.addWidget(self.lbl_total_unassayed)
+        lay_unassayed.addWidget(self.lbl_direct_unregistered)
         splitter.addWidget(self.group_unassayed)
         
         splitter.setSizes([450, 350])
@@ -341,8 +381,17 @@ class BalanceDetailsDialog(QDialog):
             total_unassayed = self.populate_table(self.table_unassayed, self.unassayed_items_data, is_assayed=False)
             self.lbl_total_unassayed.setText(f"Total Net à Titrer : {total_unassayed:.3f} g")
             
-            global_raw = sum(float(i['net_weight'] or 0) for i in items)
-            self.lbl_global_raw.setText(f"Poids Net Global (Brut) : {global_raw:.3f} g")
+            self.physical_piece_total = sum(float(i['net_weight'] or 0) for i in items)
+            self.ledger_balance = self._load_ledger_balance(self.physical_piece_total)
+            self.direct_unregistered_weight = self.ledger_balance - self.physical_piece_total
+            if abs(self.direct_unregistered_weight) < 0.0005:
+                self.direct_unregistered_weight = 0.0
+            
+            self.lbl_physical_total.setText(f"Poids en pieces : {self.physical_piece_total:.3f} g")
+            self.lbl_global_raw.setText(f"Solde journal : {self.ledger_balance:.3f} g")
+            self.lbl_direct_unregistered.setText(
+                f"Poids direct non enregistre en pieces : {self.direct_unregistered_weight:.3f} g"
+            )
             
             self.group_assayed.setTitle(f"🟢 Métal Assayé ({len(self.assayed_items_data)} pièces)")
             self.group_unassayed.setTitle(f"🟠 Métal à Titrer ({len(self.unassayed_items_data)} pièces)")

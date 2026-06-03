@@ -213,7 +213,28 @@ class BalanceDetailsDialogTests(QtWidgetTestCase):
         self.assertEqual(dialog.lbl_real_total.text(), "Poids Réel : 2.000 g")
         self.assertEqual(dialog.lbl_converted_total.text(), "Poids Converti : 2.000 g")
         self.assertEqual(dialog.lbl_total_unassayed.text(), "Total Net à Titrer : 3.000 g")
-        self.assertEqual(dialog.lbl_global_raw.text(), "Poids Net Global (Brut) : 5.000 g")
+        self.assertEqual(dialog.lbl_physical_total.text(), "Poids en pieces : 5.000 g")
+        self.assertEqual(dialog.lbl_global_raw.text(), "Solde journal : 5.000 g")
+        self.assertEqual(dialog.lbl_direct_unregistered.text(), "Poids direct non enregistre en pieces : 0.000 g")
+
+    def test_balance_details_show_direct_weight_not_registered_as_pieces(self):
+        cursor = ScriptedCursor(responses=[[{
+            "id": 8, "description": "ready", "gross_weight": 2.1, "loss_weight": 0.1,
+            "net_weight": 2, "purity": 750, "is_assayed": 1,
+        }]])
+        manager = finance_manager()
+        manager.db = FakeDB(FakeConnection(cursor))
+        manager.cash_box.get_balance.return_value = 3.25
+        manager.metal_types.get_all_metal_types.return_value = [
+            {"name": "Or 750", "purity_value": 750, "metal_category": "GOLD"},
+        ]
+
+        dialog = self.keep_widget(BalanceDetailsDialog(manager, 2, 4, "OR"))
+
+        manager.cash_box.get_balance.assert_called_once_with(location_id=2, currency_id=4)
+        self.assertEqual(dialog.lbl_physical_total.text(), "Poids en pieces : 2.000 g")
+        self.assertEqual(dialog.lbl_global_raw.text(), "Solde journal : 3.250 g")
+        self.assertEqual(dialog.lbl_direct_unregistered.text(), "Poids direct non enregistre en pieces : 1.250 g")
 
     def test_oc_details_use_gold_purities(self):
         cursor = ScriptedCursor(responses=[[]])
