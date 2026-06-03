@@ -232,6 +232,22 @@ class SettingsTabLogicTests(unittest.TestCase):
         self.assertIn("#111820", stylesheet)
         self.assertNotIn(">", stylesheet)
 
+    def test_application_theme_uses_flat_container_surfaces(self):
+        stylesheet = build_application_stylesheet(ensure_ui_customization({}))
+        container_selectors = [
+            "QFrame#card {",
+            "QGroupBox {",
+            "QTableWidget, QTableView, QTreeWidget, QListWidget {",
+            "QTabWidget::pane {",
+        ]
+
+        for selector in container_selectors:
+            start = stylesheet.index(selector)
+            block = stylesheet[start : stylesheet.index("}", start)]
+            self.assertIn("border: none;", block)
+            self.assertIn("border-radius: 2px;", block)
+            self.assertNotIn("border: 1px solid", block)
+
     def test_qss_reference_uses_valid_professional_rules_for_discovered_keys(self):
         builder = InterfaceCustomizationQssMixin()
         builder.ui_config = ensure_ui_customization({})

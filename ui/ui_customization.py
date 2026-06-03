@@ -142,6 +142,7 @@ DEFAULT_LAYOUT_THEME = {
     "input_height": 32,
     "table_row_height": 34,
     "radius": 5,
+    "container_radius": 2,
     "spacing": 8,
     "sidebar_full_width": 250,
     "sidebar_compact_width": 70,
@@ -426,6 +427,7 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
     input_height = _px(layout.get("input_height", 32), scale)
     row_height = _px(layout.get("table_row_height", 34), scale)
     radius = _px(layout.get("radius", 5), scale)
+    container_radius = _px(layout.get("container_radius", 2), scale)
     spacing = _px(layout.get("spacing", 8), scale)
 
     stylesheet = f"""
@@ -505,8 +507,8 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
     QGroupBox#supplierSidebarForm {{
         background: {palette['surface']};
         background-color: {palette['surface']};
-        border: 1px solid {palette['border']};
-        border-radius: {radius}px;
+        border: none;
+        border-radius: {container_radius}px;
     }}
     QScrollArea#supplierSidebarScroll {{
         background: transparent;
@@ -519,8 +521,8 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
     }}
     QFrame#card {{
         background: {palette['surface']};
-        border: 1px solid {palette['border']};
-        border-radius: {radius}px;
+        border: none;
+        border-radius: {container_radius}px;
     }}
     QFrame#sidebar_container, QWidget#header_container, QWidget#nav_content {{
         background: {palette['sidebar']};
@@ -697,8 +699,8 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
     }}
     QGroupBox {{
         background: {palette['surface']};
-        border: 1px solid {palette['border']};
-        border-radius: {radius}px;
+        border: none;
+        border-radius: {container_radius}px;
         margin-top: 12px;
         padding: {spacing}px;
         font-weight: 700;
@@ -712,8 +714,8 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
     QTableWidget, QTableView, QTreeWidget, QListWidget {{
         background: {palette['surface']};
         alternate-background-color: {palette['background']};
-        border: 1px solid {palette['border']};
-        border-radius: {radius}px;
+        border: none;
+        border-radius: {container_radius}px;
         selection-background-color: {palette['selection']};
         selection-color: {palette['text']};
         gridline-color: {palette['border']};
@@ -741,9 +743,9 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
         border: 1px solid {palette['border']};
     }}
     QTabWidget::pane {{
-        border: 1px solid {palette['border']};
+        border: none;
         background: {palette['surface']};
-        border-radius: {radius}px;
+        border-radius: {container_radius}px;
     }}
     QTabBar::tab {{
         background: {palette['surface_alt']};

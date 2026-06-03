@@ -98,14 +98,14 @@ QPushButton[class="nav_button"]:pressed {
 /* Surfaces */
 QFrame#card {
     background-color: #ffffff;
-    border: 1px solid #dfe6ee;
-    border-radius: 8px;
+    border: none;
+    border-radius: 2px;
 }
 
 QGroupBox {
     background-color: #ffffff;
-    border: 1px solid #dfe6ee;
-    border-radius: 8px;
+    border: none;
+    border-radius: 2px;
     font-weight: 750;
     margin-top: 18px;
     padding: 13px 10px 10px 10px;
@@ -131,8 +131,8 @@ QTreeWidget,
 QListWidget {
     background-color: #ffffff;
     alternate-background-color: #f7f9fb;
-    border: 1px solid #d9e1ea;
-    border-radius: 7px;
+    border: none;
+    border-radius: 2px;
     gridline-color: #eef2f6;
     selection-background-color: #d8f2ed;
     selection-color: #17202a;
@@ -370,8 +370,8 @@ QAbstractSpinBox::down-button:hover {
 /* Tabs */
 QTabWidget::pane {
     background: #ffffff;
-    border: 1px solid #d9e1ea;
-    border-radius: 7px;
+    border: none;
+    border-radius: 2px;
     top: -1px;
 }
 
@@ -695,8 +695,8 @@ QFrame#panel,
 QFrame#structureToolbar,
 QGroupBox#supplierSidebarForm {
     background-color: #ffffff;
-    border: 1px solid #dfe6ee;
-    border-radius: 8px;
+    border: none;
+    border-radius: 2px;
 }
 
 QScrollArea#supplierSidebarScroll {

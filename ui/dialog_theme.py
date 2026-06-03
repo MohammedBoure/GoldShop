@@ -85,6 +85,7 @@ def _dialog_safeguard_stylesheet(ui_config, object_name):
     selection = palette.get("selection", "#dff2f1")
     danger = palette.get("danger", "#b42318")
     radius = int(layout.get("radius", 5) or 5)
+    container_radius = int(layout.get("container_radius", 2) or 2)
 
     selector = f"QDialog#{object_name}" if object_name else "QDialog"
     return f"""
@@ -125,8 +126,8 @@ def _dialog_safeguard_stylesheet(ui_config, object_name):
     {selector} QFrame#panel,
     {selector} QGroupBox {{
         background: {surface};
-        border: 1px solid {border};
-        border-radius: {radius}px;
+        border: none;
+        border-radius: {container_radius}px;
     }}
     {selector} QLineEdit,
     {selector} QTextEdit,
@@ -149,8 +150,8 @@ def _dialog_safeguard_stylesheet(ui_config, object_name):
         background: {surface};
         alternate-background-color: {background};
         color: {text};
-        border: 1px solid {border};
-        border-radius: {radius}px;
+        border: none;
+        border-radius: {container_radius}px;
         selection-background-color: {selection};
         selection-color: {text};
         gridline-color: {border};
