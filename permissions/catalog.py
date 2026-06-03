@@ -239,6 +239,14 @@ PERMISSION_TREE = [
                 ],
             },
             {
+                "key": "tab_metal_pieces",
+                "label": "Tab: Pieces et poids metal",
+                "icon": "fa5s.coins",
+                "children": [
+                    {"key": "act_metal_piece_manage", "label": "Gerer pieces et poids metal", "icon": "fa5s.coins"},
+                ],
+            },
+            {
                 "key": "tab_expenses",
                 "label": "Tab: Depenses",
                 "icon": "fa5s.receipt",

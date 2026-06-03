@@ -21,11 +21,13 @@ except ModuleNotFoundError:
 from test.support import FakeConnection, FakeDB, ScriptedCursor
 from ui.widgets.finance import cashbox_view as cashbox_module
 from ui.widgets.finance import expenses_view as expenses_module
+from ui.widgets.finance import metal_pieces_view as metal_pieces_module
 from ui.widgets.finance import treasury_dashboard as dashboard_module
 from ui.widgets.finance.balance_details_dialog import BalanceDetailsDialog
 from ui.widgets.finance.cashbox_view import CashBoxView
 from ui.widgets.finance.expense_dialogs import ExpenseDialog
 from ui.widgets.finance.expenses_view import ExpensesView
+from ui.widgets.finance.metal_pieces_view import MetalPiecesView
 from ui.widgets.finance.treasury_dashboard import TreasuryDashboard
 from ui.touch_design import TOUCH_BUTTON_HEIGHT
 
@@ -212,6 +214,204 @@ class BalanceDetailsDialogTests(QtWidgetTestCase):
         self.assertEqual(dialog.lbl_converted_total.text(), "Poids Converti : 2.000 g")
         self.assertEqual(dialog.lbl_total_unassayed.text(), "Total Net à Titrer : 3.000 g")
         self.assertEqual(dialog.lbl_global_raw.text(), "Poids Net Global (Brut) : 5.000 g")
+
+
+class MetalPiecesViewTests(QtWidgetTestCase):
+    def make_view(self):
+        manager = finance_manager()
+        manager.treasury.get_all_locations.return_value = [
+            {"id": 2, "name": "Caisse", "type": "REGISTER"},
+            {"id": 3, "name": "Coffre", "type": "SAFE"},
+        ]
+        manager.currencies.get_all_currencies.return_value = [
+            {"id": 4, "code": "OR", "symbol": "g"},
+            {"id": 7, "code": "OC", "symbol": "g"},
+            {"id": 1, "code": "DZD", "symbol": "DA"},
+        ]
+        manager.treasury_metals.get_metals.return_value = []
+        manager.cash_box.get_balance.return_value = 0
+        with patch.object(metal_pieces_module, "defer_initial_load"):
+            view = self.keep_widget(MetalPiecesView(manager))
+        return view, manager
+
+    def load_basic_refs(self, view):
+        view.load_reference_data()
+        view.combo_op_loc.setCurrentIndex(view.combo_op_loc.findData(2))
+        view.combo_op_currency.setCurrentIndex(0)
+
+    def test_reference_load_filters_to_gram_currencies_and_renders_piece_summary(self):
+        view, manager = self.make_view()
+        rows = [{
+            "id": 8,
+            "status": "AVAILABLE",
+            "location_id": 2,
+            "currency_id": 4,
+            "location_name": "Caisse",
+            "currency_code": "OR",
+            "gross_weight": 3,
+            "loss_weight": 0.2,
+            "net_weight": 2.8,
+            "purity": 750,
+            "is_assayed": 1,
+            "added_at": "2026-06-03 10:00",
+            "description": "piece",
+        }]
+        manager.treasury_metals.get_metals.return_value = rows
+        manager.cash_box.get_balance.return_value = 3.5
+
+        view.load_reference_data()
+        view.combo_filter_loc.blockSignals(True)
+        view.combo_filter_currency.blockSignals(True)
+        view.combo_filter_loc.setCurrentIndex(view.combo_filter_loc.findData(2))
+        view.combo_filter_currency.setCurrentIndex(
+            view.combo_filter_currency.findData(manager.currencies.get_all_currencies.return_value[0])
+        )
+        view.combo_filter_loc.blockSignals(False)
+        view.combo_filter_currency.blockSignals(False)
+        view.refresh_data()
+
+        self.assertEqual(view.combo_op_currency.count(), 2)
+        self.assertEqual(view.table.rowCount(), 1)
+        self.assertEqual(view.table.item(0, 0).text(), "8")
+        self.assertEqual(view.table.item(0, 6).text(), "2.800 g")
+        self.assertIn("2.800 g", view.lbl_piece_total.text())
+        self.assertIn("3.500 g", view.lbl_ledger_total.text())
+        self.assertIn("0.700 g", view.lbl_direct_total.text())
+
+    def test_direct_entry_posts_cash_deposit(self):
+        view, manager = self.make_view()
+        self.load_basic_refs(view)
+        view.refresh_data = MagicMock()
+        view.combo_entry_mode.setCurrentIndex(1)
+        view.spin_entry_direct.setValue(1.25)
+        view.txt_entry_note.setPlainText("manual balance")
+        manager.cash_box.add_transaction.return_value = 91
+
+        view.record_entry()
+
+        manager.cash_box.add_transaction.assert_called_once_with(
+            location_id=2,
+            currency_id=4,
+            amount=1.25,
+            transaction_type="DEPOSIT",
+            description="Entree poids direct 1.250g | manual balance",
+        )
+        view.refresh_data.assert_called_once_with()
+
+    def test_piece_entry_uses_atomic_treasury_method(self):
+        view, manager = self.make_view()
+        self.load_basic_refs(view)
+        view.refresh_data = MagicMock()
+        view.spin_gross.setValue(5)
+        view.spin_loss.setValue(0.5)
+        view.spin_purity.setValue(750)
+        view.chk_assayed.setChecked(True)
+        view.txt_entry_note.setPlainText("scrap")
+        manager.treasury.add_treasury_metal_with_ledger.return_value = (True, "ok", 33)
+
+        view.record_entry()
+
+        manager.treasury.add_treasury_metal_with_ledger.assert_called_once_with(
+            location_id=2,
+            currency_id=4,
+            gross_weight=5.0,
+            loss_weight=0.5,
+            purity=750.0,
+            is_assayed=True,
+            description="scrap",
+        )
+        manager.cash_box.add_transaction.assert_not_called()
+        view.refresh_data.assert_called_once_with()
+
+    def test_withdraw_selected_pieces_uses_atomic_treasury_method(self):
+        view, manager = self.make_view()
+        self.load_basic_refs(view)
+        view.refresh_data = MagicMock()
+        view._populate_table([{
+            "id": 8,
+            "status": "AVAILABLE",
+            "location_id": 2,
+            "currency_id": 4,
+            "location_name": "Caisse",
+            "currency_code": "OR",
+            "gross_weight": 3,
+            "loss_weight": 0.2,
+            "net_weight": 2.8,
+            "purity": 750,
+            "is_assayed": 1,
+        }])
+        view.table.selectRow(0)
+        view.txt_out_note.setPlainText("delivery")
+        manager.treasury.withdraw_treasury_metals_with_ledger.return_value = (True, "ok")
+
+        view.withdraw_selected_pieces()
+
+        manager.treasury.withdraw_treasury_metals_with_ledger.assert_called_once_with(
+            location_id=2,
+            currency_id=4,
+            metal_ids=[8],
+            description="delivery",
+        )
+        manager.cash_box.add_transaction.assert_not_called()
+        view.refresh_data.assert_called_once_with()
+
+    def test_transfer_selected_pieces_uses_batch_transfer_with_piece_ids(self):
+        view, manager = self.make_view()
+        self.load_basic_refs(view)
+        view.refresh_data = MagicMock()
+        view.combo_transfer_to.setCurrentIndex(view.combo_transfer_to.findData(3))
+        view._populate_table([{
+            "id": 8,
+            "status": "AVAILABLE",
+            "location_id": 2,
+            "currency_id": 4,
+            "location_name": "Caisse",
+            "currency_code": "OR",
+            "gross_weight": 3,
+            "loss_weight": 0.2,
+            "net_weight": 2.8,
+            "purity": 750,
+            "is_assayed": 1,
+        }])
+        view.table.selectRow(0)
+        view.txt_transfer_note.setPlainText("safe move")
+        manager.treasury.process_batch_transfer.return_value = (True, "ok")
+
+        view.transfer_selected_pieces()
+
+        manager.treasury.process_batch_transfer.assert_called_once_with(
+            [{
+                "from_id": 2,
+                "to_id": 3,
+                "currency_id": 4,
+                "amount": 2.8,
+                "currency_code": "OR",
+                "movement_kind": "PIECES",
+                "metal_ids": [8],
+            }],
+            1,
+            "safe move",
+        )
+        view.refresh_data.assert_called_once_with()
+
+    def test_direct_output_posts_cash_withdrawal(self):
+        view, manager = self.make_view()
+        self.load_basic_refs(view)
+        view.refresh_data = MagicMock()
+        view.spin_out_direct.setValue(2.75)
+        view.txt_out_note.setPlainText("manual out")
+        manager.cash_box.add_transaction.return_value = 92
+
+        view.withdraw_direct_weight()
+
+        manager.cash_box.add_transaction.assert_called_once_with(
+            location_id=2,
+            currency_id=4,
+            amount=-2.75,
+            transaction_type="WITHDRAWAL",
+            description="Sortie poids direct 2.750g | manual out",
+        )
+        view.refresh_data.assert_called_once_with()
 
 
 class ExpenseValidationHarness:

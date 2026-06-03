@@ -234,6 +234,19 @@ class TreasuryMetalsManagerTests(unittest.TestCase):
         self.assertEqual(metal_id, "15")
         self.assertEqual(cursor.executed[0][1], (1, 4, 10, 0.2, 750, True, "bar", 3))
 
+    def test_get_metals_accepts_location_currency_and_status_filters(self):
+        rows = [{"id": 8, "status": "CONSUMED"}]
+        cursor = ScriptedCursor(responses=[rows])
+        manager = TreasuryMetalsManager(FakeDB(FakeConnection(cursor)))
+
+        self.assertEqual(manager.get_metals(2, 4, "consumed"), rows)
+
+        query, params = cursor.executed[0]
+        self.assertIn("m.location_id = %s", query)
+        self.assertIn("m.currency_id = %s", query)
+        self.assertIn("m.status = %s", query)
+        self.assertEqual(params, (2, 4, "CONSUMED"))
+
     def test_consume_metal_only_consumes_available_piece(self):
         available_cursor = ScriptedCursor(responses=[("AVAILABLE",)])
         manager = TreasuryMetalsManager(FakeDB(FakeConnection(available_cursor)))
@@ -258,7 +271,7 @@ class TreasuryMetalsManagerTests(unittest.TestCase):
         cursor = ScriptedCursor(responses=[[{"id": 7, "currency_code": "OR"}]])
         manager = TreasuryMetalsManager(FakeDB(FakeConnection(cursor)))
         self.assertEqual(manager.get_available_metals(2, 4)[0]["id"], 7)
-        self.assertEqual(cursor.executed[0][1], (2, 4))
+        self.assertEqual(cursor.executed[0][1], (2, 4, "AVAILABLE"))
 
     def test_transfer_and_assay_success_commit_available_piece_updates(self):
         transfer_conn = FakeConnection(ScriptedCursor(rowcount=1))

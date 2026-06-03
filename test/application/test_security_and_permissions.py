@@ -121,6 +121,17 @@ class PermissionCatalogTests(unittest.TestCase):
         self.assertIn("footer_account", expanded)
         self.assertIn("act_account_switch", expanded)
 
+    def test_static_catalog_contains_metal_piece_finance_permissions(self):
+        keys = permissions_catalog.get_static_permission_keys()
+        self.assertIn("nav_finance", keys)
+        self.assertIn("tab_metal_pieces", keys)
+        self.assertIn("act_metal_piece_manage", keys)
+
+        expanded = permissions_catalog.expand_permission_keys(["act_metal_piece_manage"])
+        self.assertIn("nav_finance", expanded)
+        self.assertIn("tab_metal_pieces", expanded)
+        self.assertIn("act_metal_piece_manage", expanded)
+
     def test_expand_permission_keys_adds_required_parent_access(self):
         expanded = permissions_catalog.expand_permission_keys(["act_sup_manage"])
         self.assertIn("nav_partners", expanded)
@@ -226,6 +237,13 @@ class PermissionProfileTests(unittest.TestCase):
         )
         self.assertIn("act_sup_manage", permissions)
         self.assertIn("dashboard_view", permissions)
+
+    def test_backoffice_manager_profile_can_manage_metal_pieces(self):
+        permissions = permission_profiles.resolve_profile_permissions(
+            permission_profiles.get_permission_profile("backoffice_manager")
+        )
+        self.assertIn("tab_metal_pieces", permissions)
+        self.assertIn("act_metal_piece_manage", permissions)
 
     def test_malformed_custom_profile_file_is_ignored(self):
         self.profile_path.write_text("{invalid", encoding="utf-8")

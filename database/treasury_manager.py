@@ -71,6 +71,118 @@ class TreasuryManager:
             logging.error(f"❌ Erreur lors de l'ajout du métal physique: {e}")
             return None
 
+    def add_treasury_metal_with_ledger(self, location_id: int, currency_id: int,
+                                       gross_weight: float, loss_weight: float,
+                                       purity: float, is_assayed: bool,
+                                       description: str = ""):
+        conn = None
+        try:
+            net_weight = max(0.0, float(gross_weight or 0) - float(loss_weight or 0))
+            if net_weight <= 0:
+                return False, "Le poids net doit être supérieur à zéro.", None
+
+            conn = self.db.get_raw_connection()
+            if hasattr(conn, 'start_transaction'):
+                conn.start_transaction()
+            cursor = conn.cursor()
+
+            cursor.execute(
+                """
+                    INSERT INTO TreasuryMetals
+                    (location_id, currency_id, description, gross_weight, loss_weight, purity, is_assayed, status, added_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, 'AVAILABLE', NOW())
+                """,
+                (location_id, currency_id, description, gross_weight, loss_weight, purity, is_assayed),
+            )
+            metal_id = cursor.lastrowid
+            ledger_desc = (
+                f"Entrée pièce #{metal_id}: Brut {float(gross_weight):.3f}g, "
+                f"Perte {float(loss_weight or 0):.3f}g, Net {net_weight:.3f}g, "
+                f"Titre {float(purity or 0):.1f}‰"
+            )
+            if description:
+                ledger_desc = f"{ledger_desc} | {description}"
+            cursor.execute(
+                """
+                    INSERT INTO MoneyTransactions
+                    (location_id, currency_id, amount, transaction_type, description, transaction_date)
+                    VALUES (%s, %s, %s, 'DEPOSIT', %s, NOW())
+                """,
+                (location_id, currency_id, net_weight, ledger_desc),
+            )
+            conn.commit()
+            return True, "Pièce ajoutée et enregistrée dans le journal.", metal_id
+        except Exception as e:
+            if conn:
+                conn.rollback()
+            logging.error(f"Erreur add_treasury_metal_with_ledger: {e}")
+            return False, str(e), None
+        finally:
+            if conn:
+                conn.close()
+
+    def withdraw_treasury_metals_with_ledger(self, location_id: int, currency_id: int,
+                                             metal_ids, description: str = ""):
+        conn = None
+        try:
+            ids = [int(metal_id) for metal_id in (metal_ids or [])]
+            if not ids:
+                return False, "Aucune pièce sélectionnée."
+
+            conn = self.db.get_raw_connection()
+            if hasattr(conn, 'start_transaction'):
+                conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+
+            placeholders = ",".join(["%s"] * len(ids))
+            cursor.execute(
+                f"""
+                    SELECT id, net_weight
+                    FROM TreasuryMetals
+                    WHERE id IN ({placeholders})
+                      AND location_id = %s
+                      AND currency_id = %s
+                      AND status = 'AVAILABLE'
+                    FOR UPDATE
+                """,
+                ids + [location_id, currency_id],
+            )
+            pieces = cursor.fetchall()
+            if len(pieces) != len(ids):
+                conn.rollback()
+                return False, "Certaines pièces ne sont plus disponibles dans cet emplacement."
+
+            total_weight = sum(float(piece.get('net_weight') or 0) for piece in pieces)
+            cursor.execute(
+                f"""
+                    UPDATE TreasuryMetals
+                    SET status = 'CONSUMED', consumed_at = NOW()
+                    WHERE id IN ({placeholders})
+                """,
+                ids,
+            )
+            ledger_desc = f"Sortie pièces: {','.join(str(metal_id) for metal_id in ids)} | Net {total_weight:.3f}g"
+            if description:
+                ledger_desc = f"{ledger_desc} | {description}"
+            cursor.execute(
+                """
+                    INSERT INTO MoneyTransactions
+                    (location_id, currency_id, amount, transaction_type, description, transaction_date)
+                    VALUES (%s, %s, %s, 'WITHDRAWAL', %s, NOW())
+                """,
+                (location_id, currency_id, -abs(total_weight), ledger_desc),
+            )
+            conn.commit()
+            return True, "Pièces sorties et enregistrées dans le journal."
+        except Exception as e:
+            if conn:
+                conn.rollback()
+            logging.error(f"Erreur withdraw_treasury_metals_with_ledger: {e}")
+            return False, str(e)
+        finally:
+            if conn:
+                conn.close()
+
 
     def withdraw_unassayed_metal(self, location_id: int, currency_id: int, weight_to_withdraw: float) -> bool:
         """

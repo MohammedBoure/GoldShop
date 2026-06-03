@@ -211,6 +211,46 @@ class TreasuryManagerTests(unittest.TestCase):
         self.assertEqual(cursor.executed[0][1], (1, 4, "scrap", 10, 1, 750, False))
         self.assertNotIn("net_weight", cursor.executed[0][0])
 
+    def test_add_treasury_metal_with_ledger_is_atomic(self):
+        cursor = ScriptedCursor(lastrowid=33)
+        conn = FakeConnection(cursor)
+        manager = TreasuryManager(FakeDB(conn))
+
+        ok, message, metal_id = manager.add_treasury_metal_with_ledger(
+            1, 4, gross_weight=10, loss_weight=1, purity=750,
+            is_assayed=True, description="lot",
+        )
+
+        self.assertTrue(ok)
+        self.assertEqual(metal_id, 33)
+        self.assertIn("journal", message)
+        self.assertEqual(cursor.executed[0][1], (1, 4, "lot", 10, 1, 750, True))
+        self.assertEqual(cursor.executed[1][1][2], 9.0)
+        self.assertIn("Entrée pièce #33", cursor.executed[1][1][3])
+        self.assertEqual(conn.transactions, 1)
+        self.assertEqual(conn.commits, 1)
+        self.assertTrue(conn.closed)
+
+    def test_withdraw_treasury_metals_with_ledger_consumes_selected_pieces(self):
+        cursor = ScriptedCursor(
+            responses=[[{"id": 7, "net_weight": 2.5}, {"id": 8, "net_weight": 1.5}]],
+            rowcount=2,
+        )
+        conn = FakeConnection(cursor)
+        manager = TreasuryManager(FakeDB(conn))
+
+        ok, message = manager.withdraw_treasury_metals_with_ledger(2, 4, [7, 8], "delivery")
+
+        self.assertTrue(ok)
+        self.assertIn("journal", message)
+        self.assertEqual(cursor.executed[0][1], [7, 8, 2, 4])
+        self.assertIn("UPDATE TreasuryMetals", cursor.executed[1][0])
+        self.assertEqual(cursor.executed[1][1], [7, 8])
+        self.assertEqual(cursor.executed[2][1][2], -4.0)
+        self.assertIn("Sortie pièces: 7,8", cursor.executed[2][1][3])
+        self.assertEqual(conn.transactions, 1)
+        self.assertEqual(conn.commits, 1)
+
     def test_withdraw_unassayed_metal_consumes_fifo_and_partial_piece(self):
         cursor = ScriptedCursor(
             responses=[[

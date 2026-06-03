@@ -103,6 +103,7 @@ class MainWindowPagesMixin:
         elif page_id == 5:
             from ui.widgets.finance.cashbox_view import CashBoxView
             from ui.widgets.finance.expenses_view import ExpensesView
+            from ui.widgets.finance.metal_pieces_view import MetalPiecesView
             from ui.widgets.finance.treasury_dashboard import TreasuryDashboard
             from ui.widgets.finance.treasury_operations_tab import TreasuryOperationsTab
 
@@ -118,6 +119,8 @@ class MainWindowPagesMixin:
                 )
             if self.has_permission("tab_cashbox"):
                 self._add_lazy_scoped_tab(tabs, lambda: CashBoxView(self.data_manager), "tab_cashbox", "Journal de Caisse")
+            if self.has_permission("tab_metal_pieces"):
+                self._add_lazy_scoped_tab(tabs, lambda: MetalPiecesView(self.data_manager), "tab_metal_pieces", "Pieces & poids")
             if self.has_permission("tab_expenses"):
                 self._add_lazy_scoped_tab(tabs, lambda: ExpensesView(self.data_manager), "tab_expenses", "Depenses")
             widget = tabs if tabs.count() > 0 else None

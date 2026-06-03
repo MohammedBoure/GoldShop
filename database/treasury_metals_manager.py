@@ -49,6 +49,14 @@ class TreasuryMetalsManager:
         Get all physical pieces that are currently 'AVAILABLE'.
         Can be filtered by location and/or currency (Gold/Silver).
         """
+        return self.get_metals(location_id=location_id, currency_id=currency_id, status='AVAILABLE')
+
+    def get_metals(self, location_id: Optional[int] = None,
+                   currency_id: Optional[int] = None,
+                   status: Optional[str] = None) -> List[Dict]:
+        """
+        Get physical metal pieces with optional location, currency and status filters.
+        """
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
@@ -58,7 +66,7 @@ class TreasuryMetalsManager:
                     FROM TreasuryMetals m
                     JOIN TreasuryLocations l ON m.location_id = l.id
                     JOIN Currencies c ON m.currency_id = c.id
-                    WHERE m.status = 'AVAILABLE'
+                    WHERE 1=1
                 """
                 params = []
                 
@@ -69,13 +77,18 @@ class TreasuryMetalsManager:
                 if currency_id:
                     query += " AND m.currency_id = %s"
                     params.append(currency_id)
+
+                normalized_status = str(status or "").strip().upper()
+                if normalized_status:
+                    query += " AND m.status = %s"
+                    params.append(normalized_status)
                     
-                query += " ORDER BY m.added_at DESC"
+                query += " ORDER BY m.status ASC, m.added_at DESC"
                 
                 cursor.execute(query, tuple(params))
                 return cursor.fetchall()
         except Exception as e:
-            logging.error(f"❌ Error fetching available metals: {e}")
+            logging.error(f"❌ Error fetching physical metals: {e}")
             return []
 
     def consume_metal(self, metal_id: int) -> Tuple[bool, str]:
