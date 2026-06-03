@@ -14,6 +14,8 @@ import qtawesome as qta
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 from ui.tools.virtual_numpad import VirtualNumpad
 from ui.touch_design import (
+    TOUCH_BUTTON_HEIGHT,
+    TOUCH_INPUT_HEIGHT,
     apply_touch_button_defaults,
     apply_touch_input_defaults,
     apply_touch_table_defaults,
@@ -23,6 +25,9 @@ from ui.widgets.finance.finance_touch_helpers import (
     build_close_session_summary,
     confirm_finance_summary,
 )
+
+CLOSE_SESSION_TABLE_ROW_HEIGHT = max(TOUCH_BUTTON_HEIGHT, TOUCH_INPUT_HEIGHT) + 14
+
 
 class CloseSessionDialog(QDialog):
     def __init__(self, manager, session_id, current_user_role, parent=None):
@@ -217,9 +222,9 @@ class CloseSessionDialog(QDialog):
         self.table.verticalHeader().setVisible(False)
 
         # ارتفاع متناسب لتسهيل اللمس دون أخذ مساحة كبيرة جداً
-        self.table.verticalHeader().setDefaultSectionSize(55)
         self.table.setAlternatingRowColors(True)
         apply_touch_table_defaults(self.table)
+        self._apply_count_table_row_sizing()
 
         layout.addWidget(self.table, stretch=1)
 
@@ -324,6 +329,12 @@ class CloseSessionDialog(QDialog):
             lbl_diff.setAlignment(Qt.AlignCenter)
             lbl_diff.setStyleSheet("color: #27ae60; font-weight: bold; font-size: 15px;")
             self.table.setCellWidget(i, 4, lbl_diff)
+            self.table.setRowHeight(i, CLOSE_SESSION_TABLE_ROW_HEIGHT)
+
+    def _apply_count_table_row_sizing(self):
+        header = self.table.verticalHeader()
+        header.setDefaultSectionSize(CLOSE_SESSION_TABLE_ROW_HEIGHT)
+        header.setMinimumSectionSize(CLOSE_SESSION_TABLE_ROW_HEIGHT)
 
     def update_diff(self):
         has_alert = False

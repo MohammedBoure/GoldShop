@@ -905,6 +905,8 @@ class TillAuditAndCloseDialogTests(QtWidgetTestCase):
         if screen is not None:
             self.assertEqual(dialog.y(), screen.availableGeometry().y() + 8)
         self.assertEqual(dialog.table.columnCount(), 5)
+        self.assertGreater(dialog.table.verticalHeader().defaultSectionSize(), TOUCH_BUTTON_HEIGHT)
+        self.assertGreater(dialog.table.rowHeight(0), TOUCH_BUTTON_HEIGHT)
         self.assertGreaterEqual(dialog.btn_numpad.minimumHeight(), TOUCH_BUTTON_HEIGHT)
         self.assertEqual(len(dialog.count_numpad_buttons), dialog.table.rowCount())
         spin = dialog.table.cellWidget(0, 2)
