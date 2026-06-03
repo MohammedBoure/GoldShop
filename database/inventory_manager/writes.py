@@ -214,6 +214,18 @@ class InventoryWriteMixin:
                         item_id,
                     )
                     return False
+                cursor.execute(
+                    "UPDATE InventoryCountItems SET inventory_id = NULL WHERE inventory_id = %s",
+                    (item_id,),
+                )
+                cursor.execute(
+                    "UPDATE InventoryCountExtraItems SET linked_inventory_id = NULL WHERE linked_inventory_id = %s",
+                    (item_id,),
+                )
+                cursor.execute(
+                    "UPDATE InventoryCountAdjustments SET inventory_id = NULL WHERE inventory_id = %s",
+                    (item_id,),
+                )
                 cursor.execute("DELETE FROM Inventory WHERE id = %s", (item_id,))
                 conn.commit()
                 logging.info(f"Article {item_id} supprimé.")

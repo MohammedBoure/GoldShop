@@ -493,12 +493,13 @@ class InventoryCountSchemaTests(unittest.TestCase):
         self.assertIn("weight_difference DECIMAL(15, 3)", sales_sql)
 
         self.assertIn("CREATE TABLE IF NOT EXISTS InventoryCountItems", sales_sql)
-        self.assertIn("inventory_id INT NOT NULL", sales_sql)
+        self.assertIn("inventory_id INT NULL", sales_sql)
         self.assertIn("snapshot_barcode VARCHAR(50) NULL", sales_sql)
         self.assertIn("snapshot_item_type ENUM('WEIGHT', 'PIECE') NOT NULL DEFAULT 'WEIGHT'", sales_sql)
         self.assertIn("count_status ENUM('NOT_COUNTED', 'FOUND', 'MISSING', 'DIFFERENT', 'IGNORED')", sales_sql)
         self.assertIn("UNIQUE KEY uq_inventory_count_item (count_id, inventory_id)", sales_sql)
-        self.assertIn("FOREIGN KEY (inventory_id) REFERENCES Inventory(id) ON DELETE RESTRICT", sales_sql)
+        self.assertIn("FOREIGN KEY (inventory_id) REFERENCES Inventory(id) ON DELETE SET NULL", sales_sql)
+        self.assertIn("ALTER TABLE InventoryCountItems MODIFY COLUMN inventory_id INT NULL", sales_sql)
 
         self.assertIn("CREATE TABLE IF NOT EXISTS InventoryCountExtraItems", sales_sql)
         self.assertIn("UNIQUE KEY uq_inventory_count_extra_barcode (count_id, observed_barcode)", sales_sql)

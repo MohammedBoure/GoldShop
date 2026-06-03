@@ -180,8 +180,24 @@ class InventoryWorkflowTests(unittest.TestCase):
         self.assertTrue(manager.delete_item(22))
         self.assertEqual(cursor.executed[0][1], (22,))
         self.assertIn("SupplierOperationLines", cursor.executed[0][0])
-        self.assertEqual(cursor.executed[1][1], (22,))
+        self.assertIn("InventoryCountItems", cursor.executed[1][0])
+        self.assertIn("InventoryCountExtraItems", cursor.executed[2][0])
+        self.assertIn("InventoryCountAdjustments", cursor.executed[3][0])
+        self.assertEqual(cursor.executed[4][1], (22,))
         self.assertEqual(conn.commits, 1)
+
+    def test_delete_item_detaches_inventory_count_references_before_delete(self):
+        cursor = ScriptedCursor()
+        conn = FakeConnection(cursor)
+        manager = InventoryManager(FakeDB(conn))
+
+        self.assertTrue(manager.delete_item(1874))
+
+        statements = "\n".join(query for query, _params in cursor.executed)
+        self.assertLess(statements.index("InventoryCountItems"), statements.index("DELETE FROM Inventory"))
+        self.assertIn("SET inventory_id = NULL", statements)
+        self.assertIn("SET linked_inventory_id = NULL", statements)
+        self.assertEqual(cursor.executed[-1][1], (1874,))
 
     def test_delete_item_rejects_stock_linked_to_supplier_receipt(self):
         cursor = ScriptedCursor(responses=[[(1,)]])

@@ -751,7 +751,7 @@ INVENTORY_SALES_TABLE_QUERIES = [
     """CREATE TABLE IF NOT EXISTS InventoryCountItems (
         id BIGINT PRIMARY KEY AUTO_INCREMENT,
         count_id INT NOT NULL,
-        inventory_id INT NOT NULL,
+        inventory_id INT NULL,
         snapshot_barcode VARCHAR(50) NULL,
         snapshot_name VARCHAR(200) NOT NULL,
         snapshot_status VARCHAR(40) NULL,
@@ -782,12 +782,18 @@ INVENTORY_SALES_TABLE_QUERIES = [
         KEY idx_inventory_count_items_inventory (inventory_id),
         KEY idx_inventory_count_items_barcode (snapshot_barcode),
         FOREIGN KEY (count_id) REFERENCES InventoryCountSessions(id) ON DELETE CASCADE,
-        FOREIGN KEY (inventory_id) REFERENCES Inventory(id) ON DELETE RESTRICT,
+        CONSTRAINT fk_inventory_count_items_inventory
+            FOREIGN KEY (inventory_id) REFERENCES Inventory(id) ON DELETE SET NULL,
         FOREIGN KEY (snapshot_category_id) REFERENCES Categories(id) ON DELETE SET NULL,
         FOREIGN KEY (snapshot_metal_type_id) REFERENCES MetalTypes(id) ON DELETE SET NULL,
         FOREIGN KEY (snapshot_location_id) REFERENCES StorageLocations(id) ON DELETE SET NULL,
         FOREIGN KEY (counted_by_user_id) REFERENCES Users(id) ON DELETE SET NULL
     );""",
+    """ALTER TABLE InventoryCountItems DROP FOREIGN KEY inventorycountitems_ibfk_2;""",
+    """ALTER TABLE InventoryCountItems MODIFY COLUMN inventory_id INT NULL;""",
+    """ALTER TABLE InventoryCountItems
+       ADD CONSTRAINT fk_inventory_count_items_inventory
+       FOREIGN KEY (inventory_id) REFERENCES Inventory(id) ON DELETE SET NULL;""",
 
     """CREATE TABLE IF NOT EXISTS InventoryCountExtraItems (
         id BIGINT PRIMARY KEY AUTO_INCREMENT,
