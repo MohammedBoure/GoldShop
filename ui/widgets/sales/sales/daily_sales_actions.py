@@ -190,15 +190,6 @@ class DailySalesActions:
 
     def _print_versement_action_receipt(self, sale: dict):
         row = dict(sale or {})
-        versement_id = self._printable_versement_id_from_row(row)
-        self._log_versement_event(
-            "info",
-            "Daily sales Bon de Versement action clicked",
-            row,
-            resolved_versement_id=versement_id,
-            is_free_versement=self._is_free_versement_activity(row),
-            has_product_versement=self._sale_row_has_product_versement(row),
-        )
         self.print_versement_document_receipt(row)
 
     def load_sales(self, reset=True):
@@ -1269,7 +1260,6 @@ class DailySalesActions:
                 QMessageBox.critical(self, "Erreur d'impression", str(e))
 
     def print_versement_document_receipt(self, versement_id: int):
-        input_type = type(versement_id).__name__
         row = dict(versement_id) if isinstance(versement_id, dict) else None
         if row is not None:
             versement_id = self._printable_versement_id_from_row(row)
@@ -1279,34 +1269,15 @@ class DailySalesActions:
             versement_id = int(versement_id or 0)
         except (TypeError, ValueError):
             versement_id = 0
-        self._log_versement_event(
-            "info",
-            "Daily sales print_versement_document_receipt resolved input",
-            row,
-            resolved_versement_id=versement_id,
-            input_was_row=row is not None,
-            input_type=input_type,
-        )
         if versement_id <= 0:
             if row:
                 if self._is_free_versement_payment(row):
-                    self._log_versement_event(
-                        "info",
-                        "Daily sales Bon de Versement routed to free row PDF fallback",
-                        row,
-                    )
                     self.print_free_versement_receipt(row)
                     return
                 sale_id = self._positive_id(row.get("sale_id") or row.get("linked_sale_id"))
                 if not sale_id and str(row.get("activity_document_type") or "").upper() == PRODUCT_VERSEMENT_DOCUMENT_TYPE:
                     sale_id = self._positive_id(row.get("id") or row.get("source_id"))
                 if sale_id:
-                    self._log_versement_event(
-                        "info",
-                        "Daily sales Bon de Versement routed to sale versement PDF fallback",
-                        row,
-                        fallback_sale_id=sale_id,
-                    )
                     self.print_versement_receipt(sale_id)
                     return
             self._log_versement_event(
@@ -1318,12 +1289,6 @@ class DailySalesActions:
             QMessageBox.information(self, "Bon de Versement", "Aucun versement imprimable n'est lie a cette ligne.")
             return
 
-        self._log_versement_event(
-            "info",
-            "Daily sales loading top-level versement details",
-            row,
-            resolved_versement_id=versement_id,
-        )
         details = self.manager.sales.get_versement_details(versement_id)
         if not details:
             if row and self._is_free_versement_payment(row):
@@ -1358,16 +1323,6 @@ class DailySalesActions:
 
         self._merge_facture_reference_from_row(details, row, versement_id)
         versement_type = str(details.get("versement_type") or "").upper()
-        self._log_versement_event(
-            "info",
-            "Daily sales Bon de Versement details loaded",
-            row,
-            resolved_versement_id=versement_id,
-            loaded_versement_type=versement_type,
-            loaded_document_number=details.get("document_number") or details.get("versement_number"),
-            loaded_facture_number=details.get("facture_number"),
-            loaded_linked_sale_id=details.get("linked_sale_id") or details.get("sale_id"),
-        )
         if versement_type == FREE_VERSEMENT_DOCUMENT_TYPE:
             self._print_top_level_free_versement(details)
         else:
@@ -1562,23 +1517,10 @@ class DailySalesActions:
 
     def print_free_versement_receipt(self, payment_row: dict):
         payment = dict(payment_row or {})
-        self._log_versement_event(
-            "info",
-            "Daily sales print_free_versement_receipt input",
-            payment,
-            is_free_payment=self._is_free_versement_payment(payment),
-            resolved_versement_id=self._printable_versement_id_from_row(payment),
-        )
         if not self._is_free_versement_payment(payment):
             versement_type = str(payment.get("versement_type") or "").upper()
             versement_id = self._printable_versement_id_from_row(payment)
             if versement_id and versement_type in FREE_VERSEMENT_ALIASES:
-                self._log_versement_event(
-                    "info",
-                    "Daily sales free versement print routed to top-level versement",
-                    payment,
-                    resolved_versement_id=versement_id,
-                )
                 self.print_versement_document_receipt(versement_id)
                 return
             sale_id = None
@@ -1594,12 +1536,6 @@ class DailySalesActions:
                     sale_id = candidate_id
                     break
             if sale_id:
-                self._log_versement_event(
-                    "info",
-                    "Daily sales free versement print routed to product sale fallback",
-                    payment,
-                    fallback_sale_id=sale_id,
-                )
                 self.print_versement_receipt(sale_id)
                 return
 
