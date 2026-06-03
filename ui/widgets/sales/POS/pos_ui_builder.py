@@ -361,8 +361,8 @@ class POSUIBuilder:
         self.payment_bottom_frame = payment_bar
 
         bottom_layout = QHBoxLayout(payment_bar)
-        bottom_layout.setContentsMargins(0, 5, 0, 0)
-        bottom_layout.setSpacing(15)
+        bottom_layout.setContentsMargins(0, 0, 0, 0)
+        bottom_layout.setSpacing(10)
 
         btns_frame = QFrame()
         btns_frame.setObjectName("pos_checkout_buttons")
@@ -376,7 +376,7 @@ class POSUIBuilder:
         self.checkout_buttons_frame = btns_frame
         btns_layout = QVBoxLayout(btns_frame)
         btns_layout.setContentsMargins(0, 0, 0, 0)
-        btns_layout.setSpacing(8)
+        btns_layout.setSpacing(0)
 
         btn_direct = POSUIBuilder._pos_filled_icon_button(
             self,
@@ -524,7 +524,7 @@ class POSUIBuilder:
         for button in (btn_direct, btn_multi):
             button.setFixedSize(checkout_button_side, checkout_button_side)
             button.setIconSize(QSize(checkout_icon_side, checkout_icon_side))
-        btns_frame.setFixedSize(checkout_button_side, checkout_button_side * 2 + 8)
+        btns_frame.setFixedSize(checkout_button_side, checkout_button_side * 2)
 
         bottom_layout.addWidget(totals_box, stretch=1)
         bottom_layout.addWidget(btns_frame, stretch=0, alignment=Qt.AlignVCenter)
