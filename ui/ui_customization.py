@@ -13,9 +13,14 @@ from PySide6.QtWidgets import (
     QDateEdit,
     QDateTimeEdit,
     QDoubleSpinBox,
+    QFrame,
+    QGroupBox,
     QLineEdit,
+    QListWidget,
     QPlainTextEdit,
     QSpinBox,
+    QTabWidget,
+    QTableView,
     QTableWidget,
     QTextEdit,
     QTimeEdit,
@@ -34,7 +39,19 @@ _COLUMN_APPLIED_PROP = "_ui_customization_column_applied"
 _INLINE_THEME_ORIGINAL_PROP = "_ui_customization_inline_theme_original"
 _INLINE_THEME_APPLIED_PROP = "_ui_customization_inline_theme_applied"
 _INLINE_THEME_SYNCING_PROP = "_ui_customization_inline_theme_syncing"
+_INLINE_THEME_EXPECTED_PROP = "_ui_customization_inline_theme_expected"
 _INLINE_THEME_FILTER_ATTR = "_ui_customization_inline_theme_filter"
+_INLINE_CONTAINER_OBJECT_NAMES = {"card", "panel", "structureToolbar", "supplierSidebarForm"}
+_INLINE_CONTAINER_SELECTOR_RE = re.compile(
+    r"\b(?:QFrame|QGroupBox|QTableWidget|QTableView|QTreeWidget|QListWidget)\b(?!::)|"
+    r"\bQTabWidget::pane\b",
+    re.IGNORECASE,
+)
+_INLINE_DATA_CONTAINER_SELECTOR_RE = re.compile(
+    r"\bQWidget\s*\[\s*ui_element_type\s*=\s*['\"]?data_container['\"]?\s*\]",
+    re.IGNORECASE,
+)
+_INLINE_QSS_RULE_RE = re.compile(r"(?P<selectors>[^{}]+)\{(?P<body>[^{}]*)\}", re.DOTALL)
 
 DEFAULT_SIDEBAR_ITEMS = [
     {"page_id": 0, "key": "nav_dashboard", "label": "Tableau de Bord", "icon": "fa5s.chart-line"},
@@ -898,6 +915,7 @@ def build_application_stylesheet(ui_config, zoom_scale=1.0, include_custom=True)
     if include_custom:
         custom_qss = str((ui_config or {}).get("custom_qss") or "").strip()
         if custom_qss:
+            custom_qss = _flatten_inline_container_stylesheet(None, custom_qss, ui_config)
             if is_dark_theme(ui_config):
                 custom_qss = adapt_inline_stylesheet_for_theme(custom_qss, ui_config)
             stylesheet = f"{stylesheet}\n\n/* User custom QSS */\n{custom_qss}"
@@ -1278,6 +1296,98 @@ def sync_application_inline_styles(app, ui_config):
         _sync_widget_inline_styles(widget, ui_config)
 
 
+def _adapt_inline_stylesheet_for_widget(widget, stylesheet, ui_config):
+    adapted = _flatten_inline_container_stylesheet(widget, stylesheet, ui_config)
+    if is_dark_theme(ui_config):
+        adapted = adapt_inline_stylesheet_for_theme(adapted, ui_config)
+        adapted = _add_input_inline_theme_safeguard(widget, adapted, ui_config)
+    return adapted
+
+
+def _flatten_inline_container_stylesheet(widget, stylesheet, ui_config):
+    stylesheet = str(stylesheet or "")
+    if not stylesheet:
+        return stylesheet
+
+    radius = _inline_container_radius(ui_config)
+    if "{" not in stylesheet or "}" not in stylesheet:
+        if _is_inline_container_widget(widget):
+            return _flatten_inline_container_declarations(stylesheet, radius)
+        return stylesheet
+
+    def replace_rule(match):
+        selectors = match.group("selectors")
+        body = match.group("body")
+        if not _selector_targets_container_surface(selectors):
+            return match.group(0)
+        return f"{selectors}{{{_flatten_inline_container_declarations(body, radius)}}}"
+
+    return _INLINE_QSS_RULE_RE.sub(replace_rule, stylesheet)
+
+
+def _inline_container_radius(ui_config):
+    layout = active_theme(ui_config or {}).get("layout", {})
+    return max(0, int(float(layout.get("container_radius", 2) or 2)))
+
+
+def _is_inline_container_widget(widget):
+    if isinstance(widget, (QFrame, QGroupBox, QTableWidget, QTableView, QTreeWidget, QListWidget, QTabWidget)):
+        return True
+    try:
+        if str(widget.property("ui_element_type") or "") == "data_container":
+            return True
+        return str(widget.objectName() or "") in _INLINE_CONTAINER_OBJECT_NAMES
+    except RuntimeError:
+        return False
+
+
+def _selector_targets_container_surface(selectors):
+    for selector in str(selectors or "").split(","):
+        target = re.split(r"\s+|>", selector.strip())[-1]
+        if not target:
+            continue
+        if _INLINE_CONTAINER_SELECTOR_RE.search(target):
+            return True
+        if _INLINE_DATA_CONTAINER_SELECTOR_RE.search(target):
+            return True
+        if any(f"#{name}" in target for name in _INLINE_CONTAINER_OBJECT_NAMES):
+            return True
+    return False
+
+
+def _flatten_inline_container_declarations(body, radius):
+    body = re.sub(
+        r"\bborder(?:-(?:top|right|bottom|left))?(?:-(?:left|right))?-radius\s*:\s*[^;}]+",
+        f"border-radius: {radius}px",
+        str(body or ""),
+        flags=re.IGNORECASE,
+    )
+    body = re.sub(
+        r"\bborder(?:-(?:top|right|bottom|left))?\s*:\s*[^;}]+",
+        "border: none",
+        body,
+        flags=re.IGNORECASE,
+    )
+    body = re.sub(
+        r"\bborder(?:-(?:top|right|bottom|left))?-width\s*:\s*[^;}]+",
+        "border-width: 0px",
+        body,
+        flags=re.IGNORECASE,
+    )
+    body = re.sub(
+        r"\bborder(?:-(?:top|right|bottom|left))?-style\s*:\s*[^;}]+",
+        "border-style: none",
+        body,
+        flags=re.IGNORECASE,
+    )
+    return re.sub(
+        r"\bborder(?:-(?:top|right|bottom|left))?-color\s*:\s*[^;}]+",
+        "border-color: transparent",
+        body,
+        flags=re.IGNORECASE,
+    )
+
+
 class _InlineThemeEventFilter(QObject):
     def __init__(self, app):
         super().__init__(app)
@@ -1318,36 +1428,35 @@ def _apply_inline_stylesheet_theme(widget, ui_config):
         current = str(widget.styleSheet() or "")
         applied = bool(widget.property(_INLINE_THEME_APPLIED_PROP))
         original = widget.property(_INLINE_THEME_ORIGINAL_PROP)
-        dark = is_dark_theme(ui_config)
-
-        if not dark:
-            if applied:
-                try:
-                    widget.setProperty(_INLINE_THEME_SYNCING_PROP, True)
-                    widget.setStyleSheet(str(original or ""))
-                finally:
-                    widget.setProperty(_INLINE_THEME_SYNCING_PROP, False)
-                widget.setProperty(_INLINE_THEME_ORIGINAL_PROP, None)
-                widget.setProperty(_INLINE_THEME_APPLIED_PROP, False)
-            return
+        last_expected = widget.property(_INLINE_THEME_EXPECTED_PROP)
 
         if not current and not applied:
             return
 
-        source = str(original or "")
-        if applied:
-            expected = adapt_inline_stylesheet_for_theme(source, ui_config)
-            if current != expected:
-                source = current
-        else:
+        source = str(original or "") if applied else current
+        if applied and last_expected is not None and current != str(last_expected):
             source = current
 
-        adapted = adapt_inline_stylesheet_for_theme(source, ui_config)
-        adapted = _add_input_inline_theme_safeguard(widget, adapted, ui_config)
-        if adapted == source:
+        adapted = _adapt_inline_stylesheet_for_widget(widget, source, ui_config)
+        transformed = adapted != source
+        if current == adapted:
+            if transformed:
+                widget.setProperty(_INLINE_THEME_ORIGINAL_PROP, source)
+                widget.setProperty(_INLINE_THEME_APPLIED_PROP, True)
+                widget.setProperty(_INLINE_THEME_EXPECTED_PROP, adapted)
+            else:
+                widget.setProperty(_INLINE_THEME_ORIGINAL_PROP, None)
+                widget.setProperty(_INLINE_THEME_APPLIED_PROP, False)
+                widget.setProperty(_INLINE_THEME_EXPECTED_PROP, None)
             return
-        widget.setProperty(_INLINE_THEME_ORIGINAL_PROP, source)
-        widget.setProperty(_INLINE_THEME_APPLIED_PROP, True)
+        if transformed:
+            widget.setProperty(_INLINE_THEME_ORIGINAL_PROP, source)
+            widget.setProperty(_INLINE_THEME_APPLIED_PROP, True)
+            widget.setProperty(_INLINE_THEME_EXPECTED_PROP, adapted)
+        else:
+            widget.setProperty(_INLINE_THEME_ORIGINAL_PROP, None)
+            widget.setProperty(_INLINE_THEME_APPLIED_PROP, False)
+            widget.setProperty(_INLINE_THEME_EXPECTED_PROP, None)
         if current != adapted:
             try:
                 widget.setProperty(_INLINE_THEME_SYNCING_PROP, True)

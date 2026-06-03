@@ -50,7 +50,7 @@ from ui.ui_customization import (
     ensure_ui_customization,
     sync_application_inline_styles,
 )
-from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QLineEdit, QPushButton, QSpinBox, QWidget
+from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QFrame, QLineEdit, QPushButton, QSpinBox, QWidget
 
 
 def text_widget(value=""):
@@ -320,7 +320,10 @@ class SettingsTabLogicTests(unittest.TestCase):
         config = {
             "ui_customization": {
                 "active_theme": DARK_THEME_NAME,
-                "custom_qss": "QPushButton:hover { background-color: white; } QWidget#panel { background:#f5fbff; }",
+                "custom_qss": (
+                    "QPushButton:hover { background-color: white; } "
+                    "QWidget#panel { background:#f5fbff; border: 2px solid #eee; border-radius: 12px; }"
+                ),
             }
         }
 
@@ -329,7 +332,57 @@ class SettingsTabLogicTests(unittest.TestCase):
         self.assertNotIn("background-color: white", stylesheet)
         self.assertNotIn("background:#f5fbff", stylesheet)
         self.assertIn("QPushButton:hover { background-color: #17222c", stylesheet)
-        self.assertIn("QWidget#panel { background: #22303d", stylesheet)
+        self.assertIn("QWidget#panel { background: #22303d; border: none; border-radius: 2px; }", stylesheet)
+
+    def test_inline_container_styles_are_flattened_in_light_theme(self):
+        light_config = ensure_ui_customization({})
+        frame = QFrame()
+        frame.setStyleSheet("background-color: #f8f9fa; border: 2px solid #dcdde1; border-radius: 12px;")
+        holder = QWidget()
+        holder.setStyleSheet(
+            "QGroupBox { border: 2px solid #dcdde1; border-radius: 10px; }"
+            "QPushButton { border: 2px solid #dcdde1; border-radius: 10px; }"
+            "QGroupBox::title { border: 1px solid #dcdde1; }"
+        )
+
+        try:
+            sync_application_inline_styles(self.app, light_config)
+            frame.show()
+            holder.show()
+            self.app.processEvents()
+
+            self.assertIn("border: none", frame.styleSheet())
+            self.assertIn("border-radius: 2px", frame.styleSheet())
+            self.assertIn("QGroupBox { border: none; border-radius: 2px; }", holder.styleSheet())
+            self.assertIn("QPushButton { border: 2px solid #dcdde1; border-radius: 10px; }", holder.styleSheet())
+            self.assertIn("QGroupBox::title { border: 1px solid #dcdde1; }", holder.styleSheet())
+        finally:
+            frame.deleteLater()
+            holder.deleteLater()
+            sync_application_inline_styles(self.app, light_config)
+
+    def test_inline_container_flattening_survives_dark_to_light_theme_switch(self):
+        dark_config = ensure_ui_customization({"ui_customization": {"active_theme": DARK_THEME_NAME}})
+        light_config = ensure_ui_customization({})
+        frame = QFrame()
+        frame.setStyleSheet("QFrame { background-color: white; border: 1px solid #dcdde1; border-radius: 12px; }")
+
+        try:
+            sync_application_inline_styles(self.app, dark_config)
+            frame.show()
+            self.app.processEvents()
+            self.assertIn("background-color: #17222c", frame.styleSheet())
+            self.assertIn("border: none", frame.styleSheet())
+            self.assertIn("border-radius: 2px", frame.styleSheet())
+
+            sync_application_inline_styles(self.app, light_config)
+            self.assertIn("background-color: white", frame.styleSheet())
+            self.assertIn("border: none", frame.styleSheet())
+            self.assertIn("border-radius: 2px", frame.styleSheet())
+            self.assertNotIn("#17222c", frame.styleSheet())
+        finally:
+            frame.deleteLater()
+            sync_application_inline_styles(self.app, light_config)
 
     def test_dark_theme_syncs_and_restores_existing_inline_styles(self):
         dark_config = ensure_ui_customization({"ui_customization": {"active_theme": DARK_THEME_NAME}})
