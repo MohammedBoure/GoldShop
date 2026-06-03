@@ -354,30 +354,31 @@ class POSUIBuilder:
         bottom_layout.setSpacing(15)
 
         btns_frame = QFrame()
-        btns_frame.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-        btns_layout = QVBoxLayout(btns_frame)
+        btns_frame.setObjectName("pos_checkout_buttons")
+        btns_frame.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        btns_layout = QHBoxLayout(btns_frame)
         btns_layout.setContentsMargins(0, 0, 0, 0)
-        btns_layout.setSpacing(10)
+        btns_layout.setSpacing(8)
 
-        btn_direct = QPushButton(" PAIEMENT RAPIDE (DZD)")
+        btn_direct = POSUIBuilder._pos_filled_icon_button(
+            self,
+            "fa5s.money-bill-wave",
+            "Paiement rapide DZD",
+            "#2980b9",
+            self.quick_checkout_dzd,
+            object_name="btn_pos_quick_checkout",
+        )
         self.btn_direct_checkout = btn_direct
-        btn_direct.setIcon(qta.icon("fa5s.money-bill-wave", color="white"))
-        apply_touch_button_defaults(btn_direct, primary=True)
-        btn_direct.setStyleSheet(
-            "background-color: #2980b9; color: white; font-weight: bold; "
-            "border-radius: 8px; font-size: 15px;"
-        )
-        btn_direct.clicked.connect(self.quick_checkout_dzd)
 
-        btn_multi = QPushButton(" PAIEMENT MULTI-DEVISES")
-        self.btn_multi_checkout = btn_multi
-        btn_multi.setIcon(qta.icon("fa5s.coins", color="white"))
-        apply_touch_button_defaults(btn_multi, primary=True)
-        btn_multi.setStyleSheet(
-            "background-color: #27ae60; color: white; font-weight: bold; "
-            "border-radius: 8px; font-size: 15px;"
+        btn_multi = POSUIBuilder._pos_filled_icon_button(
+            self,
+            "fa5s.coins",
+            "Paiement multi-devises",
+            "#27ae60",
+            self.checkout,
+            object_name="btn_pos_multi_checkout",
         )
-        btn_multi.clicked.connect(self.checkout)
+        self.btn_multi_checkout = btn_multi
 
         btns_layout.addWidget(btn_direct)
         btns_layout.addWidget(btn_multi)
