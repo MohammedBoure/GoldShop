@@ -556,7 +556,8 @@ class VersementBackendManagerTests(unittest.TestCase):
 
         self.assertEqual(details["document_number"], "V-000008")
         self.assertEqual(details["sale_id"], 55)
-        self.assertEqual(details["linked_sale_id"], 55)
+        self.assertIsNone(details["linked_sale_id"])
+        self.assertEqual(details["source_facture_sale_id"], 55)
         self.assertEqual(details["facture_number"], "F-000004")
         self.assertIn("s2.source_versement_id = v.id", cursor.executed[0][0])
 

@@ -166,7 +166,7 @@ class SaleReader:
                 if not versement:
                     return None
                 if versement.get("sale_id") and not versement.get("linked_sale_id"):
-                    versement["linked_sale_id"] = versement.get("sale_id")
+                    versement["source_facture_sale_id"] = versement.get("sale_id")
                 self._normalize_document_numbers([versement])
 
                 cursor.execute("""
@@ -251,7 +251,7 @@ class SaleReader:
                 rows = cursor.fetchall()
                 for row in rows or []:
                     if row.get("sale_id") and not row.get("linked_sale_id"):
-                        row["linked_sale_id"] = row.get("sale_id")
+                        row["source_facture_sale_id"] = row.get("sale_id")
                 return self._normalize_document_numbers(rows)
         except Exception as e:
             logger.error(f"Erreur get_client_versements: {e}")
