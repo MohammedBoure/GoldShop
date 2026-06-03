@@ -367,7 +367,7 @@ class POSUIBuilder:
         btns_frame = QFrame()
         btns_frame.setObjectName("pos_checkout_buttons")
         btns_frame.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        btns_frame.setFixedSize(248, 120)
+        btns_frame.setFixedSize(104, 216)
         btns_frame.setStyleSheet(f"""
             QFrame#pos_checkout_buttons {{
                 background-color: transparent;
@@ -375,7 +375,7 @@ class POSUIBuilder:
             }}
         """)
         self.checkout_buttons_frame = btns_frame
-        btns_layout = QHBoxLayout(btns_frame)
+        btns_layout = QVBoxLayout(btns_frame)
         btns_layout.setContentsMargins(0, 0, 0, 0)
         btns_layout.setSpacing(8)
 
@@ -400,9 +400,9 @@ class POSUIBuilder:
         self.btn_multi_checkout = btn_multi
 
         for button in (btn_direct, btn_multi):
-            button.setFixedSize(120, 120)
+            button.setFixedSize(104, 104)
             button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-            button.setIconSize(QSize(36, 36))
+            button.setIconSize(QSize(34, 34))
 
         btns_layout.addWidget(btn_direct, alignment=Qt.AlignCenter)
         btns_layout.addWidget(btn_multi, alignment=Qt.AlignCenter)
@@ -519,11 +519,13 @@ class POSUIBuilder:
 
         t_lay.addWidget(lbl_ajustements,       0, 2)
         t_lay.addLayout(edit_buttons_layout,   0, 3)
+        t_lay.addWidget(QLabel("NET À PAYER:"), 1, 2, 2, 1)
+        t_lay.addWidget(net_container,          1, 3, 2, 1)
 
         payment_actions = QFrame()
         payment_actions.setObjectName("pos_payment_actions")
-        payment_actions.setMinimumWidth(500)
-        payment_actions.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        payment_actions.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        payment_actions.setFixedSize(132, 240)
         payment_actions.setStyleSheet(f"""
             QFrame#pos_payment_actions {{
                 background-color: {colors["surface_alt"]};
@@ -537,25 +539,11 @@ class POSUIBuilder:
         """)
         self.payment_actions_frame = payment_actions
 
-        actions_lay = QHBoxLayout(payment_actions)
-        actions_lay.setContentsMargins(14, 12, 12, 12)
-        actions_lay.setSpacing(14)
+        actions_lay = QVBoxLayout(payment_actions)
+        actions_lay.setContentsMargins(14, 12, 14, 12)
+        actions_lay.setSpacing(0)
 
-        net_summary = QWidget()
-        net_summary.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        net_summary_lay = QVBoxLayout(net_summary)
-        net_summary_lay.setContentsMargins(0, 0, 0, 0)
-        net_summary_lay.setSpacing(5)
-
-        lbl_net_caption = QLabel("NET À PAYER")
-        lbl_net_caption.setStyleSheet(
-            f"font-size: 13px; font-weight: 800; color: {colors['muted']};"
-        )
-        net_summary_lay.addWidget(lbl_net_caption)
-        net_summary_lay.addWidget(net_container)
-
-        actions_lay.addWidget(net_summary, stretch=1)
-        actions_lay.addWidget(btns_frame, alignment=Qt.AlignVCenter)
+        actions_lay.addWidget(btns_frame, alignment=Qt.AlignCenter)
 
         bottom_layout.addWidget(totals_box, stretch=1)
         bottom_layout.addWidget(payment_actions, stretch=0, alignment=Qt.AlignVCenter)

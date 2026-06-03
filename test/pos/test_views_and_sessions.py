@@ -8,7 +8,10 @@ from unittest.mock import MagicMock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QMessageBox, QPushButton, QSizePolicy, QWidget
+from PySide6.QtWidgets import (
+    QApplication, QDialog, QHBoxLayout, QMessageBox, QPushButton,
+    QSizePolicy, QVBoxLayout, QWidget,
+)
 
 try:
     import qtawesome  # noqa: F401
@@ -249,20 +252,23 @@ class POSUIBuilderTests(QtWidgetTestCase):
         self.assertEqual(host.btn_multi_checkout.text(), "")
         self.assertEqual(host.btn_direct_checkout.toolTip(), "Paiement rapide DZD")
         self.assertEqual(host.btn_multi_checkout.toolTip(), "Paiement multi-devises")
-        self.assertIsInstance(host.btn_direct_checkout.parentWidget().layout(), QHBoxLayout)
+        self.assertIsInstance(host.payment_bottom_frame.layout(), QHBoxLayout)
+        self.assertIsInstance(host.btn_direct_checkout.parentWidget().layout(), QVBoxLayout)
         self.assertEqual(host.checkout_buttons_frame.objectName(), "pos_checkout_buttons")
-        self.assertEqual(host.checkout_buttons_frame.width(), 248)
-        self.assertEqual(host.checkout_buttons_frame.height(), 120)
+        self.assertEqual(host.checkout_buttons_frame.width(), 104)
+        self.assertEqual(host.checkout_buttons_frame.height(), 216)
         self.assertEqual(host.checkout_buttons_frame.layout().count(), 2)
         self.assertIs(host.checkout_buttons_frame.layout().itemAt(0).widget(), host.btn_direct_checkout)
         self.assertIs(host.checkout_buttons_frame.layout().itemAt(1).widget(), host.btn_multi_checkout)
         self.assertEqual(host.payment_actions_frame.objectName(), "pos_payment_actions")
+        self.assertEqual(host.payment_actions_frame.width(), 132)
+        self.assertEqual(host.payment_actions_frame.height(), 240)
         self.assertIs(host.payment_bottom_frame.layout().itemAt(0).widget(), host.totals_box)
         self.assertIs(host.payment_bottom_frame.layout().itemAt(1).widget(), host.payment_actions_frame)
-        self.assertEqual(host.btn_direct_checkout.width(), 120)
-        self.assertEqual(host.btn_direct_checkout.height(), 120)
-        self.assertEqual(host.btn_multi_checkout.width(), 120)
-        self.assertEqual(host.btn_multi_checkout.height(), 120)
+        self.assertEqual(host.btn_direct_checkout.width(), 104)
+        self.assertEqual(host.btn_direct_checkout.height(), 104)
+        self.assertEqual(host.btn_multi_checkout.width(), 104)
+        self.assertEqual(host.btn_multi_checkout.height(), 104)
         self.assertEqual(host.btn_direct_checkout.sizePolicy().verticalPolicy(), QSizePolicy.Fixed)
         self.assertEqual(host.btn_multi_checkout.sizePolicy().verticalPolicy(), QSizePolicy.Fixed)
         self.assertGreaterEqual(host.btn_discount_pct.minimumHeight(), TOUCH_BUTTON_HEIGHT)
