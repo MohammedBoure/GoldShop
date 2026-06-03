@@ -314,6 +314,9 @@ class MetalSelectionLogicTests(unittest.TestCase):
 class TransferHarness:
     load_data = TransferDialog.load_data
     on_curr_changed = TransferDialog.on_curr_changed
+    _currency_code = TransferDialog._currency_code
+    _is_metal_currency = TransferDialog._is_metal_currency
+    _queued_metal_ids = TransferDialog._queued_metal_ids
     open_metal_selection = TransferDialog.open_metal_selection
     add_all_balances_to_queue = TransferDialog.add_all_balances_to_queue
     add_to_queue = TransferDialog.add_to_queue
@@ -332,6 +335,7 @@ class TransferHarness:
         self.inp_note.text.return_value = "move"
         self.spin_amount = value_widget()
         self.btn_add = MagicMock()
+        self.btn_amount_numpad = MagicMock()
         self.btn_select_metals = MagicMock()
         self.close_keyboard = MagicMock()
         self._add_item_to_table = MagicMock()
@@ -376,6 +380,18 @@ class TransferDialogLogicTests(unittest.TestCase):
             call(4.0, 2, "OR", metal_ids=[21, 22]),
         ])
 
+    def test_add_all_balances_queues_direct_metal_when_no_pieces_exist(self):
+        dialog = TransferHarness()
+        dialog.combo_curr = CurrencyCombo([("OC", 7)])
+        dialog.manager.treasury.get_all_balances.return_value = [
+            {"id": 4, "balances": [{"code": "OC", "amount": 3.4}]}
+        ]
+        dialog.manager.treasury_metals.get_available_metals.return_value = []
+
+        dialog.add_all_balances_to_queue()
+
+        dialog._add_item_to_table.assert_called_once_with(3.4, 7, "OC")
+
     def test_add_all_balances_reports_empty_source(self):
         dialog = TransferHarness()
         dialog.manager.treasury.get_all_balances.return_value = [{"id": 4, "balances": []}]
@@ -387,14 +403,16 @@ class TransferDialogLogicTests(unittest.TestCase):
         information.assert_called_once()
         dialog._add_item_to_table.assert_not_called()
 
-    def test_currency_switch_shows_piece_selection_for_metal(self):
+    def test_currency_switch_allows_direct_weight_and_piece_selection_for_metal(self):
         dialog = TransferHarness()
         dialog.combo_curr = combo_widget("OR", 2)
 
         dialog.on_curr_changed()
 
-        dialog.spin_amount.setVisible.assert_called_once_with(False)
-        dialog.btn_add.setVisible.assert_called_once_with(False)
+        dialog.spin_amount.setDecimals.assert_called_once_with(3)
+        dialog.spin_amount.setSuffix.assert_called_once_with(" g")
+        dialog.spin_amount.setVisible.assert_called_once_with(True)
+        dialog.btn_add.setVisible.assert_called_once_with(True)
         dialog.btn_select_metals.setVisible.assert_called_once_with(True)
 
     def test_add_cash_to_queue_resets_amount_after_insert(self):
@@ -405,6 +423,16 @@ class TransferDialogLogicTests(unittest.TestCase):
         dialog.add_to_queue()
 
         dialog._add_item_to_table.assert_called_once_with(90, 1, "DZD")
+        dialog.spin_amount.setValue.assert_called_once_with(0)
+
+    def test_add_metal_direct_weight_to_queue_without_piece_ids(self):
+        dialog = TransferHarness()
+        dialog.combo_curr = combo_widget("OC", 7)
+        dialog.spin_amount.value.return_value = 2.75
+
+        dialog.add_to_queue()
+
+        dialog._add_item_to_table.assert_called_once_with(2.75, 7, "OC")
         dialog.spin_amount.setValue.assert_called_once_with(0)
 
     def test_add_cash_rejects_currency_already_in_queue(self):
@@ -436,12 +464,36 @@ class TransferDialogLogicTests(unittest.TestCase):
 
         dialog._add_item_to_table.assert_called_once_with(4.5, 2, "OR", metal_ids=[11, 12])
 
-    def test_metal_selector_rejects_currency_already_in_queue(self):
+    def test_metal_selector_allows_same_currency_when_pieces_are_new(self):
         dialog = TransferHarness()
         dialog.combo_curr = combo_widget("OR", 2)
-        dialog.transfers_queue = [{"currency_id": 2}]
+        dialog.transfers_queue = [{"currency_id": 2, "amount": 1.0, "metal_ids": []}]
+        selector = MagicMock()
+        selector.exec.return_value = True
+        selector.selected_ids = [11, 12]
+        selector.total_weight = 4.5
 
-        with patch("ui.widgets.finance.transfer_dialog.QMessageBox.warning") as warning:
+        with patch(
+            "ui.widgets.finance.transfer_dialog.MetalSelectionDialog",
+            return_value=selector,
+        ):
+            dialog.open_metal_selection()
+
+        dialog._add_item_to_table.assert_called_once_with(4.5, 2, "OR", metal_ids=[11, 12])
+
+    def test_metal_selector_rejects_already_queued_piece_ids(self):
+        dialog = TransferHarness()
+        dialog.combo_curr = combo_widget("OR", 2)
+        dialog.transfers_queue = [{"currency_id": 2, "amount": 4.5, "metal_ids": [11]}]
+        selector = MagicMock()
+        selector.exec.return_value = True
+        selector.selected_ids = [11, 12]
+        selector.total_weight = 4.5
+
+        with (
+            patch("ui.widgets.finance.transfer_dialog.MetalSelectionDialog", return_value=selector),
+            patch("ui.widgets.finance.transfer_dialog.QMessageBox.warning") as warning,
+        ):
             dialog.open_metal_selection()
 
         warning.assert_called_once()

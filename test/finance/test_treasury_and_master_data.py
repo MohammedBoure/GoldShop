@@ -295,8 +295,36 @@ class TreasuryManagerTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(cursor.executed[0][1], [2, 10, 11, 1])
         self.assertEqual(cursor.executed[1][1][2], -6.0)
+        self.assertIn("Pieces: 10,11", cursor.executed[1][1][3])
         self.assertEqual(cursor.executed[2][1][2], 6.0)
         self.assertEqual(conn.transactions, 1)
+        self.assertEqual(conn.commits, 1)
+
+    def test_batch_direct_metal_transfer_records_ledger_without_piece_update(self):
+        cursor = ScriptedCursor(lastrowid=52)
+        conn = FakeConnection(cursor)
+        manager = TreasuryManager(FakeDB(conn))
+
+        ok, _message = manager.process_batch_transfer(
+            [{
+                "from_id": 1,
+                "to_id": 2,
+                "currency_id": 7,
+                "currency_code": "OC",
+                "movement_kind": "DIRECT",
+                "amount": 3.4,
+                "metal_ids": [],
+            }],
+            user_id=3,
+            notes="manual control",
+        )
+
+        self.assertTrue(ok)
+        self.assertNotIn("UPDATE TreasuryMetals", cursor.executed[0][0])
+        self.assertEqual(cursor.executed[0][1][2], -3.4)
+        self.assertIn("Mouvement direct", cursor.executed[0][1][3])
+        self.assertIn("manual control", cursor.executed[0][1][3])
+        self.assertEqual(cursor.executed[1][1][2], 3.4)
         self.assertEqual(conn.commits, 1)
 
     def test_batch_metal_transfer_rolls_back_when_selected_piece_is_unavailable(self):

@@ -456,24 +456,39 @@ class TransferDialog(QDialog):
         curr_text = self.combo_curr.currentText()
         if not curr_text: return
         
-        is_metal = curr_text.split('-')[0].strip() in ['OR', 'ARG', 'OC']
-        self.spin_amount.setVisible(not is_metal)
-        self.btn_add.setVisible(not is_metal)
+        is_metal = self._is_metal_currency(curr_text)
+        self.spin_amount.setDecimals(3 if is_metal else 2)
+        self.spin_amount.setSuffix(" g" if is_metal else "")
+        self.spin_amount.setVisible(True)
+        self.btn_amount_numpad.setVisible(True)
+        self.btn_add.setVisible(True)
         self.btn_select_metals.setVisible(is_metal)
+
+    def _currency_code(self, curr_text=None):
+        text = self.combo_curr.currentText() if curr_text is None else curr_text
+        return str(text or "").split('-')[0].strip()
+
+    def _is_metal_currency(self, curr_text=None):
+        return self._currency_code(curr_text) in ['OR', 'ARG', 'OC']
+
+    def _queued_metal_ids(self):
+        queued = set()
+        for item in self.transfers_queue:
+            queued.update(item.get('metal_ids') or [])
+        return queued
 
     def open_metal_selection(self):
         loc_id = self.combo_from.currentData()
         curr_id = self.combo_curr.currentData()
         curr_text = self.combo_curr.currentText()
-        
-        for item in self.transfers_queue:
-            if item['currency_id'] == curr_id:
-                QMessageBox.warning(self, "Attention", f"La devise {curr_text} est déjà dans la liste.")
-                return
                 
         dlg = MetalSelectionDialog(self.manager, loc_id, curr_id, curr_text, self)
         if dlg.exec():
             ids = dlg.selected_ids
+            duplicates = self._queued_metal_ids().intersection(ids)
+            if duplicates:
+                QMessageBox.warning(self, "Attention", "Une ou plusieurs pièces sélectionnées sont déjà dans la liste.")
+                return
             weight = dlg.total_weight
             self._add_item_to_table(weight, curr_id, curr_text, metal_ids=ids)
 
@@ -481,11 +496,14 @@ class TransferDialog(QDialog):
         amount = self.spin_amount.value()
         curr_id = self.combo_curr.currentData()
         curr_text = self.combo_curr.currentText()
+        is_metal = self._is_metal_currency(curr_text)
         
         if amount <= 0: return
 
-        for item in self.transfers_queue:
-            if item['currency_id'] == curr_id:
+        if not is_metal:
+            for item in self.transfers_queue:
+                if item['currency_id'] != curr_id:
+                    continue
                 self.close_keyboard()
                 QMessageBox.warning(self, "Attention", f"La devise {curr_text} est déjà dans la liste.")
                 return
@@ -521,7 +539,7 @@ class TransferDialog(QDialog):
                 if amount > 0 and code in curr_map:
                     curr_id = curr_map[code]
                     if not any(q['currency_id'] == curr_id for q in self.transfers_queue):
-                        is_metal = code in ['OR', 'ARG', 'OC']
+                        is_metal = self._is_metal_currency(code)
                         if is_metal:
                             # 🟢 جلب القطع الفيزيائية بشكل كامل للتحويل الشامل
                             metal_items = self.manager.treasury_metals.get_available_metals(src_id, curr_id)
@@ -529,6 +547,9 @@ class TransferDialog(QDialog):
                                 ids = [i['id'] for i in metal_items]
                                 weight = sum(float(i['net_weight']) for i in metal_items)
                                 self._add_item_to_table(weight, curr_id, code, metal_ids=ids)
+                                added_something = True
+                            else:
+                                self._add_item_to_table(amount, curr_id, code)
                                 added_something = True
                         else:
                             self._add_item_to_table(amount, curr_id, code)
@@ -543,22 +564,32 @@ class TransferDialog(QDialog):
             QMessageBox.warning(self, "Erreur", f"Impossible de récupérer les soldes: {e}")
             
     def _add_item_to_table(self, amount, curr_id, curr_text, metal_ids=None):
+        metal_ids = metal_ids or []
+        is_metal = self._is_metal_currency(curr_text)
+        movement_kind = 'PIECES' if metal_ids else ('DIRECT_METAL' if is_metal else 'AMOUNT')
         self.transfers_queue.append({
             'amount': amount,
             'currency_id': curr_id,
             'currency_code': curr_text,
-            'metal_ids': metal_ids or [] # 🟢 حفظ معرفات القطع
+            'metal_ids': metal_ids, # 🟢 حفظ معرفات القطع
+            'movement_kind': movement_kind
         })
         
         row = self.table.rowCount()
         self.table.insertRow(row)
         
-        item_amount = QTableWidgetItem(f"{amount:,.2f}")
+        decimals = 3 if is_metal else 2
+        item_amount = QTableWidgetItem(f"{amount:,.{decimals}f}")
         item_amount.setTextAlignment(Qt.AlignCenter)
         font = QFont(); font.setBold(True); item_amount.setFont(font)
         self.table.setItem(row, 0, item_amount)
         
-        item_curr = QTableWidgetItem(curr_text)
+        if is_metal:
+            suffix = f" ({len(metal_ids)} pièce(s))" if metal_ids else " (direct)"
+            curr_display = f"{curr_text}{suffix}"
+        else:
+            curr_display = curr_text
+        item_curr = QTableWidgetItem(curr_display)
         item_curr.setTextAlignment(Qt.AlignCenter)
         self.table.setItem(row, 1, item_curr)
         
@@ -604,6 +635,8 @@ class TransferDialog(QDialog):
                 'to_id': dst_id,
                 'currency_id': item['currency_id'],
                 'amount': item['amount'],
+                'currency_code': item.get('currency_code'),
+                'movement_kind': item.get('movement_kind'),
                 'metal_ids': item.get('metal_ids', []) # 🟢 تمرير معرفات القطع
             })
 

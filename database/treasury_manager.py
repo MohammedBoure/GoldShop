@@ -324,6 +324,17 @@ class TreasuryManager:
                 curr_id = item['currency_id']
                 amount = float(item['amount'])
                 metal_ids = item.get('metal_ids', [])
+                transfer_details = []
+                if metal_ids:
+                    transfer_details.append(f"Pieces: {','.join(str(m_id) for m_id in metal_ids)}")
+                else:
+                    currency_code = str(item.get('currency_code') or '').split('-')[0].strip()
+                    is_direct_metal = item.get('movement_kind') in {'DIRECT', 'DIRECT_METAL'} or currency_code in {'OR', 'ARG', 'OC'}
+                    if is_direct_metal:
+                        transfer_details.append("Mouvement direct")
+                if notes:
+                    transfer_details.append(str(notes))
+                transfer_note = " | ".join(transfer_details)
                 
                 # =========================================================
                 # 🟢 1. نقل القطع الفيزيائية بشكل حقيقي بين المواقع (إن وجدت)
@@ -356,7 +367,7 @@ class TreasuryManager:
                     (location_id, currency_id, amount, transaction_type, description, transaction_date)
                     VALUES (%s, %s, %s, 'TRANSFER_OUT', %s, NOW())
                 """
-                desc_out = f"Transfert VERS loc #{to_loc}. {notes}"
+                desc_out = f"Transfert VERS loc #{to_loc}. {transfer_note}".strip()
                 cursor.execute(query_out, (from_loc, curr_id, -abs(amount), desc_out))
                 id_out = cursor.lastrowid
 
@@ -366,7 +377,7 @@ class TreasuryManager:
                     (location_id, currency_id, amount, transaction_type, description, transaction_date, transfer_related_id)
                     VALUES (%s, %s, %s, 'TRANSFER_IN', %s, NOW(), %s)
                 """
-                desc_in = f"Transfert DEPUIS loc #{from_loc}. {notes}"
+                desc_in = f"Transfert DEPUIS loc #{from_loc}. {transfer_note}".strip()
                 cursor.execute(query_in, (to_loc, curr_id, abs(amount), desc_in, id_out))
                 id_in = cursor.lastrowid
                 

@@ -77,7 +77,15 @@ def build_transfer_summary(dialog) -> str:
     for item in getattr(dialog, "transfers_queue", []):
         unit = item.get("currency_code") or ""
         amount = float(item.get("amount") or 0)
-        lines.append(f"- {amount:,.3f} {unit}")
+        metal_ids = item.get("metal_ids") or []
+        unit_code = str(unit).split("-")[0].strip()
+        if metal_ids:
+            movement = f" (pieces: {len(metal_ids)})"
+        elif unit_code in {"OR", "ARG", "OC"}:
+            movement = " (direct)"
+        else:
+            movement = ""
+        lines.append(f"- {amount:,.3f} {unit}{movement}")
     return "\n".join(
         [
             "Verifier le transfert avant execution.",
