@@ -1240,6 +1240,7 @@ class DailySalesActions:
                 'sale_id': sale_id,
                 'facture_number': facture_number,
                 'date': details.get('sale_date', ''),
+                'printed_at': printed_at,
                 'client_name': client_name,
                 'items': items,
                 'total_brut': global_brut,

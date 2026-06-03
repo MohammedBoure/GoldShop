@@ -44,6 +44,89 @@ def _thermal_payment_entries(data):
     return data.get("versements") or data.get("payments_history") or data.get("payments") or []
 
 
+def _thermal_first_value(entry, *keys, default=None):
+    for key in keys:
+        value = entry.get(key)
+        if value not in (None, ""):
+            return value
+    return default
+
+
+def _thermal_safe_float(value, default=0.0):
+    try:
+        return float(value if value not in (None, "") else default)
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def _thermal_has_value(entry, *keys):
+    return any(entry.get(key) not in (None, "") for key in keys)
+
+
+def _thermal_format_datetime(value):
+    if hasattr(value, "strftime"):
+        return value.strftime("%Y-%m-%d %H:%M")
+    text = str(value or "").strip()
+    return text
+
+
+def _thermal_document_datetime(data, doc_type):
+    if doc_type == "Facture":
+        value = _thermal_first_value(
+            data,
+            "printed_at",
+            "print_date",
+            "printed_date",
+            "date",
+            "sale_date",
+            default=datetime.datetime.now(),
+        )
+    else:
+        value = _thermal_first_value(
+            data,
+            "printed_at",
+            "date",
+            "payment_date",
+            "opened_at",
+            default=datetime.datetime.now(),
+        )
+    return _thermal_format_datetime(value) or datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+
+
+def _thermal_payment_datetime(entry):
+    return _thermal_format_datetime(
+        _thermal_first_value(entry, "payment_date", "activity_date", "date", "opened_at", "created_at", default="")
+    )
+
+
+def _thermal_payment_amount(entry):
+    return _thermal_safe_float(
+        _thermal_first_value(entry, "amount", "amount_base", "paid_amount", "total_amount", default=0)
+    )
+
+
+def _thermal_payment_weight(entry):
+    return _thermal_safe_float(
+        _thermal_first_value(entry, "weight", "purchased_weight", "paid_weight", default=0)
+    )
+
+
+def _thermal_facture_number_from_entry(entry):
+    number = str(
+        _thermal_first_value(entry, "facture_number", "invoice_number", "sale_number", default="")
+    ).strip()
+    return number if number.upper().startswith("F-") else ""
+
+
+def _thermal_facture_document_number_from_entry(entry):
+    number = str(
+        _thermal_first_value(entry, "facture_number", "invoice_number", "sale_number", default="")
+    ).strip()
+    if not number or _thermal_code(number).startswith(("V-", "VL-", "VP-", "VRS-", "VERSEMENT")):
+        return ""
+    return number
+
+
 def _thermal_contains_credit_client(data):
     if _thermal_is_credit_client_entry(data):
         return True
@@ -63,13 +146,13 @@ def _thermal_is_product_versement_entry(entry):
 
 
 def _thermal_sale_reference(data):
-    sale_id = data.get("sale_id") or data.get("invoice_id") or data.get("facture_id")
-    if sale_id:
-        return _thermal_display_number(sale_id)
+    facture_number = _thermal_facture_number_from_entry(data)
+    if facture_number:
+        return facture_number
     for payment in _thermal_payment_entries(data):
-        sale_id = payment.get("sale_id") or payment.get("invoice_id") or payment.get("facture_id")
-        if sale_id:
-            return _thermal_display_number(sale_id)
+        facture_number = _thermal_facture_number_from_entry(payment)
+        if facture_number:
+            return facture_number
     return ""
 
 
@@ -151,13 +234,104 @@ def _thermal_display_number(number):
 
 
 def _thermal_facture_number(data):
-    number = str(
-        data.get("facture_number")
-        or data.get("invoice_number")
-        or data.get("sale_number")
-        or ""
+    return _thermal_facture_document_number_from_entry(data)
+
+
+def _thermal_product_name(data):
+    direct_name = str(
+        _thermal_first_value(data, "product_name", "item_name", "name", default="")
     ).strip()
-    return number if number.upper().startswith("F-") else ""
+    if direct_name:
+        return direct_name
+
+    names = []
+    for item in data.get("items") or []:
+        name = str(_thermal_first_value(item, "name", "item_name", "description", default="")).strip()
+        if name:
+            names.append(name)
+    if len(names) == 1:
+        return names[0]
+    if len(names) > 1:
+        return "Articles multiples"
+    return ""
+
+
+def _thermal_product_summary_lines(data, currency):
+    payments = _thermal_payment_entries(data)
+    total_paid = _thermal_safe_float(_thermal_first_value(data, "total_paid", "paid_amount", "paid", default=0))
+    if not _thermal_has_value(data, "total_paid", "paid_amount", "paid"):
+        total_paid = sum(_thermal_payment_amount(payment) for payment in payments)
+
+    paid_weight = _thermal_safe_float(
+        _thermal_first_value(data, "exact_paid_weight", "paid_weight", "paid_weight_equiv", default=0)
+    )
+    if not _thermal_has_value(data, "exact_paid_weight", "paid_weight", "paid_weight_equiv"):
+        paid_weight = sum(_thermal_payment_weight(payment) for payment in payments)
+
+    lines = []
+    if _thermal_has_value(data, "total_price", "net", "final_amount", "total"):
+        total_price = _thermal_safe_float(
+            _thermal_first_value(data, "total_price", "net", "final_amount", "total", default=0)
+        )
+        lines.append(("Montant facture :", f"{total_price:,.2f} {currency}"))
+    if _thermal_has_value(data, "total_weight"):
+        lines.append(("Poids total :", f"{_thermal_safe_float(data.get('total_weight')):.2f} Gr"))
+    if _thermal_has_value(data, "total_quantity"):
+        quantity = _thermal_safe_float(data.get("total_quantity"))
+        if quantity > 0:
+            lines.append(("Quantite totale :", f"{quantity:g}"))
+
+    lines.append(("Total paye :", f"{total_paid:,.2f} {currency}"))
+
+    if _thermal_has_value(data, "remaining_amount", "remainder"):
+        remaining_amount = _thermal_safe_float(
+            _thermal_first_value(data, "remaining_amount", "remainder", default=0)
+        )
+        lines.append(("Reste DA :", f"{remaining_amount:,.2f} {currency}"))
+    if paid_weight > 0 or _thermal_has_value(data, "exact_paid_weight", "paid_weight", "paid_weight_equiv"):
+        lines.append(("Poids acquis :", f"{paid_weight:.2f} Gr"))
+    if _thermal_has_value(data, "remaining_weight", "remainder_weight"):
+        remaining_weight = _thermal_safe_float(
+            _thermal_first_value(data, "remaining_weight", "remainder_weight", default=0)
+        )
+        lines.append(("Reste poids :", f"{remaining_weight:.2f} Gr"))
+    if _thermal_has_value(data, "remaining_quantity"):
+        remaining_quantity = _thermal_safe_float(data.get("remaining_quantity"))
+        if remaining_quantity > 0:
+            lines.append(("Reste quantite :", f"{remaining_quantity:g}"))
+    return lines
+
+
+def _thermal_free_summary_lines(data, currency):
+    payments = _thermal_payment_entries(data)
+    if payments:
+        total_amount = sum(_thermal_payment_amount(payment) for payment in payments)
+        used_amount = sum(_thermal_safe_float(payment.get("used_amount")) for payment in payments)
+        remaining_amount = 0.0
+        for payment in payments:
+            if _thermal_has_value(payment, "remaining_amount", "available_amount"):
+                remaining_amount += _thermal_safe_float(
+                    _thermal_first_value(payment, "remaining_amount", "available_amount", default=0)
+                )
+            else:
+                remaining_amount += max(
+                    0.0,
+                    _thermal_payment_amount(payment) - _thermal_safe_float(payment.get("used_amount")),
+                )
+    else:
+        total_amount = _thermal_safe_float(_thermal_first_value(data, "total_amount", "amount", default=0))
+        used_amount = _thermal_safe_float(data.get("used_amount"))
+        remaining_amount = _thermal_safe_float(
+            _thermal_first_value(data, "remaining_amount", "available_amount", default=max(0.0, total_amount - used_amount))
+        )
+
+    lines = []
+    if total_amount > 0:
+        lines.append(("Montant libre :", f"{total_amount:,.2f} {currency}"))
+    if used_amount > 0:
+        lines.append(("Montant utilise :", f"{used_amount:,.2f} {currency}"))
+    lines.append(("Solde libre :", f"{remaining_amount:,.2f} {currency}"))
+    return lines
 
 
 def _thermal_document_numbers(data, doc_type):
@@ -360,7 +534,7 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
         draw_text_absolute(f"Credit client N° : {inv_str}", m, y, f_small, bold=True)
     else:
         draw_text_absolute(f"Facture N° : {inv_str}", m, y, f_small, bold=True)
-    date_val = data.get('date', datetime.datetime.now().strftime('%Y-%m-%d %H:%M'))
+    date_val = _thermal_document_datetime(data, doc_type)
     date_only = str(date_val).split(' ')[0] if ' ' in str(date_val) else str(date_val)
     time_only = str(date_val).split(' ')[1][:5] if ' ' in str(date_val) else ""
     draw_text_absolute(date_only, width - m - 100, y, f_small, align_right=True, limit=100); y += f_small + 5
@@ -436,24 +610,36 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
         ratios = [0.25, 0.35, 0.15, 0.25]
         rows = []
         for v in data.get('versements', []):
-            d_str = str(v.get('payment_date', ''))[:10]
+            d_str = _thermal_payment_datetime(v)[:10]
             op_num = str(v.get('operation_number') or v.get('versement_operation_number') or '').strip()
             label = "Versement sur produit" if versement_kind == "VERSEMENT_PRODUIT" else "Versement libre"
             op = f"{label} {op_num}" if op_num else label
-            w = float(v.get('weight', v.get('purchased_weight', 0)))
+            w = _thermal_payment_weight(v)
             w_str = f"+{w:.2f} Gr" if w > 0 else "-"
-            amt = f"{float(v.get('amount', 0)):,.2f} {currency}"
-            note = str(v.get('note', ''))
+            amt = f"{_thermal_payment_amount(v):,.2f} {currency}"
+            note = str(v.get('note') or v.get('notes') or '')
             rows.append([d_str, op, w_str, amt, note])
 
         if rows: draw_table(headers, ratios, rows)
-        
-        if 'product_name' in data:
-            draw_text_absolute("Produit Concerné :", m, y, f_norm)
-            draw_text_absolute(str(data.get('product_name', '')), m + 150, y, f_norm, bold=True); y += f_norm + 15
-            tot_paid = float(data.get('total_paid', 0))
-            draw_text_absolute("Total Payé :", totals_x, y, f_norm)
-            draw_text_absolute(f"{tot_paid:,.2f} {currency}", totals_x, y, f_norm, align_right=True, limit=totals_w); y += f_norm + 15
+
+        if versement_kind == "VERSEMENT_PRODUIT":
+            product_name = _thermal_product_name(data)
+            if product_name:
+                draw_text_absolute("Produit Concerne :", m, y, f_norm)
+                draw_text_absolute(product_name, m + 150, y, f_norm, bold=True)
+                y += f_norm + 15
+
+            for label, value in _thermal_product_summary_lines(data, currency):
+                draw_text_absolute(label, totals_x, y, f_norm)
+                draw_text_absolute(value, totals_x, y, f_norm, align_right=True, limit=totals_w)
+                y += f_norm + 10
+            y += 5
+        else:
+            for label, value in _thermal_free_summary_lines(data, currency):
+                draw_text_absolute(label, totals_x, y, f_norm)
+                draw_text_absolute(value, totals_x, y, f_norm, align_right=True, limit=totals_w)
+                y += f_norm + 10
+            y += 5
 
     elif doc_type == "CreditClient":
         headers = ["Date", "Opération", "Reste", "Montant"]

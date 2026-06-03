@@ -282,6 +282,8 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
             DailySalesActions.print_sale(view, 321, True)
 
         self.assertEqual(print_thermal.call_args.args[0]["facture_number"], "F-000006")
+        self.assertIn("printed_at", print_thermal.call_args.args[0])
+        self.assertNotEqual(print_thermal.call_args.args[0]["printed_at"], details.get("sale_date"))
 
     def test_print_versement_document_receipt_preserves_facture_reference_from_source_sale_row(self):
         details = {

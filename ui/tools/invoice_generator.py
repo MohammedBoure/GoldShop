@@ -56,6 +56,13 @@ def _looks_like_facture_number(value) -> bool:
     return text.startswith("F-")
 
 
+def _facture_document_number(value) -> str:
+    text = str(value or "").strip()
+    if not text or _looks_like_versement_number(text):
+        return ""
+    return text
+
+
 def _safe_float(value, default=0.0):
     try:
         return float(value if value not in (None, "") else default)
@@ -259,12 +266,8 @@ def generate_invoice_pdf(
     # A sale remains a facture even while it still has an outstanding balance.
     title = pdf_cfg["texts"].get("title_facture", "FACTURE")
     file_prefix = "Facture"
-    official_facture_number = (
-        str(facture_number or "").strip()
-        if _looks_like_facture_number(facture_number)
-        else ""
-    )
-    invoice_number = official_facture_number or sale_id
+    facture_document_number = _facture_document_number(facture_number)
+    invoice_number = facture_document_number or sale_id
     printed_at_value = printed_at or datetime.now()
     printed_at_text = _format_document_datetime(printed_at_value)
     printed_at_stamp = (
@@ -432,7 +435,7 @@ def generate_invoice_pdf(
     os.makedirs(client_dir, exist_ok=True)
     invoice_file_number = (
         _safe_document_part(invoice_number)
-        if official_facture_number
+        if facture_document_number
         else f"N{_safe_document_part(_formatted_sale_number(sale_id) or sale_id)}"
     )
     pdf_path = os.path.abspath(os.path.join(

@@ -135,6 +135,27 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertNotIn("[DOC:321]", html)
         self.assertTrue(os.path.basename(output_path).endswith("_Facture_F-000006.pdf"))
 
+    def test_facture_pdf_preserves_legacy_facture_number_for_actual_facture(self):
+        html, output_path, _result = self._capture_html(
+            lambda _directory: invoice_generator.generate_invoice_pdf(
+                sale_id=999,
+                facture_number="00321",
+                client_name="Aya",
+                items=[],
+                total_brut=100,
+                discount=0,
+                net=100,
+                paid=100,
+                remainder=0,
+                payments_history=[],
+            )
+        )
+
+        self.assertIn("FACTURE", html)
+        self.assertIn("[DOC:00321]", html)
+        self.assertNotIn("[DOC:999]", html)
+        self.assertTrue(os.path.basename(output_path).endswith("_Facture_00321.pdf"))
+
     def test_facture_pdf_date_uses_printed_at_not_sale_creation_date(self):
         html, output_path, _result = self._capture_html(
             lambda _directory: invoice_generator.generate_invoice_pdf(
@@ -513,7 +534,7 @@ class VersementDocumentNumberTests(unittest.TestCase):
             "2026-05-24_19-00-00_Credit_Client_CC-000008.pdf",
         )
 
-    def test_thermal_versement_primary_number_is_not_the_facture_number(self):
+    def test_thermal_versement_primary_number_does_not_invent_facture_reference(self):
         numbers = print_functions._thermal_document_numbers(
             {
                 "sale_id": 25,
@@ -521,10 +542,33 @@ class VersementDocumentNumberTests(unittest.TestCase):
             },
             "Versement",
         )
-        self.assertEqual(numbers, ("VRS-000003", "00025", "VRS-000003"))
+        self.assertEqual(numbers, ("VRS-000003", "", "VRS-000003"))
         self.assertEqual(
             print_functions._thermal_document_numbers({"sale_id": 25}, "Facture")[0],
             "00025",
+        )
+
+    def test_thermal_versement_prefers_official_facture_reference(self):
+        numbers = print_functions._thermal_document_numbers(
+            {
+                "sale_id": 321,
+                "facture_number": "F-000006",
+                "versements": [{"operation_number": "V-000016"}],
+            },
+            "Versement",
+        )
+
+        self.assertEqual(numbers, ("V-000016", "F-000006", "V-000016"))
+        self.assertEqual(
+            print_functions._thermal_document_numbers(
+                {
+                    "sale_id": 321,
+                    "facture_number": "00321",
+                    "versements": [{"operation_number": "V-000016"}],
+                },
+                "Versement",
+            ),
+            ("V-000016", "", "V-000016"),
         )
 
     def test_thermal_facture_numbers_ignore_any_versement_reference(self):
@@ -550,6 +594,17 @@ class VersementDocumentNumberTests(unittest.TestCase):
 
         self.assertEqual(numbers, ("F-000006", "", ""))
 
+    def test_thermal_facture_preserves_legacy_facture_number_for_actual_facture(self):
+        numbers = print_functions._thermal_document_numbers(
+            {
+                "sale_id": 999,
+                "facture_number": "00321",
+            },
+            "Facture",
+        )
+
+        self.assertEqual(numbers, ("00321", "", ""))
+
     def test_thermal_versement_kind_and_validation_follow_document_policy(self):
         self.assertEqual(
             print_functions._thermal_versement_kind(
@@ -568,7 +623,7 @@ class VersementDocumentNumberTests(unittest.TestCase):
                 {"versements": [{"sale_id": 25, "operation_number": "VRS-000003"}]},
                 "Versement",
             ),
-            ("VRS-000003", "00025", "VRS-000003"),
+            ("VRS-000003", "", "VRS-000003"),
         )
         self.assertEqual(
             print_functions._thermal_versement_kind(
@@ -618,6 +673,58 @@ class VersementDocumentNumberTests(unittest.TestCase):
         self.assertEqual(invoice_generator._formatted_sale_number("9"), "00009")
         self.assertEqual(invoice_generator._formatted_sale_number("LEGACY"), "LEGACY")
         self.assertEqual(print_functions._thermal_display_number("9"), "00009")
+
+    def test_thermal_facture_date_prefers_printed_at(self):
+        self.assertEqual(
+            print_functions._thermal_document_datetime(
+                {
+                    "date": datetime.datetime(2026, 5, 24, 9, 0),
+                    "printed_at": datetime.datetime(2026, 6, 3, 15, 45, 12),
+                },
+                "Facture",
+            ),
+            "2026-06-03 15:45",
+        )
+
+    def test_thermal_versement_helpers_accept_pdf_payload_shapes(self):
+        product_summary = print_functions._thermal_product_summary_lines(
+            {
+                "total_price": 20000,
+                "total_weight": 2.0,
+                "total_paid": 5000,
+                "remaining_amount": 15000,
+                "exact_paid_weight": 0.5,
+                "remaining_weight": 1.5,
+            },
+            "DA",
+        )
+        self.assertIn(("Montant facture :", "20,000.00 DA"), product_summary)
+        self.assertIn(("Total paye :", "5,000.00 DA"), product_summary)
+        self.assertIn(("Reste DA :", "15,000.00 DA"), product_summary)
+        self.assertIn(("Poids acquis :", "0.50 Gr"), product_summary)
+        self.assertIn(("Reste poids :", "1.50 Gr"), product_summary)
+
+        free_summary = print_functions._thermal_free_summary_lines(
+            {
+                "versements": [
+                    {
+                        "paid_amount": 7000,
+                        "used_amount": 2000,
+                        "remaining_amount": 5000,
+                        "activity_date": "2026-05-24 10:00:00",
+                    }
+                ]
+            },
+            "DA",
+        )
+        self.assertIn(("Montant libre :", "7,000.00 DA"), free_summary)
+        self.assertIn(("Solde libre :", "5,000.00 DA"), free_summary)
+        self.assertEqual(
+            print_functions._thermal_payment_datetime(
+                {"activity_date": "2026-05-24 10:00:00"}
+            ),
+            "2026-05-24 10:00:00",
+        )
 
     def test_thermal_free_receipt_falls_back_to_receipt_id_when_no_vrs_exists(self):
         self.assertEqual(
