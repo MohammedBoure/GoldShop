@@ -367,7 +367,6 @@ class POSUIBuilder:
         btns_frame = QFrame()
         btns_frame.setObjectName("pos_checkout_buttons")
         btns_frame.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        btns_frame.setFixedSize(104, 216)
         btns_frame.setStyleSheet(f"""
             QFrame#pos_checkout_buttons {{
                 background-color: transparent;
@@ -400,9 +399,7 @@ class POSUIBuilder:
         self.btn_multi_checkout = btn_multi
 
         for button in (btn_direct, btn_multi):
-            button.setFixedSize(104, 104)
             button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-            button.setIconSize(QSize(34, 34))
 
         btns_layout.addWidget(btn_direct, alignment=Qt.AlignCenter)
         btns_layout.addWidget(btn_multi, alignment=Qt.AlignCenter)
@@ -522,10 +519,18 @@ class POSUIBuilder:
         t_lay.addWidget(QLabel("NET À PAYER:"), 1, 2, 2, 1)
         t_lay.addWidget(net_container,          1, 3, 2, 1)
 
+        actions_height = max(124, totals_box.sizeHint().height())
+        checkout_button_side = max(54, min(86, (actions_height - 24) // 2))
+        checkout_icon_side = max(22, min(32, checkout_button_side - 36))
+        for button in (btn_direct, btn_multi):
+            button.setFixedSize(checkout_button_side, checkout_button_side)
+            button.setIconSize(QSize(checkout_icon_side, checkout_icon_side))
+        btns_frame.setFixedSize(checkout_button_side, checkout_button_side * 2 + 8)
+
         payment_actions = QFrame()
         payment_actions.setObjectName("pos_payment_actions")
         payment_actions.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        payment_actions.setFixedSize(132, 240)
+        payment_actions.setFixedSize(checkout_button_side + 28, actions_height)
         payment_actions.setStyleSheet(f"""
             QFrame#pos_payment_actions {{
                 background-color: {colors["surface_alt"]};
@@ -540,7 +545,7 @@ class POSUIBuilder:
         self.payment_actions_frame = payment_actions
 
         actions_lay = QVBoxLayout(payment_actions)
-        actions_lay.setContentsMargins(14, 12, 14, 12)
+        actions_lay.setContentsMargins(14, 8, 14, 8)
         actions_lay.setSpacing(0)
 
         actions_lay.addWidget(btns_frame, alignment=Qt.AlignCenter)
