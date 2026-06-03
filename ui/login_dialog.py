@@ -277,16 +277,22 @@ class LoginDialog(QDialog):
         license_layout.addWidget(self.lbl_license_status)
 
         license_actions = QHBoxLayout()
-        self.btn_copy_request_code = QPushButton("Copier le code")
+        license_actions.setContentsMargins(0, 0, 0, 0)
+        license_actions.setSpacing(8)
+        self.btn_copy_request_code = QPushButton("Copier")
         self.btn_copy_request_code.setIcon(qta.icon("fa5s.copy", color=primary))
         self.btn_copy_request_code.setIconSize(QSize(16, 16))
+        self.btn_copy_request_code.setToolTip("Copier le code demande")
+        self.btn_copy_request_code.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.btn_copy_request_code.setCursor(Qt.PointingHandCursor)
         apply_touch_button_defaults(self.btn_copy_request_code)
         self.btn_copy_request_code.clicked.connect(self.copy_request_code)
 
-        self.btn_activate_license = QPushButton("Activation")
+        self.btn_activate_license = QPushButton("Activer")
         self.btn_activate_license.setIcon(qta.icon("fa5s.key", color=primary))
         self.btn_activate_license.setIconSize(QSize(16, 16))
+        self.btn_activate_license.setToolTip("Activer la licence")
+        self.btn_activate_license.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.btn_activate_license.setCursor(Qt.PointingHandCursor)
         apply_touch_button_defaults(self.btn_activate_license)
         self.btn_activate_license.clicked.connect(self.open_activation_dialog)
@@ -360,9 +366,10 @@ class LoginDialog(QDialog):
         password_layout.setContentsMargins(0, 0, 0, 0)
         password_layout.setSpacing(8)
         password_layout.addWidget(self.inp_password, 1)
-        self.btn_toggle_password = QPushButton("Afficher")
+        self.btn_toggle_password = QPushButton("")
         self.btn_toggle_password.setIcon(qta.icon("fa5s.eye", color=muted))
-        self.btn_toggle_password.setIconSize(QSize(16, 16))
+        self.btn_toggle_password.setIconSize(QSize(20, 20))
+        self.btn_toggle_password.setFixedWidth(54)
         self.btn_toggle_password.setToolTip("Afficher ou masquer le mot de passe")
         apply_touch_button_defaults(self.btn_toggle_password)
         self.btn_toggle_password.setAutoDefault(False)
@@ -467,10 +474,12 @@ class LoginDialog(QDialog):
     def toggle_password_visibility(self):
         if self.inp_password.echoMode() == QLineEdit.Password:
             self.inp_password.setEchoMode(QLineEdit.Normal)
-            self.btn_toggle_password.setText("Masquer")
+            self.btn_toggle_password.setIcon(qta.icon("fa5s.eye-slash", color=self.theme_palette.get("muted", "#6b7280")))
+            self.btn_toggle_password.setToolTip("Masquer le mot de passe")
         else:
             self.inp_password.setEchoMode(QLineEdit.Password)
-            self.btn_toggle_password.setText("Afficher")
+            self.btn_toggle_password.setIcon(qta.icon("fa5s.eye", color=self.theme_palette.get("muted", "#6b7280")))
+            self.btn_toggle_password.setToolTip("Afficher le mot de passe")
         self.inp_password.setFocus()
 
     def _parse_permissions(self, user: dict[str, Any] | None) -> list[str]:
@@ -556,7 +565,7 @@ class LoginDialog(QDialog):
                 f"Licence: essai - {status.days_remaining} jour(s) restant(s)\n"
                 f"Code demande: {status.request_code}"
             )
-            self.btn_activate_license.setText("Activer maintenant")
+            self.btn_activate_license.setText("Activer")
         else:
             self.license_frame.setVisible(True)
             self.resize(840, 580)

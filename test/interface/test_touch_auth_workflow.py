@@ -82,10 +82,15 @@ class TouchAuthWorkflowTests(unittest.TestCase):
         self.assertIsInstance(dialog.login_actions_frame.layout(), QHBoxLayout)
         self.assertIs(dialog.login_credentials_frame.layout().itemAt(0).widget(), dialog.inp_username)
         self.assertIs(dialog.login_actions_frame.layout().itemAt(0).widget(), dialog.btn_login)
+        self.assertEqual(dialog.btn_toggle_password.text(), "")
+        self.assertLessEqual(dialog.btn_toggle_password.width(), 54)
+        self.assertEqual(dialog.btn_copy_request_code.text(), "Copier")
+        self.assertEqual(dialog.btn_activate_license.text(), "Activer")
 
         dialog.btn_toggle_password.click()
         self.assertEqual(dialog.inp_password.echoMode(), QLineEdit.Normal)
-        self.assertEqual(dialog.btn_toggle_password.text(), "Masquer")
+        self.assertEqual(dialog.btn_toggle_password.text(), "")
+        self.assertIn("Masquer", dialog.btn_toggle_password.toolTip())
 
     def test_wrong_password_shows_clear_touch_message(self):
         manager = DataManagerDouble(
