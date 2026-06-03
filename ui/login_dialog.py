@@ -9,10 +9,10 @@ from typing import Any
 
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QLabel, QLineEdit, QPushButton, 
-    QMessageBox, QFrame, QHBoxLayout, QCheckBox, QApplication, QComboBox
+    QMessageBox, QFrame, QHBoxLayout, QCheckBox, QApplication, QComboBox, QSizePolicy
 )
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtCore import Qt, QSize
+from PySide6.QtGui import QIcon
 import qtawesome as qta
 
 from database.base import get_external_path
@@ -54,8 +54,8 @@ class LoginDialog(QDialog):
         self.vkb = None 
 
         self.setWindowTitle("Connexion - GoldShop")
-        self.setMinimumSize(520, 600)
-        self.resize(520, 700)
+        self.setMinimumSize(780, 520)
+        self.resize(840, 560)
         logging.info(
             "Login dialog initialized. cwd=%s session_file=%s legacy_session_file=%s",
             os.getcwd(),
@@ -128,7 +128,7 @@ class LoginDialog(QDialog):
             QLineEdit {{
                 padding: 12px;
                 border: 2px solid {border};
-                border-radius: 8px;
+                border-radius: 6px;
                 font-size: 16px;
                 background-color: {surface};
                 color: {text};
@@ -160,7 +160,7 @@ class LoginDialog(QDialog):
             }}
             QPushButton#btn_login {{
                 background-color: {primary}; color: white; font-weight: bold;
-                padding: 15px; border-radius: 8px; font-size: 18px;
+                padding: 15px; border-radius: 6px; font-size: 18px;
             }}
             QPushButton#btn_login:hover {{ background-color: {primary_hover}; }}
             QPushButton#btn_cancel {{
@@ -170,7 +170,7 @@ class LoginDialog(QDialog):
                 border: 1px solid {border};
                 font-size: 16px;
                 padding: 15px;
-                border-radius: 8px;
+                border-radius: 6px;
             }}
             QPushButton#btn_cancel:hover {{ background-color: {danger}; color: white; }}
             QCheckBox {{ font-size: 15px; font-weight: bold; color: {text}; padding: 5px; }}
@@ -193,47 +193,83 @@ class LoginDialog(QDialog):
         """)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(40, 30, 40, 30)
-        layout.setSpacing(15)
+        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setSpacing(0)
 
-        # --- 1. الشعار ---
+        shell = QFrame()
+        shell.setObjectName("login_shell")
+        shell.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        shell.setStyleSheet(f"""
+            QFrame#login_shell {{
+                background-color: {surface};
+                border: none;
+                border-radius: 6px;
+            }}
+        """)
+        self.login_shell = shell
+        shell_layout = QHBoxLayout(shell)
+        shell_layout.setContentsMargins(0, 0, 0, 0)
+        shell_layout.setSpacing(0)
+
+        brand_panel = QFrame()
+        brand_panel.setObjectName("login_brand_panel")
+        brand_panel.setMinimumWidth(285)
+        brand_panel.setMaximumWidth(330)
+        brand_panel.setStyleSheet(f"""
+            QFrame#login_brand_panel {{
+                background-color: {surface_alt};
+                border: none;
+                border-radius: 6px;
+            }}
+        """)
+        self.login_brand_panel = brand_panel
+        brand_layout = QVBoxLayout(brand_panel)
+        brand_layout.setContentsMargins(28, 30, 28, 28)
+        brand_layout.setSpacing(16)
+
         lbl_icon = QLabel()
-        lbl_icon.setPixmap(qta.icon('fa5s.gem', color=primary).pixmap(80, 80))
+        lbl_icon.setPixmap(qta.icon('fa5s.gem', color=primary).pixmap(94, 94))
         lbl_icon.setAlignment(Qt.AlignCenter)
-        layout.addWidget(lbl_icon)
+        brand_layout.addWidget(lbl_icon)
 
-        # --- 2. العنوان ---
-        lbl_title = QLabel("Bienvenue")
-        lbl_title.setAlignment(Qt.AlignCenter)
-        lbl_title.setStyleSheet(f"font-size: 26px; font-weight: bold; color: {text}; margin-bottom: 10px;")
-        layout.addWidget(lbl_title)
+        lbl_brand = QLabel("GoldShop")
+        lbl_brand.setAlignment(Qt.AlignCenter)
+        lbl_brand.setStyleSheet(f"font-size: 30px; font-weight: 900; color: {text};")
+        brand_layout.addWidget(lbl_brand)
+
+        lbl_brand_hint = QLabel("Espace caisse et gestion")
+        lbl_brand_hint.setAlignment(Qt.AlignCenter)
+        lbl_brand_hint.setStyleSheet(f"font-size: 14px; font-weight: 700; color: {muted};")
+        brand_layout.addWidget(lbl_brand_hint)
+        brand_layout.addSpacing(8)
 
         self.license_frame = QFrame()
+        self.license_frame.setObjectName("login_license_frame")
         self.license_frame.setStyleSheet(f"""
-            QFrame {{
-                background-color: {surface_alt};
-                border: 1px solid {border};
-                border-radius: 8px;
+            QFrame#login_license_frame {{
+                background-color: {surface};
+                border: none;
+                border-radius: 5px;
             }}
-            QLabel {{
+            QFrame#login_license_frame QLabel {{
                 border: none;
                 background: transparent;
                 color: {text};
                 font-size: 13px;
             }}
-            QPushButton {{
-                background-color: {surface};
+            QFrame#login_license_frame QPushButton {{
+                background-color: {surface_alt};
                 color: {text};
-                border: 1px solid {border};
-                border-radius: 6px;
-                padding: 7px 10px;
+                border: none;
+                border-radius: 4px;
+                padding: 7px 11px;
                 font-weight: bold;
             }}
-            QPushButton:hover {{ background-color: {primary}; color: white; }}
+            QFrame#login_license_frame QPushButton:hover {{ background-color: {primary}; color: white; }}
         """)
         license_layout = QVBoxLayout(self.license_frame)
-        license_layout.setContentsMargins(12, 9, 12, 9)
-        license_layout.setSpacing(7)
+        license_layout.setContentsMargins(14, 12, 14, 12)
+        license_layout.setSpacing(9)
 
         self.lbl_license_status = QLabel()
         self.lbl_license_status.setWordWrap(True)
@@ -242,33 +278,59 @@ class LoginDialog(QDialog):
 
         license_actions = QHBoxLayout()
         self.btn_copy_request_code = QPushButton("Copier le code")
+        self.btn_copy_request_code.setIcon(qta.icon("fa5s.copy", color=primary))
+        self.btn_copy_request_code.setIconSize(QSize(16, 16))
         self.btn_copy_request_code.setCursor(Qt.PointingHandCursor)
         apply_touch_button_defaults(self.btn_copy_request_code)
         self.btn_copy_request_code.clicked.connect(self.copy_request_code)
 
         self.btn_activate_license = QPushButton("Activation")
+        self.btn_activate_license.setIcon(qta.icon("fa5s.key", color=primary))
+        self.btn_activate_license.setIconSize(QSize(16, 16))
         self.btn_activate_license.setCursor(Qt.PointingHandCursor)
         apply_touch_button_defaults(self.btn_activate_license)
         self.btn_activate_license.clicked.connect(self.open_activation_dialog)
-        license_actions.addStretch()
         license_actions.addWidget(self.btn_copy_request_code)
         license_actions.addWidget(self.btn_activate_license)
         license_layout.addLayout(license_actions)
 
-        layout.addWidget(self.license_frame)
+        brand_layout.addWidget(self.license_frame)
+        brand_layout.addStretch()
+
+        form_panel = QFrame()
+        form_panel.setObjectName("login_form_panel")
+        form_panel.setStyleSheet(f"""
+            QFrame#login_form_panel {{
+                background-color: {surface};
+                border: none;
+                border-radius: 6px;
+            }}
+        """)
+        self.login_form_panel = form_panel
+        form_layout = QVBoxLayout(form_panel)
+        form_layout.setContentsMargins(30, 30, 30, 28)
+        form_layout.setSpacing(14)
+
+        lbl_title = QLabel("Bienvenue")
+        lbl_title.setStyleSheet(f"font-size: 28px; font-weight: 900; color: {text};")
+        form_layout.addWidget(lbl_title)
+
+        lbl_subtitle = QLabel("Connectez-vous a votre espace de travail.")
+        lbl_subtitle.setStyleSheet(f"font-size: 14px; font-weight: 600; color: {muted};")
+        form_layout.addWidget(lbl_subtitle)
 
         self.lbl_login_message = QLabel()
         self.lbl_login_message.setObjectName("login_message")
         self.lbl_login_message.setWordWrap(True)
         self.lbl_login_message.setVisible(False)
-        layout.addWidget(self.lbl_login_message)
+        form_layout.addWidget(self.lbl_login_message)
 
         # --- 3. حقول الإدخال ---
         self.combo_known_users = QComboBox()
         apply_touch_input_defaults(self.combo_known_users)
         self.combo_known_users.addItem("Choisir un compte...", "")
         self.combo_known_users.currentIndexChanged.connect(self.apply_selected_user)
-        layout.addWidget(self.combo_known_users)
+        form_layout.addWidget(self.combo_known_users)
 
         self.inp_username = QLineEdit()
         apply_touch_input_defaults(self.inp_username)
@@ -282,22 +344,38 @@ class LoginDialog(QDialog):
         self.inp_password.setClearButtonEnabled(True)
         self.inp_password.returnPressed.connect(self.handle_login)
 
-        layout.addWidget(self.inp_username)
+        credentials_frame = QFrame()
+        credentials_frame.setObjectName("login_credentials_frame")
+        credentials_frame.setStyleSheet("QFrame#login_credentials_frame { background: transparent; border: none; }")
+        self.login_credentials_frame = credentials_frame
+        credentials_layout = QHBoxLayout(credentials_frame)
+        credentials_layout.setContentsMargins(0, 0, 0, 0)
+        credentials_layout.setSpacing(10)
+        credentials_layout.addWidget(self.inp_username, 1)
 
-        password_layout = QHBoxLayout()
+        password_frame = QFrame()
+        password_frame.setObjectName("login_password_frame")
+        password_frame.setStyleSheet("QFrame#login_password_frame { background: transparent; border: none; }")
+        password_layout = QHBoxLayout(password_frame)
+        password_layout.setContentsMargins(0, 0, 0, 0)
         password_layout.setSpacing(8)
         password_layout.addWidget(self.inp_password, 1)
         self.btn_toggle_password = QPushButton("Afficher")
+        self.btn_toggle_password.setIcon(qta.icon("fa5s.eye", color=muted))
+        self.btn_toggle_password.setIconSize(QSize(16, 16))
         self.btn_toggle_password.setToolTip("Afficher ou masquer le mot de passe")
         apply_touch_button_defaults(self.btn_toggle_password)
         self.btn_toggle_password.setAutoDefault(False)
         self.btn_toggle_password.setDefault(False)
         self.btn_toggle_password.clicked.connect(self.toggle_password_visibility)
         password_layout.addWidget(self.btn_toggle_password)
-        layout.addLayout(password_layout)
+        credentials_layout.addWidget(password_frame, 1)
+        form_layout.addWidget(credentials_frame)
 
         # --- 4. خيارات إضافية (تذكرني + زر الكيبورد) ---
         options_layout = QHBoxLayout()
+        options_layout.setContentsMargins(0, 4, 0, 2)
+        options_layout.setSpacing(10)
         
         self.chk_remember = QCheckBox("Se souvenir de moi")
         self.chk_remember.setCursor(Qt.PointingHandCursor)
@@ -306,41 +384,57 @@ class LoginDialog(QDialog):
         options_layout.addStretch() 
         
         # 🟢 زر تشغيل الكيبورد الافتراضي
-        self.btn_vkb = QPushButton(" ⌨️ Clavier")
+        self.btn_vkb = QPushButton("Clavier")
+        self.btn_vkb.setIcon(qta.icon("fa5s.keyboard", color=text))
+        self.btn_vkb.setIconSize(QSize(18, 18))
         self.btn_vkb.setCursor(Qt.PointingHandCursor)
         apply_touch_button_defaults(self.btn_vkb)
         self.btn_vkb.setStyleSheet(f"""
             QPushButton {{
                 background-color: {surface_alt}; color: {text}; font-weight: bold;
-                border: 1px solid {border};
+                border: none;
                 min-height: {TOUCH_BUTTON_HEIGHT}px;
-                padding: 5px 15px; border-radius: 8px; font-size: 14px;
+                padding: 5px 16px; border-radius: 5px; font-size: 14px;
             }}
             QPushButton:hover {{ background-color: {primary}; color: white; }}
         """)
-        apply_touch_button_defaults(self.btn_vkb)
         self.btn_vkb.clicked.connect(self.show_virtual_keyboard)
         options_layout.addWidget(self.btn_vkb)
 
-        layout.addLayout(options_layout)
+        form_layout.addLayout(options_layout)
 
         # --- 5. الأزرار ---
         self.btn_login = QPushButton("Se connecter")
         self.btn_login.setObjectName("btn_login")
+        self.btn_login.setIcon(qta.icon("fa5s.sign-in-alt", color="white"))
+        self.btn_login.setIconSize(QSize(20, 20))
         self.btn_login.setCursor(Qt.PointingHandCursor)
         apply_touch_button_defaults(self.btn_login, primary=True)
         self.btn_login.clicked.connect(self.handle_login)
         
         self.btn_cancel = QPushButton("Fermer l'application")
         self.btn_cancel.setObjectName("btn_cancel")
+        self.btn_cancel.setIcon(qta.icon("fa5s.power-off", color=muted))
+        self.btn_cancel.setIconSize(QSize(18, 18))
         self.btn_cancel.setCursor(Qt.PointingHandCursor)
         apply_touch_button_defaults(self.btn_cancel)
         self.btn_cancel.clicked.connect(self.reject)
 
-        layout.addWidget(self.btn_login)
-        layout.addWidget(self.btn_cancel)
-        
-        layout.addStretch()
+        actions_frame = QFrame()
+        actions_frame.setObjectName("login_actions_frame")
+        actions_frame.setStyleSheet("QFrame#login_actions_frame { background: transparent; border: none; }")
+        self.login_actions_frame = actions_frame
+        actions_layout = QHBoxLayout(actions_frame)
+        actions_layout.setContentsMargins(0, 8, 0, 0)
+        actions_layout.setSpacing(10)
+        actions_layout.addWidget(self.btn_login, 2)
+        actions_layout.addWidget(self.btn_cancel, 1)
+        form_layout.addWidget(actions_frame)
+        form_layout.addStretch()
+
+        shell_layout.addWidget(brand_panel)
+        shell_layout.addWidget(form_panel, 1)
+        layout.addWidget(shell)
 
     def set_login_message(self, message: str, *, level: str = "info"):
         if self.dark_theme:
@@ -444,7 +538,7 @@ class LoginDialog(QDialog):
                 "Licence: erreur de lecture. Activation requise."
             )
             self.license_frame.setVisible(True)
-            self.resize(520, 700)
+            self.resize(840, 580)
             self.btn_copy_request_code.setEnabled(False)
             self.btn_activate_license.setEnabled(True)
             return
@@ -453,11 +547,11 @@ class LoginDialog(QDialog):
 
         if status.activated:
             self.license_frame.setVisible(False)
-            self.resize(520, 600)
+            self.resize(840, 540)
             return
         elif status.trial_active:
             self.license_frame.setVisible(True)
-            self.resize(520, 700)
+            self.resize(840, 580)
             text = (
                 f"Licence: essai - {status.days_remaining} jour(s) restant(s)\n"
                 f"Code demande: {status.request_code}"
@@ -465,7 +559,7 @@ class LoginDialog(QDialog):
             self.btn_activate_license.setText("Activer maintenant")
         else:
             self.license_frame.setVisible(True)
-            self.resize(520, 700)
+            self.resize(840, 580)
             text = (
                 "Licence: essai termine - activation requise\n"
                 f"Code demande: {status.request_code}"

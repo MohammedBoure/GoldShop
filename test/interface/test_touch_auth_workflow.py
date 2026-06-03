@@ -9,7 +9,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox
+from PySide6.QtWidgets import QApplication, QHBoxLayout, QLineEdit, QMessageBox
 
 try:
     import qtawesome as qta  # noqa: F401
@@ -75,6 +75,13 @@ class TouchAuthWorkflowTests(unittest.TestCase):
         self.assertGreaterEqual(dialog.btn_vkb.minimumHeight(), TOUCH_BUTTON_HEIGHT)
         self.assertGreaterEqual(dialog.btn_toggle_password.minimumHeight(), TOUCH_BUTTON_HEIGHT)
         self.assertEqual(dialog.inp_password.echoMode(), QLineEdit.Password)
+        self.assertGreaterEqual(dialog.minimumWidth(), 780)
+        self.assertEqual(dialog.login_shell.objectName(), "login_shell")
+        self.assertEqual(dialog.login_brand_panel.objectName(), "login_brand_panel")
+        self.assertIsInstance(dialog.login_credentials_frame.layout(), QHBoxLayout)
+        self.assertIsInstance(dialog.login_actions_frame.layout(), QHBoxLayout)
+        self.assertIs(dialog.login_credentials_frame.layout().itemAt(0).widget(), dialog.inp_username)
+        self.assertIs(dialog.login_actions_frame.layout().itemAt(0).widget(), dialog.btn_login)
 
         dialog.btn_toggle_password.click()
         self.assertEqual(dialog.inp_password.echoMode(), QLineEdit.Normal)
