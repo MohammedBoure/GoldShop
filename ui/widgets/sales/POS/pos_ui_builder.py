@@ -355,7 +355,7 @@ class POSUIBuilder:
 
         btns_frame = QFrame()
         btns_frame.setObjectName("pos_checkout_buttons")
-        btns_frame.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        btns_frame.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
         btns_layout = QHBoxLayout(btns_frame)
         btns_layout.setContentsMargins(0, 0, 0, 0)
         btns_layout.setSpacing(8)
@@ -379,6 +379,13 @@ class POSUIBuilder:
             object_name="btn_pos_multi_checkout",
         )
         self.btn_multi_checkout = btn_multi
+
+        for button in (btn_direct, btn_multi):
+            button.setFixedWidth(72)
+            button.setMinimumHeight(120)
+            button.setMaximumHeight(16777215)
+            button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
+            button.setIconSize(QSize(32, 32))
 
         btns_layout.addWidget(btn_direct)
         btns_layout.addWidget(btn_multi)

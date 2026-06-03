@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QMessageBox, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QHBoxLayout, QMessageBox, QPushButton, QSizePolicy, QWidget
 
 try:
     import qtawesome  # noqa: F401
@@ -250,6 +250,12 @@ class POSUIBuilderTests(QtWidgetTestCase):
         self.assertEqual(host.btn_direct_checkout.toolTip(), "Paiement rapide DZD")
         self.assertEqual(host.btn_multi_checkout.toolTip(), "Paiement multi-devises")
         self.assertIsInstance(host.btn_direct_checkout.parentWidget().layout(), QHBoxLayout)
+        self.assertEqual(host.btn_direct_checkout.width(), 72)
+        self.assertEqual(host.btn_multi_checkout.width(), 72)
+        self.assertGreaterEqual(host.btn_direct_checkout.minimumHeight(), 120)
+        self.assertGreaterEqual(host.btn_multi_checkout.minimumHeight(), 120)
+        self.assertEqual(host.btn_direct_checkout.sizePolicy().verticalPolicy(), QSizePolicy.Expanding)
+        self.assertEqual(host.btn_multi_checkout.sizePolicy().verticalPolicy(), QSizePolicy.Expanding)
         self.assertGreaterEqual(host.btn_discount_pct.minimumHeight(), TOUCH_BUTTON_HEIGHT)
         self.assertGreaterEqual(host.btn_price_per_gram.minimumHeight(), TOUCH_BUTTON_HEIGHT)
         self.assertGreaterEqual(host.btn_discount_value.minimumHeight(), TOUCH_BUTTON_HEIGHT)
