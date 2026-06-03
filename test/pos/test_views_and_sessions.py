@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton, QWidget
 
 try:
     import qtawesome  # noqa: F401
@@ -248,8 +248,17 @@ class POSUIBuilderTests(QtWidgetTestCase):
         self.assertGreaterEqual(host.btn_discount_pct.minimumHeight(), TOUCH_BUTTON_HEIGHT)
         self.assertGreaterEqual(host.btn_price_per_gram.minimumHeight(), TOUCH_BUTTON_HEIGHT)
         self.assertGreaterEqual(host.btn_discount_value.minimumHeight(), TOUCH_BUTTON_HEIGHT)
-        self.assertIn("Versement Libre", host.btn_add_versement.text())
-        self.assertIn("Versement Produit", host.btn_advanced_payment.text())
+        top_actions = [
+            button for button in host.findChildren(QPushButton)
+            if button.objectName().startswith("btn_pos_top_")
+        ]
+        self.assertEqual(len(top_actions), 5)
+        self.assertTrue(all(button.text() == "" for button in top_actions))
+        self.assertIn("Actualiser", {button.toolTip().split()[0] for button in top_actions})
+        self.assertEqual(host.btn_add_versement.text(), "")
+        self.assertEqual(host.btn_advanced_payment.text(), "")
+        self.assertEqual(host.btn_add_versement.toolTip(), "Versement libre")
+        self.assertEqual(host.btn_advanced_payment.toolTip(), "Versement produit")
         host.btn_add_versement.click()
         host.add_client_versement.assert_called_once_with()
         single_shot.assert_called_once_with(0, host.load_inventory_cache)

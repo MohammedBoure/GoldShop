@@ -4,7 +4,7 @@ from PySide6.QtWidgets import (
     QGridLayout, QWidget, QAbstractItemView, QSizePolicy, QCompleter
 )
 from PySide6.QtCore import Qt, QTimer, QStringListModel, QSize
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QPalette
 import qtawesome as qta
 from PySide6.QtWidgets import QScroller
 
@@ -15,46 +15,154 @@ from ui.touch_design import (
 )
 
 
+def _pos_theme_colors(widget):
+    palette = widget.palette()
+    return {
+        "surface": palette.color(QPalette.Base).name(),
+        "surface_alt": palette.color(QPalette.AlternateBase).name(),
+        "text": palette.color(QPalette.WindowText).name(),
+        "muted": palette.color(QPalette.PlaceholderText).name(),
+        "border": palette.color(QPalette.Mid).name(),
+        "pressed": palette.color(QPalette.Highlight).name(),
+    }
+
+
 class POSUIBuilder:
     """
     Mixin — بناء كامل واجهة نقطة البيع (init_ui).
     يُستدعى مرة واحدة من __init__ عبر init_ui().
     """
 
+    def _pos_icon_button(self, icon_name, tooltip, accent, slot=None, *, object_name=""):
+        colors = _pos_theme_colors(self)
+        button = QPushButton()
+        if object_name:
+            button.setObjectName(object_name)
+        button.setText("")
+        button.setIcon(qta.icon(icon_name, color=accent))
+        button.setIconSize(QSize(23, 23))
+        button.setFixedSize(54, 54)
+        button.setToolTip(tooltip)
+        button.setAccessibleName(tooltip)
+        button.setCursor(Qt.PointingHandCursor)
+        apply_touch_button_defaults(button)
+        button.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {colors["surface"]};
+                border: 1px solid {colors["border"]};
+                border-radius: 10px;
+                padding: 0;
+            }}
+            QPushButton:hover {{
+                background-color: {colors["surface_alt"]};
+                border: 2px solid {accent};
+            }}
+            QPushButton:pressed {{
+                background-color: {colors["pressed"]};
+                border: 2px solid {accent};
+            }}
+        """)
+        if slot is not None:
+            button.clicked.connect(slot)
+        return button
+
+    def _pos_filled_icon_button(self, icon_name, tooltip, bg_color, slot=None, *, object_name=""):
+        button = QPushButton()
+        if object_name:
+            button.setObjectName(object_name)
+        button.setText("")
+        button.setIcon(qta.icon(icon_name, color="white"))
+        button.setIconSize(QSize(23, 23))
+        button.setFixedSize(54, 54)
+        button.setToolTip(tooltip)
+        button.setAccessibleName(tooltip)
+        button.setCursor(Qt.PointingHandCursor)
+        apply_touch_button_defaults(button, primary=True)
+        button.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {bg_color};
+                color: white;
+                border: none;
+                border-radius: 10px;
+                padding: 0;
+            }}
+            QPushButton:hover {{
+                background-color: {bg_color};
+                border: 2px solid rgba(255, 255, 255, 0.35);
+            }}
+            QPushButton:pressed {{
+                background-color: {bg_color};
+                border: 2px solid rgba(0, 0, 0, 0.18);
+            }}
+        """)
+        if slot is not None:
+            button.clicked.connect(slot)
+        return button
+
     def init_ui(self):
+        colors = _pos_theme_colors(self)
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(10, 10, 10, 10)
-        main_layout.setSpacing(15)
+        main_layout.setContentsMargins(12, 12, 12, 12)
+        main_layout.setSpacing(12)
 
         # ---- Header ----
         header = QFrame()
-        header.setStyleSheet(
-            "background-color: #ecf0f1; border-radius: 8px; padding: 5px;"
-        )
+        header.setObjectName("pos_top_bar")
+        header.setStyleSheet(f"""
+            QFrame#pos_top_bar {{
+                background-color: {colors["surface"]};
+                border: 1px solid {colors["border"]};
+                border-radius: 10px;
+            }}
+        """)
         h_lay = QHBoxLayout(header)
-        h_lay.setContentsMargins(10, 10, 10, 10)
+        h_lay.setContentsMargins(12, 10, 12, 10)
+        h_lay.setSpacing(10)
 
-        lbl_caisse = QLabel(f"🖥️ Caisse: {self.session_info['location_name']}")
-        lbl_caisse.setStyleSheet("font-size: 16px; font-weight: bold; color: #2c3e50;")
-        h_lay.addWidget(lbl_caisse)
+        session_chip = QFrame()
+        session_chip.setObjectName("pos_session_chip")
+        session_chip.setFixedHeight(54)
+        session_chip.setStyleSheet(f"""
+            QFrame#pos_session_chip {{
+                background-color: {colors["surface_alt"]};
+                border: 1px solid {colors["border"]};
+                border-radius: 10px;
+            }}
+            QLabel {{
+                color: {colors["text"]};
+                background: transparent;
+                border: none;
+            }}
+        """)
+        chip_layout = QHBoxLayout(session_chip)
+        chip_layout.setContentsMargins(12, 0, 14, 0)
+        chip_layout.setSpacing(8)
+        lbl_session_icon = QLabel()
+        lbl_session_icon.setPixmap(qta.icon("fa5s.cash-register", color="#0f8f83").pixmap(22, 22))
+        lbl_caisse = QLabel(f"Caisse: {self.session_info['location_name']}")
+        lbl_caisse.setStyleSheet("font-size: 16px; font-weight: 800;")
+        chip_layout.addWidget(lbl_session_icon)
+        chip_layout.addWidget(lbl_caisse)
+        h_lay.addWidget(session_chip)
         h_lay.addStretch()
 
-        for text, color, slot in [
-            (" 🔄 Actualiser",        "#3498db", self.refresh_data),
-            (" + Nouvel Article",     "#27ae60", self.open_quick_add_product),
-            (" Audit (Caisse)",       "#e67e22", self.perform_audit),
-            (" Ventes & Versements",  "#8e44ad", self.open_daily_sales),
-            (" Fermer Session",       "#c0392b", self.request_close),
+        for name, tooltip, icon_name, color, slot in [
+            ("refresh", "Actualiser les donnees", "fa5s.sync-alt", "#3498db", self.refresh_data),
+            ("quick_add", "Ajouter rapidement un article", "fa5s.plus-circle", "#27ae60", self.open_quick_add_product),
+            ("audit", "Audit de caisse", "fa5s.clipboard-check", "#e67e22", self.perform_audit),
+            ("daily_sales", "Ventes et versements du jour", "fa5s.receipt", "#8e44ad", self.open_daily_sales),
+            ("close", "Fermer la session", "fa5s.power-off", "#c0392b", self.request_close),
         ]:
-            btn = QPushButton(text)
-            apply_touch_button_defaults(btn)
-            btn.setStyleSheet(
-                f"background-color: {color}; color: white; font-weight: bold; "
-                f"border-radius: 6px; padding: 0 20px; font-size: 15px;"
+            h_lay.addWidget(
+                POSUIBuilder._pos_icon_button(
+                    self,
+                    icon_name,
+                    tooltip,
+                    color,
+                    slot,
+                    object_name=f"btn_pos_top_{name}",
+                )
             )
-            btn.clicked.connect(slot)
-            h_lay.addWidget(btn)
-            h_lay.addSpacing(15)
 
         main_layout.addWidget(header)
 
@@ -106,36 +214,26 @@ class POSUIBuilder:
         self.btn_select_client.clicked.connect(self.open_client_selection_dialog)
         client_btns_layout.addWidget(self.btn_select_client)
 
-        self.btn_add_versement = QPushButton(" + Versement Libre")
-        self.btn_add_versement.setIcon(qta.icon("fa5s.wallet", color="white"))
-        apply_touch_button_defaults(self.btn_add_versement)
-        self.btn_add_versement.setStyleSheet("""
-            QPushButton {
-                font-size: 16px; font-weight: bold; color: white;
-                background-color: #27ae60; border-radius: 8px; padding: 0 15px;
-            }
-            QPushButton:hover { background-color: #2ecc71; }
-        """)
-        self.btn_add_versement.setCursor(Qt.PointingHandCursor)
-        self.btn_add_versement.setToolTip("Enregistrer une avance libre pour le client selectionne")
-        self.btn_add_versement.clicked.connect(self.add_client_versement)
+        self.btn_add_versement = POSUIBuilder._pos_filled_icon_button(
+            self,
+            "fa5s.wallet",
+            "Versement libre",
+            "#27ae60",
+            self.add_client_versement,
+            object_name="btn_pos_free_versement",
+        )
         client_btns_layout.addWidget(self.btn_add_versement)
-        client_btns_layout.addStretch()
 
-        # تعديل مقترح في pos_ui_builder.py
-        self.btn_advanced_payment = QPushButton(" + Versement Produit")
-        self.btn_advanced_payment.setIcon(qta.icon("fa5s.hand-holding-usd", color="white"))
-        apply_touch_button_defaults(self.btn_advanced_payment)
-        self.btn_advanced_payment.setStyleSheet("""
-            QPushButton {
-                font-size: 16px; font-weight: bold; color: white;
-                background-color: #8e44ad; border-radius: 8px; padding: 0 15px;
-            }
-            QPushButton:hover { background-color: #9b59b6; }
-        """)
-        self.btn_advanced_payment.setToolTip("Enregistrer un versement lie a un produit du panier")
-        self.btn_advanced_payment.clicked.connect(self.open_advanced_payment_dialog)
+        self.btn_advanced_payment = POSUIBuilder._pos_filled_icon_button(
+            self,
+            "fa5s.hand-holding-usd",
+            "Versement produit",
+            "#8e44ad",
+            self.open_advanced_payment_dialog,
+            object_name="btn_pos_product_versement",
+        )
         client_btns_layout.addWidget(self.btn_advanced_payment)
+        client_btns_layout.addStretch()
 
         client_vbox.addLayout(client_header_lay) 
         client_vbox.addLayout(client_btns_layout)
