@@ -381,14 +381,12 @@ class POSUIBuilder:
         self.btn_multi_checkout = btn_multi
 
         for button in (btn_direct, btn_multi):
-            button.setFixedWidth(72)
-            button.setMinimumHeight(120)
-            button.setMaximumHeight(16777215)
-            button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
-            button.setIconSize(QSize(32, 32))
+            button.setFixedSize(120, 120)
+            button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            button.setIconSize(QSize(36, 36))
 
-        btns_layout.addWidget(btn_direct)
-        btns_layout.addWidget(btn_multi)
+        btns_layout.addWidget(btn_direct, alignment=Qt.AlignVCenter)
+        btns_layout.addWidget(btn_multi, alignment=Qt.AlignVCenter)
         bottom_layout.addWidget(btns_frame)
 
         # Totals box
