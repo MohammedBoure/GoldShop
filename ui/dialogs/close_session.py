@@ -3,11 +3,11 @@
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QTableWidget, QTableWidgetItem,
     QHeaderView, QPushButton, QLineEdit, QHBoxLayout,
-    QMessageBox, QDoubleSpinBox, QLabel, QFrame, QAbstractSpinBox,
+    QMessageBox, QDoubleSpinBox, QLabel, QAbstractSpinBox,
     QApplication
 )
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QFont
 import qtawesome as qta
 
 # 🟢 استدعاء لوحة المفاتيح الافتراضية
@@ -18,6 +18,7 @@ from ui.touch_design import (
     apply_touch_input_defaults,
     apply_touch_table_defaults,
 )
+from ui.dialog_theme import apply_dialog_theme
 from ui.widgets.finance.finance_touch_helpers import (
     build_close_session_summary,
     confirm_finance_summary,
@@ -26,7 +27,8 @@ from ui.widgets.finance.finance_touch_helpers import (
 class CloseSessionDialog(QDialog):
     def __init__(self, manager, session_id, current_user_role, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Clôture de Session (Remise de Caisse)")
+        self.setObjectName("closeSessionDialog")
+        self.setWindowTitle("Cloture de Session (Remise de Caisse)")
 
         self.manager = manager
         self.session_id = session_id
@@ -36,10 +38,9 @@ class CloseSessionDialog(QDialog):
         # 🟢 جعل الحجم متجاوباً مع الشاشات الصغيرة (لا يتجاوز 50% من الارتفاع)
         screen = QApplication.primaryScreen().availableGeometry()
         w = min(700, int(screen.width() * 0.95))
-        h = min(650, int(screen.height() * 0.75))
+        h = max(360, min(600, int(screen.height() * 0.58)))
         self.resize(w, h)
-
-        self.setStyleSheet("QDialog { background-color: #f8f9fa; }")
+        self.setMaximumHeight(h)
 
         # استخراج رقم الصندوق (Location ID) من الواجهة الأم (POS)
         self.location_id = 1
@@ -57,15 +58,80 @@ class CloseSessionDialog(QDialog):
             except:
                 self.expected_totals[c['id']] = 0.0
 
+        self.count_spinboxes = {}
+        self.count_numpad_buttons = []
+        self.btn_numpad = None
         self.init_ui()
+        apply_dialog_theme(self, parent=parent, object_name=self.objectName(), extra_stylesheet=self._dialog_stylesheet())
 
     # 🟢 إجبار النافذة على التموضع في أعلى الشاشة تماماً
     def showEvent(self, event):
         super().showEvent(event)
-        screen_geom = QApplication.primaryScreen().availableGeometry()
-        x = (screen_geom.width() - self.width()) // 2
-        y = (screen_geom.height() - self.height()) // 2
+        self._fit_to_screen_top()
+
+    def _fit_to_screen_top(self):
+        screen = QApplication.primaryScreen()
+        if screen is None:
+            return
+        screen_geom = screen.availableGeometry()
+        x = screen_geom.x() + max(0, (screen_geom.width() - self.width()) // 2)
+        y = screen_geom.y() + 8
         self.move(x, y)
+
+    def _dialog_stylesheet(self):
+        return """
+        QDialog#closeSessionDialog QLabel#closeSessionTitle {
+            font-size: 18px;
+            font-weight: 800;
+            color: #c0392b;
+            margin-bottom: 4px;
+        }
+        QDialog#closeSessionDialog QTableWidget {
+            font-size: 15px;
+        }
+        QDialog#closeSessionDialog QHeaderView::section {
+            min-height: 38px;
+            padding: 6px;
+            border-bottom: 1px solid #cbd5df;
+        }
+        QDialog#closeSessionDialog QLineEdit#closeSessionNotes {
+            font-size: 14px;
+            padding: 5px 8px;
+        }
+        QDialog#closeSessionDialog QDoubleSpinBox#closeSessionCountSpin {
+            font-weight: 800;
+            font-size: 16px;
+            margin: 2px;
+        }
+        QDialog#closeSessionDialog QPushButton#btn_close_session_count_numpad {
+            min-width: 54px;
+            max-width: 54px;
+            padding: 0;
+            background: #34495e;
+            color: #ffffff;
+            border-color: #34495e;
+        }
+        QDialog#closeSessionDialog QPushButton#btn_close_session_count_numpad:hover,
+        QDialog#closeSessionDialog QPushButton#btn_close_session_keyboard:hover {
+            background: #2c3e50;
+            border-color: #2c3e50;
+        }
+        QDialog#closeSessionDialog QPushButton#btn_close_session_keyboard {
+            background: #34495e;
+            color: #ffffff;
+            border-color: #34495e;
+        }
+        QDialog#closeSessionDialog QPushButton#btn_close_session_confirm {
+            background: #27ae60;
+            color: #ffffff;
+            border-color: #27ae60;
+        }
+        QDialog#closeSessionDialog QPushButton#btn_close_session_confirm[warning="true"] {
+            background: #e67e22;
+            color: #ffffff;
+            border-color: #e67e22;
+        }
+        """
 
     # 🟢 دوال التحكم في الكيبورد
     def show_virtual_keyboard(self):
@@ -78,27 +144,46 @@ class CloseSessionDialog(QDialog):
         if self.vkb and self.vkb.isVisible():
             self.vkb.close()
 
-    def open_count_numpad(self):
-        row = self.table.currentRow()
-        if row < 0 and self.table.rowCount() > 0:
-            row = 0
-            self.table.selectRow(row)
-        spin = self.table.cellWidget(row, 2) if row >= 0 else None
+    def open_count_numpad(self, target_spin=None, title="Montant compte"):
+        spin = target_spin
+        if spin is None:
+            row = self.table.currentRow()
+            if row < 0 and self.table.rowCount() > 0:
+                row = 0
+                self.table.selectRow(row)
+            spin = self.table.cellWidget(row, 2) if row >= 0 else None
         if spin is None:
             QMessageBox.information(
                 self,
-                "Pavé numérique",
-                "Selectionnez une ligne de devise, puis touchez le bouton du pavé numérique.",
+                "Pave numerique",
+                "Selectionnez une ligne de devise, puis touchez le bouton du pave numerique.",
             )
             return
         self.close_keyboard()
         pad = VirtualNumpad(
-            "Montant compte",
+            title,
             mode="direct",
             target_widget=spin,
             parent=self,
         )
         pad.exec()
+
+    def _make_count_numpad_button(self, spin, currency_code):
+        button = QPushButton()
+        button.setObjectName("btn_close_session_count_numpad")
+        button.setToolTip("Pave numerique")
+        button.setAccessibleName(f"Pave numerique {currency_code}")
+        button.setIcon(qta.icon("fa5s.calculator", color="white"))
+        button.setCursor(Qt.PointingHandCursor)
+        button.setFixedWidth(58)
+        apply_touch_button_defaults(button)
+        button.clicked.connect(
+            lambda _checked=False, target=spin, code=currency_code: self.open_count_numpad(
+                target,
+                f"Montant compte - {code}",
+            )
+        )
+        return button
 
     def accept(self):
         self.close_keyboard()
@@ -114,15 +199,21 @@ class CloseSessionDialog(QDialog):
 
         # --- Titre ---
         lbl_title = QLabel("Journal de Caisse - Fermeture")
-        lbl_title.setStyleSheet("font-size: 18px; font-weight: bold; color: #c0392b; margin-bottom: 5px;")
+        lbl_title.setObjectName("closeSessionTitle")
         lbl_title.setAlignment(Qt.AlignCenter)
         layout.addWidget(lbl_title)
 
         # --- Tableau des Devises ---
         self.table = QTableWidget()
-        self.table.setColumnCount(4)
-        self.table.setHorizontalHeaderLabels(["Devise", "Théorique", "Réel (Compté)", "Écart"])
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.table.setColumnCount(5)
+        self.table.setHorizontalHeaderLabels(["Devise", "Théorique", "Réel (Compté)", "", "Écart"])
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(1, QHeaderView.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.Stretch)
+        header.setSectionResizeMode(3, QHeaderView.Fixed)
+        header.setSectionResizeMode(4, QHeaderView.Stretch)
+        header.resizeSection(3, 64)
         self.table.verticalHeader().setVisible(False)
 
         # ارتفاع متناسب لتسهيل اللمس دون أخذ مساحة كبيرة جداً
@@ -130,23 +221,18 @@ class CloseSessionDialog(QDialog):
         self.table.setAlternatingRowColors(True)
         apply_touch_table_defaults(self.table)
 
-        self.table.setStyleSheet("""
-            QTableWidget { border: 1px solid #dcdde1; font-size: 15px; background-color: white; border-radius: 5px; }
-            QHeaderView::section { background-color: #ecf0f1; font-weight: bold; padding: 8px; border-bottom: 2px solid #c0392b; color: #2c3e50; }
-        """)
-        layout.addWidget(self.table)
+        layout.addWidget(self.table, stretch=1)
 
         self.load_currencies()
 
         # --- Notes ---
         note_layout = QHBoxLayout()
         note_lbl = QLabel("Note :")
-        note_lbl.setStyleSheet("font-weight: bold; color: #2c3e50; font-size: 14px;")
 
         self.txt_notes = QLineEdit()
+        self.txt_notes.setObjectName("closeSessionNotes")
         self.txt_notes.setPlaceholderText("Justification des écarts...")
         self.txt_notes.setFixedHeight(40)
-        self.txt_notes.setStyleSheet("border: 1px solid #bdc3c7; border-radius: 4px; padding: 5px; font-size: 14px; background-color: white;")
 
         apply_touch_input_defaults(self.txt_notes)
 
@@ -159,52 +245,46 @@ class CloseSessionDialog(QDialog):
         btn_box.setSpacing(10)
 
         self.btn_cancel = QPushButton("Annuler")
+        self.btn_cancel.setObjectName("btn_close_session_cancel")
         self.btn_cancel.setCursor(Qt.PointingHandCursor)
         self.btn_cancel.setFixedHeight(45)
-        self.btn_cancel.setStyleSheet("background-color: #95a5a6; color: white; font-weight: bold; padding: 10px; border-radius: 5px; font-size: 14px;")
         self.btn_cancel.clicked.connect(self.reject)
         apply_touch_button_defaults(self.btn_cancel)
 
         # 🟢 زر فتح الكيبورد
-        self.btn_kb = QPushButton("⌨️ Clavier")
+        self.btn_kb = QPushButton("Clavier")
+        self.btn_kb.setObjectName("btn_close_session_keyboard")
+        self.btn_kb.setIcon(qta.icon("fa5s.keyboard", color="white"))
         self.btn_kb.setCursor(Qt.PointingHandCursor)
         self.btn_kb.setFixedHeight(45)
-        self.btn_kb.setStyleSheet("background-color: #34495e; color: white; font-weight: bold; padding: 10px; border-radius: 5px; font-size: 14px;")
         self.btn_kb.clicked.connect(self.show_virtual_keyboard)
         apply_touch_button_defaults(self.btn_kb)
 
-        self.btn_numpad = QPushButton("Pavé numérique")
-        self.btn_numpad.setCursor(Qt.PointingHandCursor)
-        self.btn_numpad.setFixedHeight(45)
-        self.btn_numpad.setStyleSheet("background-color: #2c3e50; color: white; font-weight: bold; padding: 10px; border-radius: 5px; font-size: 14px;")
-        self.btn_numpad.clicked.connect(self.open_count_numpad)
-        apply_touch_button_defaults(self.btn_numpad)
-
-        self.btn_confirm = QPushButton("Valider Clôture")
+        self.btn_confirm = QPushButton("Valider Cloture")
+        self.btn_confirm.setObjectName("btn_close_session_confirm")
         self.btn_confirm.setIcon(qta.icon("fa5s.check-circle", color="white"))
         self.btn_confirm.setCursor(Qt.PointingHandCursor)
         self.btn_confirm.setFixedHeight(45)
-        self.btn_confirm.setStyleSheet("""
-            QPushButton { background-color: #27ae60; color: white; font-weight: bold; padding: 10px; border-radius: 5px; font-size: 14px; }
-            QPushButton:hover { background-color: #219150; }
-        """)
+        self.btn_confirm.setProperty("warning", False)
         self.btn_confirm.clicked.connect(self.validate_and_accept)
         apply_touch_button_defaults(self.btn_confirm, primary=True)
 
         btn_box.addWidget(self.btn_cancel)
         btn_box.addWidget(self.btn_kb)
-        btn_box.addWidget(self.btn_numpad)
         btn_box.addWidget(self.btn_confirm, stretch=1)
         layout.addLayout(btn_box)
 
     def load_currencies(self):
         self.table.setRowCount(len(self.currencies))
+        self.count_spinboxes.clear()
+        self.count_numpad_buttons.clear()
         for i, curr in enumerate(self.currencies):
             c_id = curr['id']
             expected = self.expected_totals.get(c_id, 0.0)
+            currency_code = str(curr.get('code') or "")
 
             # 1. Devise (Code)
-            item_code = QTableWidgetItem(f"{curr['code']}")
+            item_code = QTableWidgetItem(f"{currency_code}")
             item_code.setTextAlignment(Qt.AlignCenter)
             item_code.setFlags(Qt.ItemIsEnabled)
             font = QFont(); font.setBold(True); item_code.setFont(font)
@@ -214,7 +294,6 @@ class CloseSessionDialog(QDialog):
             item_exp = QTableWidgetItem(f"{expected:,.2f}")
             item_exp.setTextAlignment(Qt.AlignCenter)
             item_exp.setFlags(Qt.ItemIsEnabled)
-            item_exp.setBackground(QColor("#f1f3f4"))
             self.table.setItem(i, 1, item_exp)
 
             # 3. Réel (SpinBox)
@@ -224,27 +303,27 @@ class CloseSessionDialog(QDialog):
             spin.setButtonSymbols(QAbstractSpinBox.NoButtons)
             spin.setValue(expected)
             spin.setAlignment(Qt.AlignCenter)
-
-            spin.setStyleSheet("""
-                QDoubleSpinBox {
-                    font-weight: bold; font-size: 16px; color: #2c3e50;
-                    background-color: white; border: 2px solid #bdc3c7;
-                    border-radius: 6px; margin: 4px;
-                }
-                QDoubleSpinBox:focus { border: 2px solid #3498db; background-color: #f1f8ff; }
-            """)
+            spin.setObjectName("closeSessionCountSpin")
 
             spin.setProperty("expected", expected)
             spin.setProperty("curr_id", c_id)
             apply_touch_input_defaults(spin)
             spin.valueChanged.connect(self.update_diff)
             self.table.setCellWidget(i, 2, spin)
+            self.count_spinboxes[c_id] = spin
+
+            btn_numpad = self._make_count_numpad_button(spin, currency_code)
+            self.count_numpad_buttons.append(btn_numpad)
+            if self.btn_numpad is None:
+                self.btn_numpad = btn_numpad
+            self.table.setCellWidget(i, 3, btn_numpad)
 
             # 4. Écart (Label)
             lbl_diff = QLabel("0.00")
+            lbl_diff.setObjectName("closeSessionDiff")
             lbl_diff.setAlignment(Qt.AlignCenter)
             lbl_diff.setStyleSheet("color: #27ae60; font-weight: bold; font-size: 15px;")
-            self.table.setCellWidget(i, 3, lbl_diff)
+            self.table.setCellWidget(i, 4, lbl_diff)
 
     def update_diff(self):
         has_alert = False
@@ -254,7 +333,7 @@ class CloseSessionDialog(QDialog):
             val = spin.value()
             diff = val - expected
 
-            lbl = self.table.cellWidget(i, 3)
+            lbl = self.table.cellWidget(i, 4)
             lbl.setText(f"{diff:+,.2f}")
 
             if abs(diff) > 0.01:
@@ -266,11 +345,14 @@ class CloseSessionDialog(QDialog):
                 lbl.setStyleSheet("color: #27ae60; font-weight: bold; font-size: 15px;")
 
         if has_alert:
-            self.btn_confirm.setText("Clôturer avec Écart (Signaler)")
-            self.btn_confirm.setStyleSheet("background-color: #e67e22; color: white; font-weight: bold; padding: 10px; border-radius: 5px;")
+            self.btn_confirm.setText("Cloturer avec Ecart")
+            self.btn_confirm.setProperty("warning", True)
         else:
-            self.btn_confirm.setText("Valider Clôture")
-            self.btn_confirm.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; padding: 10px; border-radius: 5px;")
+            self.btn_confirm.setText("Valider Cloture")
+            self.btn_confirm.setProperty("warning", False)
+        self.btn_confirm.style().unpolish(self.btn_confirm)
+        self.btn_confirm.style().polish(self.btn_confirm)
+        self.btn_confirm.update()
 
     def validate_and_accept(self):
         has_diff = False

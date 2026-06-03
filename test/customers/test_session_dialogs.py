@@ -900,8 +900,20 @@ class TillAuditAndCloseDialogTests(QtWidgetTestCase):
     def test_close_session_returns_physical_counts_and_requires_confirmation_for_gap(self):
         dialog = CloseSessionDialog(self._manager(), 10, "Sales", self._pos_parent())
         self.addCleanup(dialog.close)
+        dialog._fit_to_screen_top()
+        screen = QApplication.primaryScreen()
+        if screen is not None:
+            self.assertEqual(dialog.y(), screen.availableGeometry().y() + 8)
+        self.assertEqual(dialog.table.columnCount(), 5)
         self.assertGreaterEqual(dialog.btn_numpad.minimumHeight(), TOUCH_BUTTON_HEIGHT)
+        self.assertEqual(len(dialog.count_numpad_buttons), dialog.table.rowCount())
         spin = dialog.table.cellWidget(0, 2)
+        pad = MagicMock()
+        with patch("ui.dialogs.close_session.VirtualNumpad", return_value=pad) as pad_type:
+            dialog.count_numpad_buttons[0].click()
+        pad_type.assert_called_once()
+        self.assertIs(pad_type.call_args.kwargs["target_widget"], spin)
+        pad.exec.assert_called_once_with()
         spin.setValue(75.0)
         dialog.txt_notes.setText("counted")
         dialog.accept = MagicMock()
