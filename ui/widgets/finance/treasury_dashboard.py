@@ -4,12 +4,26 @@ from PySide6.QtWidgets import (
     QDialog, QTableWidget, QTableWidgetItem, QHeaderView
 )
 from PySide6.QtCore import Qt, QSize
-from PySide6.QtGui import QColor, QFont, QIcon
+from PySide6.QtGui import QColor, QFont, QIcon, QPalette
 import qtawesome as qta
 from ui.deferred_loading import defer_initial_load
 from .transfer_dialog import TransferDialog
 
 from .balance_details_dialog import BalanceDetailsDialog
+
+
+def _theme_colors(widget):
+    palette = widget.palette()
+    return {
+        "window": palette.color(QPalette.Window).name(),
+        "surface": palette.color(QPalette.Base).name(),
+        "surface_alt": palette.color(QPalette.AlternateBase).name(),
+        "text": palette.color(QPalette.WindowText).name(),
+        "muted": palette.color(QPalette.PlaceholderText).name(),
+        "border": palette.color(QPalette.Mid).name(),
+        "highlight": palette.color(QPalette.Highlight).name(),
+        "is_dark": palette.color(QPalette.Window).lightness() < 128,
+    }
 
 
 class TreasuryCard(QFrame):
@@ -24,10 +38,14 @@ class TreasuryCard(QFrame):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         
         is_safe = location_data['type'] == 'SAFE'
+        colors = _theme_colors(self)
         
-        bg_color = "white"
-        border_color = "#e0e0e0"
-        accent_color = "#2c3e50" if is_safe else "#16a085"
+        bg_color = colors["surface"]
+        hover_bg = colors["surface_alt"]
+        border_color = colors["border"]
+        accent_color = "#34495e" if is_safe else "#16a085"
+        if colors["is_dark"]:
+            accent_color = "#243241" if is_safe else "#0f766e"
         icon_name = "fa5s.shield-alt" if is_safe else "fa5s.cash-register"
         type_label = "COFFRE FORT" if is_safe else "CAISSE"
         
@@ -40,13 +58,14 @@ class TreasuryCard(QFrame):
             }}
             TreasuryCard:hover {{
                 border: 1px solid {accent_color};
-                background-color: #fcfcfc;
+                background-color: {hover_bg};
             }}
         """)
         
         from PySide6.QtWidgets import QGraphicsDropShadowEffect
         shadow = QGraphicsDropShadowEffect()
-        shadow.setBlurRadius(10); shadow.setOffset(0, 3); shadow.setColor(QColor(0,0,0,20))
+        shadow_opacity = 55 if colors["is_dark"] else 20
+        shadow.setBlurRadius(10); shadow.setOffset(0, 3); shadow.setColor(QColor(0,0,0,shadow_opacity))
         self.setGraphicsEffect(shadow)
         
         layout = QVBoxLayout(self)
@@ -105,7 +124,7 @@ class TreasuryCard(QFrame):
             row.setContentsMargins(0, 0, 0, 0)
             
             curr_font = "bold" if bal['code'] == 'DZD' else "600"
-            curr_color = "#2c3e50" if bal['code'] == 'DZD' else "#7f8c8d"
+            curr_color = colors["text"] if bal['code'] == 'DZD' else colors["muted"]
             
             lbl_code = QLabel(bal['code'])
             lbl_code.setStyleSheet(f"color: {curr_color}; font-weight: {curr_font}; font-size: 15px; border: none;")
@@ -113,9 +132,9 @@ class TreasuryCard(QFrame):
             amt_val = bal['amount']
             amt_str = f"{amt_val:,.2f}"
             
-            amt_color = "#27ae60"
-            if amt_val < 0: amt_color = "#c0392b"
-            elif amt_val == 0: amt_color = "#bdc3c7"
+            amt_color = "#58d68d" if colors["is_dark"] else "#27ae60"
+            if amt_val < 0: amt_color = "#ff7b72" if colors["is_dark"] else "#c0392b"
+            elif amt_val == 0: amt_color = colors["muted"]
             
             lbl_amt = QLabel(amt_str)
             lbl_amt.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -136,13 +155,13 @@ class TreasuryCard(QFrame):
             # فاصل أنيق
             line = QFrame()
             line.setFixedHeight(1)
-            line.setStyleSheet("background-color: #f0f0f0; border: none;")
+            line.setStyleSheet(f"background-color: {colors['border']}; border: none;")
             c_layout.addWidget(line)
 
         if not has_balance:
             lbl_empty = QLabel("Aucun solde")
             lbl_empty.setAlignment(Qt.AlignCenter)
-            lbl_empty.setStyleSheet("color: #bdc3c7; font-size: 12px; font-style: italic; margin-top: 10px; border: none;")
+            lbl_empty.setStyleSheet(f"color: {colors['muted']}; font-size: 12px; font-style: italic; margin-top: 10px; border: none;")
             c_layout.addWidget(lbl_empty)
 
         layout.addWidget(content)
@@ -154,27 +173,30 @@ class TreasuryCard(QFrame):
         return symbol == 'g' or code in {'OR', 'ARG', 'OC'}
 
     def _build_details_button(self, location_id, currency_id, currency_code):
-        btn_details = QPushButton("Détails")
+        colors = _theme_colors(self)
+        btn_details = QPushButton()
         btn_details.setObjectName("btn_gram_balance_details")
-        btn_details.setIcon(qta.icon("fa5s.balance-scale", color="#1f6f8b"))
-        btn_details.setIconSize(QSize(20, 20))
+        btn_details.setIcon(qta.icon("fa5s.eye", color=colors["muted"]))
+        btn_details.setIconSize(QSize(18, 18))
         btn_details.setCursor(Qt.PointingHandCursor)
         btn_details.setToolTip("Voir le stock physique et les lots titrés")
-        btn_details.setStyleSheet("""
-            QPushButton {
-                background-color: #eef8fb;
-                color: #1f6f8b;
-                border: 1px solid #b9dce8;
-                border-radius: 8px;
-                padding: 0 10px;
-                font-size: 13px;
-                font-weight: bold;
-            }
-            QPushButton:hover { background-color: #d7eef5; border-color: #7fb8c9; }
-            QPushButton:pressed { background-color: #c4e4ee; }
+        btn_details.setStyleSheet(f"""
+            QPushButton {{
+                background-color: transparent;
+                border: 1px solid transparent;
+                border-radius: 20px;
+                padding: 0;
+            }}
+            QPushButton:hover {{
+                background-color: {colors["surface_alt"]};
+                border-color: {colors["border"]};
+            }}
+            QPushButton:pressed {{
+                background-color: {colors["highlight"]};
+                border-color: {colors["highlight"]};
+            }}
         """)
-        btn_details.setMinimumSize(104, 48)
-        btn_details.setMaximumHeight(52)
+        btn_details.setFixedSize(42, 42)
         btn_details.clicked.connect(
             lambda checked=False, l_id=location_id, c_id=currency_id, c_code=currency_code:
             self.show_balance_details(l_id, c_id, c_code)
@@ -194,22 +216,23 @@ class TreasuryDashboard(QWidget):
         self.init_ui()
 
     def init_ui(self):
+        colors = _theme_colors(self)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         
         top_bar = QFrame()
         top_bar.setFixedHeight(70)
-        top_bar.setStyleSheet("background-color: white; border-bottom: 1px solid #dcdde1;")
+        top_bar.setStyleSheet(f"background-color: {colors['surface']}; border-bottom: 1px solid {colors['border']};")
         
         tb_layout = QHBoxLayout(top_bar)
         tb_layout.setContentsMargins(20, 10, 20, 10)
         
         titles = QVBoxLayout()
         lbl_main = QLabel("Trésorerie Globale")
-        lbl_main.setStyleSheet("font-size: 20px; font-weight: 800; color: #2c3e50;")
+        lbl_main.setStyleSheet(f"font-size: 20px; font-weight: 800; color: {colors['text']};")
         lbl_sub = QLabel("Vue d'ensemble des soldes par emplacement")
-        lbl_sub.setStyleSheet("font-size: 12px; color: #7f8c8d;")
+        lbl_sub.setStyleSheet(f"font-size: 12px; color: {colors['muted']};")
         titles.addWidget(lbl_main)
         titles.addWidget(lbl_sub)
         
@@ -229,15 +252,15 @@ class TreasuryDashboard(QWidget):
         btn_transfer.clicked.connect(self.open_transfer_dialog)
         
         btn_refresh = QPushButton()
-        btn_refresh.setIcon(qta.icon("fa5s.sync-alt", color="#7f8c8d"))
+        btn_refresh.setIcon(qta.icon("fa5s.sync-alt", color=colors["muted"]))
         btn_refresh.setToolTip("Actualiser")
         btn_refresh.setCursor(Qt.PointingHandCursor)
         btn_refresh.setFixedSize(35, 35)
-        btn_refresh.setStyleSheet("""
-            QPushButton {
-                background-color: #f1f2f6; border-radius: 17px; border: 1px solid #dcdde1;
-            }
-            QPushButton:hover { background-color: #dfe4ea; }
+        btn_refresh.setStyleSheet(f"""
+            QPushButton {{
+                background-color: {colors['surface_alt']}; border-radius: 17px; border: 1px solid {colors['border']};
+            }}
+            QPushButton:hover {{ background-color: {colors['highlight']}; }}
         """)
         btn_refresh.clicked.connect(self.load_data)
         
@@ -249,9 +272,10 @@ class TreasuryDashboard(QWidget):
         
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setStyleSheet("background-color: #f8f9fa; border: none;")
+        scroll.setStyleSheet(f"background-color: {colors['window']}; border: none;")
         
         self.content_widget = QWidget()
+        self.content_widget.setStyleSheet(f"background-color: {colors['window']};")
         self.main_content_layout = QVBoxLayout(self.content_widget)
         self.main_content_layout.setContentsMargins(20, 20, 20, 20)
         self.main_content_layout.setSpacing(25)
@@ -272,12 +296,15 @@ class TreasuryDashboard(QWidget):
         
         try:
             locations_data = self.manager.treasury.get_all_balances()
+            colors = _theme_colors(self)
+            safe_section_color = colors["text"] if colors["is_dark"] else "#2c3e50"
+            register_section_color = "#35d0bd" if colors["is_dark"] else "#16a085"
             
             safes = [l for l in locations_data if l['type'] == 'SAFE']
             registers = [l for l in locations_data if l['type'] == 'REGISTER']
             
             if safes:
-                self.add_section_header("Coffres Forts & Réserves", "fa5s.shield-alt", "#2c3e50")
+                self.add_section_header("Coffres Forts & Réserves", "fa5s.shield-alt", safe_section_color)
                 self.add_cards_grid(safes)
                 
             if safes and registers:
@@ -286,7 +313,7 @@ class TreasuryDashboard(QWidget):
                 self.main_content_layout.addWidget(spacer)
 
             if registers:
-                self.add_section_header("Points de Vente (Caisses)", "fa5s.cash-register", "#16a085")
+                self.add_section_header("Points de Vente (Caisses)", "fa5s.cash-register", register_section_color)
                 self.add_cards_grid(registers)
                 
             self.main_content_layout.addStretch()
@@ -296,7 +323,9 @@ class TreasuryDashboard(QWidget):
             logging.error(f"Error loading dashboard: {e}")
 
     def add_section_header(self, title, icon, color):
+        colors = _theme_colors(self)
         container = QWidget()
+        container.setStyleSheet("background-color: transparent;")
         h_lay = QHBoxLayout(container)
         h_lay.setContentsMargins(5, 0, 0, 5)
         h_lay.setSpacing(10)
@@ -310,7 +339,7 @@ class TreasuryDashboard(QWidget):
         line = QFrame()
         line.setFrameShape(QFrame.HLine)
         line.setFrameShadow(QFrame.Sunken)
-        line.setStyleSheet("color: #dcdde1;")
+        line.setStyleSheet(f"color: {colors['border']}; background-color: {colors['border']};")
         
         h_lay.addWidget(lbl_icon)
         h_lay.addWidget(lbl_title)
@@ -320,6 +349,7 @@ class TreasuryDashboard(QWidget):
 
     def add_cards_grid(self, locations):
         grid_widget = QWidget()
+        grid_widget.setStyleSheet("background-color: transparent;")
         grid = QGridLayout(grid_widget)
         grid.setContentsMargins(0, 10, 0, 10)
         grid.setSpacing(15)

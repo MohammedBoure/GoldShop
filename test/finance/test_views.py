@@ -636,10 +636,11 @@ class TreasuryDashboardTests(QtWidgetTestCase):
         self.assertEqual(len(detail_buttons), 2)
         for button in detail_buttons:
             self.assertEqual(button.toolTip(), "Voir le stock physique et les lots titrés")
-            self.assertGreaterEqual(button.minimumWidth(), 96)
-            self.assertGreaterEqual(button.maximumHeight(), 48)
-            self.assertGreaterEqual(button.iconSize().height(), 20)
-            self.assertIn("padding: 0 10px", button.styleSheet())
+            self.assertEqual(button.text(), "")
+            self.assertGreaterEqual(button.minimumWidth(), 42)
+            self.assertEqual(button.maximumHeight(), 42)
+            self.assertGreaterEqual(button.iconSize().height(), 18)
+            self.assertIn("background-color: transparent", button.styleSheet())
 
     def test_empty_or_failed_dashboard_data_does_not_raise(self):
         dashboard, manager = self.make_dashboard()
