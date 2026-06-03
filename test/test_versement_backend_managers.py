@@ -609,6 +609,7 @@ class VersementBackendManagerTests(unittest.TestCase):
                     "total_weight": 10,
                     "paid_weight": 10,
                 },
+                [],
                 [{
                     "id": 6,
                     "inventory_id": 3,
@@ -635,6 +636,37 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertIn("ClientFactureDocumentSequence", queries)
         self.assertNotIn("ClientVersementDocumentSequence", queries)
         self.assertNotIn("ClientVersementReceiptSequence", queries)
+        self.assertEqual(conn.commits, 1)
+
+    def test_completed_versement_reuses_existing_source_facture(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "id": 41,
+                    "client_id": 9,
+                    "versement_type": "VERSEMENT_PRODUIT",
+                    "linked_sale_id": None,
+                    "total_amount": 1000,
+                    "paid_amount": 1000,
+                    "total_weight": 10,
+                    "paid_weight": 10,
+                },
+                {"id": 55},
+            ],
+            lastrowid=99,
+        )
+        conn = FakeConnection(cursor)
+        writer = SaleWriter(FakeDB(conn))
+
+        ok, sale_id = writer.create_facture_from_versement(41)
+
+        queries = self._queries(cursor)
+        self.assertTrue(ok)
+        self.assertEqual(sale_id, 55)
+        self.assertIn("WHERE source_versement_id = %s", queries)
+        self.assertIn("UPDATE ClientVersements", queries)
+        self.assertNotIn("INSERT INTO Sales", queries)
+        self.assertNotIn("ClientFactureDocumentSequence", queries)
         self.assertEqual(conn.commits, 1)
 
     def test_reader_returns_top_level_versement_with_internal_payments(self):

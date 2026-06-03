@@ -222,6 +222,28 @@ class SaleWriter:
                 conn.rollback()
                 return False, "Un versement libre ne cree pas de facture directement."
 
+            cursor.execute("""
+                SELECT id
+                FROM Sales
+                WHERE source_versement_id = %s
+                ORDER BY sale_date DESC, id DESC
+                LIMIT 1
+                FOR UPDATE
+            """, (versement_id,))
+            existing_sale = cursor.fetchone()
+            if existing_sale:
+                existing_sale_id = existing_sale.get("id")
+                cursor.execute("""
+                    UPDATE ClientVersements
+                    SET linked_sale_id = %s,
+                        status = 'INVOICED',
+                        invoiced_at = COALESCE(invoiced_at, NOW()),
+                        updated_at = NOW()
+                    WHERE id = %s
+                """, (existing_sale_id, versement_id))
+                conn.commit()
+                return True, existing_sale_id
+
             total_amount = float(versement.get("total_amount") or 0)
             paid_amount = float(versement.get("paid_amount") or 0)
             total_weight = float(versement.get("total_weight") or 0)

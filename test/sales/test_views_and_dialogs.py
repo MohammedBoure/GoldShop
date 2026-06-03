@@ -1549,6 +1549,8 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.assertEqual(dialog._reversible_versement_payments(), [])
         self.assertFalse(dialog.btn_reverse_payment.isHidden())
         self.assertFalse(dialog.btn_reverse_payment.isEnabled())
+        self.assertFalse(dialog.btn_create_facture.isVisible())
+        self.assertFalse(dialog.btn_create_facture.isEnabled())
 
     def test_receipt_request_preserves_sale_id_when_delegating_to_parent(self):
         parent = MagicMock()

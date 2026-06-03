@@ -1470,6 +1470,7 @@ class PaymentHistoryDialog(QDialog):
         if self.versement_id:
             is_open = str(self.sale_details.get("status") or "").upper() == "OPEN"
             versement_type = str(self.sale_details.get("versement_type") or "").upper()
+            has_facture_reference = self._has_facture_reference()
             reversible_count = len(self._reversible_versement_payments())
             can_reverse = bool(reversible_count and self._has_reverse_versement_backend())
             can_add_payment = (
@@ -1480,7 +1481,7 @@ class PaymentHistoryDialog(QDialog):
             can_create_facture = (
                 versement_type != VERSEMENT_LIBRE
                 and self._versement_is_complete()
-                and not self.sale_details.get("linked_sale_id")
+                and not has_facture_reference
             )
             self.btn_add_versement.setEnabled(can_add_payment)
             if versement_type == VERSEMENT_LIBRE:
@@ -1498,7 +1499,7 @@ class PaymentHistoryDialog(QDialog):
             )
             if can_reverse:
                 self.btn_reverse_payment.setToolTip("Afficher les paiements réversibles et annuler celui sélectionné.")
-            elif self.sale_details.get("linked_sale_id"):
+            elif has_facture_reference:
                 self.btn_reverse_payment.setToolTip("Une facture est déjà liée à ce versement.")
             else:
                 self.btn_reverse_payment.setToolTip("Aucun paiement interne réversible n'est disponible.")
@@ -1560,6 +1561,13 @@ class PaymentHistoryDialog(QDialog):
         context.update(extra)
         return context
 
+    def _has_facture_reference(self) -> bool:
+        return bool(
+            _positive_int(self.sale_details.get("linked_sale_id"))
+            or _positive_int(self.sale_details.get("source_facture_sale_id"))
+            or str(self.sale_details.get("facture_number") or "").strip()
+        )
+
     def _reversible_versement_payments(self) -> list[dict]:
         self._last_reversal_diagnostics = []
         if not self.versement_id:
@@ -1577,11 +1585,7 @@ class PaymentHistoryDialog(QDialog):
                 **self._versement_reversal_context(blocker="blocked_status", blocked_status=status),
             )
             return []
-        if (
-            self.sale_details.get("linked_sale_id")
-            or self.sale_details.get("source_facture_sale_id")
-            or self.sale_details.get("facture_number")
-        ):
+        if self._has_facture_reference():
             _log_payment_history_event(
                 "info",
                 "Versement reversal scan blocked by linked facture",
@@ -1701,7 +1705,7 @@ class PaymentHistoryDialog(QDialog):
     def _create_facture_from_versement(self):
         if not self.versement_id:
             return
-        if self.sale_details.get("linked_sale_id"):
+        if self._has_facture_reference():
             QMessageBox.information(self, "Facture", "Une facture est deja liee a ce versement.")
             return
         if not self._versement_is_complete():
