@@ -20,6 +20,8 @@ class DailySalesDialog(QDialog, DailySalesUI, DailySalesActions):
         super().__init__(parent)
         self.manager = manager
         self.setWindowTitle("Historique des Factures & Versements")
+        self.setProperty("permission_scope_key", "nav_versement")
+        self.setProperty("permission_scope_label", "Versements et dettes")
         self.setWindowFlags(self.windowFlags() | Qt.WindowMaximizeButtonHint | Qt.WindowMinimizeButtonHint)
         self.vkb = None
         self.setStyleSheet("QDialog { background-color: #ffffff; }")

@@ -1341,6 +1341,7 @@ class UsersManagementView(QWidget):
             "import",
             "publish",
             "override",
+            "reverse",
         )
         return any(marker in folded for marker in markers)
 

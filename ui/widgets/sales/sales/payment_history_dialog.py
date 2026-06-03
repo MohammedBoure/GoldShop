@@ -49,6 +49,11 @@ from ui.tools.invoice_generator import (
 VERSEMENT_LIBRE = "VERSEMENT_LIBRE"
 VERSEMENT_PRODUIT = "VERSEMENT_PRODUIT"
 CREDIT_CLIENT = "CREDIT_CLIENT"
+PERM_VERSEMENT_VIEW = "versement_view"
+PERM_VERSEMENT_ADD = "act_versement_add"
+PERM_VERSEMENT_PRINT = "act_versement_print"
+PERM_VERSEMENT_CREATE_FACTURE = "act_versement_create_facture"
+PERM_VERSEMENT_REVERSE_PAYMENT = "act_versement_reverse_payment"
 logger = logging.getLogger("JEWELLERY_SYS")
 PRODUCT_PAYMENT_TYPES = {
     "ACOMPTE_PRODUIT",
@@ -360,6 +365,8 @@ class VersementEntryDialog(QDialog):
         self.btn_keyboard.clicked.connect(self.show_virtual_keyboard)
 
         self.btn_confirm = QPushButton("Enregistrer versement")
+        self.btn_confirm.setProperty("permission_key", PERM_VERSEMENT_ADD)
+        self.btn_confirm.setProperty("permission_label", "Ajouter paiement ou versement")
         apply_touch_button_defaults(self.btn_confirm, primary=True)
         self.btn_confirm.setIcon(qta.icon("fa5s.check", color="white"))
         self.btn_confirm.clicked.connect(self.accept)
@@ -704,6 +711,8 @@ class VersementPaymentEntryDialog(QDialog):
         apply_touch_button_defaults(btn_cancel)
         btn_cancel.clicked.connect(self.reject)
         btn_ok = QPushButton("Ajouter un paiement au versement")
+        btn_ok.setProperty("permission_key", PERM_VERSEMENT_ADD)
+        btn_ok.setProperty("permission_label", "Ajouter paiement ou versement")
         apply_touch_button_defaults(btn_ok, primary=True)
         btn_ok.clicked.connect(self.accept)
         buttons.addStretch()
@@ -819,6 +828,8 @@ class VersementPaymentReversalDialog(QDialog):
         self.btn_cancel.clicked.connect(self.reject)
 
         self.btn_confirm = QPushButton(" Annuler le paiement sélectionné")
+        self.btn_confirm.setProperty("permission_key", PERM_VERSEMENT_REVERSE_PAYMENT)
+        self.btn_confirm.setProperty("permission_label", "Annuler paiement de versement")
         self.btn_confirm.setIcon(qta.icon("fa5s.undo-alt", color="white"))
         apply_touch_button_defaults(self.btn_confirm, primary=True)
         self.btn_confirm.clicked.connect(self.accept)
@@ -949,6 +960,8 @@ class PaymentHistoryDialog(QDialog):
         self._last_reversal_diagnostics: list[dict] = []
 
         self.setObjectName("paymentHistoryDialog")
+        self.setProperty("permission_scope_key", "nav_versement")
+        self.setProperty("permission_scope_label", "Versements et dettes")
         self.resize(920, 680)
         self.setMinimumSize(760, 560)
         self._build_ui()
@@ -1032,22 +1045,30 @@ class PaymentHistoryDialog(QDialog):
         btn_layout = QHBoxLayout()
 
         self.btn_add_versement = QPushButton(" Ajouter versement")
+        self.btn_add_versement.setProperty("permission_key", PERM_VERSEMENT_ADD)
+        self.btn_add_versement.setProperty("permission_label", "Ajouter paiement ou versement")
         self.btn_add_versement.setIcon(qta.icon("fa5s.plus-circle", color="white"))
         apply_touch_button_defaults(self.btn_add_versement, primary=True)
         self.btn_add_versement.clicked.connect(self._open_add_versement_dialog)
 
         self.btn_print = QPushButton(" Imprimer / PDF")
+        self.btn_print.setProperty("permission_key", PERM_VERSEMENT_PRINT)
+        self.btn_print.setProperty("permission_label", "Imprimer Bon de Versement")
         self.btn_print.setIcon(qta.icon("fa5s.file-invoice-dollar"))
         apply_touch_button_defaults(self.btn_print)
         self.btn_print.clicked.connect(self.print_receipt_via_parent)
 
         self.btn_reverse_payment = QPushButton(" Annuler paiement")
+        self.btn_reverse_payment.setProperty("permission_key", PERM_VERSEMENT_REVERSE_PAYMENT)
+        self.btn_reverse_payment.setProperty("permission_label", "Annuler paiement de versement")
         self.btn_reverse_payment.setIcon(qta.icon("fa5s.undo-alt", color="white"))
         apply_touch_button_defaults(self.btn_reverse_payment)
         self.btn_reverse_payment.clicked.connect(self._open_reverse_versement_payment_dialog)
         self.btn_reverse_payment.hide()
 
         self.btn_create_facture = QPushButton(" Versement complet - creer facture")
+        self.btn_create_facture.setProperty("permission_key", PERM_VERSEMENT_CREATE_FACTURE)
+        self.btn_create_facture.setProperty("permission_label", "Creer facture depuis versement complet")
         self.btn_create_facture.setIcon(qta.icon("fa5s.file-invoice", color="white"))
         apply_touch_button_defaults(self.btn_create_facture, primary=True)
         self.btn_create_facture.clicked.connect(self._create_facture_from_versement)
@@ -1466,6 +1487,22 @@ class PaymentHistoryDialog(QDialog):
         else:
             self.lbl_empty.setText("Aucun versement libre n'est encore enregistre pour ce client.")
 
+    def _has_ui_permission(self, permission_key: str) -> bool:
+        permission_key = str(permission_key or "").strip()
+        if not permission_key:
+            return True
+        widget = self
+        while widget is not None:
+            checker = getattr(widget, "has_permission", None)
+            if callable(checker):
+                try:
+                    return bool(checker(permission_key))
+                except Exception:
+                    return False
+            parent_getter = getattr(widget, "parentWidget", None)
+            widget = parent_getter() if callable(parent_getter) else None
+        return True
+
     def _update_actions(self):
         if self.versement_id:
             is_open = str(self.sale_details.get("status") or "").upper() == "OPEN"
@@ -1483,12 +1520,15 @@ class PaymentHistoryDialog(QDialog):
                 and self._versement_is_complete()
                 and not has_facture_reference
             )
+            can_add_payment = can_add_payment and self._has_ui_permission(PERM_VERSEMENT_ADD)
+            can_reverse = can_reverse and self._has_ui_permission(PERM_VERSEMENT_REVERSE_PAYMENT)
+            can_create_facture = can_create_facture and self._has_ui_permission(PERM_VERSEMENT_CREATE_FACTURE)
             self.btn_add_versement.setEnabled(can_add_payment)
             if versement_type == VERSEMENT_LIBRE:
                 self.btn_add_versement.setText(" Versement libre")
             else:
                 self.btn_add_versement.setText(" Ajouter un paiement au versement")
-            self.btn_print.setEnabled(True)
+            self.btn_print.setEnabled(self._has_ui_permission(PERM_VERSEMENT_PRINT))
             self.btn_print.setText(" Imprimer Bon de Versement")
             self.btn_print.setToolTip("Imprimer le Bon du versement affiche.")
             self.btn_reverse_payment.setVisible(True)
@@ -1510,8 +1550,11 @@ class PaymentHistoryDialog(QDialog):
         self.btn_reverse_payment.hide()
         can_add_sale = bool(self.sale_id and self.sale_details and not self._sale_is_paid())
         can_add_free = bool(self.client_id and not self.sale_id)
+        can_add_sale = can_add_sale and self._has_ui_permission(PERM_VERSEMENT_ADD)
+        can_add_free = can_add_free and self._has_ui_permission(PERM_VERSEMENT_ADD)
         self.btn_add_versement.setEnabled(can_add_sale or can_add_free)
         can_print = bool(self.payments) and not (self.sale_id and self._is_credit_source())
+        can_print = can_print and self._has_ui_permission(PERM_VERSEMENT_PRINT)
         self.btn_print.setEnabled(can_print)
         if self.sale_id and self._is_credit_source():
             label = " Ajouter reglement credit client"
@@ -1705,6 +1748,9 @@ class PaymentHistoryDialog(QDialog):
     def _create_facture_from_versement(self):
         if not self.versement_id:
             return
+        if not self._has_ui_permission(PERM_VERSEMENT_CREATE_FACTURE):
+            QMessageBox.warning(self, "Permissions", "Vous n'avez pas la permission de creer une facture depuis un versement.")
+            return
         if self._has_facture_reference():
             QMessageBox.information(self, "Facture", "Une facture est deja liee a ce versement.")
             return
@@ -1732,6 +1778,9 @@ class PaymentHistoryDialog(QDialog):
         self._refresh_parent_views()
 
     def _open_reverse_versement_payment_dialog(self):
+        if not self._has_ui_permission(PERM_VERSEMENT_REVERSE_PAYMENT):
+            QMessageBox.warning(self, "Permissions", "Vous n'avez pas la permission d'annuler un paiement de versement.")
+            return
         _log_payment_history_event(
             "info",
             "Versement reversal dialog requested",
@@ -1868,6 +1917,9 @@ class PaymentHistoryDialog(QDialog):
         QMessageBox.information(self, "Annulation", "Paiement annulé dans l'historique du versement.")
 
     def _open_add_versement_dialog(self):
+        if not self._has_ui_permission(PERM_VERSEMENT_ADD):
+            QMessageBox.warning(self, "Permissions", "Vous n'avez pas la permission d'ajouter un versement.")
+            return
         if self.versement_id:
             dialog = VersementPaymentEntryDialog(self.sale_details, self.manager, parent=self)
             if dialog.exec() != QDialog.Accepted:
@@ -2071,6 +2123,10 @@ class PaymentHistoryDialog(QDialog):
             parent.load_credit_client_data()
 
     def print_receipt_via_parent(self):
+        has_permission = getattr(self, "_has_ui_permission", lambda _key: True)
+        if not has_permission(PERM_VERSEMENT_PRINT):
+            QMessageBox.warning(self, "Permissions", "Vous n'avez pas la permission d'imprimer un Bon de Versement.")
+            return
         if self.versement_id:
             if self.parent() and hasattr(self.parent(), "print_versement_document_receipt"):
                 self.parent().print_versement_document_receipt(self.versement_id)

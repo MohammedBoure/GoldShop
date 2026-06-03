@@ -25,6 +25,11 @@ from ui.widgets.sales.sales.daily_sales_dialog import DailySalesDialog
 from ui.widgets.sales.sales.daily_sales_ui import DailySalesUI, SalesPeriodDialog
 from ui.widgets.sales.sales.invoice_dialogs import AddNoteDialog, InvoiceItemsDialog
 from ui.widgets.sales.sales.payment_history_dialog import (
+    PERM_VERSEMENT_ADD,
+    PERM_VERSEMENT_CREATE_FACTURE,
+    PERM_VERSEMENT_PRINT,
+    PERM_VERSEMENT_REVERSE_PAYMENT,
+    PERM_VERSEMENT_VIEW,
     PaymentHistoryDialog,
     VersementEntryDialog,
     VersementPaymentReversalDialog,
@@ -41,6 +46,16 @@ class QtWidgetTestCase(unittest.TestCase):
         self.icon_patch = patch("qtawesome.icon", return_value=QIcon())
         self.icon_patch.start()
         self.addCleanup(self.icon_patch.stop)
+        self.addCleanup(self._cleanup_qt_widgets)
+
+    def _cleanup_qt_widgets(self):
+        for widget in QApplication.topLevelWidgets():
+            try:
+                widget.close()
+                widget.deleteLater()
+            except RuntimeError:
+                continue
+        self.app.processEvents()
 
 
 class ScrollBar:
@@ -365,14 +380,22 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
             button for button in widget.findChildren(QPushButton)
             if button.toolTip() == "Imprimer Bon de Versement"
         ]
+        detail_buttons = [
+            button for button in widget.findChildren(QPushButton)
+            if button.toolTip() == "Details du versement et de ses paiements"
+        ]
         reversal_buttons = [
             button for button in widget.findChildren(QPushButton)
             if button.toolTip() == "Annuler / corriger un paiement du versement"
         ]
 
+        self.assertEqual(len(detail_buttons), 1)
+        self.assertEqual(detail_buttons[0].property("permission_key"), PERM_VERSEMENT_VIEW)
         self.assertEqual(len(print_buttons), 1)
+        self.assertEqual(print_buttons[0].property("permission_key"), PERM_VERSEMENT_PRINT)
         print_buttons[0].click()
         self.assertEqual(len(reversal_buttons), 1)
+        self.assertEqual(reversal_buttons[0].property("permission_key"), PERM_VERSEMENT_REVERSE_PAYMENT)
         self.assertTrue(reversal_buttons[0].isEnabled())
         reversal_buttons[0].click()
 
@@ -1182,6 +1205,36 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.assertIn("credit", dialog.btn_add_versement.text().lower())
         self.assertIn("Reglement credit client", dialog.table.item(0, 2).text())
         self.assertFalse(dialog.btn_print.isEnabled())
+
+    def test_payment_history_buttons_expose_static_versement_permissions(self):
+        details = {
+            "id": 41,
+            "client_id": 8,
+            "client_name": "Aya",
+            "document_number": "V-000041",
+            "versement_type": "VERSEMENT_PRODUIT",
+            "status": "OPEN",
+            "total_amount": 12500,
+            "paid_amount": 5000,
+            "remaining_amount": 7500,
+            "total_weight": 2.5,
+            "paid_weight": 1.0,
+            "remaining_weight": 1.5,
+            "payments_history": [],
+        }
+        manager = SimpleNamespace(
+            sales=SimpleNamespace(get_versement_details=MagicMock(return_value=details)),
+            client_payments=SimpleNamespace(reverse_versement_payment=MagicMock()),
+        )
+
+        dialog = PaymentHistoryDialog(None, manager, versement_id=41)
+        self.addCleanup(dialog.close)
+
+        self.assertEqual(dialog.property("permission_scope_key"), "nav_versement")
+        self.assertEqual(dialog.btn_add_versement.property("permission_key"), PERM_VERSEMENT_ADD)
+        self.assertEqual(dialog.btn_print.property("permission_key"), PERM_VERSEMENT_PRINT)
+        self.assertEqual(dialog.btn_reverse_payment.property("permission_key"), PERM_VERSEMENT_REVERSE_PAYMENT)
+        self.assertEqual(dialog.btn_create_facture.property("permission_key"), PERM_VERSEMENT_CREATE_FACTURE)
 
     def test_add_weighted_free_versement_creates_free_document_with_weight(self):
         client_payments = SimpleNamespace(

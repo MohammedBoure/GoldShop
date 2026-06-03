@@ -132,6 +132,22 @@ class PermissionCatalogTests(unittest.TestCase):
         self.assertIn("tab_metal_pieces", expanded)
         self.assertIn("act_metal_piece_manage", expanded)
 
+    def test_static_catalog_contains_versement_workflow_permissions(self):
+        keys = permissions_catalog.get_static_permission_keys()
+        for key in (
+            "nav_versement",
+            "versement_view",
+            "act_versement_add",
+            "act_versement_print",
+            "act_versement_create_facture",
+            "act_versement_reverse_payment",
+        ):
+            self.assertIn(key, keys)
+
+        expanded = permissions_catalog.expand_permission_keys(["act_versement_reverse_payment"])
+        self.assertIn("nav_versement", expanded)
+        self.assertIn("act_versement_reverse_payment", expanded)
+
     def test_expand_permission_keys_adds_required_parent_access(self):
         expanded = permissions_catalog.expand_permission_keys(["act_sup_manage"])
         self.assertIn("nav_partners", expanded)
@@ -244,6 +260,21 @@ class PermissionProfileTests(unittest.TestCase):
         )
         self.assertIn("tab_metal_pieces", permissions)
         self.assertIn("act_metal_piece_manage", permissions)
+
+    def test_sales_profiles_resolve_versement_workflow_permissions(self):
+        counter_permissions = permission_profiles.resolve_profile_permissions(
+            permission_profiles.get_permission_profile("sales_counter")
+        )
+        self.assertIn("versement_view", counter_permissions)
+        self.assertIn("act_versement_add", counter_permissions)
+        self.assertIn("act_versement_print", counter_permissions)
+        self.assertIn("act_versement_create_facture", counter_permissions)
+        self.assertNotIn("act_versement_reverse_payment", counter_permissions)
+
+        supervisor_permissions = permission_profiles.resolve_profile_permissions(
+            permission_profiles.get_permission_profile("sales_supervisor")
+        )
+        self.assertIn("act_versement_reverse_payment", supervisor_permissions)
 
     def test_malformed_custom_profile_file_is_ignored(self):
         self.profile_path.write_text("{invalid", encoding="utf-8")

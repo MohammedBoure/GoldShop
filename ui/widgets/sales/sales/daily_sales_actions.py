@@ -24,7 +24,12 @@ from database.versement_operations import normalize_client_payment_number
 from ui.dialogs.customer_detail_dialog.dialogs import TransactionDialog
 from .sale_details_dialog import SaleDetailsDialog
 from .invoice_dialogs import InvoiceItemsDialog
-from .payment_history_dialog import PaymentHistoryDialog
+from .payment_history_dialog import (
+    PERM_VERSEMENT_PRINT,
+    PERM_VERSEMENT_REVERSE_PAYMENT,
+    PERM_VERSEMENT_VIEW,
+    PaymentHistoryDialog,
+)
 
 
 logger = logging.getLogger("JEWELLERY_SYS")
@@ -66,6 +71,22 @@ class DailySalesActions:
     """
     Mixin — مسؤول عن تحميل البيانات، الحسابات المالية، الطباعة، وحذف المبيعات.
     """
+    def _has_ui_permission(self, permission_key: str) -> bool:
+        permission_key = str(permission_key or "").strip()
+        if not permission_key:
+            return True
+        widget = self
+        while widget is not None:
+            checker = getattr(widget, "has_permission", None)
+            if callable(checker):
+                try:
+                    return bool(checker(permission_key))
+                except Exception:
+                    return False
+            parent_getter = getattr(widget, "parentWidget", None)
+            widget = parent_getter() if callable(parent_getter) else None
+        return True
+
     @staticmethod
     def _top_level_versement_number(row: dict) -> str:
         raw = str((row or {}).get("document_number") or (row or {}).get("display_number") or "").strip()
@@ -197,6 +218,9 @@ class DailySalesActions:
         return bool(client_payments and hasattr(client_payments, "reverse_versement_payment"))
 
     def show_versement_reversal_action(self, versement_id: int, row: dict | None = None):
+        if not self._has_ui_permission(PERM_VERSEMENT_REVERSE_PAYMENT):
+            QMessageBox.warning(self, "Permissions", "Vous n'avez pas la permission d'annuler un paiement de versement.")
+            return
         self._log_versement_event(
             "info",
             "Daily sales versement reversal action clicked",
@@ -1092,8 +1116,13 @@ class DailySalesActions:
         bl.setContentsMargins(5, 5, 5, 5)
         bl.setSpacing(8)
 
-        def make_btn(icon_name, color, tooltip, callback, enabled=True):
+        def make_btn(icon_name, color, tooltip, callback, enabled=True, permission_key=None):
             btn = QPushButton()
+            if permission_key:
+                btn.setProperty("permission_key", permission_key)
+                btn.setProperty("permission_label", tooltip)
+            allowed = self._has_ui_permission(permission_key)
+            enabled = bool(enabled and allowed)
             btn.setIcon(qta.icon(icon_name, color="white"))
             btn.setFixedSize(38, 38)
             btn.setCursor(Qt.PointingHandCursor if enabled else Qt.ArrowCursor)
@@ -1102,6 +1131,8 @@ class DailySalesActions:
             else:
                 btn.setStyleSheet("background-color: #bdc3c7; border-radius: 8px;")
             btn.setToolTip(tooltip)
+            if permission_key and not allowed:
+                btn.setToolTip(f"{tooltip}\nAcces refuse par les permissions.")
             btn.setEnabled(enabled)
             if enabled:
                 btn.clicked.connect(lambda _checked=False, cb=callback: cb())
@@ -1114,6 +1145,7 @@ class DailySalesActions:
                 "Details du versement et de ses paiements",
                 lambda vid=versement_id: self.show_versement_history(vid),
                 enabled=bool(versement_id),
+                permission_key=PERM_VERSEMENT_VIEW,
             ))
             tooltip = "Imprimer Bon de Versement libre" if versement_type == FREE_VERSEMENT_DOCUMENT_TYPE else "Imprimer Bon de Versement"
             bl.addWidget(make_btn(
@@ -1122,6 +1154,7 @@ class DailySalesActions:
                 tooltip,
                 lambda row=dict(sale): self._print_versement_action_receipt(row),
                 enabled=has_printable_versement,
+                permission_key=PERM_VERSEMENT_PRINT,
             ))
             bl.addWidget(make_btn(
                 "fa5s.undo-alt",
@@ -1129,6 +1162,7 @@ class DailySalesActions:
                 "Annuler / corriger un paiement du versement",
                 lambda vid=versement_id, row=dict(sale): self.show_versement_reversal_action(vid, row=row),
                 enabled=bool(versement_id) and self._has_versement_reversal_action(),
+                permission_key=PERM_VERSEMENT_REVERSE_PAYMENT,
             ))
             if versement_type == FREE_VERSEMENT_DOCUMENT_TYPE:
                 bl.addWidget(make_btn(
@@ -1137,6 +1171,7 @@ class DailySalesActions:
                     "Retirer / restituer ce versement libre",
                     lambda row=dict(sale): self.withdraw_free_versement(row),
                     enabled=self._free_available_amount(sale) > 0.05,
+                    permission_key=PERM_VERSEMENT_REVERSE_PAYMENT,
                 ))
             return btn_widget
 
@@ -1191,13 +1226,20 @@ class DailySalesActions:
             if versement_id
             else (lambda sid=sale_id: self.print_versement_receipt(sid))
         )
-        bl.addWidget(make_btn("fa5s.list-ul", "#f39c12", "Détails des Versements", lambda: self.show_payment_history(sale_id)))
+        bl.addWidget(make_btn(
+            "fa5s.list-ul",
+            "#f39c12",
+            "Détails des Versements",
+            lambda: self.show_payment_history(sale_id),
+            permission_key=PERM_VERSEMENT_VIEW,
+        ))
         bl.addWidget(make_btn(
             "fa5s.file-invoice-dollar",
             "#8e44ad",
             "Imprimer Bon de Versement produit" if has_product_versement else "Aucun versement produit a imprimer",
             product_versement_callback,
             enabled=has_product_versement,
+            permission_key=PERM_VERSEMENT_PRINT,
         ))
         bl.addWidget(make_btn("fa5s.undo", "#e74c3c", "Annuler la vente", lambda: self.retour_sale(sale_id)))
         
@@ -1228,12 +1270,21 @@ class DailySalesActions:
             SaleDetailsDialog(self.manager, details, self).exec()
 
     def show_payment_history(self, sale_id: int):
+        if not self._has_ui_permission(PERM_VERSEMENT_VIEW):
+            QMessageBox.warning(self, "Permissions", "Vous n'avez pas la permission de consulter les details des versements.")
+            return
         PaymentHistoryDialog(sale_id, self.manager, parent=self).exec()
 
     def show_versement_history(self, versement_id: int):
+        if not self._has_ui_permission(PERM_VERSEMENT_VIEW):
+            QMessageBox.warning(self, "Permissions", "Vous n'avez pas la permission de consulter les details des versements.")
+            return
         PaymentHistoryDialog(None, self.manager, parent=self, versement_id=versement_id).exec()
 
     def show_free_versement_history(self, client_id: int | None):
+        if not self._has_ui_permission(PERM_VERSEMENT_VIEW):
+            QMessageBox.warning(self, "Permissions", "Vous n'avez pas la permission de consulter les details des versements.")
+            return
         if not client_id:
             QMessageBox.information(self, "Versement libre", "Aucun client lie a ce versement libre.")
             return
@@ -1335,6 +1386,9 @@ class DailySalesActions:
                 QMessageBox.critical(self, "Erreur d'impression", str(e))
 
     def print_versement_document_receipt(self, versement_id: int):
+        if not self._has_ui_permission(PERM_VERSEMENT_PRINT):
+            QMessageBox.warning(self, "Permissions", "Vous n'avez pas la permission d'imprimer un Bon de Versement.")
+            return
         row = dict(versement_id) if isinstance(versement_id, dict) else None
         if row is not None:
             versement_id = self._printable_versement_id_from_row(row)
@@ -1521,6 +1575,9 @@ class DailySalesActions:
             QMessageBox.critical(self, "Erreur", f"Erreur lors de la génération du reçu :\n{e}")
 
     def print_versement_receipt(self, sale_id: int):
+        if not self._has_ui_permission(PERM_VERSEMENT_PRINT):
+            QMessageBox.warning(self, "Permissions", "Vous n'avez pas la permission d'imprimer un Bon de Versement.")
+            return
         details = self.manager.sales.get_sale_details(sale_id)
         if not details: return
         source_versement_id = self._positive_id(details.get("source_versement_id"))
@@ -1591,6 +1648,9 @@ class DailySalesActions:
             QMessageBox.critical(self, "Erreur", f"Erreur lors de la génération du reçu :\n{e}")
 
     def print_free_versement_receipt(self, payment_row: dict):
+        if not self._has_ui_permission(PERM_VERSEMENT_PRINT):
+            QMessageBox.warning(self, "Permissions", "Vous n'avez pas la permission d'imprimer un Bon de Versement.")
+            return
         payment = dict(payment_row or {})
         if not self._is_free_versement_payment(payment):
             versement_type = str(payment.get("versement_type") or "").upper()
@@ -1677,6 +1737,9 @@ class DailySalesActions:
             QMessageBox.critical(self, "Erreur", f"Erreur lors de la génération du reçu :\n{e}")
 
     def withdraw_free_versement(self, payment_row: dict):
+        if not self._has_ui_permission(PERM_VERSEMENT_REVERSE_PAYMENT):
+            QMessageBox.warning(self, "Permissions", "Vous n'avez pas la permission de retirer un versement libre.")
+            return
         payment = dict(payment_row or {})
         client_id = payment.get('client_id')
         is_top_level_free = (
