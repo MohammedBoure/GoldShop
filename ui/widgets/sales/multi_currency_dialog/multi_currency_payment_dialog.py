@@ -1,9 +1,10 @@
 # ui/widgets/sales/multi_currency_payment_dialog.py
 
 from PySide6.QtWidgets import (
-    QVBoxLayout, QWidget, QDialog, QDoubleSpinBox, QApplication, QMessageBox
+    QVBoxLayout, QWidget, QDialog, QDoubleSpinBox, QApplication, QMessageBox,
+    QScrollArea,
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QRect
 from typing import Dict, List, Tuple
 
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
@@ -34,7 +35,7 @@ class MultiCurrencyPaymentDialog(QDialog):
     ):
         super().__init__(parent)
         self.setWindowTitle("Reglement de la vente")
-        self.resize(1080, 780)
+        self.resize(1080, 620)
 
         # --- State ---
         self.net_to_pay_base   = round(float(net_to_pay_base), 2)
@@ -86,7 +87,41 @@ class MultiCurrencyPaymentDialog(QDialog):
             QDoubleSpinBox:focus { border: 2px solid #3498db; background-color: white; }
         """)
 
+        self._apply_responsive_geometry()
         self.init_ui()
+
+    @staticmethod
+    def _keyboard_reserved_height(screen_height: int) -> int:
+        if screen_height <= 640:
+            return min(220, max(160, int(screen_height * 0.32)))
+        return min(300, max(220, int(screen_height * 0.34)))
+
+    @classmethod
+    def _target_dialog_geometry(cls, available_geometry: QRect) -> QRect:
+        margin_x = 12
+        top_margin = 8
+        screen_width = max(1, available_geometry.width())
+        screen_height = max(1, available_geometry.height())
+
+        width = min(screen_width - (margin_x * 2), int(screen_width * 0.96))
+        width = max(420, width) if screen_width >= 444 else max(1, screen_width - (margin_x * 2))
+
+        keyboard_space = cls._keyboard_reserved_height(screen_height)
+        height = screen_height - keyboard_space - top_margin
+        height = max(360, height) if screen_height >= 560 else max(260, height)
+        height = min(height, screen_height - top_margin)
+
+        x = available_geometry.x() + max(margin_x, (screen_width - width) // 2)
+        y = available_geometry.y() + top_margin
+        return QRect(x, y, width, height)
+
+    def _apply_responsive_geometry(self):
+        screen = QApplication.primaryScreen()
+        if not screen:
+            return
+        target = self._target_dialog_geometry(screen.availableGeometry())
+        self.setMinimumSize(min(720, target.width()), min(420, target.height()))
+        self.setGeometry(target)
 
     @staticmethod
     def _wallet_weight_balance(deposits) -> float:
@@ -111,10 +146,10 @@ class MultiCurrencyPaymentDialog(QDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
-        geom = QApplication.primaryScreen().availableGeometry()
-        self.move((geom.width() - self.width()) // 2, 0)
+        self._apply_responsive_geometry()
 
     def show_virtual_keyboard(self):
+        self._apply_responsive_geometry()
         if not self.vkb:
             self.vkb = VirtualKeyboardDialog(self)
         self.vkb.show()
@@ -159,15 +194,32 @@ class MultiCurrencyPaymentDialog(QDialog):
 
         content = QWidget()
         content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(20, 20, 20, 20)
+        content_layout.setContentsMargins(16, 14, 16, 14)
+        content_layout.setSpacing(12)
 
         self.table = self._ui.build_currencies_table()
-        content_layout.addWidget(self.table)
+        content_layout.addWidget(self.table, stretch=1)
 
         if self.wallet_balance > 0:
             content_layout.addWidget(self._ui.build_wallet_section_v2())
 
-        layout.addWidget(content)
+        self.content_scroll = QScrollArea()
+        self.content_scroll.setObjectName("multi_currency_content_scroll")
+        self.content_scroll.setWidgetResizable(True)
+        self.content_scroll.setFrameShape(QScrollArea.NoFrame)
+        self.content_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.content_scroll.setWidget(content)
+        self.content_scroll.setStyleSheet("""
+            QScrollArea#multi_currency_content_scroll {
+                background: #ffffff;
+                border: none;
+            }
+            QScrollArea#multi_currency_content_scroll > QWidget > QWidget {
+                background: #ffffff;
+            }
+        """)
+
+        layout.addWidget(self.content_scroll, stretch=1)
         layout.addWidget(self._ui.build_bottom_bar())
 
         # Reset DZD spinbox if wallet exists

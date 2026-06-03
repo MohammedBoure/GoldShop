@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtGui import QIcon
+from PySide6.QtCore import Qt, QRect
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton
 
 try:
@@ -332,6 +333,43 @@ class MultiCurrencyPaymentDialogTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_dialog_geometry_uses_screen_width_and_reserves_keyboard_space(self):
+        screen = QRect(0, 0, 1200, 800)
+
+        target = MultiCurrencyPaymentDialog._target_dialog_geometry(screen)
+
+        self.assertEqual(target.width(), 1152)
+        self.assertEqual(target.y(), 8)
+        self.assertEqual(
+            screen.height() - (target.y() + target.height()),
+            MultiCurrencyPaymentDialog._keyboard_reserved_height(screen.height()),
+        )
+
+    def test_dialog_layout_is_scrollable_and_width_oriented(self):
+        dialog = MultiCurrencyPaymentDialog(
+            net_to_pay_base=1000.0,
+            discount_base=0.0,
+            currencies=[
+                {"id": 1, "code": "DZD", "exchange_rate": 1.0, "is_base": True},
+                {"id": 2, "code": "EUR", "exchange_rate": 150.0},
+            ],
+            manager=SimpleNamespace(currencies=SimpleNamespace(update_exchange_rate=MagicMock())),
+            client_id=7,
+            cart_items=[{"item_type": "WEIGHT", "cart_sold_weight": 2}],
+            available_deposits=[{"remaining_amount": 100, "metal_rate_at_payment": 50}],
+        )
+        self.addCleanup(dialog.close)
+
+        expected = MultiCurrencyPaymentDialog._target_dialog_geometry(
+            QApplication.primaryScreen().availableGeometry()
+        )
+        self.assertEqual(dialog.width(), expected.width())
+        self.assertEqual(dialog.height(), expected.height())
+        self.assertTrue(dialog.content_scroll.widgetResizable())
+        self.assertEqual(dialog.content_scroll.horizontalScrollBarPolicy(), Qt.ScrollBarAlwaysOff)
+        self.assertEqual(dialog.table.verticalHeader().defaultSectionSize(), 58)
+        self.assertLessEqual(dialog.layout().itemAt(0).widget().height(), 86)
 
     def test_wallet_weight_balance_supports_rate_and_legacy_purchase_ratio(self):
         weight = MultiCurrencyPaymentDialog._wallet_weight_balance([

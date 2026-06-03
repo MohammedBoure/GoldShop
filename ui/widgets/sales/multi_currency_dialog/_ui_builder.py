@@ -6,7 +6,8 @@
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTableWidget, QHeaderView,
-    QPushButton, QLabel, QFrame, QAbstractSpinBox, QDoubleSpinBox
+    QPushButton, QLabel, QFrame, QAbstractSpinBox, QDoubleSpinBox,
+    QSizePolicy,
 )
 from PySide6.QtCore import Qt
 
@@ -29,11 +30,11 @@ class PaymentUiBuilder:
     def build_header_frame(self) -> QFrame:
         d = self.dialog
         frame = QFrame()
-        frame.setFixedHeight(100)
+        frame.setFixedHeight(86)
         frame.setStyleSheet("background-color: #243447;")
 
         h_layout = QHBoxLayout(frame)
-        h_layout.setContentsMargins(30, 10, 30, 10)
+        h_layout.setContentsMargins(24, 8, 24, 8)
 
         lbl_title = QLabel("TOTAL À PAYER")
         lbl_title.setStyleSheet("color: #95a5a6; font-size: 14px; font-weight: bold;")
@@ -45,7 +46,7 @@ class PaymentUiBuilder:
             f"{d.net_to_pay_base:,.2f} <span style='font-size:20px; color:#bdc3c7;'>DZD</span>"
         )
         d.lbl_target.setStyleSheet(
-            "color: white; font-size: 42px; font-weight: 900; border: none;"
+            "color: white; font-size: 36px; font-weight: 900; border: none;"
         )
         d.lbl_target.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         d.lbl_target.setTextFormat(Qt.RichText)
@@ -64,15 +65,15 @@ class PaymentUiBuilder:
     def build_summary_strip(self) -> QFrame:
         d = self.dialog
         frame = QFrame()
-        frame.setFixedHeight(84)
+        frame.setFixedHeight(72)
         frame.setStyleSheet(
             "QFrame { background-color: #f6f8fa; border-bottom: 1px solid #dfe4ea; }"
             "QLabel { border: none; background: transparent; }"
         )
 
         layout = QHBoxLayout(frame)
-        layout.setContentsMargins(24, 10, 24, 10)
-        layout.setSpacing(18)
+        layout.setContentsMargins(20, 8, 20, 8)
+        layout.setSpacing(14)
 
         def add_metric(title, attr_name, color="#2c3e50"):
             box = QWidget()
@@ -84,7 +85,7 @@ class PaymentUiBuilder:
             title_lbl.setStyleSheet("color: #7f8c8d; font-size: 11px; font-weight: bold;")
             value_lbl = QLabel("0.00 DA")
             value_lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-            value_lbl.setStyleSheet(f"color: {color}; font-size: 18px; font-weight: 900;")
+            value_lbl.setStyleSheet(f"color: {color}; font-size: 17px; font-weight: 900;")
 
             setattr(d, attr_name, value_lbl)
             vbox.addWidget(title_lbl)
@@ -102,15 +103,15 @@ class PaymentUiBuilder:
     def build_decision_panel(self) -> QFrame:
         d = self.dialog
         frame = QFrame()
-        frame.setFixedHeight(92)
+        frame.setFixedHeight(82)
         frame.setStyleSheet(
             "QFrame { background-color: #ffffff; border-bottom: 1px solid #dfe4ea; }"
             "QLabel { border: none; background: transparent; }"
         )
 
         layout = QHBoxLayout(frame)
-        layout.setContentsMargins(24, 10, 24, 10)
-        layout.setSpacing(24)
+        layout.setContentsMargins(20, 8, 20, 8)
+        layout.setSpacing(18)
 
         left = QVBoxLayout()
         left.setSpacing(4)
@@ -118,7 +119,7 @@ class PaymentUiBuilder:
         lbl_result.setStyleSheet("color: #7f8c8d; font-size: 11px; font-weight: bold;")
         d.lbl_decision_title = QLabel("Calcul...")
         d.lbl_decision_title.setStyleSheet(
-            "color: #2c3e50; font-size: 23px; font-weight: 900;"
+            "color: #2c3e50; font-size: 21px; font-weight: 900;"
         )
         d.lbl_decision_detail = QLabel("")
         d.lbl_decision_detail.setStyleSheet("color: #596275; font-size: 13px;")
@@ -169,6 +170,8 @@ class PaymentUiBuilder:
         d = self.dialog
         table = QTableWidget(len(d.currencies), 5)
         table.setHorizontalHeaderLabels(["DEVISE", "TAUX", "MONTANT ENCAISSE", "", "CONTRE-VALEUR"])
+        table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        table.setMinimumHeight(220)
 
         header = table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
@@ -177,7 +180,7 @@ class PaymentUiBuilder:
         header.setSectionResizeMode(3, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(4, QHeaderView.ResizeToContents)
 
-        table.verticalHeader().setDefaultSectionSize(65)
+        table.verticalHeader().setDefaultSectionSize(58)
         table.verticalHeader().setVisible(False)
         table.setShowGrid(False)
         table.setFocusPolicy(Qt.NoFocus)
@@ -197,6 +200,7 @@ class PaymentUiBuilder:
             spin_rate.setValue(float(curr.get('exchange_rate') or 1.0))
             spin_rate.setAlignment(Qt.AlignCenter)
             spin_rate.setFixedWidth(80)
+            spin_rate.setMinimumHeight(42)
             apply_touch_input_defaults(spin_rate)
 
             is_base = curr.get('is_base') or curr['code'] == 'DZD'
@@ -228,6 +232,7 @@ class PaymentUiBuilder:
             spin_amount.setRange(0, 999_999_999)
             spin_amount.setDecimals(3)
             spin_amount.setAlignment(Qt.AlignCenter)
+            spin_amount.setMinimumHeight(46)
             apply_touch_input_defaults(spin_amount)
             spin_amount.setStyleSheet("""
                 QDoubleSpinBox {
@@ -355,10 +360,10 @@ class PaymentUiBuilder:
         frame = QFrame()
         frame.setStyleSheet(
             "background-color: #f2fbf6; border: 1px solid #2ecc71;"
-            "border-radius: 8px; margin-top: 10px;"
+            "border-radius: 8px; margin-top: 4px;"
         )
         w_lay = QVBoxLayout(frame)
-        w_lay.setContentsMargins(15, 10, 15, 10)
+        w_lay.setContentsMargins(14, 9, 14, 9)
         w_lay.setSpacing(8)
 
         top_row = QHBoxLayout()
@@ -384,7 +389,8 @@ class PaymentUiBuilder:
         d.spin_wallet.setRange(0, min(d.wallet_balance, d.net_to_pay_base))
         d.spin_wallet.setDecimals(2)
         d.spin_wallet.setAlignment(Qt.AlignCenter)
-        d.spin_wallet.setFixedWidth(150)
+        d.spin_wallet.setMinimumWidth(150)
+        d.spin_wallet.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         apply_touch_input_defaults(d.spin_wallet)
         d.spin_wallet.setStyleSheet(
             "font-size: 18px; font-weight: bold; color: #27ae60;"
@@ -455,13 +461,14 @@ class PaymentUiBuilder:
         d = self.dialog
         frame = QFrame()
         frame.setStyleSheet("background-color: #f8f9fa; border-top: 1px solid #eee;")
-        frame.setFixedHeight(100)
+        frame.setFixedHeight(84)
 
         bl = QHBoxLayout(frame)
-        bl.setContentsMargins(30, 20, 30, 20)
+        bl.setContentsMargins(24, 14, 24, 14)
+        bl.setSpacing(12)
 
         btn_cancel = QPushButton("Annuler")
-        btn_cancel.setFixedSize(120, 50)
+        btn_cancel.setFixedSize(116, 50)
         btn_cancel.setCursor(Qt.PointingHandCursor)
         btn_cancel.setStyleSheet(
             "background-color: white; border: 1px solid #dcdde1; color: #7f8c8d;"
@@ -470,7 +477,7 @@ class PaymentUiBuilder:
         btn_cancel.clicked.connect(d.reject)
 
         btn_kb = QPushButton("Clavier")
-        btn_kb.setFixedSize(120, 50)
+        btn_kb.setFixedSize(116, 50)
         btn_kb.setCursor(Qt.PointingHandCursor)
         btn_kb.setStyleSheet(
             "background-color: #34495e; color: white; border-radius: 8px;"
@@ -479,7 +486,8 @@ class PaymentUiBuilder:
         btn_kb.clicked.connect(d.show_virtual_keyboard)
 
         d.btn_force_paid = QPushButton("Liquider sans Dette")
-        d.btn_force_paid.setFixedHeight(55)
+        d.btn_force_paid.setFixedHeight(54)
+        d.btn_force_paid.setMinimumWidth(260)
         d.btn_force_paid.setCursor(Qt.PointingHandCursor)
         d.btn_force_paid.setStyleSheet(
             "background-color: #8e44ad; color: white; border-radius: 8px;"
@@ -489,7 +497,9 @@ class PaymentUiBuilder:
         d.btn_force_paid.hide()
 
         d.btn_main_action = QPushButton("Calcul...")
-        d.btn_main_action.setFixedHeight(55)
+        d.btn_main_action.setFixedHeight(54)
+        d.btn_main_action.setMinimumWidth(340)
+        d.btn_main_action.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         d.btn_main_action.setCursor(Qt.PointingHandCursor)
         d.btn_main_action.clicked.connect(d.handle_finish)
         d.btn_main_action.setEnabled(False)
