@@ -282,7 +282,6 @@ class MetalPiecesViewTests(QtWidgetTestCase):
         view, manager = self.make_view()
         self.load_basic_refs(view)
         view.refresh_data = MagicMock()
-        view.combo_entry_mode.setCurrentIndex(1)
         view.spin_entry_direct.setValue(1.25)
         view.txt_entry_note.setPlainText("manual balance")
         manager.cash_box.add_transaction.return_value = 91
@@ -294,31 +293,33 @@ class MetalPiecesViewTests(QtWidgetTestCase):
             currency_id=4,
             amount=1.25,
             transaction_type="DEPOSIT",
-            description="Entree poids direct 1.250g | manual balance",
+            description="Entree poids brut direct 1.250g | manual balance",
         )
         view.refresh_data.assert_called_once_with()
 
-    def test_piece_entry_uses_atomic_treasury_method(self):
+    def test_assay_direct_weight_uses_atomic_treasury_method(self):
         view, manager = self.make_view()
         self.load_basic_refs(view)
         view.refresh_data = MagicMock()
-        view.spin_gross.setValue(5)
-        view.spin_loss.setValue(0.5)
-        view.spin_purity.setValue(750)
-        view.chk_assayed.setChecked(True)
-        view.txt_entry_note.setPlainText("scrap")
-        manager.treasury.add_treasury_metal_with_ledger.return_value = (True, "ok", 33)
+        view.combo_op_currency.setCurrentIndex(1)
+        view.combo_assay_result_currency.setCurrentIndex(0)
+        view.spin_assay_gross.setValue(10)
+        view.spin_assay_loss.setValue(0.6)
+        view.spin_assay_purity.setValue(750)
+        view.txt_assay_note.setPlainText("mixed batch")
+        manager.treasury.assay_direct_metal_with_ledger.return_value = (True, "ok", 33)
 
-        view.record_entry()
+        self.assertEqual(view.lbl_assay_net.text(), "9.400 g")
+        view.record_assay()
 
-        manager.treasury.add_treasury_metal_with_ledger.assert_called_once_with(
+        manager.treasury.assay_direct_metal_with_ledger.assert_called_once_with(
             location_id=2,
-            currency_id=4,
-            gross_weight=5.0,
-            loss_weight=0.5,
+            source_currency_id=7,
+            result_currency_id=4,
+            gross_weight=10.0,
+            loss_weight=0.6,
             purity=750.0,
-            is_assayed=True,
-            description="scrap",
+            description="mixed batch",
         )
         manager.cash_box.add_transaction.assert_not_called()
         view.refresh_data.assert_called_once_with()

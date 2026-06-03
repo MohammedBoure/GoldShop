@@ -2,7 +2,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -12,7 +11,9 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QSplitter,
+    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -122,7 +123,12 @@ class MetalPiecesView(QWidget):
         return panel
 
     def _build_operations_panel(self):
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
         panel = QWidget()
+        scroll.setWidget(panel)
+
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(8, 0, 0, 0)
         layout.setSpacing(10)
@@ -137,51 +143,91 @@ class MetalPiecesView(QWidget):
         target_form.addRow("Devise g:", self.combo_op_currency)
         layout.addWidget(target_box)
 
-        entry_box = QGroupBox("Entree")
-        entry_layout = QVBoxLayout(entry_box)
-        self.combo_entry_mode = QComboBox()
-        self.combo_entry_mode.addItem("Piece physique", "PIECE")
-        self.combo_entry_mode.addItem("Poids direct", "DIRECT")
-        self.combo_entry_mode.currentIndexChanged.connect(self._sync_entry_mode)
-        apply_touch_input_defaults(self.combo_entry_mode)
-        entry_layout.addWidget(self.combo_entry_mode)
+        self.tabs_operations = QTabWidget()
+        self.tabs_operations.addTab(self._build_raw_entry_tab(), "Entree brute")
+        self.tabs_operations.addTab(self._build_assay_tab(), "Titrage")
+        self.tabs_operations.addTab(self._build_piece_actions_tab(), "Pieces")
+        layout.addWidget(self.tabs_operations)
 
-        self.piece_entry_widget = QWidget()
-        piece_form = QFormLayout(self.piece_entry_widget)
-        self.spin_gross = self._weight_spin()
-        self.spin_loss = self._weight_spin()
-        self.spin_purity = QDoubleSpinBox()
-        self.spin_purity.setRange(0, 1000)
-        self.spin_purity.setDecimals(1)
-        self.spin_purity.setSuffix(" /1000")
-        self.spin_purity.setValue(750.0)
-        apply_touch_input_defaults(self.spin_purity)
-        self.chk_assayed = QCheckBox("Titre confirme")
-        piece_form.addRow("Poids brut:", wrap_finance_numpad(self, self.spin_gross, "Poids brut"))
-        piece_form.addRow("Perte:", wrap_finance_numpad(self, self.spin_loss, "Perte"))
-        piece_form.addRow("Titre:", wrap_finance_numpad(self, self.spin_purity, "Titre"))
-        piece_form.addRow(self.chk_assayed)
-        entry_layout.addWidget(self.piece_entry_widget)
+        return scroll
 
-        self.direct_entry_widget = QWidget()
-        direct_form = QFormLayout(self.direct_entry_widget)
+    def _build_raw_entry_tab(self):
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setSpacing(8)
+
+        direct_form = QFormLayout()
         self.spin_entry_direct = self._weight_spin()
         direct_form.addRow("Poids:", wrap_finance_numpad(self, self.spin_entry_direct, "Poids entree"))
-        entry_layout.addWidget(self.direct_entry_widget)
+        layout.addLayout(direct_form)
 
         self.txt_entry_note = QTextEdit()
         self.txt_entry_note.setMaximumHeight(60)
-        self.txt_entry_note.setPlaceholderText("Note entree...")
+        self.txt_entry_note.setPlaceholderText("Note entree brute...")
         apply_touch_input_defaults(self.txt_entry_note)
-        entry_layout.addWidget(self.txt_entry_note)
+        layout.addWidget(self.txt_entry_note)
 
-        btn_entry = QPushButton("Enregistrer entree")
+        btn_entry = QPushButton("Enregistrer poids brut")
         btn_entry.setIcon(qta.icon("fa5s.plus", color="white"))
         btn_entry.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold;")
         btn_entry.clicked.connect(self.record_entry)
         apply_touch_button_defaults(btn_entry, primary=True)
-        entry_layout.addWidget(btn_entry)
-        layout.addWidget(entry_box)
+        layout.addWidget(btn_entry)
+        layout.addStretch()
+        return tab
+
+    def _build_assay_tab(self):
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setSpacing(8)
+
+        form = QFormLayout()
+        self.combo_assay_result_currency = QComboBox()
+        apply_touch_input_defaults(self.combo_assay_result_currency)
+        form.addRow("Devise resultat:", self.combo_assay_result_currency)
+
+        self.spin_assay_gross = self._weight_spin()
+        self.spin_assay_loss = self._weight_spin()
+        self.spin_assay_gross.valueChanged.connect(self._sync_assay_net)
+        self.spin_assay_loss.valueChanged.connect(self._sync_assay_net)
+        self.spin_assay_purity = QDoubleSpinBox()
+        self.spin_assay_purity.setRange(0, 1000)
+        self.spin_assay_purity.setDecimals(1)
+        self.spin_assay_purity.setSuffix(" /1000")
+        self.spin_assay_purity.setValue(750.0)
+        apply_touch_input_defaults(self.spin_assay_purity)
+        self.lbl_assay_net = QLabel("0.000 g")
+        self.lbl_assay_net.setAlignment(Qt.AlignCenter)
+        self.lbl_assay_net.setStyleSheet(
+            "background-color: #eef7f2; border: 1px solid #b9e2c7; "
+            "border-radius: 5px; padding: 8px; font-weight: bold; color: #1e8449;"
+        )
+
+        form.addRow("Poids brut:", wrap_finance_numpad(self, self.spin_assay_gross, "Poids brut titrage"))
+        form.addRow("Perte fonte:", wrap_finance_numpad(self, self.spin_assay_loss, "Perte fonte"))
+        form.addRow("Poids restant:", self.lbl_assay_net)
+        form.addRow("Titre:", wrap_finance_numpad(self, self.spin_assay_purity, "Titre apres titrage"))
+        layout.addLayout(form)
+
+        self.txt_assay_note = QTextEdit()
+        self.txt_assay_note.setMaximumHeight(60)
+        self.txt_assay_note.setPlaceholderText("Note titrage...")
+        apply_touch_input_defaults(self.txt_assay_note)
+        layout.addWidget(self.txt_assay_note)
+
+        btn_assay = QPushButton("Enregistrer titrage")
+        btn_assay.setIcon(qta.icon("fa5s.fire", color="white"))
+        btn_assay.setStyleSheet("background-color: #d35400; color: white; font-weight: bold;")
+        btn_assay.clicked.connect(self.record_assay)
+        apply_touch_button_defaults(btn_assay, primary=True)
+        layout.addWidget(btn_assay)
+        layout.addStretch()
+        return tab
+
+    def _build_piece_actions_tab(self):
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setSpacing(10)
 
         out_box = QGroupBox("Sortie")
         out_layout = QVBoxLayout(out_box)
@@ -233,8 +279,7 @@ class MetalPiecesView(QWidget):
         layout.addWidget(transfer_box)
 
         layout.addStretch()
-        self._sync_entry_mode()
-        return panel
+        return tab
 
     def _weight_spin(self):
         spin = QDoubleSpinBox()
@@ -262,6 +307,7 @@ class MetalPiecesView(QWidget):
         self._fill_location_combo(self.combo_transfer_to, include_all=False)
         self._fill_currency_combo(self.combo_filter_currency, include_all=True)
         self._fill_currency_combo(self.combo_op_currency, include_all=False)
+        self._fill_currency_combo(self.combo_assay_result_currency, include_all=False)
         self.refresh_data()
 
     def _fill_location_combo(self, combo, include_all):
@@ -353,10 +399,13 @@ class MetalPiecesView(QWidget):
         self.lbl_ledger_total.setText(f"Solde journal\n{float(ledger_balance or 0):,.3f} g")
         self.lbl_direct_total.setText(f"Poids direct\n{direct_balance:,.3f} g")
 
-    def _sync_entry_mode(self):
-        is_piece = self.combo_entry_mode.currentData() == "PIECE"
-        self.piece_entry_widget.setVisible(is_piece)
-        self.direct_entry_widget.setVisible(not is_piece)
+    def _sync_assay_net(self):
+        if not hasattr(self, "lbl_assay_net"):
+            return
+        gross = float(self.spin_assay_gross.value() or 0)
+        loss = float(self.spin_assay_loss.value() or 0)
+        net = max(0.0, gross - loss)
+        self.lbl_assay_net.setText(f"{net:,.3f} g")
 
     def _operation_location_currency(self):
         location_id = self.combo_op_loc.currentData()
@@ -368,54 +417,66 @@ class MetalPiecesView(QWidget):
         return location_id, currency_id, currency
 
     def record_entry(self):
-        location_id, currency_id, currency = self._operation_location_currency()
+        location_id, currency_id, _currency = self._operation_location_currency()
         if not location_id:
             return
         note = self.txt_entry_note.toPlainText().strip()
 
-        if self.combo_entry_mode.currentData() == "DIRECT":
-            weight = float(self.spin_entry_direct.value() or 0)
-            if weight <= 0:
-                QMessageBox.warning(self, "Erreur", "Le poids doit etre superieur a zero.")
-                return
-            desc = f"Entree poids direct {weight:.3f}g"
-            if note:
-                desc = f"{desc} | {note}"
-            trans_id = self.manager.cash_box.add_transaction(
-                location_id=location_id,
-                currency_id=currency_id,
-                amount=weight,
-                transaction_type="DEPOSIT",
-                description=desc,
-            )
-            if not trans_id:
-                QMessageBox.warning(self, "Erreur", "La transaction de caisse n'a pas ete enregistree.")
-                return
-            self.spin_entry_direct.setValue(0)
-        else:
-            gross = float(self.spin_gross.value() or 0)
-            loss = float(self.spin_loss.value() or 0)
-            purity = float(self.spin_purity.value() or 0)
-            if gross <= 0 or loss < 0 or loss >= gross:
-                QMessageBox.warning(self, "Erreur", "Verifiez le poids brut et la perte.")
-                return
-            if purity <= 0:
-                QMessageBox.warning(self, "Erreur", "Le titre de la piece est obligatoire.")
-                return
-            ok, message, _metal_id = self.manager.treasury.add_treasury_metal_with_ledger(
-                location_id=location_id,
-                currency_id=currency_id,
-                gross_weight=gross,
-                loss_weight=loss,
-                purity=purity,
-                is_assayed=self.chk_assayed.isChecked(),
-                description=note,
-            )
-            if not ok:
-                QMessageBox.warning(self, "Erreur", message)
-                return
-            self.spin_gross.setValue(0)
-            self.spin_loss.setValue(0)
+        weight = float(self.spin_entry_direct.value() or 0)
+        if weight <= 0:
+            QMessageBox.warning(self, "Erreur", "Le poids doit etre superieur a zero.")
+            return
+        desc = f"Entree poids brut direct {weight:.3f}g"
+        if note:
+            desc = f"{desc} | {note}"
+        trans_id = self.manager.cash_box.add_transaction(
+            location_id=location_id,
+            currency_id=currency_id,
+            amount=weight,
+            transaction_type="DEPOSIT",
+            description=desc,
+        )
+        if not trans_id:
+            QMessageBox.warning(self, "Erreur", "La transaction de caisse n'a pas ete enregistree.")
+            return
+        self.spin_entry_direct.setValue(0)
+        self.refresh_data()
+
+    def record_assay(self):
+        location_id, source_currency_id, _source_currency = self._operation_location_currency()
+        if not location_id:
+            return
+        result_currency = self.combo_assay_result_currency.currentData()
+        result_currency_id = result_currency.get("id") if isinstance(result_currency, dict) else None
+        if not result_currency_id:
+            QMessageBox.warning(self, "Erreur", "Choisissez la devise du resultat.")
+            return
+
+        gross = float(self.spin_assay_gross.value() or 0)
+        loss = float(self.spin_assay_loss.value() or 0)
+        purity = float(self.spin_assay_purity.value() or 0)
+        if gross <= 0 or loss < 0 or loss >= gross:
+            QMessageBox.warning(self, "Erreur", "Verifiez le poids brut et la perte.")
+            return
+        if purity <= 0:
+            QMessageBox.warning(self, "Erreur", "Le titre apres titrage est obligatoire.")
+            return
+
+        note = self.txt_assay_note.toPlainText().strip()
+        ok, message, _metal_id = self.manager.treasury.assay_direct_metal_with_ledger(
+            location_id=location_id,
+            source_currency_id=source_currency_id,
+            result_currency_id=result_currency_id,
+            gross_weight=gross,
+            loss_weight=loss,
+            purity=purity,
+            description=note,
+        )
+        if not ok:
+            QMessageBox.warning(self, "Erreur", message)
+            return
+        self.spin_assay_gross.setValue(0)
+        self.spin_assay_loss.setValue(0)
         self.refresh_data()
 
     def withdraw_selected_pieces(self):

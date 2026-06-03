@@ -121,6 +121,69 @@ class TreasuryManager:
             if conn:
                 conn.close()
 
+    def assay_direct_metal_with_ledger(self, location_id: int, source_currency_id: int,
+                                       result_currency_id: int, gross_weight: float,
+                                       loss_weight: float, purity: float,
+                                       description: str = ""):
+        conn = None
+        try:
+            gross = float(gross_weight or 0)
+            loss = float(loss_weight or 0)
+            title = float(purity or 0)
+            if gross <= 0 or loss < 0 or loss >= gross:
+                return False, "Verifiez le poids brut et la perte.", None
+            if title <= 0:
+                return False, "Le titre apres titrage est obligatoire.", None
+
+            net_weight = gross - loss
+            conn = self.db.get_raw_connection()
+            if hasattr(conn, 'start_transaction'):
+                conn.start_transaction()
+            cursor = conn.cursor()
+
+            base_desc = (
+                f"Titrage direct: Brut {gross:.3f}g, Perte {loss:.3f}g, "
+                f"Net {net_weight:.3f}g, Titre {title:.1f}‰"
+            )
+            if description:
+                base_desc = f"{base_desc} | {description}"
+
+            cursor.execute(
+                """
+                    INSERT INTO MoneyTransactions
+                    (location_id, currency_id, amount, transaction_type, description, transaction_date)
+                    VALUES (%s, %s, %s, 'WITHDRAWAL', %s, NOW())
+                """,
+                (location_id, source_currency_id, -abs(gross), f"{base_desc} | Sortie brut"),
+            )
+            cursor.execute(
+                """
+                    INSERT INTO TreasuryMetals
+                    (location_id, currency_id, description, gross_weight, loss_weight, purity, is_assayed, status, added_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, TRUE, 'AVAILABLE', NOW())
+                """,
+                (location_id, result_currency_id, base_desc, gross, loss, title),
+            )
+            metal_id = cursor.lastrowid
+            cursor.execute(
+                """
+                    INSERT INTO MoneyTransactions
+                    (location_id, currency_id, amount, transaction_type, description, transaction_date)
+                    VALUES (%s, %s, %s, 'DEPOSIT', %s, NOW())
+                """,
+                (location_id, result_currency_id, net_weight, f"{base_desc} | Entree lot titre #{metal_id}"),
+            )
+            conn.commit()
+            return True, "Titrage enregistre dans le journal.", metal_id
+        except Exception as e:
+            if conn:
+                conn.rollback()
+            logging.error(f"Erreur assay_direct_metal_with_ledger: {e}")
+            return False, str(e), None
+        finally:
+            if conn:
+                conn.close()
+
     def withdraw_treasury_metals_with_ledger(self, location_id: int, currency_id: int,
                                              metal_ids, description: str = ""):
         conn = None

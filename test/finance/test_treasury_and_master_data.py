@@ -231,6 +231,30 @@ class TreasuryManagerTests(unittest.TestCase):
         self.assertEqual(conn.commits, 1)
         self.assertTrue(conn.closed)
 
+    def test_assay_direct_metal_with_ledger_withdraws_raw_and_adds_assayed_batch(self):
+        cursor = ScriptedCursor(lastrowid=44)
+        conn = FakeConnection(cursor)
+        manager = TreasuryManager(FakeDB(conn))
+
+        ok, message, metal_id = manager.assay_direct_metal_with_ledger(
+            2, source_currency_id=7, result_currency_id=4,
+            gross_weight=10, loss_weight=0.6, purity=750,
+            description="mixed batch",
+        )
+
+        self.assertTrue(ok)
+        self.assertEqual(metal_id, 44)
+        self.assertIn("Titrage", message)
+        self.assertEqual(cursor.executed[0][1][0:3], (2, 7, -10.0))
+        self.assertIn("Perte 0.600g", cursor.executed[0][1][3])
+        self.assertEqual(cursor.executed[1][1], (2, 4, cursor.executed[1][1][2], 10.0, 0.6, 750.0))
+        self.assertIn("mixed batch", cursor.executed[1][1][2])
+        self.assertEqual(cursor.executed[2][1][0:3], (2, 4, 9.4))
+        self.assertIn("Entree lot titre #44", cursor.executed[2][1][3])
+        self.assertEqual(conn.transactions, 1)
+        self.assertEqual(conn.commits, 1)
+        self.assertTrue(conn.closed)
+
     def test_withdraw_treasury_metals_with_ledger_consumes_selected_pieces(self):
         cursor = ScriptedCursor(
             responses=[[{"id": 7, "net_weight": 2.5}, {"id": 8, "net_weight": 1.5}]],
