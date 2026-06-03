@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import datetime
+import json
+import logging
 import os
 import re
 
@@ -47,6 +49,7 @@ from ui.tools.invoice_generator import (
 VERSEMENT_LIBRE = "VERSEMENT_LIBRE"
 VERSEMENT_PRODUIT = "VERSEMENT_PRODUIT"
 CREDIT_CLIENT = "CREDIT_CLIENT"
+logger = logging.getLogger("JEWELLERY_SYS")
 PRODUCT_PAYMENT_TYPES = {
     "ACOMPTE_PRODUIT",
     "PAIEMENT_FACTURE",
@@ -64,6 +67,14 @@ CREDIT_SOURCE_TYPES = {
     "LEGACY_OPENING_BALANCE",
 }
 VERSEMENT_PAYMENT_REVERSAL_MARKER = "REVERSAL_OF_CVP:"
+
+
+def _log_payment_history_event(level: str, message: str, **context) -> None:
+    try:
+        payload = json.dumps(context, default=str, ensure_ascii=False, sort_keys=True)
+    except TypeError:
+        payload = str(context)
+    getattr(logger, level, logger.info)("%s | %s", message, payload)
 
 
 def _clean_text(value) -> str:
@@ -218,6 +229,13 @@ def _positive_int(value) -> int:
     except (TypeError, ValueError):
         return 0
     return numeric if numeric > 0 else 0
+
+
+def _first_non_empty(*values):
+    for value in values:
+        if value not in (None, ""):
+            return value
+    return None
 
 
 class VersementEntryDialog(QDialog):
@@ -928,6 +946,7 @@ class PaymentHistoryDialog(QDialog):
         self.sale_details: dict = {}
         self.raw_payments: list[dict] = []
         self.payments: list[dict] = []
+        self._last_reversal_diagnostics: list[dict] = []
 
         self.setObjectName("paymentHistoryDialog")
         self.resize(920, 680)
@@ -1058,6 +1077,15 @@ class PaymentHistoryDialog(QDialog):
         raw_payments = self.sale_details.get("payments_history", []) if self.sale_details else []
         self.raw_payments = [dict(payment) for payment in raw_payments or []]
         self.payments = self._visible_payments(raw_payments)
+        if self.versement_id:
+            _log_payment_history_event(
+                "info",
+                "PaymentHistoryDialog versement data refreshed",
+                **self._versement_reversal_context(
+                    raw_payment_ids=[payment.get("id") for payment in self.raw_payments],
+                    visible_payment_ids=[payment.get("id") for payment in self.payments],
+                ),
+            )
         self._populate_header()
         self._populate_items()
         self._populate_payments()
@@ -1509,23 +1537,72 @@ class PaymentHistoryDialog(QDialog):
         client_payments = getattr(self.manager, "client_payments", None)
         return bool(client_payments and hasattr(client_payments, "reverse_versement_payment"))
 
+    def _versement_reversal_context(self, **extra) -> dict:
+        details = self.sale_details or {}
+        context = {
+            "sale_id": self.sale_id,
+            "versement_id": self.versement_id,
+            "client_id": self.client_id or details.get("client_id"),
+            "document_number": (
+                details.get("document_number")
+                or details.get("versement_number")
+                or details.get("display_number")
+            ),
+            "versement_type": details.get("versement_type"),
+            "status": details.get("status") or details.get("document_status"),
+            "linked_sale_id": details.get("linked_sale_id"),
+            "sale_id_from_details": details.get("sale_id"),
+            "source_facture_sale_id": details.get("source_facture_sale_id"),
+            "facture_number": details.get("facture_number"),
+            "raw_payment_count": len(getattr(self, "raw_payments", []) or []),
+            "visible_payment_count": len(getattr(self, "payments", []) or []),
+        }
+        context.update(extra)
+        return context
+
     def _reversible_versement_payments(self) -> list[dict]:
+        self._last_reversal_diagnostics = []
         if not self.versement_id:
+            _log_payment_history_event(
+                "warning",
+                "Versement reversal scan skipped",
+                **self._versement_reversal_context(blocker="missing_versement_id"),
+            )
             return []
         status = str(self.sale_details.get("status") or self.sale_details.get("document_status") or "").upper()
         if status in {"CANCELLED", "ABANDONED", "INVOICED"}:
+            _log_payment_history_event(
+                "info",
+                "Versement reversal scan blocked by status",
+                **self._versement_reversal_context(blocker="blocked_status", blocked_status=status),
+            )
             return []
         if self.sale_details.get("linked_sale_id"):
+            _log_payment_history_event(
+                "info",
+                "Versement reversal scan blocked by linked facture",
+                **self._versement_reversal_context(blocker="linked_sale_id_present"),
+            )
             return []
 
         reversed_ids = self._locally_reversed_payment_ids()
         rows = []
+        diagnostics = []
         for payment in self.raw_payments:
-            pay_id = _positive_int(payment.get("id"))
-            if not pay_id or pay_id in reversed_ids:
-                continue
-            if self._is_reversible_versement_payment_row(payment):
+            diagnostic = self._reversal_diagnostic_for_payment(payment, reversed_ids)
+            diagnostics.append(diagnostic)
+            if diagnostic["reversible"]:
                 rows.append(dict(payment))
+        self._last_reversal_diagnostics = diagnostics
+        _log_payment_history_event(
+            "info",
+            "Versement reversal candidates evaluated",
+            **self._versement_reversal_context(
+                reversed_payment_ids=sorted(reversed_ids),
+                reversible_count=len(rows),
+                diagnostics=diagnostics,
+            ),
+        )
         return rows
 
     def _locally_reversed_payment_ids(self) -> set[int]:
@@ -1540,16 +1617,60 @@ class PaymentHistoryDialog(QDialog):
 
     @staticmethod
     def _is_reversible_versement_payment_row(payment: dict) -> bool:
+        return PaymentHistoryDialog._reversal_diagnostic_for_payment(payment)["reversible"]
+
+    @staticmethod
+    def _reversal_diagnostic_for_payment(payment: dict, reversed_ids: set[int] | None = None) -> dict:
+        reversed_ids = reversed_ids or set()
+        pay_id = _positive_int(payment.get("id"))
         source_type = str(payment.get("source_type") or "").upper()
         payment_method = str(payment.get("payment_method") or "").upper()
         notes = str(payment.get("notes") or payment.get("note") or "")
-        if source_type == "CORRECTION" or payment_method == "REVERSAL":
-            return False
-        if VERSEMENT_PAYMENT_REVERSAL_MARKER in notes:
-            return False
-        amount = _safe_float(payment.get("amount_base") or payment.get("amount"))
-        weight = _safe_float(payment.get("paid_weight") or payment.get("weight") or payment.get("purchased_weight"))
-        return amount > 0.001 or weight > 0.001
+        amount_raw = _first_non_empty(payment.get("amount_base"), payment.get("amount"))
+        weight_raw = _first_non_empty(
+            payment.get("paid_weight"),
+            payment.get("weight"),
+            payment.get("purchased_weight"),
+        )
+        amount = _safe_float(amount_raw)
+        weight = _safe_float(weight_raw)
+        reason = "reversible"
+        if not pay_id:
+            reason = "missing_payment_id"
+        elif pay_id in reversed_ids:
+            reason = "already_reversed_by_marker"
+        elif source_type == "CORRECTION":
+            reason = "correction_source"
+        elif payment_method == "REVERSAL":
+            reason = "reversal_method"
+        elif VERSEMENT_PAYMENT_REVERSAL_MARKER in notes:
+            reason = "reversal_marker_on_row"
+        elif amount <= 0.001 and weight <= 0.001:
+            reason = "non_positive_amount_and_weight"
+        return {
+            "id": pay_id,
+            "reversible": reason == "reversible",
+            "reason": reason,
+            "source_type": source_type,
+            "payment_method": payment_method,
+            "payment_type": payment.get("payment_type"),
+            "document_type": payment.get("document_type"),
+            "payment_document_type": payment.get("payment_document_type"),
+            "currency_id": payment.get("currency_id"),
+            "money_transaction_id": payment.get("money_transaction_id"),
+            "cash_transaction_id": payment.get("cash_transaction_id"),
+            "source_free_versement_id": payment.get("source_free_versement_id"),
+            "source_client_payment_id": payment.get("source_client_payment_id"),
+            "legacy_client_payment_id": payment.get("legacy_client_payment_id"),
+            "amount": amount,
+            "amount_base_raw": payment.get("amount_base"),
+            "amount_raw": payment.get("amount"),
+            "weight": weight,
+            "paid_weight_raw": payment.get("paid_weight"),
+            "weight_raw": payment.get("weight"),
+            "purchased_weight_raw": payment.get("purchased_weight"),
+            "notes_preview": notes[:180],
+        }
 
     def _sale_is_paid(self) -> bool:
         status = str(self.sale_details.get("payment_status") or "").strip().lower()
@@ -1603,28 +1724,73 @@ class PaymentHistoryDialog(QDialog):
         self._refresh_parent_views()
 
     def _open_reverse_versement_payment_dialog(self):
+        _log_payment_history_event(
+            "info",
+            "Versement reversal dialog requested",
+            **self._versement_reversal_context(
+                backend_available=self._has_reverse_versement_backend(),
+            ),
+        )
         if not self.versement_id or not self._has_reverse_versement_backend():
+            _log_payment_history_event(
+                "warning",
+                "Versement reversal dialog blocked: backend unavailable",
+                **self._versement_reversal_context(
+                    backend_available=self._has_reverse_versement_backend(),
+                ),
+            )
             QMessageBox.information(self, "Annulation", "Le module d'annulation des paiements versement n'est pas disponible.")
             return
 
         payments = self._reversible_versement_payments()
         if not payments:
+            _log_payment_history_event(
+                "warning",
+                "Versement reversal dialog has no reversible payments",
+                **self._versement_reversal_context(
+                    diagnostics=getattr(self, "_last_reversal_diagnostics", []),
+                ),
+            )
             QMessageBox.information(self, "Annulation", "Aucun paiement réversible n'est disponible pour ce versement.")
             return
 
         dialog = VersementPaymentReversalDialog(self.sale_details, payments, parent=self)
         if dialog.exec() != QDialog.Accepted:
+            _log_payment_history_event(
+                "info",
+                "Versement reversal dialog cancelled by user",
+                **self._versement_reversal_context(candidate_count=len(payments)),
+            )
             return
 
         payment = dialog.selected_payment()
         payment_id = _positive_int((payment or {}).get("id"))
         if not payment_id:
+            _log_payment_history_event(
+                "warning",
+                "Versement reversal selected payment invalid",
+                **self._versement_reversal_context(selected_payment=payment),
+            )
             QMessageBox.warning(self, "Annulation", "Paiement sélectionné invalide.")
             return
 
         reason = dialog.reason()
         amount = _safe_float(payment.get("amount_base") or payment.get("amount"))
         weight = _safe_float(payment.get("paid_weight") or payment.get("weight") or payment.get("purchased_weight"))
+        _log_payment_history_event(
+            "info",
+            "Versement reversal payment selected",
+            **self._versement_reversal_context(
+                selected_payment_id=payment_id,
+                selected_amount=amount,
+                selected_weight=weight,
+                reason_length=len(reason or ""),
+                selected_payment_diagnostic=self._reversal_diagnostic_for_payment(
+                    payment,
+                    self._locally_reversed_payment_ids(),
+                ),
+            ),
+        )
         reply = QMessageBox.question(
             self,
             "Confirmer l'annulation",
@@ -1638,18 +1804,41 @@ class PaymentHistoryDialog(QDialog):
             QMessageBox.No,
         )
         if reply != QMessageBox.Yes:
+            _log_payment_history_event(
+                "info",
+                "Versement reversal confirmation declined",
+                **self._versement_reversal_context(selected_payment_id=payment_id),
+            )
             return
 
         client_payments = self.manager.client_payments
         try:
+            _log_payment_history_event(
+                "info",
+                "Versement reversal backend call started",
+                **self._versement_reversal_context(
+                    selected_payment_id=payment_id,
+                    user_id=active_user_id.get(),
+                ),
+            )
             reversal_id = client_payments.reverse_versement_payment(
                 payment_id,
                 user_id=active_user_id.get(),
                 reason=reason,
             )
         except TypeError:
+            _log_payment_history_event(
+                "warning",
+                "Versement reversal backend call retrying legacy signature",
+                **self._versement_reversal_context(selected_payment_id=payment_id),
+            )
             reversal_id = client_payments.reverse_versement_payment(payment_id)
         if not reversal_id:
+            _log_payment_history_event(
+                "warning",
+                "Versement reversal backend returned no reversal id",
+                **self._versement_reversal_context(selected_payment_id=payment_id),
+            )
             QMessageBox.warning(
                 self,
                 "Annulation",
@@ -1658,6 +1847,14 @@ class PaymentHistoryDialog(QDialog):
             self.refresh_data()
             return
 
+        _log_payment_history_event(
+            "info",
+            "Versement reversal backend succeeded",
+            **self._versement_reversal_context(
+                selected_payment_id=payment_id,
+                reversal_id=reversal_id,
+            ),
+        )
         self.refresh_data()
         self._refresh_parent_views()
         QMessageBox.information(self, "Annulation", "Paiement annulé dans l'historique du versement.")

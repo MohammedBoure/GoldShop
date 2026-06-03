@@ -1,3 +1,4 @@
+import json
 import logging
 from decimal import Decimal
 from typing import Dict, List, Optional
@@ -7,6 +8,15 @@ from .operations import VERSEMENT_LIBRE, VERSEMENT_PRODUIT
 
 
 VERSEMENT_PAYMENT_REVERSAL_MARKER = "REVERSAL_OF_CVP:"
+logger = logging.getLogger("JEWELLERY_SYS")
+
+
+def _log_versement_workflow_event(level: str, message: str, **context) -> None:
+    try:
+        payload = json.dumps(context, default=str, ensure_ascii=False, sort_keys=True)
+    except TypeError:
+        payload = str(context)
+    getattr(logger, level, logger.info)("%s | %s", message, payload)
 
 
 class ClientVersementWorkflowMixin:
@@ -169,28 +179,70 @@ class ClientVersementWorkflowMixin:
         """
         payment_id = self._positive_payment_id(versement_payment_id)
         if not payment_id:
+            _log_versement_workflow_event(
+                "warning",
+                "reverse_versement_payment rejected invalid id",
+                requested_payment_id=versement_payment_id,
+            )
             return None
 
         conn = None
         try:
+            _log_versement_workflow_event(
+                "info",
+                "reverse_versement_payment transaction starting",
+                payment_id=payment_id,
+                user_id=user_id,
+                reason_length=len(str(reason or "")),
+                cash_transaction_provided=cash_transaction is not None,
+            )
             conn = self.db.get_raw_connection()
             conn.start_transaction()
             cursor = conn.cursor(dictionary=True)
 
             payment = self._load_versement_payment_for_reversal(cursor, payment_id)
-            if not self._is_reversible_versement_payment(payment):
+            _log_versement_workflow_event(
+                "info",
+                "reverse_versement_payment loaded payment",
+                payment_id=payment_id,
+                payment=self._versement_payment_reversal_snapshot(payment),
+            )
+            blocker = self._versement_payment_reversal_blocker(payment)
+            if blocker:
                 conn.rollback()
+                _log_versement_workflow_event(
+                    "warning",
+                    "reverse_versement_payment rolled back before reversal",
+                    payment_id=payment_id,
+                    blocker=blocker,
+                    payment=self._versement_payment_reversal_snapshot(payment),
+                )
                 return None
 
             amount_dec = self._money(payment.get("amount_base") or payment.get("amount"))
             paid_weight_dec = self._weight(payment.get("paid_weight"))
             if amount_dec <= 0 and paid_weight_dec <= 0:
                 conn.rollback()
+                _log_versement_workflow_event(
+                    "warning",
+                    "reverse_versement_payment rolled back: empty amount and weight",
+                    payment_id=payment_id,
+                    amount=str(amount_dec),
+                    paid_weight=str(paid_weight_dec),
+                    payment=self._versement_payment_reversal_snapshot(payment),
+                )
                 return None
 
             marker = f"{VERSEMENT_PAYMENT_REVERSAL_MARKER}{payment_id}"
             if self._versement_payment_reversal_exists(cursor, payment, marker):
                 conn.rollback()
+                _log_versement_workflow_event(
+                    "warning",
+                    "reverse_versement_payment rolled back: reversal already exists",
+                    payment_id=payment_id,
+                    marker=marker,
+                    payment=self._versement_payment_reversal_snapshot(payment),
+                )
                 return None
 
             versement_type = str(payment.get("versement_type") or "").upper()
@@ -199,10 +251,24 @@ class ClientVersementWorkflowMixin:
                 amount_dec,
             ):
                 conn.rollback()
+                _log_versement_workflow_event(
+                    "warning",
+                    "reverse_versement_payment rolled back: free versement cannot release",
+                    payment_id=payment_id,
+                    amount=str(amount_dec),
+                    payment=self._versement_payment_reversal_snapshot(payment),
+                )
                 return None
 
             if not self._release_versement_payment_source(cursor, payment, amount_dec):
                 conn.rollback()
+                _log_versement_workflow_event(
+                    "warning",
+                    "reverse_versement_payment rolled back: source release failed",
+                    payment_id=payment_id,
+                    amount=str(amount_dec),
+                    payment=self._versement_payment_reversal_snapshot(payment),
+                )
                 return None
 
             reversal_id = self._insert_versement_payment_reversal_row(
@@ -224,11 +290,28 @@ class ClientVersementWorkflowMixin:
                 self._release_versement_item_weight(cursor, payment, paid_weight_dec)
 
             conn.commit()
+            _log_versement_workflow_event(
+                "info",
+                "reverse_versement_payment committed",
+                payment_id=payment_id,
+                reversal_id=reversal_id,
+                versement_id=payment.get("versement_id"),
+                amount_reversed=str(amount_dec),
+                paid_weight_reversed=str(paid_weight_dec),
+                versement_type=versement_type,
+            )
             return reversal_id
         except Exception as exc:
             if conn:
                 conn.rollback()
-            logging.error(f"Error reversing versement payment {versement_payment_id}: {exc}")
+            _log_versement_workflow_event(
+                "error",
+                "reverse_versement_payment failed with exception",
+                requested_payment_id=versement_payment_id,
+                normalized_payment_id=payment_id,
+                error=str(exc),
+            )
+            logger.exception("reverse_versement_payment traceback")
             return None
         finally:
             if conn:
@@ -378,21 +461,56 @@ class ClientVersementWorkflowMixin:
         return cursor.fetchone()
 
     @staticmethod
-    def _is_reversible_versement_payment(payment: Optional[Dict]) -> bool:
+    def _versement_payment_reversal_snapshot(payment: Optional[Dict]) -> Optional[Dict]:
         if not payment:
-            return False
+            return None
+        notes = str(payment.get("notes") or "")
+        return {
+            "id": payment.get("id"),
+            "versement_id": payment.get("versement_id"),
+            "versement_type": payment.get("versement_type"),
+            "versement_status": payment.get("versement_status"),
+            "linked_sale_id": payment.get("linked_sale_id"),
+            "amount": payment.get("amount"),
+            "amount_base": payment.get("amount_base"),
+            "paid_weight": payment.get("paid_weight"),
+            "currency_id": payment.get("currency_id"),
+            "payment_method": payment.get("payment_method"),
+            "source_type": payment.get("source_type"),
+            "source_free_versement_id": payment.get("source_free_versement_id"),
+            "source_client_payment_id": payment.get("source_client_payment_id"),
+            "legacy_client_payment_id": payment.get("legacy_client_payment_id"),
+            "money_transaction_id": payment.get("money_transaction_id"),
+            "versement_total_amount": payment.get("versement_total_amount"),
+            "versement_paid_amount": payment.get("versement_paid_amount"),
+            "versement_used_amount": payment.get("versement_used_amount"),
+            "versement_total_weight": payment.get("versement_total_weight"),
+            "versement_paid_weight": payment.get("versement_paid_weight"),
+            "notes_preview": notes[:180],
+        }
+
+    @staticmethod
+    def _versement_payment_reversal_blocker(payment: Optional[Dict]) -> str:
+        if not payment:
+            return "payment_not_found"
         status = str(payment.get("versement_status") or "").upper()
         if status in {"CANCELLED", "ABANDONED", "INVOICED"}:
-            return False
+            return "blocked_status"
         if payment.get("linked_sale_id"):
-            return False
+            return "linked_sale_id_present"
         source_type = str(payment.get("source_type") or "").upper()
         payment_method = str(payment.get("payment_method") or "").upper()
         if source_type == "CORRECTION" or payment_method == "REVERSAL":
-            return False
+            return "correction_or_reversal_row"
         amount = Decimal(str(payment.get("amount_base") or payment.get("amount") or 0))
         paid_weight = Decimal(str(payment.get("paid_weight") or 0))
-        return amount > 0 or paid_weight > 0
+        if amount <= 0 and paid_weight <= 0:
+            return "non_positive_amount_and_weight"
+        return ""
+
+    @classmethod
+    def _is_reversible_versement_payment(cls, payment: Optional[Dict]) -> bool:
+        return not cls._versement_payment_reversal_blocker(payment)
 
     @staticmethod
     def _versement_payment_reversal_exists(cursor, payment: Dict, marker: str) -> bool:
@@ -413,7 +531,19 @@ class ClientVersementWorkflowMixin:
         total_amount = Decimal(str(payment.get("versement_total_amount") or 0))
         used_amount = Decimal(str(payment.get("versement_used_amount") or 0))
         new_total = max(Decimal("0.00"), total_amount - amount_dec)
-        return used_amount <= (new_total + Decimal("0.05"))
+        can_release = used_amount <= (new_total + Decimal("0.05"))
+        _log_versement_workflow_event(
+            "info",
+            "reverse_versement_payment free release checked",
+            payment_id=payment.get("id"),
+            versement_id=payment.get("versement_id"),
+            total_amount=str(total_amount),
+            used_amount=str(used_amount),
+            amount_to_reverse=str(amount_dec),
+            new_total=str(new_total),
+            can_release=can_release,
+        )
+        return can_release
 
     @classmethod
     def _release_versement_payment_source(cls, cursor, payment: Dict, amount_dec: Decimal) -> bool:
@@ -430,6 +560,13 @@ class ClientVersementWorkflowMixin:
                 FOR UPDATE
             """, (source_free_versement_id,))
             if not cursor.fetchone():
+                _log_versement_workflow_event(
+                    "warning",
+                    "reverse_versement_payment source free versement not found",
+                    payment_id=payment.get("id"),
+                    versement_id=payment.get("versement_id"),
+                    source_free_versement_id=source_free_versement_id,
+                )
                 return False
             cursor.execute("""
                 UPDATE ClientVersements
@@ -437,6 +574,14 @@ class ClientVersementWorkflowMixin:
                     updated_at = NOW()
                 WHERE id = %s
             """, (amount, source_free_versement_id))
+            _log_versement_workflow_event(
+                "info",
+                "reverse_versement_payment source free versement released",
+                payment_id=payment.get("id"),
+                versement_id=payment.get("versement_id"),
+                source_free_versement_id=source_free_versement_id,
+                released_amount=amount,
+            )
             return True
 
         if source_client_payment_id:
@@ -447,15 +592,39 @@ class ClientVersementWorkflowMixin:
                 FOR UPDATE
             """, (source_client_payment_id,))
             if not cursor.fetchone():
+                _log_versement_workflow_event(
+                    "warning",
+                    "reverse_versement_payment source client payment not found",
+                    payment_id=payment.get("id"),
+                    versement_id=payment.get("versement_id"),
+                    source_client_payment_id=source_client_payment_id,
+                )
                 return False
             cursor.execute("""
                 UPDATE ClientPayments
                 SET used_amount = GREATEST(0, used_amount - %s)
                 WHERE id = %s
             """, (amount, source_client_payment_id))
+            _log_versement_workflow_event(
+                "info",
+                "reverse_versement_payment source client payment released",
+                payment_id=payment.get("id"),
+                versement_id=payment.get("versement_id"),
+                source_client_payment_id=source_client_payment_id,
+                released_amount=amount,
+            )
             return True
 
-        return source_type != VERSEMENT_LIBRE
+        allowed_without_source = source_type != VERSEMENT_LIBRE
+        _log_versement_workflow_event(
+            "info",
+            "reverse_versement_payment source release checked without linked source",
+            payment_id=payment.get("id"),
+            versement_id=payment.get("versement_id"),
+            source_type=source_type,
+            allowed_without_source=allowed_without_source,
+        )
+        return allowed_without_source
 
     @staticmethod
     def _insert_versement_payment_reversal_row(cursor, payment: Dict,
@@ -535,6 +704,16 @@ class ClientVersementWorkflowMixin:
                 status,
                 versement_id,
             ))
+            _log_versement_workflow_event(
+                "info",
+                "reverse_versement_payment free versement totals updated",
+                versement_id=versement_id,
+                new_total_amount=str(new_total_amount),
+                new_paid_amount=str(new_paid_amount),
+                new_total_weight=str(new_total_weight),
+                new_paid_weight=str(new_paid_weight),
+                status=status,
+            )
             return
 
         complete_by_amount = (
@@ -561,10 +740,29 @@ class ClientVersementWorkflowMixin:
             status,
             versement_id,
         ))
+        _log_versement_workflow_event(
+            "info",
+            "reverse_versement_payment product versement totals updated",
+            versement_id=versement_id,
+            new_paid_amount=str(new_paid_amount),
+            new_paid_weight=str(new_paid_weight),
+            total_amount=str(total_amount),
+            total_weight=str(total_weight),
+            complete_by_amount=complete_by_amount,
+            complete_by_weight=complete_by_weight,
+            status=status,
+        )
 
     def _release_versement_item_weight(self, cursor, payment: Dict,
                                        paid_weight_dec: Decimal) -> None:
         remaining_to_release = paid_weight_dec
+        _log_versement_workflow_event(
+            "info",
+            "reverse_versement_payment item weight release started",
+            payment_id=payment.get("id"),
+            versement_id=payment.get("versement_id"),
+            paid_weight_to_release=str(paid_weight_dec),
+        )
         cursor.execute("""
             SELECT id, inventory_id, total_weight, paid_weight
             FROM ClientVersementItems
@@ -595,6 +793,17 @@ class ClientVersementWorkflowMixin:
                     updated_at = NOW()
                 WHERE id = %s
             """, (float(new_item_paid), item_status, item.get("id")))
+            _log_versement_workflow_event(
+                "info",
+                "reverse_versement_payment item weight released",
+                payment_id=payment.get("id"),
+                versement_id=payment.get("versement_id"),
+                item_id=item.get("id"),
+                inventory_id=item.get("inventory_id"),
+                release=str(release),
+                new_item_paid=str(new_item_paid),
+                item_status=item_status,
+            )
 
             inventory_id = self._positive_payment_id(item.get("inventory_id"))
             if inventory_id:
@@ -620,7 +829,21 @@ class ClientVersementWorkflowMixin:
             remaining_to_release -= release
 
         if remaining_to_release > Decimal("0.005"):
+            _log_versement_workflow_event(
+                "error",
+                "reverse_versement_payment item weight release insufficient",
+                payment_id=payment.get("id"),
+                versement_id=payment.get("versement_id"),
+                remaining_to_release=str(remaining_to_release),
+            )
             raise ValueError("Versement item paid weight is lower than the reversed payment weight.")
+        _log_versement_workflow_event(
+            "info",
+            "reverse_versement_payment item weight release completed",
+            payment_id=payment.get("id"),
+            versement_id=payment.get("versement_id"),
+            remaining_to_release=str(remaining_to_release),
+        )
 
     @classmethod
     def _reserve_source_free_versement(cls, cursor, versement_id: Optional[int],

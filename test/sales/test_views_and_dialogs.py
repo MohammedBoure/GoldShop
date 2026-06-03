@@ -377,7 +377,7 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
         reversal_buttons[0].click()
 
         view._print_versement_action_receipt.assert_called_once_with(sale)
-        view.show_versement_reversal_action.assert_called_once_with(99)
+        view.show_versement_reversal_action.assert_called_once_with(99, row=sale)
 
     def test_daily_sales_reversal_action_is_available_only_on_versement_rows(self):
         view = type("DailySalesViewDouble", (DailySalesActions,), {})()
@@ -1336,6 +1336,11 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.assertEqual(dialog.reason(), "Erreur de saisie")
 
     def test_versement_history_opens_reversal_dialog_and_calls_backend(self):
+        from database.system_logger import active_user_id
+
+        active_user_token = active_user_id.set(None)
+        self.addCleanup(active_user_id.reset, active_user_token)
+
         payment = {
             "id": 77,
             "payment_document_type": "PAIEMENT_VERSEMENT",

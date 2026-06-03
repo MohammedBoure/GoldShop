@@ -10,10 +10,19 @@ database/sales_manager/sale_reader.py
   - get_excel_style_transactions_paginated
 """
 
+import json
 import logging
 from database.versement_operations import normalize_client_payment_number, normalize_document_number
 
 logger = logging.getLogger("JEWELLERY_SYS")
+
+
+def _log_sale_reader_event(level: str, message: str, **context) -> None:
+    try:
+        payload = json.dumps(context, default=str, ensure_ascii=False, sort_keys=True)
+    except TypeError:
+        payload = str(context)
+    getattr(logger, level, logger.info)("%s | %s", message, payload)
 
 
 class SaleReader:
@@ -120,6 +129,11 @@ class SaleReader:
 
     def get_versement_details(self, versement_id: int) -> dict:
         """Return one top-level VERSEMENT document with its internal payments."""
+        _log_sale_reader_event(
+            "info",
+            "SaleReader get_versement_details requested",
+            versement_id=versement_id,
+        )
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
@@ -164,6 +178,11 @@ class SaleReader:
                 """, (versement_id,))
                 versement = cursor.fetchone()
                 if not versement:
+                    _log_sale_reader_event(
+                        "warning",
+                        "SaleReader get_versement_details not found",
+                        versement_id=versement_id,
+                    )
                     return None
                 if versement.get("sale_id") and not versement.get("linked_sale_id"):
                     versement["source_facture_sale_id"] = versement.get("sale_id")
@@ -189,9 +208,56 @@ class SaleReader:
                     ORDER BY cvp.payment_date ASC, cvp.id ASC
                 """, (versement_id,))
                 versement["payments_history"] = cursor.fetchall()
+                payment_summaries = []
+                for payment in versement.get("payments_history") or []:
+                    notes = str(payment.get("notes") or payment.get("note") or "")
+                    payment_summaries.append({
+                        "id": payment.get("id"),
+                        "amount": payment.get("amount"),
+                        "amount_base": payment.get("amount_base"),
+                        "paid_weight": payment.get("paid_weight"),
+                        "payment_method": payment.get("payment_method"),
+                        "source_type": payment.get("source_type"),
+                        "money_transaction_id": payment.get("money_transaction_id"),
+                        "cash_transaction_id": payment.get("cash_transaction_id"),
+                        "payment_date": payment.get("payment_date"),
+                        "notes_preview": notes[:180],
+                    })
+                _log_sale_reader_event(
+                    "info",
+                    "SaleReader get_versement_details loaded",
+                    versement_id=versement_id,
+                    header={
+                        "id": versement.get("id"),
+                        "client_id": versement.get("client_id"),
+                        "document_number": versement.get("document_number"),
+                        "display_number": versement.get("display_number"),
+                        "versement_type": versement.get("versement_type"),
+                        "status": versement.get("status"),
+                        "total_amount": versement.get("total_amount"),
+                        "paid_amount": versement.get("paid_amount"),
+                        "remaining_amount": versement.get("remaining_amount"),
+                        "total_weight": versement.get("total_weight"),
+                        "paid_weight": versement.get("paid_weight"),
+                        "remaining_weight": versement.get("remaining_weight"),
+                        "linked_sale_id": versement.get("linked_sale_id"),
+                        "sale_id": versement.get("sale_id"),
+                        "source_facture_sale_id": versement.get("source_facture_sale_id"),
+                        "facture_number": versement.get("facture_number"),
+                    },
+                    item_count=len(versement.get("items") or []),
+                    payment_count=len(versement.get("payments_history") or []),
+                    payments=payment_summaries,
+                )
                 return versement
         except Exception as e:
-            logger.error(f"Erreur get_versement_details: {e}")
+            _log_sale_reader_event(
+                "error",
+                "SaleReader get_versement_details failed",
+                versement_id=versement_id,
+                error=str(e),
+            )
+            logger.exception("SaleReader get_versement_details traceback")
             return None
 
     def get_client_versements(self, client_id: int, versement_type: str = None,

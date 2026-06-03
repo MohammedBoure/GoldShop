@@ -196,18 +196,59 @@ class DailySalesActions:
         client_payments = getattr(getattr(self, "manager", None), "client_payments", None)
         return bool(client_payments and hasattr(client_payments, "reverse_versement_payment"))
 
-    def show_versement_reversal_action(self, versement_id: int):
+    def show_versement_reversal_action(self, versement_id: int, row: dict | None = None):
+        self._log_versement_event(
+            "info",
+            "Daily sales versement reversal action clicked",
+            row,
+            requested_versement_id=versement_id,
+        )
         versement_id = self._positive_id(versement_id)
         if not versement_id:
+            self._log_versement_event(
+                "warning",
+                "Daily sales versement reversal blocked: invalid versement id",
+                row,
+                requested_versement_id=versement_id,
+            )
             QMessageBox.information(self, "Annulation", "Aucun versement valide n'est lié à cette ligne.")
             return
 
         dialog = PaymentHistoryDialog(None, self.manager, parent=self, versement_id=versement_id)
         try:
+            loaded_details = getattr(dialog, "sale_details", {}) or {}
+            raw_payments = getattr(dialog, "raw_payments", []) or []
+            reversible_count = 0
+            diagnostics = []
+            if hasattr(dialog, "_reversible_versement_payments"):
+                reversible_count = len(dialog._reversible_versement_payments())
+                diagnostics = getattr(dialog, "_last_reversal_diagnostics", [])
+            self._log_versement_event(
+                "info",
+                "Daily sales versement reversal dialog loaded",
+                row,
+                resolved_versement_id=versement_id,
+                loaded_document_number=loaded_details.get("document_number"),
+                loaded_versement_type=loaded_details.get("versement_type"),
+                loaded_status=loaded_details.get("status") or loaded_details.get("document_status"),
+                loaded_linked_sale_id=loaded_details.get("linked_sale_id"),
+                loaded_sale_id=loaded_details.get("sale_id"),
+                loaded_facture_number=loaded_details.get("facture_number"),
+                loaded_payment_count=len(raw_payments),
+                loaded_payment_ids=[payment.get("id") for payment in raw_payments],
+                loaded_reversible_count=reversible_count,
+                loaded_reversal_diagnostics=diagnostics,
+            )
             if hasattr(dialog, "_open_reverse_versement_payment_dialog"):
                 dialog._open_reverse_versement_payment_dialog()
                 if hasattr(self, "load_sales"):
                     self.load_sales(reset=False)
+                self._log_versement_event(
+                    "info",
+                    "Daily sales versement reversal action finished",
+                    row,
+                    resolved_versement_id=versement_id,
+                )
                 return
             dialog.exec()
         finally:
@@ -1086,7 +1127,7 @@ class DailySalesActions:
                 "fa5s.undo-alt",
                 "#c0392b",
                 "Annuler / corriger un paiement du versement",
-                lambda vid=versement_id: self.show_versement_reversal_action(vid),
+                lambda vid=versement_id, row=dict(sale): self.show_versement_reversal_action(vid, row=row),
                 enabled=bool(versement_id) and self._has_versement_reversal_action(),
             ))
             if versement_type == FREE_VERSEMENT_DOCUMENT_TYPE:
