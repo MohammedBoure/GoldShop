@@ -196,6 +196,11 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertEqual(money_params[2], -200.0)
         self.assertEqual(money_params[6], 41)
         self.assertEqual(money_params[7], 77)
+        versement_update_params = next(
+            params for query, params in cursor.executed
+            if "SET paid_amount = %s" in query
+        )
+        self.assertEqual(versement_update_params, (600.0, 0.0, "OPEN", "OPEN", 41))
         self.assertEqual(conn.commits, 1)
         self.assertEqual(conn.rollbacks, 0)
 
@@ -298,6 +303,11 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertIn("INSERT INTO ClientVersementPayments", queries)
         self.assertNotIn("INSERT INTO MoneyTransactions", queries)
         self.assertIn((200.0, 12), [params for _query, params in cursor.executed])
+        versement_update_params = next(
+            params for query, params in cursor.executed
+            if "SET paid_amount = %s" in query
+        )
+        self.assertEqual(versement_update_params, (100.0, 0.0, "OPEN", "OPEN", 41))
         self.assertEqual(conn.commits, 1)
 
     def test_reverse_versement_payment_rejects_existing_reversal_marker(self):
