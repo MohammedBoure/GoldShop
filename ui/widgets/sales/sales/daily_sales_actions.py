@@ -206,6 +206,11 @@ class DailySalesActions:
             return
         if reset:
             self.current_page = 0
+            self.loaded_sales_count = 0
+            self.loaded_sales_page_sizes = []
+        elif not hasattr(self, "loaded_sales_page_sizes"):
+            self.loaded_sales_page_sizes = []
+            self.loaded_sales_count = int(getattr(self, "loaded_sales_count", 0) or 0)
 
         self.is_loading_sales = True
         self.btn_previous_page.setEnabled(False)
@@ -218,7 +223,8 @@ class DailySalesActions:
             end_datetime = self.period_end.toString("yyyy-MM-dd HH:mm:ss")
             client_filter = self.search_client.text().strip()
             page_size = int(getattr(self, "page_size", 50))
-            offset = self.current_page * page_size
+            start_row = 0 if reset else int(getattr(self, "loaded_sales_count", 0) or self.table.rowCount())
+            offset = start_row
             sales = self._fetch_sales_activity(
                 start_datetime=start_datetime,
                 end_datetime=end_datetime,
@@ -228,22 +234,32 @@ class DailySalesActions:
             )
             page = sales[:page_size]
             self.has_next_sales_page = len(sales) > page_size
-            self.table.setRowCount(len(page))
+            if reset:
+                self.table.setRowCount(0)
+                start_row = 0
+            self.table.setRowCount(start_row + len(page))
 
             for index, sale in enumerate(page):
                 client_name = sale.get('client_name') or 'Passager'
-                self.table.setRowHeight(index, 80)
-                self._fill_row(index, sale, client_name)
+                row_index = start_row + index
+                self.table.setRowHeight(row_index, 80)
+                self._fill_row(row_index, sale, client_name)
+
+            self.loaded_sales_count = start_row + len(page)
+            if page:
+                self.loaded_sales_page_sizes.append(len(page))
 
             self.lbl_results.setText(
-                f"Page {self.current_page + 1} - {len(page)} opération(s) affichée(s)"
+                f"{self.loaded_sales_count} opération(s) affichée(s)"
+                + (" - toutes les opérations chargées" if not self.has_next_sales_page else "")
             )
-            self.table.scrollToTop()
+            if reset:
+                self.table.scrollToTop()
 
         finally:
             self.table.setUpdatesEnabled(True)
             self.is_loading_sales = False
-            self.btn_previous_page.setEnabled(self.current_page > 0)
+            self.btn_previous_page.setEnabled(bool(getattr(self, "loaded_sales_page_sizes", [])[1:]))
             self.btn_next_page.setEnabled(self.has_next_sales_page)
 
     def load_next_sales_page(self):
@@ -253,10 +269,30 @@ class DailySalesActions:
         self.load_sales(reset=False)
 
     def load_previous_sales_page(self):
-        if self.current_page <= 0:
+        page_sizes = getattr(self, "loaded_sales_page_sizes", [])
+        if len(page_sizes) <= 1:
             return
-        self.current_page -= 1
-        self.load_sales(reset=False)
+        removed_rows = int(page_sizes.pop() or 0)
+        current_rows = int(getattr(self, "loaded_sales_count", 0) or self.table.rowCount())
+        new_rows = max(0, current_rows - removed_rows)
+        self.table.setRowCount(new_rows)
+        self.loaded_sales_count = new_rows
+        self.current_page = max(0, self.current_page - 1)
+        self.has_next_sales_page = True
+        self.lbl_results.setText(f"{new_rows} opération(s) affichée(s)")
+        self.btn_previous_page.setEnabled(len(page_sizes) > 1)
+        self.btn_next_page.setEnabled(True)
+
+    def _maybe_load_more_sales(self, value=None):
+        if getattr(self, "is_loading_sales", False) or not getattr(self, "has_next_sales_page", False):
+            return
+        table = getattr(self, "table", None)
+        if table is None:
+            return
+        scrollbar = table.verticalScrollBar()
+        threshold = max(24, table.viewport().height() // 4)
+        if scrollbar.maximum() > 0 and int(value if value is not None else scrollbar.value()) >= scrollbar.maximum() - threshold:
+            self.load_next_sales_page()
 
     def _fill_row(self, row_idx: int, sale: dict, client_name: str):
         sale_id = sale['id']
@@ -485,7 +521,15 @@ class DailySalesActions:
                     0 AS period_versement_count,
                     0 AS is_payment_activity,
                     0 AS is_free_versement_activity,
-                    0 AS activity_sort
+                    0 AS activity_sort,
+                    NULL AS payment_id,
+                    NULL AS payment_type,
+                    '{FACTURE_DOCUMENT_TYPE}' AS document_type,
+                    NULL AS notes,
+                    NULL AS receipt_sequence,
+                    NULL AS receipt_number,
+                    NULL AS versement_operation_id,
+                    NULL AS operation_number
                 FROM Sales s
                 LEFT JOIN Clients c ON s.client_id = c.id
                 WHERE s.sale_date >= %s AND s.sale_date <= %s
@@ -525,10 +569,76 @@ class DailySalesActions:
                     0 AS period_versement_count,
                     1 AS is_payment_activity,
                     CASE WHEN v.versement_type = '{FREE_VERSEMENT_DOCUMENT_TYPE}' THEN 1 ELSE 0 END AS is_free_versement_activity,
-                    1 AS activity_sort
+                    1 AS activity_sort,
+                    NULL AS payment_id,
+                    v.versement_type AS payment_type,
+                    '{VERSEMENT_DOCUMENT_TYPE}' AS document_type,
+                    v.notes,
+                    v.versement_sequence AS receipt_sequence,
+                    v.versement_number AS receipt_number,
+                    NULL AS versement_operation_id,
+                    NULL AS operation_number
                 FROM ClientVersements v
                 LEFT JOIN Clients c ON v.client_id = c.id
                 WHERE v.opened_at >= %s AND v.opened_at <= %s
+
+                UNION ALL
+
+                SELECT
+                    cp.id,
+                    cp.id AS source_id,
+                    NULL AS sale_id,
+                    NULL AS versement_id,
+                    cp.client_id,
+                    c.name AS client_name,
+                    c.phone AS phone,
+                    cp.payment_date AS sale_date,
+                    cp.payment_date AS activity_date,
+                    COALESCE(NULLIF(cp.receipt_number, ''), NULLIF(vo.operation_number, '')) AS document_number,
+                    cp.receipt_sequence AS document_sequence,
+                    '{FREE_VERSEMENT_DOCUMENT_TYPE}' AS activity_document_type,
+                    '{FREE_VERSEMENT_DOCUMENT_TYPE}' AS versement_type,
+                    cp.amount AS total_amount,
+                    cp.amount AS final_amount,
+                    cp.amount AS paid_amount,
+                    cp.amount AS display_paid_amount,
+                    GREATEST(
+                        0,
+                        COALESCE(cp.remaining_amount, cp.amount - COALESCE(cp.used_amount, 0))
+                    ) AS remaining_amount,
+                    0 AS total_weight,
+                    COALESCE(cp.purchased_weight, 0) AS paid_weight,
+                    0 AS remaining_weight,
+                    cp.payment_state AS document_status,
+                    NULL AS source_versement_id,
+                    NULL AS linked_sale_id,
+                    0 AS product_versement_count,
+                    0 AS period_versement_count,
+                    1 AS is_payment_activity,
+                    1 AS is_free_versement_activity,
+                    2 AS activity_sort,
+                    cp.id AS payment_id,
+                    cp.payment_type,
+                    cp.document_type,
+                    cp.notes,
+                    cp.receipt_sequence,
+                    cp.receipt_number,
+                    cp.versement_operation_id,
+                    vo.operation_number
+                FROM ClientPayments cp
+                LEFT JOIN Clients c ON cp.client_id = c.id
+                LEFT JOIN VersementOperations vo ON cp.versement_operation_id = vo.id
+                WHERE cp.payment_date >= %s AND cp.payment_date <= %s
+                  AND cp.client_id IS NOT NULL
+                  AND cp.sale_id IS NULL
+                  AND cp.inventory_id IS NULL
+                  AND cp.payment_type = '{FREE_VERSEMENT_DOCUMENT_TYPE}'
+                  AND (
+                      cp.document_type = '{FREE_VERSEMENT_DOCUMENT_TYPE}'
+                      OR cp.document_type IS NULL
+                      OR cp.document_type = ''
+                  )
+                  AND COALESCE(cp.amount, 0) > 0
             ) activity
             WHERE 1 = 1
               {client_clause}
@@ -537,7 +647,14 @@ class DailySalesActions:
             LIMIT %s OFFSET %s
         """
         params = (
-            [start_datetime, end_datetime, start_datetime, end_datetime]
+            [
+                start_datetime,
+                end_datetime,
+                start_datetime,
+                end_datetime,
+                start_datetime,
+                end_datetime,
+            ]
             + client_params
             + document_params
             + [limit, offset]
@@ -564,12 +681,28 @@ class DailySalesActions:
             activity_document_type = str(sale.get('activity_document_type') or '').upper()
             versement_type = str(sale.get('versement_type') or '').upper()
             is_versement = activity_document_type == VERSEMENT_DOCUMENT_TYPE
-            sale['is_payment_activity'] = is_versement
+            is_free_versement = (
+                activity_document_type == FREE_VERSEMENT_DOCUMENT_TYPE
+                or bool(sale.get('is_free_versement_activity'))
+                or (is_versement and versement_type == FREE_VERSEMENT_DOCUMENT_TYPE)
+            )
+            sale['is_payment_activity'] = is_versement or is_free_versement or bool(sale.get('is_payment_activity'))
             sale['activity_document_type'] = activity_document_type
-            sale['is_free_versement_activity'] = is_versement and versement_type == FREE_VERSEMENT_DOCUMENT_TYPE
+            sale['is_free_versement_activity'] = is_free_versement
             sale['display_sale_date'] = sale.get('activity_date') or sale.get('sale_date')
             sale['display_paid_amount'] = sale.get('paid_amount')
             sale['has_product_versement'] = self._sale_row_has_product_versement(sale)
+            if is_free_versement and (activity_document_type == FREE_VERSEMENT_DOCUMENT_TYPE or sale.get('payment_id')):
+                normalize_client_payment_number(sale)
+                display_number = str(
+                    sale.get('receipt_number')
+                    or sale.get('operation_number')
+                    or sale.get('document_number')
+                    or ""
+                ).strip()
+                if display_number:
+                    sale['document_number'] = display_number
+                    sale['display_number'] = display_number
             if is_versement:
                 display_number = self._top_level_versement_number(sale)
                 if display_number:
@@ -578,16 +711,6 @@ class DailySalesActions:
             elif sale.get('document_number'):
                 sale['display_number'] = str(sale.get('document_number'))
 
-        if document_filter in {"ALL", FREE_VERSEMENT_DOCUMENT_TYPE}:
-            free_rows = self._fetch_free_versement_activity_rows(
-                db,
-                start_datetime=start_datetime,
-                end_datetime=end_datetime,
-                client_filter=client_filter,
-                limit=limit,
-                offset=offset,
-            )
-            sales.extend(free_rows)
         sales.sort(key=self._activity_sort_key, reverse=True)
         return sales
 
@@ -607,10 +730,18 @@ class DailySalesActions:
             return f"AND activity_document_type = '{FACTURE_DOCUMENT_TYPE}'", []
         if document_filter == CREDIT_CLIENT_DOCUMENT_TYPE:
             return f"AND activity_document_type = '{CREDIT_CLIENT_DOCUMENT_TYPE}'", []
-        if document_filter in TOP_LEVEL_VERSEMENT_TYPES:
+        if document_filter == PRODUCT_VERSEMENT_DOCUMENT_TYPE:
             return (
                 f"AND activity_document_type = '{VERSEMENT_DOCUMENT_TYPE}' "
                 "AND versement_type = %s",
+                [document_filter],
+            )
+        if document_filter == FREE_VERSEMENT_DOCUMENT_TYPE:
+            return (
+                f"AND ("
+                f"(activity_document_type = '{VERSEMENT_DOCUMENT_TYPE}' AND versement_type = %s) "
+                f"OR activity_document_type = '{FREE_VERSEMENT_DOCUMENT_TYPE}'"
+                f")",
                 [document_filter],
             )
         if document_filter == VERSEMENT_DOCUMENT_TYPE:

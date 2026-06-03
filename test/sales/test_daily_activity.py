@@ -84,8 +84,8 @@ class DailySalesActivityTests(unittest.TestCase):
 
     def test_free_versements_are_included_as_distinct_daily_activity(self):
         cursor = ScriptedCursor(
-            responses=[
-                [{
+            responses=[[
+                {
                     "id": 7,
                     "original_sale_in_range": 1,
                     "activity_document_type": "FACTURE",
@@ -94,15 +94,18 @@ class DailySalesActivityTests(unittest.TestCase):
                     "sale_date": "2026-05-24 09:00:00",
                     "paid_amount": 12000,
                     "product_versement_count": 0,
-                }],
-                [{
+                },
+                {
                     "id": 11,
                     "payment_id": 11,
                     "client_id": 4,
                     "client_name": "Aya",
+                    "activity_document_type": "VERSEMENT_LIBRE",
+                    "versement_type": "VERSEMENT_LIBRE",
                     "activity_date": datetime.datetime(2026, 5, 24, 10, 0),
                     "sale_date": datetime.datetime(2026, 5, 24, 10, 0),
-                    "amount": 7000,
+                    "total_amount": 7000,
+                    "final_amount": 7000,
                     "paid_amount": 7000,
                     "remaining_amount": 5000,
                     "payment_type": "VERSEMENT_LIBRE",
@@ -111,8 +114,11 @@ class DailySalesActivityTests(unittest.TestCase):
                     "receipt_number": "",
                     "versement_operation_id": None,
                     "operation_number": "",
-                }],
-            ]
+                    "is_payment_activity": 1,
+                    "is_free_versement_activity": 1,
+                    "activity_sort": 2,
+                },
+            ]]
         )
         actions = DailySalesActions()
         actions.manager = SimpleNamespace(sales=SimpleNamespace(db=FakeDB(FakeConnection(cursor))))
@@ -128,23 +134,39 @@ class DailySalesActivityTests(unittest.TestCase):
         self.assertEqual(rows[0]["activity_document_type"], "VERSEMENT_LIBRE")
         self.assertTrue(rows[0]["is_free_versement_activity"])
         self.assertEqual(rows[0]["operation_number"], "V-000012")
+        self.assertEqual(rows[0]["document_number"], "V-000012")
         self.assertEqual(rows[0]["remaining_amount"], 5000)
         self.assertFalse(rows[0]["has_product_versement"])
 
-        free_query, free_params = cursor.executed[1]
-        self.assertIn("cp.payment_date AS payment_date", free_query)
-        self.assertIn("cp.amount AS amount", free_query)
-        self.assertIn("cp.sale_id IS NULL", free_query)
-        self.assertIn("cp.inventory_id IS NULL", free_query)
-        self.assertIn("cp.payment_type = 'VERSEMENT_LIBRE'", free_query)
-        self.assertIn("cp.document_type = 'VERSEMENT_LIBRE'", free_query)
-        self.assertEqual(free_params, (
+        query, params = cursor.executed[0]
+        self.assertEqual(len(cursor.executed), 1)
+        self.assertIn("UNION ALL", query)
+        self.assertIn("cp.payment_date AS sale_date", query)
+        self.assertIn("cp.payment_date AS activity_date", query)
+        self.assertIn("cp.amount AS total_amount", query)
+        self.assertIn("cp.sale_id IS NULL", query)
+        self.assertIn("cp.inventory_id IS NULL", query)
+        self.assertIn("cp.payment_type = 'VERSEMENT_LIBRE'", query)
+        self.assertIn("cp.document_type = 'VERSEMENT_LIBRE'", query)
+        self.assertEqual(params, (
+            "2026-05-24 08:00:00",
+            "2026-05-24 18:30:00",
+            "2026-05-24 08:00:00",
+            "2026-05-24 18:30:00",
             "2026-05-24 08:00:00",
             "2026-05-24 18:30:00",
             "%Aya%",
             51,
             0,
         ))
+
+    def test_free_versement_document_filter_matches_top_level_and_legacy_rows(self):
+        clause, params = DailySalesActions._document_filter_sql("VERSEMENT_LIBRE")
+
+        self.assertIn("activity_document_type = 'VERSEMENT'", clause)
+        self.assertIn("versement_type = %s", clause)
+        self.assertIn("activity_document_type = 'VERSEMENT_LIBRE'", clause)
+        self.assertEqual(params, ["VERSEMENT_LIBRE"])
 
     def test_product_versement_helpers_ignore_free_and_credit_payments(self):
         payments = [
@@ -279,7 +301,7 @@ class DailySalesActivityTests(unittest.TestCase):
 
         self.assertEqual(rows, [{"id": 2, "client_name": "Aya"}])
 
-    def test_next_page_replaces_rows_and_uses_new_offset(self):
+    def test_next_page_appends_rows_and_uses_loaded_count_offset(self):
         class Value:
             def __init__(self, text):
                 self.text = text
@@ -345,20 +367,53 @@ class DailySalesActivityTests(unittest.TestCase):
 
         self.assertEqual(actions.calls[0]["offset"], 0)
         self.assertEqual(actions.calls[1]["offset"], 2)
-        self.assertEqual(actions.table.rows, 1)
-        self.assertEqual(actions.lbl_results.value, "Page 2 - 1 opération(s) affichée(s)")
+        self.assertEqual(actions.table.rows, 3)
+        self.assertEqual(actions.loaded_sales_count, 3)
+        self.assertEqual(actions.lbl_results.value, "3 opération(s) affichée(s) - toutes les opérations chargées")
 
-    def test_previous_page_does_nothing_at_start_and_loads_after_advancing(self):
-        actions = Mock()
-        actions.current_page = 0
-        actions.load_sales = Mock()
+    def test_previous_page_removes_last_lazy_loaded_batch(self):
+        actions = SimpleNamespace(
+            current_page=0,
+            loaded_sales_count=2,
+            loaded_sales_page_sizes=[2],
+            has_next_sales_page=False,
+            table=Mock(),
+            lbl_results=Mock(),
+            btn_previous_page=Mock(),
+            btn_next_page=Mock(),
+        )
         DailySalesActions.load_previous_sales_page(actions)
-        actions.load_sales.assert_not_called()
+        actions.table.setRowCount.assert_not_called()
 
-        actions.current_page = 2
+        actions.current_page = 1
+        actions.loaded_sales_count = 3
+        actions.loaded_sales_page_sizes = [2, 1]
         DailySalesActions.load_previous_sales_page(actions)
-        self.assertEqual(actions.current_page, 1)
-        actions.load_sales.assert_called_once_with(reset=False)
+        actions.table.setRowCount.assert_called_once_with(2)
+        self.assertEqual(actions.current_page, 0)
+        self.assertEqual(actions.loaded_sales_count, 2)
+        self.assertTrue(actions.has_next_sales_page)
+        actions.lbl_results.setText.assert_called_once_with("2 opération(s) affichée(s)")
+
+    def test_near_bottom_scroll_loads_next_lazy_sales_batch(self):
+        scrollbar = SimpleNamespace(maximum=lambda: 100, value=lambda: 0)
+        viewport = SimpleNamespace(height=lambda: 100)
+        table = SimpleNamespace(
+            verticalScrollBar=lambda: scrollbar,
+            viewport=lambda: viewport,
+        )
+        actions = SimpleNamespace(
+            is_loading_sales=False,
+            has_next_sales_page=True,
+            table=table,
+            load_next_sales_page=Mock(),
+        )
+
+        DailySalesActions._maybe_load_more_sales(actions, 70)
+        actions.load_next_sales_page.assert_not_called()
+
+        DailySalesActions._maybe_load_more_sales(actions, 75)
+        actions.load_next_sales_page.assert_called_once_with()
 
     def test_large_virtual_register_fetches_and_renders_only_one_bounded_page(self):
         virtual_total = 5000
@@ -389,7 +444,7 @@ class DailySalesActivityTests(unittest.TestCase):
 
         fetch_kwargs = view._fetch_sales_activity.call_args.kwargs
         self.assertEqual((fetch_kwargs["limit"], fetch_kwargs["offset"]), (51, 0))
-        table.setRowCount.assert_called_once_with(50)
+        self.assertEqual(table.setRowCount.call_args_list[-1].args, (50,))
         self.assertEqual(view._fill_row.call_count, 50)
         self.assertTrue(view.has_next_sales_page)
 
@@ -418,7 +473,7 @@ class DailySalesActivityTests(unittest.TestCase):
         DailySalesActions.load_sales(view)
 
         self.assertEqual(view._fetch_sales_activity.call_count, 2)
-        table.setRowCount.assert_called_once_with(1)
+        self.assertEqual(table.setRowCount.call_args_list[-1].args, (1,))
         self.assertFalse(view.is_loading_sales)
 
 

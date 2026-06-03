@@ -212,6 +212,8 @@ class DailySalesUI:
         props.setScrollMetric(QScrollerProperties.DragStartDistance, 0.001)
         
         scroller.setScrollerProperties(props)
+        if hasattr(self, "_maybe_load_more_sales"):
+            self.table.verticalScrollBar().valueChanged.connect(self._maybe_load_more_sales)
 
         return self.table
 
@@ -255,14 +257,14 @@ class DailySalesUI:
             QPushButton:hover { background-color: #2980b9; }
             QPushButton:disabled { background-color: #bdc3c7; }
         """
-        self.btn_previous_page = QPushButton("Précédent")
+        self.btn_previous_page = QPushButton("Réduire")
         self.btn_previous_page.setFixedHeight(42)
         self.btn_previous_page.setCursor(Qt.PointingHandCursor)
         self.btn_previous_page.setStyleSheet(page_button_style)
         self.btn_previous_page.clicked.connect(self.load_previous_sales_page)
         bl.addWidget(self.btn_previous_page)
 
-        self.btn_next_page = QPushButton("Suivant")
+        self.btn_next_page = QPushButton("Charger plus")
         self.btn_next_page.setFixedHeight(42)
         self.btn_next_page.setCursor(Qt.PointingHandCursor)
         self.btn_next_page.setStyleSheet(page_button_style)
