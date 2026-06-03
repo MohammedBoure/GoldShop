@@ -230,9 +230,6 @@ class CurrencyManager:
                 if currency["is_base"] or currency["code"] in SYSTEM_CURRENCY_CODES:
                     return False, "Impossible de supprimer la devise systeme (DZD ou OR)."
 
-                if hasattr(conn, "start_transaction"):
-                    conn.start_transaction()
-
                 deleted_counts = {}
                 for table_name, column_name, label in CURRENCY_USAGE_TABLES:
                     cursor.execute(

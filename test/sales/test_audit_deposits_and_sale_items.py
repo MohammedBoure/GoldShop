@@ -229,7 +229,7 @@ class CurrencyAdministrationTests(unittest.TestCase):
         self.assertEqual(cursor.executed[1][1], (7,))
         self.assertEqual(conn.commits, 1)
 
-    def test_delete_currency_with_operations_removes_linked_rows_first(self):
+    def test_delete_currency_with_operations_removes_linked_rows_first_without_manual_transaction(self):
         cursor = ScriptedCursor(responses=[(7, "GBP", False, True)], rowcount=2)
         conn = FakeConnection(cursor)
         manager = currency_manager_without_seed(FakeDB(conn))
@@ -237,7 +237,7 @@ class CurrencyAdministrationTests(unittest.TestCase):
         ok, message = manager.delete_currency_with_operations(7)
 
         self.assertTrue(ok, message)
-        self.assertEqual(conn.transactions, 1)
+        self.assertEqual(conn.transactions, 0)
         self.assertIn("DELETE FROM ClientVersementPayments", cursor.executed[1][0])
         self.assertIn("DELETE FROM Currencies", cursor.executed[-1][0])
         self.assertEqual(cursor.executed[-1][1], (7,))
