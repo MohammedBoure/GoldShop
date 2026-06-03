@@ -354,6 +354,10 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
         view.show_versement_history = MagicMock()
         view._print_versement_action_receipt = MagicMock()
         view.withdraw_free_versement = MagicMock()
+        view.show_versement_reversal_action = MagicMock()
+        view.manager = SimpleNamespace(
+            client_payments=SimpleNamespace(reverse_versement_payment=MagicMock())
+        )
 
         widget = DailySalesActions._build_action_buttons(view, sale)
         self.addCleanup(widget.deleteLater)
@@ -361,11 +365,57 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
             button for button in widget.findChildren(QPushButton)
             if button.toolTip() == "Imprimer Bon de Versement"
         ]
+        reversal_buttons = [
+            button for button in widget.findChildren(QPushButton)
+            if button.toolTip() == "Annuler / corriger un paiement du versement"
+        ]
 
         self.assertEqual(len(print_buttons), 1)
         print_buttons[0].click()
+        self.assertEqual(len(reversal_buttons), 1)
+        self.assertTrue(reversal_buttons[0].isEnabled())
+        reversal_buttons[0].click()
 
         view._print_versement_action_receipt.assert_called_once_with(sale)
+        view.show_versement_reversal_action.assert_called_once_with(99)
+
+    def test_daily_sales_reversal_action_is_available_only_on_versement_rows(self):
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.print_sale = MagicMock()
+        view.print_versement_receipt = MagicMock()
+        view.show_payment_history = MagicMock()
+        view.retour_sale = MagicMock()
+        view.manager = SimpleNamespace(
+            client_payments=SimpleNamespace(reverse_versement_payment=MagicMock())
+        )
+
+        widget = DailySalesActions._build_action_buttons(view, {
+            "id": 321,
+            "activity_document_type": "FACTURE",
+            "document_type": "FACTURE",
+        })
+        self.addCleanup(widget.deleteLater)
+
+        self.assertFalse(any(
+            button.toolTip() == "Annuler / corriger un paiement du versement"
+            for button in widget.findChildren(QPushButton)
+        ))
+
+    def test_daily_sales_reversal_action_opens_payment_history_reversal_flow(self):
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.manager = SimpleNamespace()
+        view.load_sales = MagicMock()
+
+        with patch("ui.widgets.sales.sales.daily_sales_actions.PaymentHistoryDialog") as history_dialog:
+            dialog = history_dialog.return_value
+            dialog._open_reverse_versement_payment_dialog = MagicMock()
+
+            DailySalesActions.show_versement_reversal_action(view, 41)
+
+        history_dialog.assert_called_once_with(None, view.manager, parent=view, versement_id=41)
+        dialog._open_reverse_versement_payment_dialog.assert_called_once()
+        dialog.close.assert_called_once()
+        view.load_sales.assert_called_once_with(reset=False)
 
     def test_print_free_versement_receipt_uses_free_receipt_template(self):
         payment = {

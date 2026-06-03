@@ -192,6 +192,29 @@ class DailySalesActions:
         row = dict(sale or {})
         self.print_versement_document_receipt(row)
 
+    def _has_versement_reversal_action(self) -> bool:
+        client_payments = getattr(getattr(self, "manager", None), "client_payments", None)
+        return bool(client_payments and hasattr(client_payments, "reverse_versement_payment"))
+
+    def show_versement_reversal_action(self, versement_id: int):
+        versement_id = self._positive_id(versement_id)
+        if not versement_id:
+            QMessageBox.information(self, "Annulation", "Aucun versement valide n'est lié à cette ligne.")
+            return
+
+        dialog = PaymentHistoryDialog(None, self.manager, parent=self, versement_id=versement_id)
+        try:
+            if hasattr(dialog, "_open_reverse_versement_payment_dialog"):
+                dialog._open_reverse_versement_payment_dialog()
+                if hasattr(self, "load_sales"):
+                    self.load_sales(reset=False)
+                return
+            dialog.exec()
+        finally:
+            dialog.close()
+            if hasattr(dialog, "deleteLater"):
+                dialog.deleteLater()
+
     def load_sales(self, reset=True):
         if getattr(self, "is_loading_sales", False):
             return
@@ -1043,20 +1066,6 @@ class DailySalesActions:
                 btn.clicked.connect(lambda _checked=False, cb=callback: cb())
             return btn
 
-        bl.addWidget(make_btn(
-            "fa5s.file-pdf",
-            "#3498db",
-            "Imprimer Facture (A4/A5)" if document_type == FACTURE_DOCUMENT_TYPE else "PDF facture disponible uniquement sur une facture",
-            lambda: self.print_sale(sale_id, False),
-            enabled=document_type == FACTURE_DOCUMENT_TYPE,
-        ))
-        bl.addWidget(make_btn(
-            "fa5s.receipt",
-            "#2c3e50",
-            "Imprimer Facture (Thermique)" if document_type == FACTURE_DOCUMENT_TYPE else "Facture thermique disponible uniquement sur une facture",
-            lambda: self.print_sale(sale_id, True),
-            enabled=document_type == FACTURE_DOCUMENT_TYPE,
-        ))
         if is_versement_document:
             bl.addWidget(make_btn(
                 "fa5s.list-ul",
@@ -1073,6 +1082,13 @@ class DailySalesActions:
                 lambda row=dict(sale): self._print_versement_action_receipt(row),
                 enabled=has_printable_versement,
             ))
+            bl.addWidget(make_btn(
+                "fa5s.undo-alt",
+                "#c0392b",
+                "Annuler / corriger un paiement du versement",
+                lambda vid=versement_id: self.show_versement_reversal_action(vid),
+                enabled=bool(versement_id) and self._has_versement_reversal_action(),
+            ))
             if versement_type == FREE_VERSEMENT_DOCUMENT_TYPE:
                 bl.addWidget(make_btn(
                     "fa5s.undo",
@@ -1082,6 +1098,21 @@ class DailySalesActions:
                     enabled=self._free_available_amount(sale) > 0.05,
                 ))
             return btn_widget
+
+        bl.addWidget(make_btn(
+            "fa5s.file-pdf",
+            "#3498db",
+            "Imprimer Facture (A4/A5)" if document_type == FACTURE_DOCUMENT_TYPE else "PDF facture disponible uniquement sur une facture",
+            lambda: self.print_sale(sale_id, False),
+            enabled=document_type == FACTURE_DOCUMENT_TYPE,
+        ))
+        bl.addWidget(make_btn(
+            "fa5s.receipt",
+            "#2c3e50",
+            "Imprimer Facture (Thermique)" if document_type == FACTURE_DOCUMENT_TYPE else "Facture thermique disponible uniquement sur une facture",
+            lambda: self.print_sale(sale_id, True),
+            enabled=document_type == FACTURE_DOCUMENT_TYPE,
+        ))
         if is_credit_document:
             bl.addWidget(make_btn(
                 "fa5s.list-ul",
