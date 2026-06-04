@@ -1614,6 +1614,28 @@ class PaymentHistoryDialog(QDialog):
             or str(self.sale_details.get("facture_number") or "").strip()
         )
 
+    def _facture_reference_label(self) -> str:
+        details = self.sale_details or {}
+        facture_number = str(details.get("facture_number") or "").strip()
+        if facture_number:
+            return facture_number
+        for key in ("linked_sale_id", "source_facture_sale_id"):
+            sale_id = _positive_int(details.get(key))
+            if sale_id:
+                return f"#{sale_id:05d}"
+        return "la facture liee"
+
+    def _linked_facture_reversal_message(self) -> str:
+        versement_number = _top_level_versement_number(self.sale_details, self.versement_id)
+        facture_label = self._facture_reference_label()
+        return (
+            f"Le versement {versement_number} contient bien un paiement, "
+            f"mais il est verrouille parce qu'il est deja lie a la facture {facture_label}.\n\n"
+            "Un paiement interne de versement ne peut pas etre annule separement apres la creation "
+            "de la facture, sinon la facture resterait incoherente.\n\n"
+            "Annulez d'abord la facture liee, puis revenez corriger le versement si necessaire."
+        )
+
     def _reversible_versement_payments(self) -> list[dict]:
         self._last_reversal_diagnostics = []
         if not self.versement_id:
@@ -1632,10 +1654,22 @@ class PaymentHistoryDialog(QDialog):
             )
             return []
         if self._has_facture_reference():
+            diagnostics = []
+            for payment in self.raw_payments:
+                diagnostic = self._reversal_diagnostic_for_payment(payment)
+                diagnostic["reversible"] = False
+                diagnostic["reason"] = "linked_facture"
+                diagnostic["facture_reference"] = self._facture_reference_label()
+                diagnostics.append(diagnostic)
+            self._last_reversal_diagnostics = diagnostics
             _log_payment_history_event(
                 "info",
                 "Versement reversal scan blocked by linked facture",
-                **self._versement_reversal_context(blocker="linked_sale_id_present", blocked_status=status),
+                **self._versement_reversal_context(
+                    blocker="linked_sale_id_present",
+                    blocked_status=status,
+                    diagnostics=diagnostics,
+                ),
             )
             return []
 
@@ -1811,6 +1845,9 @@ class PaymentHistoryDialog(QDialog):
                     diagnostics=getattr(self, "_last_reversal_diagnostics", []),
                 ),
             )
+            if self._has_facture_reference():
+                QMessageBox.information(self, "Annulation", self._linked_facture_reversal_message())
+                return
             QMessageBox.information(self, "Annulation", "Aucun paiement réversible n'est disponible pour ce versement.")
             return
 
