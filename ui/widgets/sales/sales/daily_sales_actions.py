@@ -186,6 +186,23 @@ class DailySalesActions:
         return None
 
     @classmethod
+    def _top_level_free_versement_id_from_row(cls, row: dict) -> int | None:
+        if not cls._is_free_versement_activity(row):
+            return None
+
+        for key in ("versement_id", "client_versement_id", "linked_versement_id", "source_versement_id"):
+            value = cls._positive_id(row.get(key))
+            if value:
+                return value
+
+        document_type = str(row.get("activity_document_type") or row.get("document_type") or "").upper()
+        versement_type = str(row.get("versement_type") or "").upper()
+        if document_type == VERSEMENT_DOCUMENT_TYPE and versement_type in FREE_VERSEMENT_ALIASES:
+            return cls._positive_id(row.get("source_id")) or cls._positive_id(row.get("id"))
+
+        return None
+
+    @classmethod
     def _merge_facture_reference_from_row(cls, details: dict, row: dict | None, versement_id: int) -> None:
         if not details or not row:
             return
@@ -1742,16 +1759,21 @@ class DailySalesActions:
             return
         payment = dict(payment_row or {})
         client_id = payment.get('client_id')
-        is_top_level_free = (
-            str(payment.get("activity_document_type") or "").upper() == VERSEMENT_DOCUMENT_TYPE
-            and str(payment.get("versement_type") or "").upper() == FREE_VERSEMENT_DOCUMENT_TYPE
-        )
+        top_level_free_versement_id = self._top_level_free_versement_id_from_row(payment)
         remaining_amount = self._free_available_amount(payment)
+        self._log_versement_event(
+            "info",
+            "Daily sales free versement withdrawal requested",
+            payment,
+            top_level_free_versement_id=top_level_free_versement_id,
+            remaining_amount=remaining_amount,
+            has_client_id=bool(client_id),
+        )
         if not client_id or remaining_amount <= 0.05:
             QMessageBox.information(self, "Retrait", "Aucun solde libre disponible pour ce versement.")
             return
 
-        if is_top_level_free:
+        if top_level_free_versement_id:
             reply = QMessageBox.question(
                 self,
                 "Retrait versement libre",
@@ -1761,17 +1783,23 @@ class DailySalesActions:
             )
             if reply != QMessageBox.Yes:
                 return
-            versement_id = payment.get("versement_id") or payment.get("source_id") or payment.get("id")
             try:
                 ok = self.manager.client_payments.consume_free_versement(
-                    versement_id,
+                    top_level_free_versement_id,
                     remaining_amount,
                     user_id=active_user_id.get(),
                     notes="Retrait / abandon depuis le registre des ventes",
                 )
             except TypeError:
-                ok = self.manager.client_payments.consume_free_versement(versement_id, remaining_amount)
+                ok = self.manager.client_payments.consume_free_versement(top_level_free_versement_id, remaining_amount)
             if not ok:
+                self._log_versement_event(
+                    "warning",
+                    "Daily sales top-level free versement withdrawal rejected",
+                    payment,
+                    top_level_free_versement_id=top_level_free_versement_id,
+                    remaining_amount=remaining_amount,
+                )
                 QMessageBox.warning(self, "Retrait", "Impossible de retirer ce versement libre.")
                 return
             QMessageBox.information(self, "Retrait", "Versement libre retire avec succes.")
@@ -1830,6 +1858,14 @@ class DailySalesActions:
             cash_transaction=cash_transaction,
         )
         if not withdrawal_id:
+            self._log_versement_event(
+                "warning",
+                "Daily sales legacy free versement withdrawal rejected",
+                payment,
+                selected_count=len(data.get('selected_deposits') or []),
+                requested_amount=data.get('amount'),
+                cash_transaction=cash_transaction,
+            )
             QMessageBox.warning(self, "Retrait", "Impossible d'enregistrer le retrait du versement libre.")
             return
 

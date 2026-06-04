@@ -613,6 +613,44 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
         view.print_versement_receipt.assert_called_once_with(321)
         information.assert_not_called()
 
+    def test_withdraw_top_level_free_versement_activity_consumes_document_balance(self):
+        payment = {
+            "id": 44,
+            "source_id": 44,
+            "versement_id": 44,
+            "client_id": 2,
+            "client_name": "Aya",
+            "activity_document_type": "VERSEMENT_LIBRE",
+            "document_type": "VERSEMENT_LIBRE",
+            "versement_type": "VERSEMENT_LIBRE",
+            "payment_type": "VERSEMENT_LIBRE",
+            "is_free_versement_activity": True,
+            "amount": 6000,
+            "remaining_amount": 2500,
+        }
+        client_payments = SimpleNamespace(
+            consume_free_versement=MagicMock(return_value=True),
+            withdraw_deposits=MagicMock(),
+        )
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.manager = SimpleNamespace(client_payments=client_payments)
+        view.load_sales = MagicMock()
+
+        with (
+            patch("ui.widgets.sales.sales.daily_sales_actions.TransactionDialog") as transaction_dialog,
+            patch("ui.widgets.sales.sales.daily_sales_actions.QMessageBox.question", return_value=QMessageBox.Yes),
+            patch("ui.widgets.sales.sales.daily_sales_actions.QMessageBox.information"),
+        ):
+            DailySalesActions.withdraw_free_versement(view, payment)
+
+        client_payments.consume_free_versement.assert_called_once()
+        args, kwargs = client_payments.consume_free_versement.call_args
+        self.assertEqual(args[:2], (44, 2500))
+        self.assertIn("Retrait / abandon", kwargs["notes"])
+        client_payments.withdraw_deposits.assert_not_called()
+        transaction_dialog.assert_not_called()
+        view.load_sales.assert_called_once_with(reset=False)
+
     def test_withdraw_free_versement_uses_selected_free_balance(self):
         payment = {
             "id": 44,
