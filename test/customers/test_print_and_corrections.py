@@ -579,6 +579,41 @@ class ClientExcelTabTests(QtWidgetTestCase):
         self.assertEqual(tab.tbl.item(2, 1).text(), "Règlement crédit client")
         self.assertEqual(tab.tbl.item(2, 9).text(), "-")
 
+    def test_register_renders_new_top_level_versement_document_fields(self):
+        tab, _manager = self.make_tab()
+        row = {
+            "id": 41,
+            "document_type": "VERSEMENT",
+            "document_number": "V-000041",
+            "client_id": 8,
+            "client_name": "Aya",
+            "opened_at": datetime.datetime(2026, 5, 25, 9, 15),
+            "versement_type": "VERSEMENT_PRODUIT",
+            "status": "OPEN",
+            "notes": "Bague reservee",
+            "total_amount": Decimal("1000.00"),
+            "paid_amount": Decimal("250.00"),
+            "remaining_amount": Decimal("750.00"),
+            "total_weight": Decimal("5.000"),
+            "paid_weight": Decimal("1.000"),
+            "remaining_weight": Decimal("4.000"),
+        }
+
+        tab.tbl.setSortingEnabled(False)
+        tab._append_data_to_table([row])
+
+        self.assertEqual(tab.tbl.item(0, 0).text(), "V-000041")
+        self.assertEqual(tab.tbl.item(0, 1).text(), "Versement sur produit")
+        self.assertEqual(tab.tbl.item(0, 3).text(), "Aya")
+        self.assertEqual(tab.tbl.item(0, 5).text(), "Bague reservee")
+        self.assertEqual(tab.tbl.item(0, 7).text(), "1,000.00")
+        self.assertEqual(tab.tbl.item(0, 8).text(), "250.00")
+        self.assertEqual(tab.tbl.item(0, 10).text(), "750.00")
+        self.assertEqual(tab.tbl.item(0, 11).text(), "4.00")
+        self.assertEqual(tab.tbl.item(0, 12).text(), "Ouvert")
+        self.assertFalse(bool(tab.tbl.item(0, 0).data(tab.ROLE_SALE_ID)))
+        self.assertFalse(ClientExcelTab._is_product_versement({"document_type": "FACTURE"}))
+
     def test_source_filter_forwards_legacy_credit_choice(self):
         tab, manager = self.make_tab()
         manager.sales.get_excel_style_transactions_paginated.return_value = []

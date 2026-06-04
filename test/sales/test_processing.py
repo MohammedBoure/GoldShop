@@ -361,7 +361,32 @@ class SaleReaderTests(unittest.TestCase):
         self.assertIn("SUM(cp.amount) AS Vers", query)
         self.assertIn("AS Disponible", query)
         self.assertIn("COALESCE(vo.created_at, cp.payment_date)", query)
-        self.assertEqual(params.count("%VRS-000323%"), 8)
+        self.assertIn("FROM ClientVersements v", query)
+        self.assertIn("v.versement_number LIKE %s", query)
+        self.assertIn("ClientVersementItems cvi_search", query)
+        self.assertEqual(params.count("%VRS-000323%"), 15)
+
+    def test_transaction_listing_includes_top_level_client_versements(self):
+        row = {
+            "NO": "V-000041",
+            "record_type": "PAYMENT",
+            "document_type": "VERSEMENT",
+            "client_document_type": "VERSEMENT_PRODUIT",
+        }
+        cursor = ScriptedCursor(responses=[[], [row]])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        rows = reader.get_excel_style_transactions_paginated(payment_type="VERSEMENT")
+
+        query, _params = cursor.executed[-1]
+        self.assertEqual(rows, [row])
+        self.assertIn("FROM ClientVersements v", query)
+        self.assertIn("ClientVersementPayments cvp_visible", query)
+        self.assertIn("COALESCE(v.status, 'OPEN') NOT IN ('CANCELLED', 'ABANDONED')", query)
+        self.assertIn("v.total_amount AS Prix", query)
+        self.assertIn("v.paid_amount AS Vers", query)
+        self.assertIn("v.available_amount", query)
+        self.assertIn("AND document_type = 'VERSEMENT'", query)
 
     def test_transaction_listing_supports_document_and_availability_filters(self):
         cursor = ScriptedCursor(responses=[[]])
@@ -498,7 +523,7 @@ class SaleReaderTests(unittest.TestCase):
         self.assertIn("s.legacy_source_ref LIKE %s", query)
         self.assertIn("s.legacy_description LIKE %s", query)
         self.assertIn("AND source_type = %s", query)
-        self.assertEqual(params.count("%CC-2026%"), 12)
+        self.assertEqual(params.count("%CC-2026%"), 19)
         self.assertEqual(params[-1], "LEGACY_CLIENT_CREDIT")
 
     def test_transaction_listing_returns_optional_legacy_fields_from_reader(self):

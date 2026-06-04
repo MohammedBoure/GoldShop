@@ -70,6 +70,15 @@ def _register_item(text, sort_value=None):
     item.setData(SORT_VALUE_ROLE, _text_sort_value(text) if sort_value is None else sort_value)
     return item
 
+
+def _first_present(mapping, *keys, default=None):
+    for key in keys:
+        value = mapping.get(key)
+        if value not in (None, ""):
+            return value
+    return default
+
+
 class ClientExcelTab(QWidget):
     ROLE_CLIENT_ID = Qt.UserRole
     ROLE_SALE_ID = Qt.UserRole + 1
@@ -509,6 +518,7 @@ class ClientExcelTab(QWidget):
 
     @staticmethod
     def _document_key(transaction):
+        transaction = ClientExcelTab._normalize_register_transaction(transaction)
         document_type = transaction.get('document_type') or transaction.get('record_type') or ''
         document_number = transaction.get('NO')
         if document_number:
@@ -519,6 +529,133 @@ class ClientExcelTab(QWidget):
             transaction.get('sale_id'),
             transaction.get('Dates'),
         )
+
+    @staticmethod
+    def _normalize_register_transaction(transaction):
+        row = dict(transaction or {})
+        document_type = _code(row.get('document_type'))
+        versement_type = _code(row.get('versement_type') or row.get('client_document_type'))
+
+        if document_type in {"VERSEMENT_LIBRE", "VERSEMENT_PRODUIT", "VERSEMENT_POIDS"}:
+            row.setdefault('client_document_type', document_type)
+            row['document_type'] = 'VERSEMENT'
+            document_type = 'VERSEMENT'
+        elif not document_type and versement_type in {
+            "VERSEMENT_LIBRE",
+            "VERSEMENT_PRODUIT",
+            "VERSEMENT_POIDS",
+        }:
+            row['document_type'] = 'VERSEMENT'
+            document_type = 'VERSEMENT'
+
+        if document_type == 'VERSEMENT':
+            row.setdefault('record_type', 'PAYMENT')
+            if versement_type and not row.get('client_document_type'):
+                row['client_document_type'] = versement_type
+
+        number = _first_present(
+            row,
+            'NO',
+            'display_number',
+            'document_number',
+            'versement_number',
+            'operation_number',
+            'receipt_number',
+        )
+        if number is None and document_type == 'VERSEMENT' and row.get('id'):
+            try:
+                number = f"V-{int(row.get('id')):06d}"
+            except (TypeError, ValueError):
+                number = row.get('id')
+        if number is not None:
+            row['NO'] = number
+
+        row['Nom'] = _first_present(row, 'Nom', 'client_name', 'name', default=row.get('Nom'))
+        row['Dates'] = _first_present(
+            row,
+            'Dates',
+            'document_date',
+            'opened_at',
+            'payment_date',
+            'created_at',
+            'updated_at',
+            default=row.get('Dates'),
+        )
+        row['Objets'] = _first_present(
+            row,
+            'Objets',
+            'object_description',
+            'description',
+            'product_name',
+            'notes',
+            default=row.get('Objets'),
+        )
+        row['Poids'] = _first_present(
+            row,
+            'Poids',
+            'total_weight',
+            'paid_weight',
+            'weight',
+            'poids',
+            'poids_g',
+            'poids_verse',
+            default=row.get('Poids'),
+        )
+        row['Prix'] = _first_present(
+            row,
+            'Prix',
+            'total_amount',
+            'final_amount',
+            'amount_total',
+            default=row.get('Prix'),
+        )
+        row['Vers'] = _first_present(
+            row,
+            'Vers',
+            'paid_amount',
+            'amount_base',
+            'amount',
+            default=row.get('Vers'),
+        )
+        if ClientExcelTab._is_free_versement(row):
+            row['Disponible'] = _first_present(
+                row,
+                'Disponible',
+                'available_amount',
+                'remaining_amount',
+                default=row.get('Disponible'),
+            )
+        row['Reste_DA'] = _first_present(
+            row,
+            'Reste_DA',
+            'reste_da',
+            'remaining_amount',
+            default=row.get('Reste_DA'),
+        )
+        row['Reste_g'] = _first_present(
+            row,
+            'Reste_g',
+            'reste_g',
+            'remaining_weight',
+            default=row.get('Reste_g'),
+        )
+        row['Etat'] = _first_present(
+            row,
+            'Etat',
+            'document_status',
+            'status',
+            'payment_state',
+            'payment_status',
+            default=row.get('Etat'),
+        )
+        row['Observation'] = _first_present(
+            row,
+            'Observation',
+            'observation',
+            'notes',
+            default=row.get('Observation'),
+        )
+        return row
 
     @staticmethod
     def _is_credit_document(transaction):
@@ -544,6 +681,8 @@ class ClientExcelTab(QWidget):
         client_document_type = _code(transaction.get('client_document_type'))
         versement_type = _code(transaction.get('versement_type'))
         payment_type = _code(transaction.get('payment_type'))
+        if document_type == "VERSEMENT_LIBRE":
+            return True
         return (
             document_type == "VERSEMENT"
             and (
@@ -561,6 +700,8 @@ class ClientExcelTab(QWidget):
         client_document_type = _code(transaction.get('client_document_type'))
         versement_type = _code(transaction.get('versement_type'))
         payment_type = _code(transaction.get('payment_type'))
+        if document_type in {"VERSEMENT_PRODUIT", "VERSEMENT_POIDS"}:
+            return True
         return (
             document_type == "VERSEMENT"
             and (
@@ -612,6 +753,7 @@ class ClientExcelTab(QWidget):
         self.tbl.setRowCount(start_row + len(data))
         
         for i, t in enumerate(data):
+            t = self._normalize_register_transaction(t)
             row = start_row + i
             
             record_type = t.get('record_type') or 'SALE'
@@ -689,8 +831,9 @@ class ClientExcelTab(QWidget):
             self.tbl.setItem(row, 6, it_poids)
             
             prix = float(t.get('Prix') or 0)
-            price_text = f"{prix:,.2f}" if record_type == 'SALE' else "-"
-            it_prix = _register_item(price_text, prix if record_type == 'SALE' else -1.0)
+            show_price = record_type == 'SALE' or is_product_versement or is_free_versement
+            price_text = f"{prix:,.2f}" if show_price else "-"
+            it_prix = _register_item(price_text, prix if show_price else -1.0)
             it_prix.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             self.tbl.setItem(row, 7, it_prix)
             
@@ -709,22 +852,24 @@ class ClientExcelTab(QWidget):
             self.tbl.setItem(row, 9, it_available)
 
             reste_da = float(t.get('Reste_DA') or t.get('reste_da') or 0.0)
-            debt_text = f"{reste_da:,.2f}" if t.get('facture_number') else "-"
-            it_reste_da = _register_item(debt_text, reste_da if t.get('facture_number') else -1.0)
+            show_debt = bool(t.get('facture_number')) or is_product_versement
+            debt_text = f"{reste_da:,.2f}" if show_debt else "-"
+            it_reste_da = _register_item(debt_text, reste_da if show_debt else -1.0)
             it_reste_da.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             it_reste_da.setForeground(QColor("#c0392b") if reste_da > 0.05 else QColor("#7f8c8d"))
             it_reste_da.setFont(QFont("", -1, QFont.Bold))
             self.tbl.setItem(row, 10, it_reste_da)
             
             reste_g = float(t.get('Reste_g') or t.get('reste_g') or 0.0)
-            debt_weight_text = f"{reste_g:.2f}" if t.get('facture_number') else "-"
-            it_reste = _register_item(debt_weight_text, reste_g if t.get('facture_number') else -1.0)
+            debt_weight_text = f"{reste_g:.2f}" if show_debt else "-"
+            it_reste = _register_item(debt_weight_text, reste_g if show_debt else -1.0)
             it_reste.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             it_reste.setForeground(QColor("#c0392b") if reste_g > 0.005 else QColor("#7f8c8d"))
             it_reste.setFont(QFont("", -1, QFont.Bold))
             self.tbl.setItem(row, 11, it_reste)
             
             etat = str(t.get('Etat') or '')
+            state_key = _code(etat)
             state_labels = {
                 "Paid": "Soldée",
                 "Partial": "Partielle",
@@ -732,11 +877,21 @@ class ClientExcelTab(QWidget):
                 "UNUSED": "Solde libre",
                 "PARTIALLY_USED": "Solde partiellement utilisé",
                 "FULLY_USED": "Solde utilisé",
+                "PAID": "Payé",
+                "OPEN": "Ouvert",
+                "INVOICED": "Facturé",
+                "CANCELLED": "Annulé",
+                "ABANDONED": "Abandonné",
             }
-            it_state = _register_item(state_labels.get(etat, etat))
+            it_state = _register_item(state_labels.get(etat, state_labels.get(state_key, etat)))
             it_state.setTextAlignment(Qt.AlignCenter)
             it_state.setFont(QFont("", -1, QFont.Bold))
-            state_color = "#c0392b" if etat in {"Partial", "Unpaid"} else "#27ae60"
+            if state_key in {"OPEN", "PARTIAL", "UNPAID", "PARTIALLY_USED"}:
+                state_color = "#c0392b"
+            elif state_key in {"CANCELLED", "ABANDONED"}:
+                state_color = "#7f8c8d"
+            else:
+                state_color = "#27ae60"
             it_state.setForeground(QColor(state_color))
             self.tbl.setItem(row, 12, it_state)
 
@@ -790,6 +945,7 @@ class ClientExcelTab(QWidget):
         unique_documents = []
         seen_keys = set()
         for row in self.loaded_documents:
+            row = self._normalize_register_transaction(row)
             key = self._document_key(row)
             if key in seen_keys:
                 continue

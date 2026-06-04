@@ -521,8 +521,35 @@ class SaleReader:
                 has_sale_source_fields = self._sales_has_legacy_source_fields(cursor)
                 sale_filters = []
                 payment_filters = []
+                versement_filters = [
+                    "COALESCE(v.status, 'OPEN') NOT IN ('CANCELLED', 'ABANDONED')",
+                    """
+                    EXISTS (
+                        SELECT 1
+                        FROM ClientVersementPayments cvp_visible
+                        WHERE cvp_visible.versement_id = v.id
+                          AND (
+                              GREATEST(COALESCE(cvp_visible.amount_base, 0), COALESCE(cvp_visible.amount, 0)) > 0.05
+                              OR COALESCE(cvp_visible.paid_weight, 0) > 0.005
+                          )
+                          AND COALESCE(cvp_visible.source_type, '') <> 'CORRECTION'
+                          AND COALESCE(cvp_visible.payment_method, '') <> 'REVERSAL'
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM ClientVersementPayments cvp_reversal
+                              WHERE cvp_reversal.versement_id = cvp_visible.versement_id
+                                AND cvp_reversal.source_type = 'CORRECTION'
+                                AND cvp_reversal.payment_method = 'REVERSAL'
+                                AND cvp_reversal.notes LIKE CONCAT('%REVERSAL_OF_CVP:', cvp_visible.id, '%')
+                              LIMIT 1
+                          )
+                        LIMIT 1
+                    )
+                    """,
+                ]
                 sale_params = []
                 payment_params = []
+                versement_params = []
                 sale_source_select = (
                     "COALESCE(s.source_type, 'NORMAL') AS source_type,\n"
                     "                            CASE WHEN s.source_type = 'LEGACY_CLIENT_CREDIT' THEN 1 ELSE 0 END AS is_legacy_credit,\n"
@@ -622,6 +649,40 @@ class SaleReader:
                     "                                    LPAD(MAX(s.id), 5, '0')\n"
                     "                                )"
                 )
+                versement_number_expr = (
+                    "COALESCE(\n"
+                    "                                NULLIF(v.versement_number, ''),\n"
+                    "                                CASE\n"
+                    "                                    WHEN COALESCE(v.versement_sequence, 0) > 0\n"
+                    "                                        THEN CONCAT('V-', LPAD(v.versement_sequence, 6, '0'))\n"
+                    "                                END,\n"
+                    "                                CONCAT('V-', LPAD(v.id, 6, '0'))\n"
+                    "                            )"
+                )
+                versement_facture_number_expr = (
+                    "COALESCE(\n"
+                    "                                CASE\n"
+                    "                                    WHEN NULLIF(s_linked.facture_number, '') LIKE 'F-%'\n"
+                    "                                        THEN s_linked.facture_number\n"
+                    "                                END,\n"
+                    "                                CASE\n"
+                    "                                    WHEN COALESCE(s_linked.facture_sequence, 0) > 0\n"
+                    "                                        THEN CONCAT('F-', LPAD(s_linked.facture_sequence, 6, '0'))\n"
+                    "                                END,\n"
+                    "                                NULLIF(s_linked.facture_number, ''),\n"
+                    "                                CASE WHEN s_linked.id IS NOT NULL THEN LPAD(s_linked.id, 5, '0') END,\n"
+                    "                                CASE\n"
+                    "                                    WHEN NULLIF(s_source.facture_number, '') LIKE 'F-%'\n"
+                    "                                        THEN s_source.facture_number\n"
+                    "                                END,\n"
+                    "                                CASE\n"
+                    "                                    WHEN COALESCE(s_source.facture_sequence, 0) > 0\n"
+                    "                                        THEN CONCAT('F-', LPAD(s_source.facture_sequence, 6, '0'))\n"
+                    "                                END,\n"
+                    "                                NULLIF(s_source.facture_number, ''),\n"
+                    "                                CASE WHEN s_source.id IS NOT NULL THEN LPAD(s_source.id, 5, '0') END\n"
+                    "                            )"
+                )
 
                 if search_text:
                     search_value = f"%{search_text}%"
@@ -661,8 +722,28 @@ class SaleReader:
                             )
                         )
                     )
+                    versement_filters.append(
+                        """(
+                            c.name LIKE %s
+                            OR v.versement_number LIKE %s
+                            OR CONCAT('V-', LPAD(v.versement_sequence, 6, '0')) LIKE %s
+                            OR CAST(v.id AS CHAR) LIKE %s
+                            OR v.notes LIKE %s
+                            OR EXISTS (
+                                SELECT 1
+                                FROM ClientVersementItems cvi_search
+                                LEFT JOIN Inventory inv_v_search ON inv_v_search.id = cvi_search.inventory_id
+                                WHERE cvi_search.versement_id = v.id
+                                  AND (
+                                      cvi_search.description LIKE %s
+                                      OR inv_v_search.name LIKE %s
+                                  )
+                            )
+                        )"""
+                    )
                     sale_params.extend([search_value] * (5 if has_sale_source_fields else 3))
                     payment_params.extend([search_value] * (7 if has_sale_source_fields else 5))
+                    versement_params.extend([search_value] * 7)
 
                 if start_date and end_date:
                     sale_filters.append(
@@ -672,11 +753,16 @@ class SaleReader:
                         "COALESCE(vo.created_at, cp.payment_date) >= %s "
                         "AND COALESCE(vo.created_at, cp.payment_date) < DATE_ADD(%s, INTERVAL 1 DAY)"
                     )
+                    versement_filters.append(
+                        "v.opened_at >= %s AND v.opened_at < DATE_ADD(%s, INTERVAL 1 DAY)"
+                    )
                     sale_params.extend([start_date, end_date])
                     payment_params.extend([start_date, end_date])
+                    versement_params.extend([start_date, end_date])
 
                 sale_where = "".join(f" AND {condition}" for condition in sale_filters)
                 payment_where = "".join(f" AND {condition}" for condition in payment_filters)
+                versement_where = "".join(f" AND {condition}" for condition in versement_filters)
 
                 query = f"""
                     SELECT * FROM (
@@ -826,11 +912,106 @@ class SaleReader:
                             cp.sale_id,
                             cp.client_id,
                             c.name
+
+                        UNION ALL
+
+                        -- 3. Top-level ClientVersements documents
+                        SELECT
+                            {versement_number_expr} AS NO,
+                            'PAYMENT' AS record_type,
+                            'VERSEMENT' AS document_type,
+                            v.versement_type AS client_document_type,
+                            CASE
+                                WHEN v.versement_type = 'VERSEMENT_LIBRE' THEN 'LIBRE'
+                                ELSE 'FACTURE'
+                            END AS versement_type,
+                            COALESCE(s_linked.id, s_source.id) AS sale_id,
+                            {versement_facture_number_expr} AS facture_number,
+                            NULL AS payment_id,
+                            {versement_number_expr} AS operation_number,
+                            NULL AS receipt_number,
+                            NULL AS receipt_sequence,
+                            v.client_id AS client_id,
+                            c.name AS Nom,
+                            v.opened_at AS Dates,
+                            COALESCE(
+                                (
+                                    SELECT GROUP_CONCAT(
+                                        COALESCE(NULLIF(cvi.description, ''), inv.name)
+                                        SEPARATOR ' + '
+                                    )
+                                    FROM ClientVersementItems cvi
+                                    LEFT JOIN Inventory inv ON inv.id = cvi.inventory_id
+                                    WHERE cvi.versement_id = v.id
+                                      AND COALESCE(cvi.status, 'OPEN') <> 'CANCELLED'
+                                ),
+                                NULLIF(v.notes, ''),
+                                CASE
+                                    WHEN v.versement_type = 'VERSEMENT_LIBRE' THEN 'Versement libre'
+                                    ELSE 'Versement produit'
+                                END
+                            ) AS Objets,
+                            COALESCE(NULLIF(v.total_weight, 0), NULLIF(v.paid_weight, 0), 0.0) AS Poids,
+                            'NORMAL' AS source_type,
+                            0 AS is_legacy_credit,
+                            NULL AS legacy_source_ref,
+                            NULL AS legacy_import_batch_id,
+                            NULL AS legacy_description,
+                            v.total_amount AS Prix,
+                            v.paid_amount AS Vers,
+                            CASE
+                                WHEN v.versement_type = 'VERSEMENT_LIBRE'
+                                    THEN GREATEST(0, COALESCE(v.available_amount, v.total_amount - v.used_amount, 0.0))
+                                ELSE 0.0
+                            END AS Disponible,
+                            CASE
+                                WHEN v.versement_type = 'VERSEMENT_LIBRE' THEN 0.0
+                                ELSE GREATEST(0, COALESCE(v.remaining_weight, v.total_weight - v.paid_weight, 0.0))
+                            END AS Reste_g,
+                            CASE
+                                WHEN v.versement_type = 'VERSEMENT_LIBRE' THEN 0.0
+                                ELSE GREATEST(0, COALESCE(v.remaining_amount, v.total_amount - v.paid_amount, 0.0))
+                            END AS Reste_DA,
+                            v.status AS Etat,
+                            v.status AS payment_state,
+                            (
+                                SELECT COUNT(*)
+                                FROM ClientVersementPayments cvp_count
+                                WHERE cvp_count.versement_id = v.id
+                                  AND (
+                                      GREATEST(COALESCE(cvp_count.amount_base, 0), COALESCE(cvp_count.amount, 0)) > 0.05
+                                      OR COALESCE(cvp_count.paid_weight, 0) > 0.005
+                                  )
+                                  AND COALESCE(cvp_count.source_type, '') <> 'CORRECTION'
+                                  AND COALESCE(cvp_count.payment_method, '') <> 'REVERSAL'
+                                  AND NOT EXISTS (
+                                      SELECT 1
+                                      FROM ClientVersementPayments cvp_count_reversal
+                                      WHERE cvp_count_reversal.versement_id = cvp_count.versement_id
+                                        AND cvp_count_reversal.source_type = 'CORRECTION'
+                                        AND cvp_count_reversal.payment_method = 'REVERSAL'
+                                        AND cvp_count_reversal.notes LIKE CONCAT('%REVERSAL_OF_CVP:', cvp_count.id, '%')
+                                      LIMIT 1
+                                  )
+                            ) AS payment_count,
+                            v.notes AS Observation
+                        FROM ClientVersements v
+                        LEFT JOIN Clients c ON c.id = v.client_id
+                        LEFT JOIN Sales s_linked ON s_linked.id = v.linked_sale_id
+                        LEFT JOIN Sales s_source ON s_source.id = (
+                            SELECT s2.id
+                            FROM Sales s2
+                            WHERE s2.source_versement_id = v.id
+                            ORDER BY s2.sale_date DESC, s2.id DESC
+                            LIMIT 1
+                        )
+                        WHERE v.client_id IS NOT NULL
+                          {versement_where}
                     ) AS combined_data
                     WHERE 1=1
                 """
 
-                params = sale_params + payment_params
+                params = sale_params + payment_params + versement_params
 
                 if debt_status == "WITH_DEBT":
                     query += " AND document_type = 'FACTURE' AND (Reste_g > 0.005 OR Reste_DA > 0.05)"
