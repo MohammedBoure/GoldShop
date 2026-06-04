@@ -758,6 +758,13 @@ class DailySalesActions:
             WHERE 1 = 1
               {client_clause}
               {document_clause}
+              AND NOT (
+                  UPPER(COALESCE(document_status, '')) IN ('CANCELLED', 'CANCELED', 'ABANDONED')
+                  OR (
+                      activity_document_type = '{FREE_VERSEMENT_DOCUMENT_TYPE}'
+                      AND COALESCE(remaining_amount, 0) <= 0.05
+                  )
+              )
             ORDER BY activity_date DESC, id DESC, activity_sort ASC
             LIMIT %s OFFSET %s
         """
@@ -924,6 +931,14 @@ class DailySalesActions:
                   OR cp.document_type = ''
               )
               AND COALESCE(cp.amount, 0) > 0
+              AND UPPER(COALESCE(cp.payment_state, '')) NOT IN ('CANCELLED', 'CANCELED', 'ABANDONED')
+              AND GREATEST(
+                  0,
+                  LEAST(
+                      COALESCE(cp.remaining_amount, cp.amount),
+                      cp.amount - COALESCE(cp.used_amount, 0)
+                  )
+              ) > 0.05
               {client_clause}
             ORDER BY cp.payment_date DESC, cp.id DESC
             LIMIT %s OFFSET %s
@@ -992,7 +1007,23 @@ class DailySalesActions:
         return [
             row for row in rows
             if str(row.get('source_type') or 'NORMAL').upper() not in excluded_sources
+            and not DailySalesActions._is_removed_activity(row)
         ]
+
+    @staticmethod
+    def _is_removed_activity(row: dict) -> bool:
+        status = str(
+            row.get("document_status")
+            or row.get("payment_status")
+            or row.get("status")
+            or row.get("payment_state")
+            or ""
+        ).strip().upper()
+        if status in {"CANCELLED", "CANCELED", "ABANDONED"}:
+            return True
+        if DailySalesActions._is_free_versement_activity(row):
+            return DailySalesActions._free_available_amount(row) <= 0.05
+        return False
 
     @staticmethod
     def _is_free_versement_activity(row: dict) -> bool:

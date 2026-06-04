@@ -47,6 +47,9 @@ class DailySalesActivityTests(unittest.TestCase):
         self.assertNotIn("DATE(transaction_date)", query)
         self.assertIn("COALESCE(client_name, 'Passager') LIKE %s", query)
         self.assertIn("activity_document_type <> 'CREDIT_CLIENT'", query)
+        self.assertIn("UPPER(COALESCE(document_status, '')) IN ('CANCELLED', 'CANCELED', 'ABANDONED')", query)
+        self.assertIn("activity_document_type = 'VERSEMENT_LIBRE'", query)
+        self.assertIn("COALESCE(remaining_amount, 0) <= 0.05", query)
         self.assertIn("'VERSEMENT_PRODUIT'", query)
         self.assertNotIn("'DEBT_PAYMENT'", query)
         self.assertIn("LIMIT %s OFFSET %s", query)
@@ -148,6 +151,7 @@ class DailySalesActivityTests(unittest.TestCase):
         self.assertIn("cp.amount AS total_amount", query)
         self.assertIn("COALESCE(cp.used_amount, 0) AS used_amount", query)
         self.assertIn("LEAST(", query)
+        self.assertIn("cp.amount - COALESCE(cp.used_amount, 0)", query)
         self.assertIn("cp.sale_id IS NULL", query)
         self.assertIn("cp.inventory_id IS NULL", query)
         self.assertIn("cp.payment_type = 'VERSEMENT_LIBRE'", query)
@@ -268,6 +272,7 @@ class DailySalesActivityTests(unittest.TestCase):
                 {"id": 2, "client_name": "Legacy", "source_type": "LEGACY_CLIENT_CREDIT"},
                 {"id": 3, "client_name": "Opening", "source_type": "LEGACY_OPENING_BALANCE"},
                 {"id": 4, "client_name": "Normal", "source_type": "NORMAL"},
+                {"id": 5, "client_name": "Cancelled", "payment_status": "Cancelled"},
             ]),
         )
         actions = DailySalesActions()
@@ -281,6 +286,17 @@ class DailySalesActivityTests(unittest.TestCase):
         )
 
         self.assertEqual([row["id"] for row in rows], [1, 4])
+
+    def test_removed_activity_rows_are_hidden_from_fallback(self):
+        rows = DailySalesActions._normal_sale_activity_rows([
+            {"id": 1, "document_status": "CANCELLED"},
+            {"id": 2, "payment_status": "Canceled"},
+            {"id": 3, "activity_document_type": "VERSEMENT_LIBRE", "remaining_amount": 0},
+            {"id": 4, "activity_document_type": "VERSEMENT_LIBRE", "remaining_amount": 2500},
+            {"id": 5, "payment_status": "Paid"},
+        ])
+
+        self.assertEqual([row["id"] for row in rows], [4, 5])
 
     def test_database_failure_uses_the_bounded_fallback_path(self):
         cursor = ScriptedCursor(responses=[RuntimeError("offline")])
