@@ -23,11 +23,17 @@ FREE_VERSEMENT_MARKERS = {
 }
 PRODUCT_VERSEMENT_MARKERS = {
     "FACTURE",
+    "PAIEMENT_VERSEMENT",
+    "POIDS",
     "PRODUIT",
+    "PRODUCT",
+    "VERSEMENT_POIDS",
     "VERSEMENT_PRODUIT",
+    "WEIGHT",
     "ACOMPTE_PRODUIT",
     "PAIEMENT_FACTURE",
 }
+WEIGHT_VERSEMENT_MARKERS = {"POIDS", "VERSEMENT_POIDS", "WEIGHT"}
 
 
 def _code(value):
@@ -159,7 +165,8 @@ class ClientExcelTab(QWidget):
             "Tous les documents",
             "Factures",
             "Versements VL/VP",
-            "Versements sur produit",
+            "Versements produit/poids",
+            "Versements poids",
             "Versements libres",
             "Crédit client",
         ])
@@ -457,8 +464,9 @@ class ClientExcelTab(QWidget):
             1: "INVOICE",
             2: "VERSEMENT",
             3: "PRODUCT",
-            4: "FREE",
-            5: "CREDIT_CLIENT",
+            4: "WEIGHT",
+            5: "FREE",
+            6: "CREDIT_CLIENT",
         }
         source_map = {
             0: "ALL",
@@ -586,10 +594,30 @@ class ClientExcelTab(QWidget):
             'Objets',
             'object_description',
             'description',
+            'item_name',
+            'inventory_name',
+            'product_label',
             'product_name',
             'notes',
             default=row.get('Objets'),
         )
+        if not row.get('Objets') and isinstance(row.get('items'), list):
+            labels = []
+            for item in row.get('items') or []:
+                if not isinstance(item, dict):
+                    continue
+                label = _first_present(
+                    item,
+                    'description',
+                    'item_name',
+                    'inventory_name',
+                    'product_name',
+                    'name',
+                )
+                if label:
+                    labels.append(str(label))
+            if labels:
+                row['Objets'] = " + ".join(labels)
         row['Poids'] = _first_present(
             row,
             'Poids',
@@ -705,10 +733,25 @@ class ClientExcelTab(QWidget):
         return (
             document_type == "VERSEMENT"
             and (
-                client_document_type == "VERSEMENT_PRODUIT"
+                client_document_type in PRODUCT_VERSEMENT_MARKERS
                 or versement_type in PRODUCT_VERSEMENT_MARKERS
                 or payment_type in PRODUCT_VERSEMENT_MARKERS
             )
+        )
+
+    @staticmethod
+    def _is_weight_versement(transaction):
+        if ClientExcelTab._is_credit_document(transaction):
+            return False
+        document_type = _code(transaction.get('document_type'))
+        client_document_type = _code(transaction.get('client_document_type'))
+        versement_type = _code(transaction.get('versement_type'))
+        payment_type = _code(transaction.get('payment_type'))
+        return (
+            document_type in WEIGHT_VERSEMENT_MARKERS
+            or client_document_type in WEIGHT_VERSEMENT_MARKERS
+            or versement_type in WEIGHT_VERSEMENT_MARKERS
+            or payment_type in WEIGHT_VERSEMENT_MARKERS
         )
 
     @staticmethod
@@ -762,6 +805,7 @@ class ClientExcelTab(QWidget):
             is_credit_document = self._is_credit_document(t)
             is_free_versement = self._is_free_versement(t)
             is_product_versement = self._is_product_versement(t)
+            is_weight_versement = self._is_weight_versement(t)
             is_legacy_credit = is_credit_document
             source_badge = self._source_badge(t)
             is_opening_balance = str(t.get('source_type') or '').upper() == 'LEGACY_OPENING_BALANCE'
@@ -787,6 +831,8 @@ class ClientExcelTab(QWidget):
                     type_text += "\nBalance initiale"
             elif record_type == 'SALE' or document_type == 'FACTURE':
                 type_text = "Facture"
+            elif is_weight_versement:
+                type_text = "Versement poids"
             elif is_free_versement:
                 type_text = "Versement libre"
             elif is_product_versement:
@@ -804,6 +850,8 @@ class ClientExcelTab(QWidget):
                 nature_color = "#8e44ad"
             elif is_opening_balance:
                 nature_color = "#b9770e"
+            elif is_weight_versement:
+                nature_color = "#a66f00"
             elif is_product_versement:
                 nature_color = "#d35400"
             elif is_free_versement:
@@ -958,7 +1006,12 @@ class ClientExcelTab(QWidget):
             if _code(row.get('document_type')) == 'FACTURE' and not self._is_credit_document(row)
         )
         free_versements = sum(1 for row in unique_documents if self._is_free_versement(row))
-        product_versements = sum(1 for row in unique_documents if self._is_product_versement(row))
+        weight_versements = sum(1 for row in unique_documents if self._is_weight_versement(row))
+        product_versements = sum(
+            1
+            for row in unique_documents
+            if self._is_product_versement(row) and not self._is_weight_versement(row)
+        )
         available = sum(
             float(row.get('Disponible') or 0)
             for row in unique_documents
@@ -981,6 +1034,7 @@ class ClientExcelTab(QWidget):
             f"Résultats chargés : {len(unique_documents)} document(s)  |  "
             f"Factures : {factures}  |  VL libres : {free_versements}  |  "
             f"VP produits : {product_versements}  |  "
+            f"V poids : {weight_versements}  |  "
             f"Solde libre disponible : {available:,.2f} DA  |  Dette factures : {debt:,.2f} DA"
         )
         if credit_count:

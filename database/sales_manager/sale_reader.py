@@ -1027,7 +1027,9 @@ class SaleReader:
                 elif payment_type == "VERSEMENT":
                     query += " AND document_type = 'VERSEMENT'"
                 elif payment_type in {"PRODUCT", "VERSEMENT_PRODUIT"}:
-                    query += " AND document_type = 'VERSEMENT' AND client_document_type = 'VERSEMENT_PRODUIT'"
+                    query += " AND document_type = 'VERSEMENT' AND client_document_type IN ('VERSEMENT_PRODUIT', 'VERSEMENT_POIDS')"
+                elif payment_type in {"WEIGHT", "POIDS", "VERSEMENT_POIDS"}:
+                    query += " AND document_type = 'VERSEMENT' AND client_document_type = 'VERSEMENT_POIDS'"
                 elif payment_type in {"FREE", "VERSEMENT_LIBRE"}:
                     query += " AND document_type = 'VERSEMENT' AND client_document_type = 'VERSEMENT_LIBRE' AND versement_type = 'LIBRE'"
                 elif payment_type == "CREDIT_CLIENT":

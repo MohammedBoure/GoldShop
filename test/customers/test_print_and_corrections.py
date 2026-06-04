@@ -755,6 +755,50 @@ class ClientExcelTabTests(QtWidgetTestCase):
         self.assertFalse(bool(tab.tbl.item(0, 0).data(tab.ROLE_SALE_ID)))
         self.assertFalse(ClientExcelTab._is_product_versement({"document_type": "FACTURE"}))
 
+    def test_register_renders_weight_versement_items_and_filter(self):
+        tab, manager = self.make_tab()
+        row = {
+            "id": 42,
+            "document_type": "VERSEMENT",
+            "document_number": "V-000042",
+            "client_document_type": "VERSEMENT_POIDS",
+            "client_id": 8,
+            "client_name": "Aya",
+            "opened_at": datetime.datetime(2026, 5, 26, 10, 0),
+            "status": "OPEN",
+            "items": [
+                {"description": "Lingot 18K"},
+                {"item_name": "Bracelet poids"},
+            ],
+            "total_amount": Decimal("1200.00"),
+            "paid_amount": Decimal("300.00"),
+            "remaining_amount": Decimal("900.00"),
+            "total_weight": Decimal("6.000"),
+            "paid_weight": Decimal("1.500"),
+            "remaining_weight": Decimal("4.500"),
+        }
+
+        tab.tbl.setSortingEnabled(False)
+        tab._append_data_to_table([row])
+
+        self.assertEqual(tab.tbl.item(0, 1).text(), "Versement poids")
+        self.assertEqual(tab.tbl.item(0, 5).text(), "Lingot 18K + Bracelet poids")
+        self.assertEqual(tab.tbl.item(0, 6).text(), "6.00")
+        self.assertEqual(tab.tbl.item(0, 8).text(), "300.00")
+        self.assertEqual(tab.tbl.item(0, 10).text(), "900.00")
+        self.assertEqual(tab.tbl.item(0, 11).text(), "4.50")
+        self.assertTrue(ClientExcelTab._is_product_versement(row))
+        self.assertTrue(ClientExcelTab._is_weight_versement(row))
+
+        manager.sales.get_excel_style_transactions_paginated.return_value = []
+        tab.combo_type.blockSignals(True)
+        tab.combo_type.setCurrentIndex(tab.combo_type.findText("Versements poids"))
+        tab.combo_type.blockSignals(False)
+        tab.load_excel_data(reset=True)
+
+        kwargs = manager.sales.get_excel_style_transactions_paginated.call_args.kwargs
+        self.assertEqual(kwargs["payment_type"], "WEIGHT")
+
     def test_source_filter_forwards_legacy_credit_choice(self):
         tab, manager = self.make_tab()
         manager.sales.get_excel_style_transactions_paginated.return_value = []

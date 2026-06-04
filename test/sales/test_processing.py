@@ -463,7 +463,16 @@ class SaleReaderTests(unittest.TestCase):
         reader = SaleReader(FakeDB(FakeConnection(product_cursor)))
         reader.get_excel_style_transactions_paginated(payment_type="PRODUCT")
         product_query, _params = product_cursor.executed[-1]
-        self.assertIn("document_type = 'VERSEMENT' AND client_document_type = 'VERSEMENT_PRODUIT'", product_query)
+        self.assertIn(
+            "document_type = 'VERSEMENT' AND client_document_type IN ('VERSEMENT_PRODUIT', 'VERSEMENT_POIDS')",
+            product_query,
+        )
+
+        weight_cursor = ScriptedCursor(responses=[[]])
+        reader = SaleReader(FakeDB(FakeConnection(weight_cursor)))
+        reader.get_excel_style_transactions_paginated(payment_type="WEIGHT")
+        weight_query, _params = weight_cursor.executed[-1]
+        self.assertIn("document_type = 'VERSEMENT' AND client_document_type = 'VERSEMENT_POIDS'", weight_query)
 
     def test_transaction_listing_keeps_credit_client_out_of_regular_versements(self):
         versement_cursor = ScriptedCursor(responses=[[]])
