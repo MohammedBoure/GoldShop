@@ -49,7 +49,11 @@ class DailySalesActivityTests(unittest.TestCase):
         self.assertIn("activity_document_type <> 'CREDIT_CLIENT'", query)
         self.assertIn("UPPER(COALESCE(document_status, '')) IN ('CANCELLED', 'CANCELED', 'ABANDONED')", query)
         self.assertIn("activity_document_type = 'VERSEMENT_LIBRE'", query)
+        self.assertIn("versement_type = 'VERSEMENT_LIBRE'", query)
         self.assertIn("COALESCE(remaining_amount, 0) <= 0.05", query)
+        self.assertIn("activity_document_type = 'VERSEMENT'", query)
+        self.assertIn("COALESCE(paid_amount, 0) <= 0.05", query)
+        self.assertIn("COALESCE(paid_weight, 0) <= 0.005", query)
         self.assertIn("'VERSEMENT_PRODUIT'", query)
         self.assertNotIn("'DEBT_PAYMENT'", query)
         self.assertIn("LIMIT %s OFFSET %s", query)
@@ -294,9 +298,11 @@ class DailySalesActivityTests(unittest.TestCase):
             {"id": 3, "activity_document_type": "VERSEMENT_LIBRE", "remaining_amount": 0},
             {"id": 4, "activity_document_type": "VERSEMENT_LIBRE", "remaining_amount": 2500},
             {"id": 5, "payment_status": "Paid"},
+            {"id": 6, "activity_document_type": "VERSEMENT", "versement_type": "VERSEMENT_PRODUIT", "paid_amount": 0, "paid_weight": 0},
+            {"id": 7, "activity_document_type": "VERSEMENT", "versement_type": "VERSEMENT_PRODUIT", "paid_amount": 0, "paid_weight": 1.5},
         ])
 
-        self.assertEqual([row["id"] for row in rows], [4, 5])
+        self.assertEqual([row["id"] for row in rows], [4, 5, 7])
 
     def test_database_failure_uses_the_bounded_fallback_path(self):
         cursor = ScriptedCursor(responses=[RuntimeError("offline")])

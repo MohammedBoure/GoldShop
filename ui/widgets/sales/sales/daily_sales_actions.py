@@ -761,8 +761,17 @@ class DailySalesActions:
               AND NOT (
                   UPPER(COALESCE(document_status, '')) IN ('CANCELLED', 'CANCELED', 'ABANDONED')
                   OR (
-                      activity_document_type = '{FREE_VERSEMENT_DOCUMENT_TYPE}'
+                      (
+                          activity_document_type = '{FREE_VERSEMENT_DOCUMENT_TYPE}'
+                          OR versement_type = '{FREE_VERSEMENT_DOCUMENT_TYPE}'
+                      )
                       AND COALESCE(remaining_amount, 0) <= 0.05
+                  )
+                  OR (
+                      activity_document_type = '{VERSEMENT_DOCUMENT_TYPE}'
+                      AND COALESCE(versement_type, '') <> '{FREE_VERSEMENT_DOCUMENT_TYPE}'
+                      AND COALESCE(paid_amount, 0) <= 0.05
+                      AND COALESCE(paid_weight, 0) <= 0.005
                   )
               )
             ORDER BY activity_date DESC, id DESC, activity_sort ASC
@@ -1023,6 +1032,17 @@ class DailySalesActions:
             return True
         if DailySalesActions._is_free_versement_activity(row):
             return DailySalesActions._free_available_amount(row) <= 0.05
+        document_type = str(row.get("activity_document_type") or row.get("document_type") or "").upper()
+        if document_type == VERSEMENT_DOCUMENT_TYPE:
+            try:
+                paid_amount = float(row.get("paid_amount") or row.get("display_paid_amount") or 0)
+            except (TypeError, ValueError):
+                paid_amount = 0.0
+            try:
+                paid_weight = float(row.get("paid_weight") or 0)
+            except (TypeError, ValueError):
+                paid_weight = 0.0
+            return paid_amount <= 0.05 and paid_weight <= 0.005
         return False
 
     @staticmethod
