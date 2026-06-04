@@ -345,8 +345,8 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertIn("20,000.00 DA", html)
         self.assertIn("Total Payé", html)
         self.assertIn("5,000.00 DA", html)
-        self.assertIn("Reste DA", html)
-        self.assertIn("15,000.00 DA", html)
+        self.assertNotIn("Reste DA", html)
+        self.assertNotIn("15,000.00 DA", html)
         self.assertIn("Quantite totale", html)
         self.assertIn("Reste quantite", html)
         self.assertIn("1.50 g", html)
@@ -374,6 +374,8 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertIn("BON DE VERSEMENT LIBRE", html)
         self.assertIn("[DOC:VRS-000001]", html)
         self.assertEqual(html.count("VRS-000001"), 1)
+        self.assertNotIn("Solde libre restant", html)
+        self.assertNotIn("SOLDE LIBRE DISPONIBLE", html)
         self.assertNotIn("Versement N", html)
         self.assertNotIn("Facture N&deg;", html)
 
@@ -402,6 +404,7 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertIn("[DOC:VL-000012]", html)
         self.assertIn("7,000.00 DA", html)
         self.assertIn("2026-05-24 10:00:00", html)
+        self.assertNotIn("Solde libre restant", html)
 
     def test_ordinary_versement_generators_reject_credit_client_documents(self):
         credit_data = {
@@ -700,7 +703,7 @@ class VersementDocumentNumberTests(unittest.TestCase):
         )
         self.assertIn(("Montant facture :", "20,000.00 DA"), product_summary)
         self.assertIn(("Total paye :", "5,000.00 DA"), product_summary)
-        self.assertIn(("Reste DA :", "15,000.00 DA"), product_summary)
+        self.assertNotIn(("Reste DA :", "15,000.00 DA"), product_summary)
         self.assertIn(("Poids acquis :", "0.50 Gr"), product_summary)
         self.assertIn(("Reste poids :", "1.50 Gr"), product_summary)
 
@@ -718,7 +721,7 @@ class VersementDocumentNumberTests(unittest.TestCase):
             "DA",
         )
         self.assertIn(("Montant libre :", "7,000.00 DA"), free_summary)
-        self.assertIn(("Solde libre :", "5,000.00 DA"), free_summary)
+        self.assertNotIn(("Solde libre :", "5,000.00 DA"), free_summary)
         self.assertEqual(
             print_functions._thermal_payment_datetime(
                 {"activity_date": "2026-05-24 10:00:00"}

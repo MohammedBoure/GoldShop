@@ -613,8 +613,6 @@ class ReceiptGenerator:
         header_extras = PdfHelper.build_document_code_html(pdf_cfg, receipt_number, f_norm)
 
         versements_html = ""
-        total_remaining = 0.0
-        total_remaining_weight = 0.0
         
         if data.get('versements'):
             for v in data['versements']:
@@ -632,7 +630,6 @@ class ReceiptGenerator:
                 if remaining in (None, ""):
                     remaining = max(0.0, amount - used)
                 remaining = max(0.0, _safe_float(remaining))
-                total_remaining += remaining
                 rate = _safe_float(v.get('metal_rate_at_payment'))
                 paid_weight = _safe_float(v.get('purchased_weight') or v.get('weight') or 0)
                 remaining_weight = 0.0
@@ -640,7 +637,6 @@ class ReceiptGenerator:
                     remaining_weight = remaining / rate
                 elif paid_weight > 0 and amount > 0:
                     remaining_weight = paid_weight * (remaining / amount)
-                total_remaining_weight += remaining_weight
                 weight_str = (
                     f"<br><span style='font-size:{int(f_norm*0.85)}px; color:#2980b9;'>"
                     f"Poids: {remaining_weight:.3f} g</span>"
@@ -654,9 +650,9 @@ class ReceiptGenerator:
                 operation_prefix = _payment_operation_prefix(v, f_norm, operation_number)
                 id_str = f"<span style='color:#7f8c8d; font-size:{int(f_norm*0.9)}px;'>[N° {v_id}]</span> " if v_id else ""
                 
-                versements_html += f"<tr><td style='vertical-align:middle;'>{operation_prefix}{id_str}{date_str}</td><td style='text-align:center; vertical-align:middle; font-weight:bold;'>{amount:,.2f} {currency} {used_str}</td><td style='text-align:right; color:{c_grn}; font-weight:bold; vertical-align:middle;'>{remaining:,.2f} {currency}</td></tr>"
+                versements_html += f"<tr><td style='vertical-align:middle;'>{operation_prefix}{id_str}{date_str}</td><td style='text-align:center; vertical-align:middle; font-weight:bold;'>{amount:,.2f} {currency} {used_str}</td></tr>"
         else:
-            versements_html = f"<tr><td colspan='3' style='text-align:center; font-style:italic;'>Aucun versement disponible</td></tr>"
+            versements_html = f"<tr><td colspan='2' style='text-align:center; font-style:italic;'>Aucun versement disponible</td></tr>"
 
         rc_nif_txt = f"{'RC: '+rc+' | NIF: '+nif if pdf_cfg['display'].get('show_rc_nif', True) else ''}"
         if qr_html:
@@ -688,19 +684,14 @@ class ReceiptGenerator:
             </table>
 
             <table width="100%" style="border-collapse: collapse; margin-bottom:15px;">
-                <tr><th style="text-align:left;">Date du Versement libre</th><th style="text-align:center;">Montant libre initial</th><th style="text-align:right; color:{c_grn};">Solde libre restant</th></tr>
+                <tr><th style="text-align:left;">Date du Versement libre</th><th style="text-align:center;">Montant libre initial</th></tr>
                 {versements_html}
             </table>
 
             <table width="100%" style="border: none;">
                 <tr>
-                    <td width="50%" style="vertical-align: top; padding-right: 10px;">
+                    <td width="100%" style="vertical-align: top; padding-right: 10px;">
                         <p style="font-size:{int(f_norm*0.9)}px;"><i>{pdf_cfg["texts"].get("text_arrete", "Arrêté la présente somme de :")}</i><br>.......................................................</p>
-                    </td>
-                    <td width="50%" style="vertical-align: top; padding: 0;">
-                        <table width="100%" style="border-collapse: collapse;">
-                            <tr><td style='padding:10px 6px; text-align:right; font-weight:bold; font-size:{int(f_norm*1.1)}px;'>SOLDE LIBRE DISPONIBLE :</td><td style='padding:10px 6px; text-align:right; font-weight:bold; border:1px solid #ddd; color:{c_grn}; background-color:#f9f9f9; font-size:{int(f_norm*1.1)}px;'>{total_remaining:,.2f} {currency}</td></tr>
-                        </table>
                     </td>
                 </tr>
             </table>
@@ -760,7 +751,6 @@ class ReceiptGenerator:
         total_weight = _safe_float(data.get('total_weight', 0))
         total_quantity = _safe_float(data.get('total_quantity', 0))
         declared_total_paid = data.get('total_paid')
-        declared_remaining_amount = data.get('remaining_amount')
         declared_remaining_weight = data.get('remaining_weight')
         declared_remaining_quantity = data.get('remaining_quantity')
         
@@ -815,11 +805,6 @@ class ReceiptGenerator:
             total_paid = _safe_float(declared_total_paid)
         if data.get('exact_paid_weight', 0) > 0:
             total_paid_weight = _safe_float(data['exact_paid_weight'])
-
-        if declared_remaining_amount is not None:
-            remainder_amount = max(0.0, _safe_float(declared_remaining_amount))
-        else:
-            remainder_amount = max(0.0, total_price - total_paid)
 
         if declared_remaining_weight is not None:
             remainder_weight = max(0.0, _safe_float(declared_remaining_weight))
@@ -907,7 +892,6 @@ class ReceiptGenerator:
                             <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>Poids Total d'article :</td><td style='padding:5px; text-align:right; font-weight:bold;'>{total_weight:.2f} g</td></tr>
                             {quantity_summary_html}
                             <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>Total Payé :</td><td style='padding:5px; text-align:right; color:{c_grn}; font-weight:bold;'>{total_paid:,.2f} {currency}</td></tr>
-                            <tr><td style='padding:5px; text-align:right; color:{c_red}; font-size:{int(f_norm*0.9)}px;'>Reste DA :</td><td style='padding:5px; text-align:right; color:{c_red}; font-weight:bold;'>{remainder_amount:,.2f} {currency}</td></tr>
                             <tr><td style='padding:5px; text-align:right; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px;'>Poids Acquis ({pdf_cfg['texts'].get('arabic_paid', 'الوزن المدفوع')}) :</td><td style='padding:5px; text-align:right; color:#2980b9; font-weight:bold; border-bottom:1px solid #eee;'>{total_paid_weight:.2f} g</td></tr>
                             <tr><td style='padding:8px 5px; text-align:right; font-weight:bold; color:{c_red};'>Reste en Poids (الغرام المتبقي) :</td><td style='padding:8px 5px; text-align:right; font-weight:bold; background-color:#f9f9f9; border:1px solid #eee; color:{c_red};'>{remainder_weight:.2f} g</td></tr>
                         </table>

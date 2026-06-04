@@ -303,11 +303,6 @@ def _thermal_product_summary_lines(data, currency):
 
     lines.append(("Total paye :", f"{total_paid:,.2f} {currency}"))
 
-    if _thermal_has_value(data, "remaining_amount", "remainder"):
-        remaining_amount = _thermal_safe_float(
-            _thermal_first_value(data, "remaining_amount", "remainder", default=0)
-        )
-        lines.append(("Reste DA :", f"{remaining_amount:,.2f} {currency}"))
     if paid_weight > 0 or _thermal_has_value(data, "exact_paid_weight", "paid_weight", "paid_weight_equiv"):
         lines.append(("Poids acquis :", f"{paid_weight:.2f} Gr"))
     if _thermal_has_value(data, "remaining_weight", "remainder_weight"):
@@ -327,30 +322,15 @@ def _thermal_free_summary_lines(data, currency):
     if payments:
         total_amount = sum(_thermal_payment_amount(payment) for payment in payments)
         used_amount = sum(_thermal_safe_float(payment.get("used_amount")) for payment in payments)
-        remaining_amount = 0.0
-        for payment in payments:
-            if _thermal_has_value(payment, "remaining_amount", "available_amount"):
-                remaining_amount += _thermal_safe_float(
-                    _thermal_first_value(payment, "remaining_amount", "available_amount", default=0)
-                )
-            else:
-                remaining_amount += max(
-                    0.0,
-                    _thermal_payment_amount(payment) - _thermal_safe_float(payment.get("used_amount")),
-                )
     else:
         total_amount = _thermal_safe_float(_thermal_first_value(data, "total_amount", "amount", default=0))
         used_amount = _thermal_safe_float(data.get("used_amount"))
-        remaining_amount = _thermal_safe_float(
-            _thermal_first_value(data, "remaining_amount", "available_amount", default=max(0.0, total_amount - used_amount))
-        )
 
     lines = []
     if total_amount > 0:
         lines.append(("Montant libre :", f"{total_amount:,.2f} {currency}"))
     if used_amount > 0:
         lines.append(("Montant utilise :", f"{used_amount:,.2f} {currency}"))
-    lines.append(("Solde libre :", f"{remaining_amount:,.2f} {currency}"))
     return lines
 
 
@@ -685,7 +665,7 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
             draw_text_absolute("Montant credit :", totals_x, y, f_norm)
             draw_text_absolute(f"{amount:,.2f} {currency}", totals_x, y, f_norm, align_right=True, limit=totals_w); y += f_norm + 10
             draw_text_absolute("Reste credit :", totals_x, y, f_norm)
-            draw_text_absolute(f"{remaining:,.2f} {currency}", totals_x, y, f_norm, align_right=True, limit=totals_w); y += f_norm + 15
+            draw_text_absolute(f"{remaining:,.2f}", totals_x, y, f_norm, align_right=True, limit=totals_w); y += f_norm + 15
 
     elif doc_type == "Rapide":
         draw_text_absolute("Opération:", m, y, f_norm); draw_text_absolute(str(data.get('operationType', '')), m+100, y, f_norm, bold=True); y += f_norm + 5
