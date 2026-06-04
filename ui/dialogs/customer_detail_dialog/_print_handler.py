@@ -16,6 +16,20 @@ from ui.tools.invoice_generator import (
     build_product_versement_filename,
     generate_invoice_pdf,
 )
+from ._data_loader import (
+    _code,
+    _first_row_value,
+    _is_product_versement_row,
+    _is_top_level_versement_row,
+    _row_date_value,
+    _row_document_number,
+    _row_paid_weight,
+    _row_payment_amount,
+    _row_product_label,
+    _row_source_key,
+    _row_total_amount,
+    _row_total_weight,
+)
 from .dialogs import PrintChoiceDialog, InvoiceItemsDialog
 
 
@@ -59,6 +73,98 @@ class PrintHandler:
     def _open_generated_pdf(path, direct_printer_name=""):
         if path and not str(direct_printer_name or "").strip():
             QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+    @staticmethod
+    def _append_unique_rows(rows, extra_rows):
+        seen = {_row_source_key(row) for row in rows}
+        for row in extra_rows or []:
+            if not isinstance(row, dict):
+                continue
+            key = _row_source_key(row)
+            if key in seen:
+                continue
+            seen.add(key)
+            rows.append(row)
+        return rows
+
+    def _load_top_level_product_versements(self):
+        d = self.dlg
+        sales_manager = getattr(d.manager, "sales", None)
+        getter = getattr(sales_manager, "get_client_versements", None)
+        if not callable(getter):
+            return []
+        rows = getter(d.selected_customer_id, versement_type="VERSEMENT_PRODUIT") or []
+        if not isinstance(rows, list):
+            return []
+        result = []
+        for row in rows:
+            if not isinstance(row, dict) or not _is_product_versement_row(row):
+                continue
+            status = _code(_first_row_value(row, "status", "versement_status", "document_status"))
+            if status in {"CANCELLED", "ABANDONED", "INVOICED"}:
+                continue
+            item = dict(row)
+            item.setdefault("source_kind", "CLIENT_VERSEMENT")
+            item.setdefault("document_type", "VERSEMENT")
+            result.append(item)
+        return result
+
+    def _load_ongoing_product_rows(self):
+        d = self.dlg
+        rows = list(d.manager.client_payments.get_ongoing_product_acomptes(d.selected_customer_id) or [])
+        return self._append_unique_rows(rows, self._load_top_level_product_versements())
+
+    @staticmethod
+    def _history_entry_from_product_row(row):
+        amount = _row_payment_amount(row)
+        weight = _row_paid_weight(row)
+        if amount <= 0 and weight <= 0:
+            return None
+        raw_id = _first_row_value(row, "id", "client_versement_id", "source_id")
+        try:
+            pay_id = abs(int(raw_id)) if raw_id not in (None, "") else "N/A"
+        except (TypeError, ValueError):
+            pay_id = raw_id or "N/A"
+        return {
+            'id': pay_id,
+            'operation_number': _row_document_number(row),
+            'versement_operation_id': row.get('versement_operation_id'),
+            'payment_date': _row_date_value(row) or datetime.datetime.now(),
+            'amount': amount,
+            'weight': weight,
+            'product_name': _row_product_label(row) or "Versement produit",
+        }
+
+    @classmethod
+    def _merge_row_versement_history(cls, current_history, rows):
+        history = list(current_history or [])
+        seen = {
+            (
+                str(item.get('id') or ""),
+                str(item.get('operation_number') or ""),
+                str(item.get('payment_date') or ""),
+                float(item.get('amount') or 0),
+            )
+            for item in history
+        }
+        has_backend_history = bool(history)
+        for row in rows or []:
+            if has_backend_history and not _is_top_level_versement_row(row):
+                continue
+            entry = cls._history_entry_from_product_row(row)
+            if not entry:
+                continue
+            key = (
+                str(entry.get('id') or ""),
+                str(entry.get('operation_number') or ""),
+                str(entry.get('payment_date') or ""),
+                float(entry.get('amount') or 0),
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            history.append(entry)
+        return sorted(history, key=lambda x: x['payment_date'])
 
     # ──────────────────────────────────────────────
     #  Global Versement (الشريط الأخضر كاملاً)
@@ -156,7 +262,7 @@ class PrintHandler:
         cfg = self.get_config()
 
         try:
-            rows = list(d.manager.client_payments.get_ongoing_product_acomptes(d.selected_customer_id) or [])
+            rows = self._load_ongoing_product_rows()
             if not rows and is_thermal:
                 return QMessageBox.warning(d, "Attention", "Aucun acompte actif à imprimer.")
 
@@ -169,10 +275,12 @@ class PrintHandler:
                 if sid:
                     sale_ids.add(sid)
 
-                amt      = float(r.get('amount') or 0)
-                w_paid   = float(r.get('purchased_weight') or 0)
-                w_total  = float(r.get('sold_weight') or 0)
-                price_b  = float(r.get('sold_price') or 0)
+                amt = _row_payment_amount(r)
+                w_paid = _row_paid_weight(r)
+                w_total = _row_total_weight(r)
+                price_b = _row_total_amount(r)
+                if not _is_top_level_versement_row(r):
+                    price_b = float(r.get('sold_price') or price_b or 0)
 
                 total_net        += price_b
                 total_weight     += w_total
@@ -180,9 +288,11 @@ class PrintHandler:
                 total_paid_weight+= w_paid
 
                 items_to_print.append({
-                    'name': r.get('product_name', 'Article'),
+                    'name': _row_product_label(r) or 'Article',
+                    'barcode': r.get('barcode') or r.get('product_barcode') or r.get('item_barcode') or '',
                     'item_type': 'WEIGHT' if w_total > 0 else 'QTY',
                     'cart_sold_weight': w_total,
+                    'cart_sold_qty': 0.0 if w_total > 0 else 1.0,
                     'cart_line_total': price_b,
                     'allocated_payment': amt,
                     'item_paid_weight': w_paid
@@ -203,6 +313,7 @@ class PrintHandler:
                  for p in all_history if p.get('sale_id') in sale_ids],
                 key=lambda x: x['payment_date']
             )
+            rel_versements = self._merge_row_versement_history(rel_versements, rows)
 
             primary_sale_id = max(sale_ids) if sale_ids else 0
 

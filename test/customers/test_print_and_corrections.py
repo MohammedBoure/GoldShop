@@ -336,9 +336,25 @@ class PrintHandlerWorkflowTests(QtWidgetTestCase):
         self.assertEqual(package["versements"][0]["operation_number"], "VRS-000005")
         self.assertEqual(package["product_name"], "Articles Multiples")
 
-    def test_all_ongoing_pdf_exports_even_without_active_acompte(self):
+    def test_all_ongoing_pdf_exports_top_level_product_versement_without_active_acompte(self):
         manager = customer_manager()
         manager.client_payments.get_ongoing_product_acomptes.return_value = []
+        manager.sales.get_client_versements.return_value = [
+            {
+                "id": 41,
+                "document_type": "VERSEMENT",
+                "versement_type": "VERSEMENT_PRODUIT",
+                "display_number": "V-000041",
+                "opened_at": datetime.datetime(2026, 6, 3, 11, 30),
+                "total_amount": 1000,
+                "paid_amount": 250,
+                "remaining_amount": 750,
+                "total_weight": 5,
+                "paid_weight": 1,
+                "notes": "Bague reservee",
+                "status": "OPEN",
+            }
+        ]
         handler = PrintHandler(payment_dialog(manager))
         with tempfile.TemporaryDirectory() as directory, patch.object(
             handler,
@@ -358,10 +374,18 @@ class PrintHandlerWorkflowTests(QtWidgetTestCase):
             handler.print_all_ongoing_acomptes(is_thermal=False)
 
         package = generate.call_args.args[0]
-        self.assertEqual(package["items"], [])
-        self.assertEqual(package["versements"], [])
-        self.assertEqual(package["total_price"], 0.0)
-        self.assertEqual(package["product_name"], "Aucun acompte actif")
+        self.assertEqual(package["items"][0]["name"], "Bague reservee")
+        self.assertEqual(package["items"][0]["cart_line_total"], 1000)
+        self.assertEqual(package["items"][0]["allocated_payment"], 250)
+        self.assertEqual(package["items"][0]["cart_sold_weight"], 5)
+        self.assertEqual(package["items"][0]["item_paid_weight"], 1)
+        self.assertEqual(package["versements"][0]["operation_number"], "V-000041")
+        self.assertEqual(package["versements"][0]["amount"], 250)
+        self.assertEqual(package["total_price"], 1000)
+        self.assertEqual(package["total_paid"], 250)
+        self.assertEqual(package["remaining_amount"], 750)
+        self.assertEqual(package["remaining_weight"], 4)
+        self.assertEqual(package["product_name"], "Bague reservee")
         self.assertEqual(generate.call_args.kwargs["direct_printer_name"], "")
         open_url.assert_called_once()
         warning.assert_not_called()
