@@ -33,6 +33,9 @@ from ._data_loader import (
 from .dialogs import PrintChoiceDialog, InvoiceItemsDialog
 
 
+VERSEMENT_PAYMENT_REVERSAL_MARKER = "REVERSAL_OF_CVP:"
+
+
 class PrintHandler:
     """مسؤول عن كل عمليات الطباعة (PDF + حرارية)."""
 
@@ -87,12 +90,127 @@ class PrintHandler:
             rows.append(row)
         return rows
 
+    @staticmethod
+    def _positive_int(value):
+        try:
+            number = int(value or 0)
+        except (TypeError, ValueError):
+            return 0
+        return number if number > 0 else 0
+
+    @staticmethod
+    def _history_payment_id(value):
+        try:
+            return abs(int(value)) if value not in (None, "") else "N/A"
+        except (TypeError, ValueError):
+            return value or "N/A"
+
+    @staticmethod
+    def _payment_amount_value(payment):
+        try:
+            return float(_first_row_value(payment, "amount_base", "amount", "paid_amount", default=0) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    @staticmethod
+    def _payment_weight_value(payment):
+        try:
+            return float(_first_row_value(payment, "paid_weight", "purchased_weight", "weight", default=0) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    @staticmethod
+    def _reversed_versement_payment_ids(payments):
+        reversed_ids = set()
+        marker = re.compile(rf"{re.escape(VERSEMENT_PAYMENT_REVERSAL_MARKER)}\s*(\d+)")
+        for payment in payments or []:
+            if not isinstance(payment, dict):
+                continue
+            notes = str(payment.get("notes") or payment.get("note") or "")
+            match = marker.search(notes)
+            if match:
+                reversed_ids.add(int(match.group(1)))
+        return reversed_ids
+
+    @classmethod
+    def _visible_versement_payments(cls, payments):
+        rows = []
+        reversed_ids = cls._reversed_versement_payment_ids(payments)
+        for payment in payments or []:
+            if not isinstance(payment, dict):
+                continue
+            pay_id = cls._positive_int(payment.get("id"))
+            source_type = str(payment.get("source_type") or "").upper()
+            payment_method = str(payment.get("payment_method") or "").upper()
+            notes = str(payment.get("notes") or payment.get("note") or "")
+            amount = cls._payment_amount_value(payment)
+            weight = cls._payment_weight_value(payment)
+            if pay_id and pay_id in reversed_ids:
+                continue
+            if source_type == "CORRECTION" or payment_method == "REVERSAL":
+                continue
+            if VERSEMENT_PAYMENT_REVERSAL_MARKER in notes:
+                continue
+            if amount <= 0.001 and weight <= 0.005:
+                continue
+            rows.append(dict(payment))
+        return rows
+
+    @staticmethod
+    def _product_label_for_versement_row(row):
+        labels = []
+        for item in row.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            label = str(
+                _first_row_value(
+                    item,
+                    "description",
+                    "item_name",
+                    "name",
+                    "product_name",
+                    default="",
+                )
+                or ""
+            ).strip()
+            if label and label not in labels:
+                labels.append(label)
+        if labels:
+            return " / ".join(labels)
+        return _row_product_label(row) or "Versement produit"
+
+    @staticmethod
+    def _copy_versement_detail_defaults(target, details):
+        for key in (
+            "display_number",
+            "document_number",
+            "versement_number",
+            "opened_at",
+            "total_amount",
+            "paid_amount",
+            "remaining_amount",
+            "total_weight",
+            "paid_weight",
+            "remaining_weight",
+            "status",
+            "facture_number",
+            "linked_sale_id",
+            "sale_id",
+        ):
+            if target.get(key) in (None, "") and details.get(key) not in (None, ""):
+                target[key] = details.get(key)
+        if isinstance(details.get("items"), list):
+            target["items"] = list(details.get("items") or [])
+        if isinstance(details.get("payments_history"), list):
+            target["payments_history"] = list(details.get("payments_history") or [])
+
     def _load_top_level_product_versements(self):
         d = self.dlg
         sales_manager = getattr(d.manager, "sales", None)
         getter = getattr(sales_manager, "get_client_versements", None)
         if not callable(getter):
             return []
+        details_getter = getattr(sales_manager, "get_versement_details", None)
         rows = getter(d.selected_customer_id, versement_type="VERSEMENT_PRODUIT") or []
         if not isinstance(rows, list):
             return []
@@ -106,6 +224,16 @@ class PrintHandler:
             item = dict(row)
             item.setdefault("source_kind", "CLIENT_VERSEMENT")
             item.setdefault("document_type", "VERSEMENT")
+            versement_id = self._positive_int(
+                _first_row_value(item, "client_versement_id", "source_id", "id")
+            )
+            if versement_id and callable(details_getter):
+                try:
+                    details = details_getter(versement_id)
+                except Exception:
+                    details = None
+                if isinstance(details, dict):
+                    self._copy_versement_detail_defaults(item, details)
             result.append(item)
         return result
 
@@ -114,25 +242,51 @@ class PrintHandler:
         rows = list(d.manager.client_payments.get_ongoing_product_acomptes(d.selected_customer_id) or [])
         return self._append_unique_rows(rows, self._load_top_level_product_versements())
 
-    @staticmethod
-    def _history_entry_from_product_row(row):
+    @classmethod
+    def _history_entries_from_versement_payments(cls, row):
+        payments = cls._visible_versement_payments(row.get("payments_history") or [])
+        if not payments:
+            return []
+        operation_number = _row_document_number(row)
+        product_name = cls._product_label_for_versement_row(row)
+        entries = []
+        for payment in payments:
+            amount = cls._payment_amount_value(payment)
+            weight = cls._payment_weight_value(payment)
+            if amount <= 0.001 and weight <= 0.005:
+                continue
+            entry = {
+                'id': cls._history_payment_id(payment.get("id")),
+                'operation_number': (
+                    operation_number
+                    or str(_first_row_value(payment, "operation_number", "receipt_number", default="") or "").strip()
+                ),
+                'versement_operation_id': payment.get('versement_operation_id') or row.get('versement_operation_id'),
+                'payment_date': payment.get('payment_date') or _row_date_value(row) or datetime.datetime.now(),
+                'amount': amount,
+                'weight': weight,
+                'product_name': product_name,
+            }
+            barcode = _first_row_value(row, "barcode", "product_barcode", "item_barcode", default="")
+            if barcode:
+                entry["barcode"] = barcode
+            entries.append(entry)
+        return entries
+
+    @classmethod
+    def _history_entry_from_product_row(cls, row):
         amount = _row_payment_amount(row)
         weight = _row_paid_weight(row)
         if amount <= 0 and weight <= 0:
             return None
-        raw_id = _first_row_value(row, "id", "client_versement_id", "source_id")
-        try:
-            pay_id = abs(int(raw_id)) if raw_id not in (None, "") else "N/A"
-        except (TypeError, ValueError):
-            pay_id = raw_id or "N/A"
         return {
-            'id': pay_id,
+            'id': cls._history_payment_id(_first_row_value(row, "id", "client_versement_id", "source_id")),
             'operation_number': _row_document_number(row),
             'versement_operation_id': row.get('versement_operation_id'),
             'payment_date': _row_date_value(row) or datetime.datetime.now(),
             'amount': amount,
             'weight': weight,
-            'product_name': _row_product_label(row) or "Versement produit",
+            'product_name': cls._product_label_for_versement_row(row),
         }
 
     @staticmethod
@@ -158,19 +312,22 @@ class PrintHandler:
         for row in rows or []:
             if has_backend_history and not _is_top_level_versement_row(row):
                 continue
-            entry = cls._history_entry_from_product_row(row)
-            if not entry:
-                continue
-            key = (
-                str(entry.get('id') or ""),
-                str(entry.get('operation_number') or ""),
-                str(entry.get('payment_date') or ""),
-                float(entry.get('amount') or 0),
-            )
-            if key in seen:
-                continue
-            seen.add(key)
-            history.append(entry)
+            has_detail_history = isinstance(row.get("payments_history"), list)
+            entries = cls._history_entries_from_versement_payments(row)
+            if not entries and not has_detail_history:
+                entry = cls._history_entry_from_product_row(row)
+                entries = [entry] if entry else []
+            for entry in entries:
+                key = (
+                    str(entry.get('id') or ""),
+                    str(entry.get('operation_number') or ""),
+                    str(entry.get('payment_date') or ""),
+                    float(entry.get('amount') or 0),
+                )
+                if key in seen:
+                    continue
+                seen.add(key)
+                history.append(entry)
         return sorted(history, key=cls._history_sort_key)
 
     # ──────────────────────────────────────────────
@@ -294,8 +451,13 @@ class PrintHandler:
                 total_paid_money += amt
                 total_paid_weight+= w_paid
 
+                product_label = (
+                    self._product_label_for_versement_row(r)
+                    if _is_top_level_versement_row(r)
+                    else (_row_product_label(r) or 'Article')
+                )
                 items_to_print.append({
-                    'name': _row_product_label(r) or 'Article',
+                    'name': product_label,
                     'barcode': r.get('barcode') or r.get('product_barcode') or r.get('item_barcode') or '',
                     'item_type': 'WEIGHT' if w_total > 0 else 'QTY',
                     'cart_sold_weight': w_total,

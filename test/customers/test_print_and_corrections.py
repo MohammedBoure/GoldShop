@@ -391,6 +391,163 @@ class PrintHandlerWorkflowTests(QtWidgetTestCase):
         warning.assert_not_called()
         manager.client_payments.get_payments_by_client.assert_not_called()
 
+    def test_all_ongoing_pdf_uses_top_level_versement_payment_history(self):
+        manager = customer_manager()
+        manager.client_payments.get_ongoing_product_acomptes.return_value = []
+        manager.sales.get_client_versements.return_value = [
+            {
+                "id": 8,
+                "document_type": "VERSEMENT",
+                "versement_type": "VERSEMENT_PRODUIT",
+                "display_number": "V-000008",
+                "opened_at": datetime.datetime(2026, 6, 4, 13, 2),
+                "total_amount": 300000,
+                "paid_amount": 300000,
+                "remaining_amount": 0,
+                "total_weight": 7.185,
+                "paid_weight": 7.185,
+                "remaining_weight": 0,
+                "notes": "Creer un versement",
+                "status": "OPEN",
+            }
+        ]
+        manager.sales.get_versement_details.return_value = {
+            "id": 8,
+            "document_number": "V-000008",
+            "versement_type": "VERSEMENT_PRODUIT",
+            "items": [
+                {
+                    "description": "Bracelet reserve",
+                    "total_amount": 300000,
+                    "total_weight": 7.185,
+                    "paid_weight": 7.185,
+                }
+            ],
+            "payments_history": [
+                {
+                    "id": 101,
+                    "payment_date": datetime.datetime(2026, 6, 4, 10, 15),
+                    "amount_base": 120000,
+                    "paid_weight": 2.85,
+                    "payment_method": "CASH",
+                    "source_type": "CASH",
+                    "notes": "Premier paiement",
+                },
+                {
+                    "id": 102,
+                    "payment_date": datetime.datetime(2026, 6, 4, 13, 2),
+                    "amount_base": 180000,
+                    "paid_weight": 4.335,
+                    "payment_method": "CASH",
+                    "source_type": "CASH",
+                    "notes": "Deuxieme paiement",
+                },
+            ],
+        }
+        handler = PrintHandler(payment_dialog(manager))
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            handler, "get_config", return_value={"invoice_path": directory}
+        ), patch.object(
+            print_module.ReceiptGenerator,
+            "generate_product_versement_receipt",
+            return_value=str(Path(directory) / "versement.pdf"),
+        ) as generate, patch.object(print_module.QDesktopServices, "openUrl"):
+            handler.print_all_ongoing_acomptes(is_thermal=False)
+
+        package = generate.call_args.args[0]
+        self.assertEqual([row["id"] for row in package["versements"]], [101, 102])
+        self.assertEqual([row["operation_number"] for row in package["versements"]], ["V-000008", "V-000008"])
+        self.assertEqual([row["amount"] for row in package["versements"]], [120000, 180000])
+        self.assertEqual([row["weight"] for row in package["versements"]], [2.85, 4.335])
+        self.assertNotIn(8, [row["id"] for row in package["versements"]])
+        self.assertEqual(package["items"][0]["name"], "Bracelet reserve")
+        manager.sales.get_versement_details.assert_called_once_with(8)
+        manager.client_payments.get_payments_by_client.assert_not_called()
+
+    def test_top_level_versement_pdf_history_hides_reversed_internal_payments(self):
+        history = PrintHandler._merge_row_versement_history(
+            [],
+            [
+                {
+                    "id": 41,
+                    "document_type": "VERSEMENT",
+                    "versement_type": "VERSEMENT_PRODUIT",
+                    "display_number": "V-000041",
+                    "opened_at": datetime.datetime(2026, 6, 4, 12, 0),
+                    "paid_amount": 300,
+                    "paid_weight": 3,
+                    "payments_history": [
+                        {
+                            "id": 77,
+                            "payment_date": datetime.datetime(2026, 6, 4, 9, 0),
+                            "amount_base": 100,
+                            "paid_weight": 1,
+                            "source_type": "CASH",
+                            "payment_method": "CASH",
+                        },
+                        {
+                            "id": 91,
+                            "payment_date": datetime.datetime(2026, 6, 4, 10, 0),
+                            "amount_base": -100,
+                            "paid_weight": -1,
+                            "source_type": "CORRECTION",
+                            "payment_method": "REVERSAL",
+                            "notes": "REVERSAL_OF_CVP:77 | Annulation",
+                        },
+                        {
+                            "id": 78,
+                            "payment_date": datetime.datetime(2026, 6, 4, 11, 0),
+                            "amount_base": 200,
+                            "paid_weight": 2,
+                            "source_type": "CASH",
+                            "payment_method": "CASH",
+                        },
+                    ],
+                }
+            ],
+        )
+
+        self.assertEqual([row["id"] for row in history], [78])
+        self.assertEqual(history[0]["amount"], 200)
+        self.assertEqual(history[0]["operation_number"], "V-000041")
+
+    def test_top_level_versement_pdf_history_does_not_fallback_when_all_payments_are_reversed(self):
+        history = PrintHandler._merge_row_versement_history(
+            [],
+            [
+                {
+                    "id": 41,
+                    "document_type": "VERSEMENT",
+                    "versement_type": "VERSEMENT_PRODUIT",
+                    "display_number": "V-000041",
+                    "opened_at": datetime.datetime(2026, 6, 4, 12, 0),
+                    "paid_amount": 100,
+                    "paid_weight": 1,
+                    "payments_history": [
+                        {
+                            "id": 77,
+                            "payment_date": datetime.datetime(2026, 6, 4, 9, 0),
+                            "amount_base": 100,
+                            "paid_weight": 1,
+                            "source_type": "CASH",
+                            "payment_method": "CASH",
+                        },
+                        {
+                            "id": 91,
+                            "payment_date": datetime.datetime(2026, 6, 4, 10, 0),
+                            "amount_base": -100,
+                            "paid_weight": -1,
+                            "source_type": "CORRECTION",
+                            "payment_method": "REVERSAL",
+                            "notes": "REVERSAL_OF_CVP:77 | Annulation",
+                        },
+                    ],
+                }
+            ],
+        )
+
+        self.assertEqual(history, [])
+
     def test_all_ongoing_thermal_still_requires_active_acompte(self):
         manager = customer_manager()
         manager.client_payments.get_ongoing_product_acomptes.return_value = []
