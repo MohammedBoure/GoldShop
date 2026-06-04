@@ -598,6 +598,12 @@ class ClientVersementWorkflowMixin:
                       AND v.versement_type = 'VERSEMENT_PRODUIT'
                       AND v.status IN ('OPEN', 'PAID')
                       AND v.linked_sale_id IS NULL
+                      AND EXISTS (
+                          SELECT 1
+                          FROM ClientVersementPayments cvp_visible
+                          WHERE cvp_visible.versement_id = v.id
+                          LIMIT 1
+                      )
                     ORDER BY v.opened_at DESC, v.id DESC
                     LIMIT 1
                 """, tuple(params))
@@ -642,6 +648,12 @@ class ClientVersementWorkflowMixin:
                       AND v.linked_sale_id IS NULL
                       AND v.source_free_versement_id IS NULL
                       AND v.available_amount > 0.05
+                      AND EXISTS (
+                          SELECT 1
+                          FROM ClientVersementPayments cvp_visible
+                          WHERE cvp_visible.versement_id = v.id
+                          LIMIT 1
+                      )
                     ORDER BY v.opened_at ASC, v.id ASC
                 """, (client_id,))
                 rows = cursor.fetchall()

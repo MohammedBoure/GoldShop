@@ -692,6 +692,12 @@ class DailySalesActions:
                 FROM ClientVersements v
                 LEFT JOIN Clients c ON v.client_id = c.id
                 WHERE v.opened_at >= %s AND v.opened_at <= %s
+                  AND EXISTS (
+                      SELECT 1
+                      FROM ClientVersementPayments cvp_visible
+                      WHERE cvp_visible.versement_id = v.id
+                      LIMIT 1
+                  )
 
                 UNION ALL
 

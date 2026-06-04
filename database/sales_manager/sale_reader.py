@@ -175,6 +175,12 @@ class SaleReader:
                         LIMIT 1
                     )
                     WHERE v.id = %s
+                      AND EXISTS (
+                          SELECT 1
+                          FROM ClientVersementPayments cvp_visible
+                          WHERE cvp_visible.versement_id = v.id
+                          LIMIT 1
+                      )
                 """, (versement_id,))
                 versement = cursor.fetchone()
                 if not versement:
@@ -266,7 +272,17 @@ class SaleReader:
         try:
             with self.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
-                filters = ["v.client_id = %s"]
+                filters = [
+                    "v.client_id = %s",
+                    """
+                    EXISTS (
+                        SELECT 1
+                        FROM ClientVersementPayments cvp_visible
+                        WHERE cvp_visible.versement_id = v.id
+                        LIMIT 1
+                    )
+                    """,
+                ]
                 params = [client_id]
                 if versement_type:
                     filters.append("v.versement_type = %s")

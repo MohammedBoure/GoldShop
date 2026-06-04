@@ -186,7 +186,13 @@ VIEW_QUERIES = [
         v.source_free_versement_id AS source_versement_id,
         v.linked_sale_id AS linked_sale_id
     FROM ClientVersements v
-    LEFT JOIN Clients c ON c.id = v.client_id;""",
+    LEFT JOIN Clients c ON c.id = v.client_id
+    WHERE EXISTS (
+        SELECT 1
+        FROM ClientVersementPayments cvp_visible
+        WHERE cvp_visible.versement_id = v.id
+        LIMIT 1
+    );""",
 
     """CREATE OR REPLACE VIEW ZakatEstimationView AS
     SELECT
