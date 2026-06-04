@@ -144,6 +144,12 @@ class DailySalesActions:
             "display_number",
             "operation_number",
             "receipt_number",
+            "amount",
+            "total_amount",
+            "paid_amount",
+            "remaining_amount",
+            "available_amount",
+            "used_amount",
             "product_versement_count",
             "period_versement_count",
             "is_payment_activity",
@@ -608,6 +614,7 @@ class DailySalesActions:
                     s.paid_amount,
                     s.paid_amount AS display_paid_amount,
                     s.remaining_amount,
+                    0 AS used_amount,
                     s.total_weight,
                     s.paid_weight,
                     s.remaining_weight,
@@ -653,9 +660,16 @@ class DailySalesActions:
                     v.paid_amount AS display_paid_amount,
                     CASE
                         WHEN v.versement_type = '{FREE_VERSEMENT_DOCUMENT_TYPE}'
-                            THEN COALESCE(v.available_amount, GREATEST(v.total_amount - v.used_amount, 0))
+                            THEN GREATEST(
+                                0,
+                                LEAST(
+                                    COALESCE(v.available_amount, v.total_amount),
+                                    v.total_amount - COALESCE(v.used_amount, 0)
+                                )
+                            )
                         ELSE v.remaining_amount
                     END AS remaining_amount,
+                    COALESCE(v.used_amount, 0) AS used_amount,
                     v.total_weight,
                     v.paid_weight,
                     v.remaining_weight,
@@ -701,8 +715,12 @@ class DailySalesActions:
                     cp.amount AS display_paid_amount,
                     GREATEST(
                         0,
-                        COALESCE(cp.remaining_amount, cp.amount - COALESCE(cp.used_amount, 0))
+                        LEAST(
+                            COALESCE(cp.remaining_amount, cp.amount),
+                            cp.amount - COALESCE(cp.used_amount, 0)
+                        )
                     ) AS remaining_amount,
+                    COALESCE(cp.used_amount, 0) AS used_amount,
                     0 AS total_weight,
                     COALESCE(cp.purchased_weight, 0) AS paid_weight,
                     0 AS remaining_weight,
@@ -872,7 +890,10 @@ class DailySalesActions:
                 COALESCE(cp.used_amount, 0) AS used_amount,
                 GREATEST(
                     0,
-                    COALESCE(cp.remaining_amount, cp.amount - COALESCE(cp.used_amount, 0))
+                    LEAST(
+                        COALESCE(cp.remaining_amount, cp.amount),
+                        cp.amount - COALESCE(cp.used_amount, 0)
+                    )
                 ) AS remaining_amount,
                 0 AS remaining_weight,
                 0 AS product_versement_count,
@@ -989,13 +1010,19 @@ class DailySalesActions:
 
     @staticmethod
     def _free_available_amount(row: dict) -> float:
+        explicit_balance_seen = False
         for key in ("available_amount", "remaining_amount"):
+            if key not in row or row.get(key) in (None, ""):
+                continue
+            explicit_balance_seen = True
             try:
                 value = float(row.get(key) or 0)
             except (TypeError, ValueError):
                 value = 0.0
             if value > 0:
                 return value
+        if explicit_balance_seen and DailySalesActions._is_free_versement_activity(row):
+            return 0.0
         try:
             total = float(row.get("amount") or row.get("total_amount") or row.get("paid_amount") or 0)
             used = float(row.get("used_amount") or 0)

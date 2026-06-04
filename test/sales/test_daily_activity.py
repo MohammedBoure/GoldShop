@@ -108,6 +108,7 @@ class DailySalesActivityTests(unittest.TestCase):
                     "final_amount": 7000,
                     "paid_amount": 7000,
                     "remaining_amount": 5000,
+                    "used_amount": 2000,
                     "payment_type": "VERSEMENT_LIBRE",
                     "document_type": "VERSEMENT_LIBRE",
                     "receipt_sequence": 12,
@@ -136,6 +137,7 @@ class DailySalesActivityTests(unittest.TestCase):
         self.assertEqual(rows[0]["operation_number"], "V-000012")
         self.assertEqual(rows[0]["document_number"], "V-000012")
         self.assertEqual(rows[0]["remaining_amount"], 5000)
+        self.assertEqual(rows[0]["used_amount"], 2000)
         self.assertFalse(rows[0]["has_product_versement"])
 
         query, params = cursor.executed[0]
@@ -144,6 +146,8 @@ class DailySalesActivityTests(unittest.TestCase):
         self.assertIn("cp.payment_date AS sale_date", query)
         self.assertIn("cp.payment_date AS activity_date", query)
         self.assertIn("cp.amount AS total_amount", query)
+        self.assertIn("COALESCE(cp.used_amount, 0) AS used_amount", query)
+        self.assertIn("LEAST(", query)
         self.assertIn("cp.sale_id IS NULL", query)
         self.assertIn("cp.inventory_id IS NULL", query)
         self.assertIn("cp.payment_type = 'VERSEMENT_LIBRE'", query)

@@ -651,6 +651,22 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
         transaction_dialog.assert_not_called()
         view.load_sales.assert_called_once_with(reset=False)
 
+    def test_free_available_amount_respects_zero_remaining_for_free_versement(self):
+        payment = {
+            "id": 332,
+            "payment_id": 332,
+            "client_id": 268,
+            "activity_document_type": "VERSEMENT_LIBRE",
+            "document_type": "VERSEMENT_LIBRE",
+            "payment_type": "VERSEMENT_LIBRE",
+            "amount": 15000,
+            "total_amount": 15000,
+            "paid_amount": 15000,
+            "remaining_amount": 0,
+        }
+
+        self.assertEqual(DailySalesActions._free_available_amount(payment), 0.0)
+
     def test_withdraw_free_versement_uses_selected_free_balance(self):
         payment = {
             "id": 44,
