@@ -404,6 +404,32 @@ class PrintHandlerWorkflowTests(QtWidgetTestCase):
         warning.assert_called_once()
         print_thermal.assert_not_called()
 
+    def test_row_versement_history_sorts_mixed_date_types(self):
+        history = PrintHandler._merge_row_versement_history(
+            [
+                {
+                    "id": 7,
+                    "operation_number": "V-000007",
+                    "payment_date": datetime.datetime(2026, 6, 4, 12, 0),
+                    "amount": 100,
+                    "weight": 1,
+                }
+            ],
+            [
+                {
+                    "id": 5,
+                    "document_type": "VERSEMENT",
+                    "versement_type": "VERSEMENT_PRODUIT",
+                    "display_number": "V-000005",
+                    "opened_at": "2026-06-03 09:00",
+                    "paid_amount": 50,
+                    "paid_weight": 0.5,
+                }
+            ],
+        )
+
+        self.assertEqual([row["operation_number"] for row in history], ["V-000005", "V-000007"])
+
     def test_payment_helpers_filter_by_inventory_and_keep_operation_identity(self):
         related = PrintHandler._get_related_payments(
             [

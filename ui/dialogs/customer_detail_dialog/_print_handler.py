@@ -135,6 +135,13 @@ class PrintHandler:
             'product_name': _row_product_label(row) or "Versement produit",
         }
 
+    @staticmethod
+    def _history_sort_key(entry):
+        value = entry.get('payment_date') if isinstance(entry, dict) else None
+        if hasattr(value, "strftime"):
+            return value.strftime("%Y-%m-%d %H:%M:%S")
+        return str(value or "")
+
     @classmethod
     def _merge_row_versement_history(cls, current_history, rows):
         history = list(current_history or [])
@@ -164,7 +171,7 @@ class PrintHandler:
                 continue
             seen.add(key)
             history.append(entry)
-        return sorted(history, key=lambda x: x['payment_date'])
+        return sorted(history, key=cls._history_sort_key)
 
     # ──────────────────────────────────────────────
     #  Global Versement (الشريط الأخضر كاملاً)
