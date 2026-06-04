@@ -156,8 +156,8 @@ class PrintHandler:
         cfg = self.get_config()
 
         try:
-            rows = d.manager.client_payments.get_ongoing_product_acomptes(d.selected_customer_id)
-            if not rows:
+            rows = list(d.manager.client_payments.get_ongoing_product_acomptes(d.selected_customer_id) or [])
+            if not rows and is_thermal:
                 return QMessageBox.warning(d, "Attention", "Aucun acompte actif à imprimer.")
 
             items_to_print = []
@@ -188,7 +188,10 @@ class PrintHandler:
                     'item_paid_weight': w_paid
                 })
 
-            all_history    = d.manager.client_payments.get_payments_by_client(d.selected_customer_id)
+            all_history = (
+                d.manager.client_payments.get_payments_by_client(d.selected_customer_id)
+                if sale_ids else []
+            )
             
             rel_versements = sorted(
                 [{'id': abs(int(p.get('id', 0))) if p.get('id') else 'N/A',
@@ -220,7 +223,7 @@ class PrintHandler:
                 'remaining_amount': max(0.0, total_net - total_paid_money),
                 'remaining_weight': max(0.0, total_weight - total_paid_weight),
                 'remaining_quantity': 0.0,
-                'product_name': "Articles Multiples" if len(items_to_print) > 1 else (items_to_print[0]['name'] if items_to_print else "")
+                'product_name': "Articles Multiples" if len(items_to_print) > 1 else (items_to_print[0]['name'] if items_to_print else "Aucun acompte actif")
             }
 
             if is_thermal:
@@ -248,13 +251,12 @@ class PrintHandler:
                         datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S'),
                     ),
                 ))
-                direct_printer_name = self._configured_pdf_printer_name(cfg)
                 final = ReceiptGenerator.generate_product_versement_receipt(
                     data_pkg,
                     pdf_path,
-                    direct_printer_name=direct_printer_name,
+                    direct_printer_name="",
                 )
-                self._open_generated_pdf(final, direct_printer_name)
+                self._open_generated_pdf(final, "")
 
         except Exception as e:
             print(f"[PrintHandler] print_all_ongoing_acomptes error: {e}")

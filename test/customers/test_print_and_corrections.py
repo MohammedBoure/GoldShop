@@ -336,6 +336,50 @@ class PrintHandlerWorkflowTests(QtWidgetTestCase):
         self.assertEqual(package["versements"][0]["operation_number"], "VRS-000005")
         self.assertEqual(package["product_name"], "Articles Multiples")
 
+    def test_all_ongoing_pdf_exports_even_without_active_acompte(self):
+        manager = customer_manager()
+        manager.client_payments.get_ongoing_product_acomptes.return_value = []
+        handler = PrintHandler(payment_dialog(manager))
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            handler,
+            "get_config",
+            return_value={
+                "invoice_path": directory,
+                "pdf_config": {"printer_name": "Office PDF"},
+            },
+        ), patch.object(
+            print_module.ReceiptGenerator,
+            "generate_product_versement_receipt",
+            return_value=str(Path(directory) / "empty.pdf"),
+        ) as generate, patch.object(print_module.QDesktopServices, "openUrl") as open_url, patch.object(
+            print_module.QMessageBox,
+            "warning",
+        ) as warning:
+            handler.print_all_ongoing_acomptes(is_thermal=False)
+
+        package = generate.call_args.args[0]
+        self.assertEqual(package["items"], [])
+        self.assertEqual(package["versements"], [])
+        self.assertEqual(package["total_price"], 0.0)
+        self.assertEqual(package["product_name"], "Aucun acompte actif")
+        self.assertEqual(generate.call_args.kwargs["direct_printer_name"], "")
+        open_url.assert_called_once()
+        warning.assert_not_called()
+        manager.client_payments.get_payments_by_client.assert_not_called()
+
+    def test_all_ongoing_thermal_still_requires_active_acompte(self):
+        manager = customer_manager()
+        manager.client_payments.get_ongoing_product_acomptes.return_value = []
+        handler = PrintHandler(payment_dialog(manager))
+        with patch.object(print_module.QMessageBox, "warning") as warning, patch.object(
+            print_module,
+            "print_thermal_bon_versement",
+        ) as print_thermal:
+            handler.print_all_ongoing_acomptes(is_thermal=True)
+
+        warning.assert_called_once()
+        print_thermal.assert_not_called()
+
     def test_payment_helpers_filter_by_inventory_and_keep_operation_identity(self):
         related = PrintHandler._get_related_payments(
             [
