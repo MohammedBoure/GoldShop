@@ -256,13 +256,13 @@ class PrintHandlerWorkflowTests(QtWidgetTestCase):
             handler,
             "get_config",
             return_value={"thermal_config": {"printer_name": "Thermal", "print_profile": "compact"}},
-        ), patch.object(print_module, "calculate_and_print") as calculate:
+        ), patch.object(print_module, "print_thermal_bon_versement") as print_thermal:
             handler.print_thermal_global()
 
-        package = calculate.call_args.args[0]
+        package = print_thermal.call_args.args[0]
         self.assertEqual(package["versements"][0]["operation_number"], "VRS-000012")
-        self.assertEqual(calculate.call_args.args[3], "Thermal")
-        self.assertEqual(calculate.call_args.kwargs["theme"], "compact")
+        self.assertEqual(print_thermal.call_args.kwargs["printer_name"], "Thermal")
+        self.assertEqual(print_thermal.call_args.kwargs["theme"], "compact")
 
     def test_single_facture_pdf_uses_configured_pdf_printer(self):
         handler = PrintHandler(payment_dialog())

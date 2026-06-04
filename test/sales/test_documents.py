@@ -218,7 +218,7 @@ class InvoicePdfIdentityTests(unittest.TestCase):
                 invoice_generator,
                 "QPrinter",
                 side_effect=[pdf_printer, direct_printer],
-            ), patch.object(
+            ) as printer_cls, patch.object(
                 invoice_generator,
                 "QTextDocument",
                 side_effect=[pdf_doc, direct_doc],
@@ -226,6 +226,7 @@ class InvoicePdfIdentityTests(unittest.TestCase):
                 invoice_generator.QDesktopServices,
                 "openUrl",
             ) as open_url:
+                printer_cls.NativeFormat = "NativeFormat"
                 result = invoice_generator.generate_invoice_pdf(
                     sale_id=7,
                     facture_number="F-000006",
@@ -243,9 +244,30 @@ class InvoicePdfIdentityTests(unittest.TestCase):
 
             self.assertEqual(result, pdf_printer.setOutputFileName.call_args.args[0])
             direct_printer.setPrinterName.assert_called_once_with("Office PDF")
+            direct_printer.setOutputFormat.assert_called_once_with("NativeFormat")
             pdf_doc.print_.assert_called_once_with(pdf_printer)
             direct_doc.print_.assert_called_once_with(direct_printer)
             open_url.assert_not_called()
+
+    def test_facture_pdf_direct_print_rejects_invalid_physical_printer(self):
+        pdf_cfg = invoice_generator.PdfHelper.default_pdf_config()
+        printer = Mock()
+        printer.isValid.return_value = False
+        with patch.object(invoice_generator, "QPrinter", return_value=printer) as printer_cls, patch.object(
+            invoice_generator,
+            "QTextDocument",
+        ) as document:
+            printer_cls.NativeFormat = "NativeFormat"
+            with self.assertRaisesRegex(ValueError, "Office PDF"):
+                invoice_generator._render_html_document(
+                    "<html><body>Facture</body></html>",
+                    pdf_cfg,
+                    printer_name="Office PDF",
+                )
+
+        printer.setPrinterName.assert_called_once_with("Office PDF")
+        printer.setOutputFormat.assert_called_once_with("NativeFormat")
+        document.assert_not_called()
 
     def test_pdf_header_uses_configured_theme_colors(self):
         html, _output_path, _result = self._capture_html(
@@ -744,6 +766,7 @@ class VersementDocumentNumberTests(unittest.TestCase):
             execute.assert_called_once_with(
                 {"sale_id": 25, "versements": [{"operation_number": "VRS-000003"}]},
                 "Versement",
+                printer_name=None,
             )
 
         with self.assertRaises(ValueError):
@@ -753,7 +776,36 @@ class VersementDocumentNumberTests(unittest.TestCase):
 
         with patch.object(print_functions, "_execute_qpainter_print", return_value=1) as execute:
             self.assertEqual(print_functions.print_thermal_credit_client({"receipt_number": "CC-000008"}), 1)
-            execute.assert_called_once_with({"receipt_number": "CC-000008"}, "CreditClient")
+            execute.assert_called_once_with({"receipt_number": "CC-000008"}, "CreditClient", printer_name=None)
+
+    def test_thermal_print_accepts_explicit_physical_printer_name(self):
+        with patch.object(print_functions, "_execute_qpainter_print", return_value=1) as execute:
+            self.assertEqual(
+                print_functions.print_thermal_bon_versement(
+                    {"sale_id": 25, "versements": [{"operation_number": "VRS-000003"}]},
+                    printer_name="Thermal",
+                ),
+                1,
+            )
+            execute.assert_called_once_with(
+                {"sale_id": 25, "versements": [{"operation_number": "VRS-000003"}]},
+                "Versement",
+                printer_name="Thermal",
+            )
+
+    def test_thermal_print_rejects_invalid_physical_printer(self):
+        printer = Mock()
+        printer.isValid.return_value = False
+        with patch.object(print_functions, "get_thermal_config", return_value={"printer_name": "Thermal"}), patch.object(
+            print_functions,
+            "QPrinter",
+            return_value=printer,
+        ), patch.object(print_functions, "QPainter") as painter:
+            with self.assertRaisesRegex(ValueError, "Thermal"):
+                print_functions._execute_qpainter_print({}, "Facture", printer_name="Thermal")
+
+        printer.setPrinterName.assert_called_once_with("Thermal")
+        painter.assert_not_called()
 
     def test_versement_number_helpers_fall_back_to_nested_history_and_sale_number(self):
         self.assertEqual(

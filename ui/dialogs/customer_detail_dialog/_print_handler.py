@@ -8,8 +8,6 @@ from PySide6.QtWidgets import QMessageBox
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 
-from utils import calculate_and_print
-
 from ui.tools.print_functions import print_thermal_facture, print_thermal_bon_versement
 from ui.tools.invoice_generator import (
     PdfHelper,
@@ -110,17 +108,17 @@ class PrintHandler:
         if not printer_name:
             return QMessageBox.warning(d, "Erreur", "Aucune imprimante thermique configuree.")
         try:
-            calculate_and_print(
-                {'shopName': cfg.get("shop_name", "Mon Magasin"),
-                 'shopAddress': cfg.get("shop_address", ""),
-                 'client_name': d.customer['name'],
-                 'phone': d.customer.get('phone', ''),
-                 'versements': self._versements_with_print_weight(d.current_available_versements),
-                 'currency': 'DA'},
-                print_thermal_bon_versement,
-                f"Bon_Versement_{d.customer['name']}",
-                printer_name,
-                theme=thermal_cfg.get("print_profile", "default")
+            print_thermal_bon_versement(
+                {
+                    'shopName': cfg.get("shop_name", "Mon Magasin"),
+                    'shopAddress': cfg.get("shop_address", ""),
+                    'client_name': d.customer['name'],
+                    'phone': d.customer.get('phone', ''),
+                    'versements': self._versements_with_print_weight(d.current_available_versements),
+                    'currency': 'DA',
+                },
+                printer_name=printer_name,
+                theme=thermal_cfg.get("print_profile", "default"),
             )
         except Exception as e:
             QMessageBox.warning(d, "Erreur", str(e))
@@ -231,10 +229,10 @@ class PrintHandler:
                     return QMessageBox.warning(d, "Erreur Impression", "Aucune imprimante thermique configuree.")
                 try:
                     thermal_cfg = self._thermal_config(cfg)
-                    calculate_and_print(
-                        data_pkg, print_thermal_bon_versement,
-                        "Global_Acomptes", pname,
-                        theme=thermal_cfg.get("print_profile", "default")
+                    print_thermal_bon_versement(
+                        data_pkg,
+                        printer_name=pname,
+                        theme=thermal_cfg.get("print_profile", "default"),
                     )
                 except Exception as e:
                     QMessageBox.warning(d, "Erreur Impression", str(e))
@@ -522,10 +520,10 @@ class PrintHandler:
             })
             
             try:
-                calculate_and_print(
-                    data_pkg, print_thermal_bon_versement,
-                    f"Versement_N{sale_id}", printer_name,
-                    theme=th_theme
+                print_thermal_bon_versement(
+                    data_pkg,
+                    printer_name=printer_name,
+                    theme=th_theme,
                 )
             except Exception as e:
                 QMessageBox.warning(d, "Erreur Impression", str(e))
@@ -544,10 +542,10 @@ class PrintHandler:
             })
             
             try:
-                calculate_and_print(
-                    data_pkg, print_thermal_facture,
-                    f"Facture_N{sale_id}", printer_name,
-                    theme=th_theme
+                print_thermal_facture(
+                    data_pkg,
+                    printer_name=printer_name,
+                    theme=th_theme,
                 )
             except Exception as e:
                 QMessageBox.warning(d, "Erreur Impression", str(e))

@@ -67,6 +67,9 @@ def calculate_and_print(data, print_function, doc_name, printer_name, theme='def
     """
     المدير العام للطباعة: يحسب الارتفاع، يجهز الورق الطويل، وينفذ الطباعة.
     """
+    printer_name = str(printer_name or "").strip()
+    if not printer_name:
+        raise ValueError("Aucune imprimante n'a été sélectionnée.")
     logger.info(f"بدء عملية الطباعة على الطابعة: {printer_name} باستخدام الثيم: {theme} واللغة: {language}")
     theme_config = print_settings.get(theme, print_settings.get('default', {}))
     bottom_margin = theme_config.get('bottom_margin', 50)

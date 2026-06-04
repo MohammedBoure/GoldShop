@@ -680,15 +680,17 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
 # =========================================================================
 # 🟢 المحرك التوجيهي الرئيسي للطباعة 🟢
 # =========================================================================
-def _execute_qpainter_print(data, doc_type):
+def _execute_qpainter_print(data, doc_type, printer_name=None):
     tc = get_thermal_config()
-    printer_name = tc.get("printer_name", "")
+    printer_name = str(printer_name or tc.get("printer_name", "") or "").strip()
     
     if not printer_name:
         raise ValueError("Aucune imprimante thermique n'a été sélectionnée dans les paramètres.")
         
     printer = QPrinter(QPrinter.PrinterResolution)
     printer.setPrinterName(printer_name)
+    if hasattr(printer, "isValid") and not printer.isValid():
+        raise ValueError(f"Impossible de communiquer avec l'imprimante: {printer_name}")
     
     painter = QPainter()
     if not painter.begin(printer):
@@ -705,18 +707,18 @@ def _execute_qpainter_print(data, doc_type):
     painter.end()
     return 1
 
-def print_thermal_facture(data, calculate_only=False, hDC=None, theme='default', language='ar'):
+def print_thermal_facture(data, calculate_only=False, hDC=None, theme='default', language='ar', printer_name=None):
     if calculate_only: return 0
-    return _execute_qpainter_print(data, "Facture")
+    return _execute_qpainter_print(data, "Facture", printer_name=printer_name)
 
-def print_thermal_bon_versement(data, calculate_only=False, hDC=None, theme='default', language='ar'):
+def print_thermal_bon_versement(data, calculate_only=False, hDC=None, theme='default', language='ar', printer_name=None):
     if calculate_only: return 0
     _validate_thermal_versement_payload(data)
-    return _execute_qpainter_print(data, "Versement")
+    return _execute_qpainter_print(data, "Versement", printer_name=printer_name)
 
-def print_thermal_credit_client(data, calculate_only=False, hDC=None, theme='default', language='ar'):
+def print_thermal_credit_client(data, calculate_only=False, hDC=None, theme='default', language='ar', printer_name=None):
     if calculate_only: return 0
-    return _execute_qpainter_print(data, "CreditClient")
+    return _execute_qpainter_print(data, "CreditClient", printer_name=printer_name)
 
 def print_jewelry_transaction(data, calculate_only=False, hDC=None, theme='default', language='ar'):
     if calculate_only: return 0

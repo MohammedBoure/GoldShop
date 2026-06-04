@@ -97,6 +97,12 @@ class PrintUtilityTests(unittest.TestCase):
         device_context.EndDoc.assert_called_once_with()
         device_context.DeleteDC.assert_called_once_with()
 
+    def test_calculate_and_print_requires_explicit_printer_name(self):
+        render = Mock()
+        with self.assertRaisesRegex(ValueError, "imprimante"):
+            utils.calculate_and_print({}, render, "Receipt", "")
+        render.assert_not_called()
+
 
 class MainRuntimeTests(unittest.TestCase):
     def test_runtime_directory_uses_executable_parent_for_frozen_build(self):

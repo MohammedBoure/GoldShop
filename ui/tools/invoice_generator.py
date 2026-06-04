@@ -105,14 +105,19 @@ def _page_size_from_config(pdf_cfg: dict) -> QPageSize:
 def _render_html_document(html: str, pdf_cfg: dict, output_path: str = "", printer_name: str = ""):
     printer = QPrinter()
     printer_name = str(printer_name or "").strip()
+    direct_print = bool(printer_name and not output_path)
     if printer_name:
         printer.setPrinterName(printer_name)
+    if direct_print:
+        printer.setOutputFormat(QPrinter.NativeFormat)
     if output_path:
         printer.setOutputFormat(QPrinter.PdfFormat)
         printer.setOutputFileName(output_path)
 
     printer.setPageSize(_page_size_from_config(pdf_cfg))
     printer.setResolution(96)
+    if direct_print and hasattr(printer, "isValid") and not printer.isValid():
+        raise ValueError(f"Impossible de communiquer avec l'imprimante: {printer_name}")
 
     doc = QTextDocument()
     margin_px = int((pdf_cfg or {}).get("margin_mm", 8) * 3.779527)
