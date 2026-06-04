@@ -311,7 +311,7 @@ class ClientPaymentWriteMixin:
                 seen_payment_ids.add(payment_id)
                 cursor.execute("""
                     SELECT client_id, sale_id, inventory_id, amount, used_amount,
-                           payment_type, document_type
+                           remaining_amount, payment_type, document_type
                     FROM ClientPayments
                     WHERE id = %s
                     FOR UPDATE
@@ -326,20 +326,83 @@ class ClientPaymentWriteMixin:
                     or payment.get('sale_id')
                     or payment.get('inventory_id')
                 ):
+                    logging.warning(
+                        "Rejected free deposit withdrawal row %s for client %s: row=%s document_type=%s.",
+                        payment_id,
+                        client_id,
+                        {
+                            "exists": bool(payment),
+                            "client_id": payment.get('client_id') if payment else None,
+                            "payment_type": payment.get('payment_type') if payment else None,
+                            "sale_id": payment.get('sale_id') if payment else None,
+                            "inventory_id": payment.get('inventory_id') if payment else None,
+                        },
+                        document_type,
+                    )
                     conn.rollback()
                     return None
-                remaining = Decimal(str(payment.get('amount') or 0)) - Decimal(str(payment.get('used_amount') or 0))
+                amount_total = Decimal(str(payment.get('amount') or 0))
+                used_so_far = Decimal(str(payment.get('used_amount') or 0))
+                remaining_by_usage = max(Decimal('0.00'), amount_total - used_so_far)
+                raw_remaining = payment.get('remaining_amount')
+                if raw_remaining not in (None, ""):
+                    remaining = Decimal(str(raw_remaining or 0))
+                    if remaining <= 0 and remaining_by_usage > 0:
+                        remaining = remaining_by_usage
+                else:
+                    remaining = remaining_by_usage
                 if remaining <= 0:
+                    logging.warning(
+                        "Rejected free deposit withdrawal row %s for client %s: no remaining balance "
+                        "(amount=%s, used=%s, remaining_amount=%s).",
+                        payment_id,
+                        client_id,
+                        payment.get('amount'),
+                        payment.get('used_amount'),
+                        payment.get('remaining_amount'),
+                    )
                     conn.rollback()
                     return None
+                try:
+                    cursor.execute("""
+                        UPDATE ClientPayments
+                        SET remaining_amount = GREATEST(0, COALESCE(remaining_amount, amount - used_amount) - %s),
+                            payment_state = CASE
+                                WHEN GREATEST(0, COALESCE(remaining_amount, amount - used_amount) - %s) <= 0.05
+                                    THEN 'FULLY_USED'
+                                ELSE 'PARTIALLY_USED'
+                            END
+                        WHERE id = %s
+                    """, (float(remaining), float(remaining), payment_id))
+                except mysql.connector.Error as exc:
+                    message = str(exc).lower()
+                    generated_error_codes = {1905, 1906, 3105}
+                    if (
+                        getattr(exc, "errno", None) not in generated_error_codes
+                        and "generated" not in message
+                        and "read only" not in message
+                        and "read-only" not in message
+                    ):
+                        raise
                 cursor.execute("""
                     UPDATE ClientPayments
-                    SET used_amount = used_amount + %s
+                    SET used_amount = CASE
+                        WHEN COALESCE(amount, 0) > 0
+                            THEN LEAST(COALESCE(amount, 0), COALESCE(used_amount, 0) + %s)
+                        ELSE COALESCE(used_amount, 0) + %s
+                    END
                     WHERE id = %s
-                """, (float(remaining), payment_id))
+                """, (float(remaining), float(remaining), payment_id))
                 consumed_total += remaining
 
             if abs(consumed_total - requested_amount) > Decimal('0.05'):
+                logging.warning(
+                    "Rejected free deposit withdrawal for client %s: selected remaining total %s "
+                    "does not match requested amount %s.",
+                    client_id,
+                    consumed_total,
+                    requested_amount,
+                )
                 conn.rollback()
                 return None
 

@@ -714,6 +714,7 @@ class ClientPaymentManagerTests(unittest.TestCase):
             responses=[
                 {"client_id": 6, "amount": 30, "used_amount": 0, "payment_type": "VERSEMENT_LIBRE"},
                 [],
+                [],
                 [
                     {"transaction_type": "DEPOSIT", "amount": 50},
                     {"transaction_type": "WITHDRAWAL", "amount": 10},
@@ -745,19 +746,50 @@ class ClientPaymentManagerTests(unittest.TestCase):
         self.assertEqual(conn.transactions, 1)
         self.assertEqual(conn.commits, 1)
         self.assertEqual(conn.rollbacks, 0)
-        self.assertEqual(cursor.executed[1][1], (30.0, 9))
-        self.assertEqual(cursor.executed[3][1], (6, 40.0, "Retrait manuel: Return", 8))
-        self.assertEqual(cursor.executed[4][1], (6, 70.0, 70.0, 8, "Restitution Dépôt: Return"))
+        self.assertEqual(cursor.executed[1][1], (30.0, 30.0, 9))
+        self.assertEqual(cursor.executed[2][1], (30.0, 30.0, 9))
+        self.assertEqual(cursor.executed[4][1], (6, 40.0, "Retrait manuel: Return", 8))
+        self.assertEqual(cursor.executed[5][1], (6, 70.0, 70.0, 8, "Restitution Dépôt: Return"))
         self.assertEqual(
-            cursor.executed[5][1],
+            cursor.executed[6][1],
             (2, 1, -70.0, "Restitution Versement | Return", 4, 51, 6, 8),
         )
         self.assertTrue(conn.closed)
+
+    def test_withdrawal_uses_stored_remaining_amount_for_legacy_free_rows(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "client_id": 6,
+                    "amount": 15000,
+                    "used_amount": 15000,
+                    "remaining_amount": 15000,
+                    "payment_type": "VERSEMENT_LIBRE",
+                    "document_type": "VERSEMENT_LIBRE",
+                },
+                [],
+                [],
+                [],
+            ],
+            lastrowid=52,
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        withdrawal_id = manager.withdraw_deposits(6, [{"id": 9}], 15000, user_id=8)
+
+        self.assertEqual(withdrawal_id, 52)
+        self.assertEqual(cursor.executed[1][1], (15000.0, 15000.0, 9))
+        self.assertEqual(cursor.executed[2][1], (15000.0, 15000.0, 9))
+        self.assertEqual(cursor.executed[3][1], (6, 15000.0, 15000.0, 8, "Restitution Dépôt: "))
+        self.assertEqual(conn.commits, 1)
+        self.assertEqual(conn.rollbacks, 0)
 
     def test_withdrawal_rolls_back_consumed_balance_when_cash_write_fails(self):
         cursor = ScriptedCursor(
             responses=[
                 {"client_id": 6, "amount": 30, "used_amount": 0, "payment_type": "VERSEMENT_LIBRE"},
+                [],
                 [],
                 [],
                 RuntimeError("cash write failed"),
@@ -778,7 +810,7 @@ class ClientPaymentManagerTests(unittest.TestCase):
         self.assertEqual(conn.commits, 0)
         self.assertEqual(conn.rollbacks, 1)
         self.assertIn("UPDATE ClientPayments", cursor.executed[1][0])
-        self.assertIn("MoneyTransactions", cursor.executed[3][0])
+        self.assertIn("MoneyTransactions", cursor.executed[4][0])
 
     def test_withdrawal_rejects_stale_displayed_amount_and_rolls_back(self):
         cursor = ScriptedCursor(

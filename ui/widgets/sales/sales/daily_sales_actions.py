@@ -127,6 +127,7 @@ class DailySalesActions:
         keys = (
             "id",
             "source_id",
+            "payment_id",
             "sale_id",
             "linked_sale_id",
             "versement_id",
