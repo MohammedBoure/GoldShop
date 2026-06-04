@@ -238,6 +238,8 @@ class SalesHistoryLogicTests(unittest.TestCase):
             "2026-05-31",
             "2026-05-01",
             "2026-05-31",
+            "2026-05-01",
+            "2026-05-31",
             12,
             "2026-05-01",
             "2026-05-31",
@@ -246,7 +248,9 @@ class SalesHistoryLogicTests(unittest.TestCase):
         self.assertEqual(cursor.executed[0][1], expected_params)
         query_sales, query_sales_params = cursor.executed[2]
         self.assertIn("cp_activity.sale_id IS NOT NULL", query_sales)
+        self.assertIn("cvp_activity.sale_id IS NOT NULL", query_sales)
         self.assertIn("mt_activity.sale_id IS NOT NULL", query_sales)
+        self.assertIn("FROM ClientVersementPayments cvp", query_sales)
         self.assertIn("'DEBT_PAYMENT'", query_sales)
         self.assertEqual(query_sales_params, expected_sales_params)
         self.assertEqual(view.table_sales.item(0, 4).text(), "20.00")
@@ -312,18 +316,23 @@ class SalesHistoryLogicTests(unittest.TestCase):
         payments = [
             {"code": "OR", "currency_name": "Gold", "amount": 2.5},
             {"code": "DZD", "currency_name": "Dinar", "amount": 100},
+            {"code": "DZD", "currency_name": "Versement poids", "amount": 75, "paid_weight": 1.5},
         ]
+        cursor = ScriptedCursor(responses=[payments])
         view = SimpleNamespace(
             manager=SimpleNamespace(
-                db=FakeDB(FakeConnection(ScriptedCursor(responses=[payments])))
+                db=FakeDB(FakeConnection(cursor))
             ),
             table_payments=TableStore(columns=3),
         )
 
         SalesHistoryTab.load_sale_payments(view, 9)
 
+        self.assertEqual(cursor.executed[0][1], (9, 9))
         self.assertEqual(view.table_payments.item(0, 2).text(), "2.500 g")
         self.assertEqual(view.table_payments.item(1, 2).text(), "100.00")
+        self.assertEqual(view.table_payments.item(2, 1).text(), "Versement poids")
+        self.assertEqual(view.table_payments.item(2, 2).text(), "75.00 / 1.500 g")
 
 
 class AchievementsLogicTests(QtWidgetTestCase):
@@ -384,6 +393,62 @@ class AchievementsLogicTests(QtWidgetTestCase):
         self.assertIn("70.00 DA", view.table_versements.item(0, 2).text())
         self.assertIn("500.00 DA", view.lbl_tot_recette.text())
         self.assertIn("70.00 DA", view.lbl_tot_versements.text())
+
+    def test_summary_includes_top_level_versement_payments(self):
+        versements = [
+            {
+                "date": datetime.datetime(2026, 5, 20, 13, 0),
+                "client": "Aya",
+                "amount": 125,
+                "paid_weight": 0.75,
+                "type": "VERSEMENT_PRODUIT",
+                "notes": "V-000041 | Bague",
+                "curr_code": "DZD",
+                "rate": 1,
+            },
+            {
+                "date": datetime.datetime(2026, 5, 20, 14, 0),
+                "client": "Aya",
+                "amount": 0,
+                "paid_weight": 1.25,
+                "type": "VERSEMENT_POIDS",
+                "notes": "V-000042 | Poids",
+                "curr_code": "DZD",
+                "rate": 1,
+            },
+        ]
+        cursor = ScriptedCursor(
+            responses=[
+                {"tot_oc": 0},
+                {"tot_tpe": 0},
+                {"tot_frais": 0},
+                [],
+                versements,
+            ]
+        )
+        view = AchievementsTab(SimpleNamespace(db=FakeDB(FakeConnection(cursor))))
+        expected_from = view.date_from.date().toString("yyyy-MM-dd 00:00:00")
+        expected_to = view.date_to.date().toString("yyyy-MM-dd 23:59:59")
+
+        view.load_data()
+
+        queries = "\n".join(query for query, _params in cursor.executed)
+        self.assertIn("FROM ClientVersementPayments cvp", queries)
+        self.assertIn("cvp_reversal.notes LIKE CONCAT('%REVERSAL_OF_CVP:'", queries)
+        self.assertEqual(cursor.executed[-1][1], (
+            expected_from,
+            expected_to,
+            expected_from,
+            expected_to,
+            expected_from,
+            expected_to,
+        ))
+        self.assertEqual(view.table_versements.rowCount(), 2)
+        self.assertEqual(view.table_versements.item(0, 3).text(), "Versement sur produit")
+        self.assertEqual(view.table_versements.item(0, 2).text(), "125.00 DA / 0.750 g")
+        self.assertEqual(view.table_versements.item(1, 3).text(), "Versement poids")
+        self.assertEqual(view.table_versements.item(1, 2).text(), "0.00 DA / 1.250 g")
+        self.assertIn("125.00 DA", view.lbl_tot_versements.text())
 
 
 class ReportsViewLogicTests(unittest.TestCase):

@@ -12,6 +12,41 @@ import datetime
 
 from ui.deferred_loading import defer_initial_load
 
+
+def _versement_type_label(value):
+    code = str(value or "").strip().upper()
+    labels = {
+        "ACOMPTE_PRODUIT": "Versement sur produit",
+        "PAIEMENT_FACTURE": "Versement facture",
+        "PAIEMENT_VERSEMENT": "Paiement versement",
+        "VERSEMENT_PRODUIT": "Versement sur produit",
+        "VERSEMENT_POIDS": "Versement poids",
+        "VERSEMENT_LIBRE": "Versement libre",
+        "WALLET_USE": "Solde libre utilisé",
+        "CREDIT_CLIENT": "Crédit client",
+    }
+    return labels.get(code, str(value or "").replace("_", " "))
+
+
+def _payment_amount_text(amount, currency_code="DZD", rate=1.0, paid_weight=0.0):
+    amount = float(amount or 0)
+    rate = float(rate or 1.0)
+    paid_weight = float(paid_weight or 0)
+    base_equiv = amount * rate
+    code = str(currency_code or "DZD")
+
+    if code == "DZD":
+        text = f"{amount:,.2f} DA"
+    elif code in {"OR", "ARG"}:
+        text = f"{amount:.3f}g {code} (≈ {base_equiv:,.2f} DA)"
+    else:
+        text = f"{amount:,.2f} {code} (≈ {base_equiv:,.2f} DA)"
+
+    if paid_weight > 0.005 and code not in {"OR", "ARG"}:
+        text += f" / {paid_weight:.3f} g"
+    return text, base_equiv
+
+
 # ==========================================
 # 🟢 نافذة عرض تفاصيل الفاتورة الشاملة
 # ==========================================
@@ -76,10 +111,50 @@ class SaleDetailsDialog(QDialog):
 
                 # 4. دفعات الزبون (عربون/أقساط)
                 cursor.execute("""
-                    SELECT cp.* FROM ClientPayments cp 
-                    WHERE cp.sale_id = %s 
+                    SELECT
+                        cp.payment_date,
+                        cp.amount,
+                        COALESCE(cp.purchased_weight, 0) AS paid_weight,
+                        cp.payment_type,
+                        cp.document_type,
+                        cp.notes,
+                        cp.receipt_number,
+                        cp.versement_operation_id
+                    FROM ClientPayments cp
+                    WHERE cp.sale_id = %s
+
+                    UNION ALL
+
+                    SELECT
+                        cvp.payment_date,
+                        GREATEST(COALESCE(cvp.amount_base, 0), COALESCE(cvp.amount, 0)) AS amount,
+                        COALESCE(cvp.paid_weight, 0) AS paid_weight,
+                        v.versement_type AS payment_type,
+                        'VERSEMENT' AS document_type,
+                        CONCAT_WS(' | ', NULLIF(v.versement_number, ''), NULLIF(cvp.notes, '')) AS notes,
+                        v.versement_number AS receipt_number,
+                        v.id AS versement_operation_id
+                    FROM ClientVersementPayments cvp
+                    JOIN ClientVersements v ON v.id = cvp.versement_id
+                    LEFT JOIN Sales s_source ON s_source.source_versement_id = v.id
+                    WHERE COALESCE(v.linked_sale_id, s_source.id) = %s
+                      AND (
+                          GREATEST(COALESCE(cvp.amount_base, 0), COALESCE(cvp.amount, 0)) > 0.05
+                          OR COALESCE(cvp.paid_weight, 0) > 0.005
+                      )
+                      AND COALESCE(cvp.source_type, '') <> 'CORRECTION'
+                      AND COALESCE(cvp.payment_method, '') <> 'REVERSAL'
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM ClientVersementPayments cvp_reversal
+                          WHERE cvp_reversal.versement_id = cvp.versement_id
+                            AND cvp_reversal.source_type = 'CORRECTION'
+                            AND cvp_reversal.payment_method = 'REVERSAL'
+                            AND cvp_reversal.notes LIKE CONCAT('%REVERSAL_OF_CVP:', cvp.id, '%')
+                          LIMIT 1
+                      )
                     ORDER BY payment_date ASC
-                """, (self.sale_id,))
+                """, (self.sale_id, self.sale_id))
                 acomptes = cursor.fetchall()
         except Exception as e:
             print(f"Error loading details: {e}")
@@ -183,12 +258,23 @@ class SaleDetailsDialog(QDialog):
             d_str = ac['payment_date'].strftime("%Y-%m-%d %H:%M") if hasattr(ac['payment_date'], 'strftime') else str(ac['payment_date'])
             tab_ac.setItem(i, 0, QTableWidgetItem(d_str))
             
-            ptype = str(ac['payment_type']).replace('_', ' ')
+            ptype = _versement_type_label(ac.get('payment_type'))
             it_type = QTableWidgetItem(ptype)
-            it_type.setForeground(QColor("#e67e22") if "ACOMPTE" in ptype else QColor("#8e44ad"))
+            ptype_key = ptype.lower()
+            it_type.setForeground(
+                QColor("#e67e22")
+                if "acompte" in ptype_key or "versement" in ptype_key
+                else QColor("#8e44ad")
+            )
             tab_ac.setItem(i, 1, it_type)
-            
-            it_amt = QTableWidgetItem(f"{float(ac['amount']):,.2f} DA")
+
+            amount_text, _base_equiv = _payment_amount_text(
+                ac.get("amount"),
+                "DZD",
+                1.0,
+                ac.get("paid_weight"),
+            )
+            it_amt = QTableWidgetItem(amount_text)
             it_amt.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             it_amt.setForeground(QColor("#27ae60"))
             tab_ac.setItem(i, 2, it_amt)
@@ -632,6 +718,7 @@ class AchievementsTab(QWidget):
                         cp.payment_date as date, 
                         c.name as client, 
                         cp.amount as amount, 
+                        COALESCE(cp.purchased_weight, 0) as paid_weight,
                         cp.payment_type as type, 
                         cp.notes as notes,
                         'DZD' as curr_code,
@@ -646,6 +733,7 @@ class AchievementsTab(QWidget):
                         cw.transaction_date as date, 
                         c.name as client, 
                         cw.amount as amount, 
+                        0 as paid_weight,
                         'VERSEMENT LIBRE / AVANCE' as type, 
                         cw.description as notes,
                         COALESCE(curr.code, 'DZD') as curr_code,
@@ -656,8 +744,51 @@ class AchievementsTab(QWidget):
                     WHERE cw.transaction_type = 'DEPOSIT' AND cw.transaction_date BETWEEN %s AND %s
                       AND (cw.description IS NULL OR cw.description NOT LIKE 'ACOMPTE_VENTE|%')
 
+                    UNION ALL
+
+                    SELECT
+                        cvp.payment_date as date,
+                        c.name as client,
+                        GREATEST(COALESCE(cvp.amount_base, 0), COALESCE(cvp.amount, 0)) as amount,
+                        COALESCE(cvp.paid_weight, 0) as paid_weight,
+                        v.versement_type as type,
+                        CONCAT_WS(
+                            ' | ',
+                            NULLIF(v.versement_number, ''),
+                            CASE
+                                WHEN s_linked.id IS NOT NULL THEN CONCAT('Facture #', s_linked.id)
+                                WHEN s_source.id IS NOT NULL THEN CONCAT('Facture #', s_source.id)
+                                ELSE NULL
+                            END,
+                            NULLIF(cvp.notes, '')
+                        ) as notes,
+                        'DZD' as curr_code,
+                        1.0 as rate
+                    FROM ClientVersementPayments cvp
+                    JOIN ClientVersements v ON v.id = cvp.versement_id
+                    LEFT JOIN Clients c ON c.id = v.client_id
+                    LEFT JOIN Sales s_linked ON s_linked.id = v.linked_sale_id
+                    LEFT JOIN Sales s_source ON s_source.source_versement_id = v.id
+                    WHERE cvp.payment_date BETWEEN %s AND %s
+                      AND COALESCE(v.status, 'OPEN') NOT IN ('CANCELLED', 'ABANDONED')
+                      AND (
+                          GREATEST(COALESCE(cvp.amount_base, 0), COALESCE(cvp.amount, 0)) > 0.05
+                          OR COALESCE(cvp.paid_weight, 0) > 0.005
+                      )
+                      AND COALESCE(cvp.source_type, '') <> 'CORRECTION'
+                      AND COALESCE(cvp.payment_method, '') <> 'REVERSAL'
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM ClientVersementPayments cvp_reversal
+                          WHERE cvp_reversal.versement_id = cvp.versement_id
+                            AND cvp_reversal.source_type = 'CORRECTION'
+                            AND cvp_reversal.payment_method = 'REVERSAL'
+                            AND cvp_reversal.notes LIKE CONCAT('%REVERSAL_OF_CVP:', cvp.id, '%')
+                          LIMIT 1
+                      )
+
                     ORDER BY date DESC
-                """, (d_from, d_to, d_from, d_to))
+                """, (d_from, d_to, d_from, d_to, d_from, d_to))
                 
                 versements = cursor.fetchall()
                 total_versements_base = 0.0
@@ -675,7 +806,8 @@ class AchievementsTab(QWidget):
                     amt = float(v['amount'] or 0)
                     code = v['curr_code']
                     rate = float(v['rate'])
-                    base_equiv = amt * rate
+                    paid_weight = float(v.get('paid_weight') or 0)
+                    display_amt, base_equiv = _payment_amount_text(amt, code, rate, paid_weight)
                     total_versements_base += base_equiv
                     
                     date_str = v['date'].strftime("%Y-%m-%d %H:%M") if hasattr(v['date'], 'strftime') else str(v['date'])
@@ -683,23 +815,17 @@ class AchievementsTab(QWidget):
                     self.table_versements.setItem(row, 0, QTableWidgetItem(date_str))
                     self.table_versements.setItem(row, 1, QTableWidgetItem(v['client'] or "Client Passager"))
                     
-                    if code == 'DZD':
-                        display_amt = f"{amt:,.2f} DA"
-                    elif code in ['OR', 'ARG']:
-                        display_amt = f"{amt:.3f}g {code} (≈ {base_equiv:,.2f} DA)"
-                    else:
-                        display_amt = f"{amt:,.2f} {code} (≈ {base_equiv:,.2f} DA)"
-                        
                     amt_item = QTableWidgetItem(display_amt)
                     amt_item.setFont(font_bold)
                     amt_item.setForeground(QColor("#27ae60"))
                     amt_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                     self.table_versements.setItem(row, 2, amt_item)
                     
-                    type_str = str(v['type']).replace('_', ' ')
+                    type_str = _versement_type_label(v['type'])
                     type_item = QTableWidgetItem(type_str)
                     type_item.setFont(font_bold)
-                    if "ACOMPTE" in type_str or "VERSEMENT" in type_str:
+                    type_key = type_str.lower()
+                    if "acompte" in type_key or "versement" in type_key:
                         type_item.setForeground(QColor("#e67e22"))
                     else:
                         type_item.setForeground(QColor("#2980b9"))

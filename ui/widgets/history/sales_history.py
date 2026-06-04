@@ -274,6 +274,7 @@ class SalesHistoryTab(QWidget):
                                     (
                                         DATE(s.sale_date) BETWEEN %s AND %s
                                         OR cp_activity.sale_id IS NOT NULL
+                                        OR cvp_activity.sale_id IS NOT NULL
                                         OR mt_activity.sale_id IS NOT NULL
                                     )
                                     AND c.name LIKE %s
@@ -286,6 +287,7 @@ class SalesHistoryTab(QWidget):
                             AND (
                                 DATE(s.sale_date) BETWEEN %s AND %s
                                 OR cp_activity.sale_id IS NOT NULL
+                                OR cvp_activity.sale_id IS NOT NULL
                                 OR mt_activity.sale_id IS NOT NULL
                             )
                             AND c.name LIKE %s
@@ -296,6 +298,7 @@ class SalesHistoryTab(QWidget):
                         AND (
                             DATE(s.sale_date) BETWEEN %s AND %s
                             OR cp_activity.sale_id IS NOT NULL
+                            OR cvp_activity.sale_id IS NOT NULL
                             OR mt_activity.sale_id IS NOT NULL
                         )
                     """
@@ -305,7 +308,7 @@ class SalesHistoryTab(QWidget):
                     SELECT s.id, s.sale_date, c.name as client_name,
                            CASE
                                WHEN DATE(s.sale_date) BETWEEN %s AND %s THEN s.sale_date
-                               ELSE COALESCE(cp_activity.last_payment_date, mt_activity.last_transaction_date, s.sale_date)
+                               ELSE COALESCE(cp_activity.last_payment_date, cvp_activity.last_payment_date, mt_activity.last_transaction_date, s.sale_date)
                            END AS activity_date,
                            s.final_amount, s.total_cost, s.paid_amount, s.remaining_amount, s.payment_status
                     FROM Sales s
@@ -319,6 +322,32 @@ class SalesHistoryTab(QWidget):
                         GROUP BY sale_id
                     ) cp_activity ON cp_activity.sale_id = s.id
                     LEFT JOIN (
+                        SELECT COALESCE(v.linked_sale_id, s_source.id) AS sale_id,
+                               MAX(cvp.payment_date) AS last_payment_date
+                        FROM ClientVersementPayments cvp
+                        JOIN ClientVersements v ON v.id = cvp.versement_id
+                        LEFT JOIN Sales s_source ON s_source.source_versement_id = v.id
+                        WHERE COALESCE(v.linked_sale_id, s_source.id) IS NOT NULL
+                          AND cvp.payment_date >= %s
+                          AND cvp.payment_date < DATE_ADD(%s, INTERVAL 1 DAY)
+                          AND (
+                              GREATEST(COALESCE(cvp.amount_base, 0), COALESCE(cvp.amount, 0)) > 0.05
+                              OR COALESCE(cvp.paid_weight, 0) > 0.005
+                          )
+                          AND COALESCE(cvp.source_type, '') <> 'CORRECTION'
+                          AND COALESCE(cvp.payment_method, '') <> 'REVERSAL'
+                          AND NOT EXISTS (
+                              SELECT 1
+                              FROM ClientVersementPayments cvp_reversal
+                              WHERE cvp_reversal.versement_id = cvp.versement_id
+                                AND cvp_reversal.source_type = 'CORRECTION'
+                                AND cvp_reversal.payment_method = 'REVERSAL'
+                                AND cvp_reversal.notes LIKE CONCAT('%REVERSAL_OF_CVP:', cvp.id, '%')
+                              LIMIT 1
+                          )
+                        GROUP BY COALESCE(v.linked_sale_id, s_source.id)
+                    ) cvp_activity ON cvp_activity.sale_id = s.id
+                    LEFT JOIN (
                         SELECT related_sale_id AS sale_id, MAX(transaction_date) AS last_transaction_date
                         FROM MoneyTransactions
                         WHERE related_sale_id IS NOT NULL
@@ -331,7 +360,7 @@ class SalesHistoryTab(QWidget):
                     WHERE 1=1 {sales_filter_sql}
                     ORDER BY activity_date DESC, s.id DESC
                 """
-                sales_query_params = [d_from, d_to, d_from, d_to, d_from, d_to] + sales_params
+                sales_query_params = [d_from, d_to, d_from, d_to, d_from, d_to, d_from, d_to] + sales_params
                 cursor.execute(query_sales, tuple(sales_query_params))
                 sales = cursor.fetchall()
                 
@@ -456,15 +485,46 @@ class SalesHistoryTab(QWidget):
 
     def load_sale_payments(self, sale_id):
         query = """
-            SELECT mt.amount, c.code, c.name as currency_name
+            SELECT mt.amount, 0 as paid_weight, c.code, c.name as currency_name
             FROM MoneyTransactions mt
             JOIN Currencies c ON mt.currency_id = c.id
             WHERE mt.related_sale_id = %s AND mt.transaction_type = 'SALE'
+
+            UNION ALL
+
+            SELECT
+                GREATEST(COALESCE(cvp.amount_base, 0), COALESCE(cvp.amount, 0)) as amount,
+                COALESCE(cvp.paid_weight, 0) as paid_weight,
+                'DZD' as code,
+                CASE
+                    WHEN v.versement_type = 'VERSEMENT_POIDS' THEN 'Versement poids'
+                    WHEN v.versement_type = 'VERSEMENT_LIBRE' THEN 'Versement libre'
+                    ELSE 'Versement sur produit'
+                END as currency_name
+            FROM ClientVersementPayments cvp
+            JOIN ClientVersements v ON v.id = cvp.versement_id
+            LEFT JOIN Sales s_source ON s_source.source_versement_id = v.id
+            WHERE COALESCE(v.linked_sale_id, s_source.id) = %s
+              AND (
+                  GREATEST(COALESCE(cvp.amount_base, 0), COALESCE(cvp.amount, 0)) > 0.05
+                  OR COALESCE(cvp.paid_weight, 0) > 0.005
+              )
+              AND COALESCE(cvp.source_type, '') <> 'CORRECTION'
+              AND COALESCE(cvp.payment_method, '') <> 'REVERSAL'
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM ClientVersementPayments cvp_reversal
+                  WHERE cvp_reversal.versement_id = cvp.versement_id
+                    AND cvp_reversal.source_type = 'CORRECTION'
+                    AND cvp_reversal.payment_method = 'REVERSAL'
+                    AND cvp_reversal.notes LIKE CONCAT('%REVERSAL_OF_CVP:', cvp.id, '%')
+                  LIMIT 1
+              )
         """
         try:
             with self.manager.db.get_db_connection() as conn:
                 cursor = conn.cursor(dictionary=True)
-                cursor.execute(query, (sale_id,))
+                cursor.execute(query, (sale_id, sale_id))
                 payments = cursor.fetchall()
                 
             self.table_payments.setRowCount(0)
@@ -476,9 +536,12 @@ class SalesHistoryTab(QWidget):
                 self.table_payments.setItem(r, 1, QTableWidgetItem(p['currency_name']))
                 
                 amount = float(p['amount'])
+                paid_weight = float(p.get('paid_weight') or 0)
                 if code in ['OR', 'ARG']:  
                     amount_str = f"{amount:.3f} g"
-                else:                      
+                elif paid_weight > 0.005:
+                    amount_str = f"{amount:,.2f} / {paid_weight:.3f} g"
+                else:
                     amount_str = f"{amount:,.2f}"
                     
                 amount_item = QTableWidgetItem(amount_str)
