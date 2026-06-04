@@ -2179,6 +2179,11 @@ class PaymentHistoryDialog(QDialog):
             QMessageBox.critical(self, "Regularisation", f"Erreur lors de l'annulation de la facture:\n{exc}")
             return
         if not ok:
+            _log_payment_history_event(
+                "warning",
+                "Linked facture settlement delete_sale returned false",
+                **self._versement_reversal_context(linked_facture_sale_id=sale_id),
+            )
             QMessageBox.warning(self, "Regularisation", "Impossible d'annuler la facture liee.")
             return
         QMessageBox.information(

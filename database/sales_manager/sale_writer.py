@@ -390,6 +390,21 @@ class SaleWriter:
                     (source_versement_id,),
                 )
                 source_versement = cursor.fetchone()
+            if not source_versement:
+                cursor.execute(
+                    """
+                    SELECT *
+                    FROM ClientVersements
+                    WHERE linked_sale_id = %s
+                    ORDER BY updated_at DESC, id DESC
+                    LIMIT 1
+                    FOR UPDATE
+                    """,
+                    (sale_id,),
+                )
+                source_versement = cursor.fetchone()
+                if source_versement:
+                    source_versement_id = source_versement.get("id")
 
             try:
                 deleted_by_user_id = int(active_user_id.get() or 0) or None
@@ -478,15 +493,42 @@ class SaleWriter:
                         f"DELETE FROM MoneyTransactions WHERE id IN ({placeholders})",
                         tuple(money_ids),
                     )
+            cursor.execute("""
+                UPDATE ClientCommands
+                SET linked_sale_id = NULL,
+                    updated_at = NOW()
+                WHERE linked_sale_id = %s
+            """, (sale_id,))
+            cursor.execute("""
+                UPDATE ClientVersementItems
+                SET sale_item_id = NULL,
+                    updated_at = NOW()
+                WHERE sale_item_id IN (
+                    SELECT id
+                    FROM SaleItems
+                    WHERE sale_id = %s
+                )
+            """, (sale_id,))
+            cursor.execute("""
+                UPDATE VersementOperations
+                SET sale_id = NULL,
+                    updated_at = NOW()
+                WHERE sale_id = %s
+            """, (sale_id,))
+            versement_filters = ["linked_sale_id = %s"]
+            versement_params = [sale_id]
             if source_versement_id:
-                cursor.execute("""
-                    UPDATE ClientVersements
-                    SET linked_sale_id = NULL,
-                        status = 'PAID',
-                        invoiced_at = NULL,
-                        updated_at = NOW()
-                    WHERE id = %s
-                """, (source_versement_id,))
+                versement_filters.append("id = %s")
+                versement_params.append(source_versement_id)
+            cursor.execute(f"""
+                UPDATE ClientVersements
+                SET linked_sale_id = NULL,
+                    status = CASE WHEN status = 'INVOICED' THEN 'PAID' ELSE status END,
+                    invoiced_at = NULL,
+                    updated_at = NOW()
+                WHERE {' OR '.join(versement_filters)}
+            """, tuple(versement_params))
+            cursor.execute("DELETE FROM ClientPayments WHERE sale_id = %s", (sale_id,))
             cursor.execute("DELETE FROM SaleItems WHERE sale_id = %s", (sale_id,))
             cursor.execute("DELETE FROM Sales WHERE id = %s", (sale_id,))
             cursor.execute("DELETE FROM ClientWalletTransactions WHERE description LIKE %s AND transaction_type = 'DEPOSIT'",

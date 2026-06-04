@@ -304,9 +304,59 @@ class SaleWriterTransactionTests(unittest.TestCase):
         conn = FakeConnection(cursor)
         writer = SaleWriter(FakeDB(conn))
         self.assertTrue(writer.delete_sale(4))
-        self.assertIn("UPDATE MoneyTransactions", cursor.executed[3][0])
-        self.assertIn("DELETE FROM SaleItems", cursor.executed[4][0])
-        self.assertIn("DELETE FROM Sales", cursor.executed[5][0])
+        queries = [query for query, _params in cursor.executed]
+        self.assertTrue(any("UPDATE ClientVersements" in query for query in queries))
+        self.assertTrue(any("DELETE FROM ClientPayments" in query for query in queries))
+        self.assertTrue(any("DELETE FROM SaleItems" in query for query in queries))
+        self.assertTrue(any("DELETE FROM Sales" in query for query in queries))
+        self.assertEqual(conn.commits, 1)
+
+    def test_delete_sale_releases_versement_linked_from_versement_side(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "id": 327,
+                    "client_id": 99,
+                    "paid_amount": 52939.70,
+                    "source_versement_id": None,
+                    "facture_number": "00327",
+                },
+                [],
+                [],
+                [],
+                [],
+                {
+                    "id": 2,
+                    "linked_sale_id": 327,
+                    "status": "INVOICED",
+                    "versement_number": "V-000002",
+                },
+                [],
+                [],
+            ]
+        )
+        conn = FakeConnection(cursor)
+        writer = SaleWriter(FakeDB(conn))
+
+        self.assertTrue(writer.delete_sale(327))
+
+        queries = [query for query, _params in cursor.executed]
+        self.assertTrue(any("FROM ClientVersements" in query and "linked_sale_id = %s" in query for query in queries))
+        release_query, release_params = next(
+            (query, params)
+            for query, params in cursor.executed
+            if "UPDATE ClientVersements" in query and "status = CASE WHEN status = 'INVOICED'" in query
+        )
+        self.assertIn("linked_sale_id = %s OR id = %s", release_query)
+        self.assertEqual(release_params, (327, 2))
+        self.assertTrue(any("UPDATE ClientVersementItems" in query for query in queries))
+        self.assertTrue(any("UPDATE VersementOperations" in query for query in queries))
+        self.assertTrue(any("DELETE FROM ClientPayments" in query for query in queries))
+        archive_params = next(
+            params for query, params in cursor.executed
+            if "OperationalDeletionArchive" in query
+        )
+        self.assertIn("V-000002", archive_params[6])
         self.assertEqual(conn.commits, 1)
 
 

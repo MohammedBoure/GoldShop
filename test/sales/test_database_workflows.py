@@ -374,6 +374,7 @@ class SaleWriterExtendedTests(unittest.TestCase):
                 [{"id": 44, "location_id": 4, "currency_id": 1, "amount": 80, "session_id": 6}],
                 [],
                 [],
+                [],
                 {"weight": 2, "selling_price": 100},
                 [],
                 [{"source_payment_id": 17, "amount": 30}],
