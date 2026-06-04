@@ -944,6 +944,110 @@ class VersementPaymentReversalDialog(QDialog):
         return "Recherche auto"
 
 
+class VersementSettlementDialog(QDialog):
+    """Interface de regularisation d'un versement verrouille par facture."""
+
+    ACTION_CANCEL_FACTURE = "cancel_facture"
+
+    def __init__(self, versement_details: dict, facture_label: str,
+                 linked_sale_id: int | None, can_cancel_facture: bool, parent=None):
+        super().__init__(parent)
+        self.versement_details = versement_details or {}
+        self.facture_label = facture_label or "la facture liee"
+        self.linked_sale_id = _positive_int(linked_sale_id)
+        self.can_cancel_facture = bool(can_cancel_facture and self.linked_sale_id)
+        self._selected_action: str | None = None
+
+        self.setWindowTitle("Regulariser versement facture")
+        self.setMinimumSize(620, 360)
+        self.resize(720, 420)
+        self._build_ui()
+
+    def _build_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 18, 18, 18)
+        layout.setSpacing(12)
+
+        title = QLabel("Regularisation du versement")
+        title.setObjectName("sectionTitle")
+        title.setFont(QFont("", 16, QFont.Bold))
+        layout.addWidget(title)
+
+        number = _top_level_versement_number(self.versement_details, self.versement_details.get("id"))
+        client = _clean_text(self.versement_details.get("client_name")) or "Client"
+        context = QLabel(f"{number or 'Versement'} | {client}")
+        context.setObjectName("mutedLabel")
+        context.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(context)
+
+        message = QLabel(
+            f"Ce versement est verrouille parce qu'il est deja lie a {self.facture_label}. "
+            "Pour corriger ses paiements internes sans incoherence, annulez d'abord la facture liee. "
+            "Le versement redeviendra alors disponible pour correction."
+        )
+        message.setObjectName("panel")
+        message.setProperty("ui_element_type", "display_field")
+        message.setWordWrap(True)
+        message.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        layout.addWidget(message)
+
+        form = QFormLayout()
+        form.setVerticalSpacing(8)
+        form.addRow("Versement:", self._value_label(number or "-"))
+        form.addRow("Facture liee:", self._value_label(self.facture_label))
+        if self.linked_sale_id:
+            form.addRow("ID facture:", self._value_label(f"#{self.linked_sale_id:05d}"))
+        form.addRow("Montant paye:", self._value_label(f"{_safe_float(self.versement_details.get('paid_amount')):,.2f} DA"))
+        paid_weight = _safe_float(self.versement_details.get("paid_weight"))
+        if paid_weight > 0:
+            form.addRow("Poids paye:", self._value_label(f"{paid_weight:.3f} g"))
+        layout.addLayout(form)
+
+        action_note = QLabel(
+            "Action disponible: annuler la facture liee, puis revenir au versement "
+            "pour annuler ou corriger le paiement."
+        )
+        action_note.setObjectName("mutedLabel")
+        action_note.setWordWrap(True)
+        layout.addWidget(action_note)
+
+        buttons = QHBoxLayout()
+        self.btn_close = QPushButton("Fermer")
+        apply_touch_button_defaults(self.btn_close)
+        self.btn_close.clicked.connect(self.reject)
+
+        self.btn_cancel_facture = QPushButton(" Annuler la facture liee")
+        self.btn_cancel_facture.setProperty("permission_key", PERM_VERSEMENT_REVERSE_PAYMENT)
+        self.btn_cancel_facture.setProperty("permission_label", "Regulariser versement facture")
+        self.btn_cancel_facture.setIcon(qta.icon("fa5s.unlink", color="white"))
+        apply_touch_button_defaults(self.btn_cancel_facture, primary=True)
+        self.btn_cancel_facture.setEnabled(self.can_cancel_facture)
+        if self.can_cancel_facture:
+            self.btn_cancel_facture.setToolTip("Annuler la facture liee et liberer le versement pour correction.")
+        else:
+            self.btn_cancel_facture.setToolTip("Reference facture introuvable ou backend indisponible.")
+        self.btn_cancel_facture.clicked.connect(self._select_cancel_facture)
+
+        buttons.addStretch()
+        buttons.addWidget(self.btn_close)
+        buttons.addWidget(self.btn_cancel_facture)
+        layout.addLayout(buttons)
+
+    @staticmethod
+    def _value_label(text: str) -> QLabel:
+        label = QLabel(str(text or "-"))
+        label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        label.setWordWrap(True)
+        return label
+
+    def _select_cancel_facture(self):
+        self._selected_action = self.ACTION_CANCEL_FACTURE
+        self.accept()
+
+    def selected_action(self) -> str | None:
+        return self._selected_action
+
+
 class PaymentHistoryDialog(QDialog):
     """
     Fenêtre de détails et versements pour une facture, un crédit publié,
@@ -1069,6 +1173,14 @@ class PaymentHistoryDialog(QDialog):
         self.btn_reverse_payment.clicked.connect(self._open_reverse_versement_payment_dialog)
         self.btn_reverse_payment.hide()
 
+        self.btn_settle_versement = QPushButton(" Regulariser")
+        self.btn_settle_versement.setProperty("permission_key", PERM_VERSEMENT_REVERSE_PAYMENT)
+        self.btn_settle_versement.setProperty("permission_label", "Regulariser versement facture")
+        self.btn_settle_versement.setIcon(qta.icon("fa5s.unlink", color="white"))
+        apply_touch_button_defaults(self.btn_settle_versement, primary=True)
+        self.btn_settle_versement.clicked.connect(self._open_versement_settlement_dialog)
+        self.btn_settle_versement.hide()
+
         self.btn_create_facture = QPushButton(" Versement complet - creer facture")
         self.btn_create_facture.setProperty("permission_key", PERM_VERSEMENT_CREATE_FACTURE)
         self.btn_create_facture.setProperty("permission_label", "Creer facture depuis versement complet")
@@ -1084,6 +1196,7 @@ class PaymentHistoryDialog(QDialog):
         btn_layout.addWidget(self.btn_add_versement)
         btn_layout.addWidget(self.btn_print)
         btn_layout.addWidget(self.btn_reverse_payment)
+        btn_layout.addWidget(self.btn_settle_versement)
         btn_layout.addWidget(self.btn_create_facture)
         btn_layout.addStretch()
         btn_layout.addWidget(self.btn_close)
@@ -1523,9 +1636,18 @@ class PaymentHistoryDialog(QDialog):
                 and self._versement_is_complete()
                 and not has_facture_reference
             )
+            can_settle_linked_facture = (
+                has_facture_reference
+                and bool(self._linked_facture_sale_id())
+                and self._has_linked_facture_settlement_backend()
+            )
             can_add_payment = can_add_payment and self._has_ui_permission(PERM_VERSEMENT_ADD)
             can_reverse = can_reverse and self._has_ui_permission(PERM_VERSEMENT_REVERSE_PAYMENT)
             can_create_facture = can_create_facture and self._has_ui_permission(PERM_VERSEMENT_CREATE_FACTURE)
+            can_settle_linked_facture = (
+                can_settle_linked_facture
+                and self._has_ui_permission(PERM_VERSEMENT_REVERSE_PAYMENT)
+            )
             self.btn_add_versement.setEnabled(can_add_payment)
             if versement_type == VERSEMENT_LIBRE:
                 self.btn_add_versement.setText(" Versement libre")
@@ -1546,11 +1668,18 @@ class PaymentHistoryDialog(QDialog):
                 self.btn_reverse_payment.setToolTip("Une facture est déjà liée à ce versement.")
             else:
                 self.btn_reverse_payment.setToolTip("Aucun paiement interne réversible n'est disponible.")
+            self.btn_settle_versement.setVisible(has_facture_reference)
+            self.btn_settle_versement.setEnabled(can_settle_linked_facture)
+            if can_settle_linked_facture:
+                self.btn_settle_versement.setToolTip("Ouvrir la regularisation pour annuler la facture liee.")
+            elif has_facture_reference:
+                self.btn_settle_versement.setToolTip("Regularisation indisponible: facture liee introuvable.")
             self.btn_create_facture.setVisible(can_create_facture)
             self.btn_create_facture.setEnabled(can_create_facture)
             return
         self.btn_create_facture.hide()
         self.btn_reverse_payment.hide()
+        self.btn_settle_versement.hide()
         can_add_sale = bool(self.sale_id and self.sale_details and not self._sale_is_paid())
         can_add_free = bool(self.client_id and not self.sale_id)
         can_add_sale = can_add_sale and self._has_ui_permission(PERM_VERSEMENT_ADD)
@@ -1584,6 +1713,10 @@ class PaymentHistoryDialog(QDialog):
         client_payments = getattr(self.manager, "client_payments", None)
         return bool(client_payments and hasattr(client_payments, "reverse_versement_payment"))
 
+    def _has_linked_facture_settlement_backend(self) -> bool:
+        sales = getattr(self.manager, "sales", None)
+        return bool(sales and hasattr(sales, "delete_sale"))
+
     def _versement_reversal_context(self, **extra) -> dict:
         details = self.sale_details or {}
         context = {
@@ -1613,6 +1746,16 @@ class PaymentHistoryDialog(QDialog):
             or _positive_int(self.sale_details.get("source_facture_sale_id"))
             or str(self.sale_details.get("facture_number") or "").strip()
         )
+
+    def _linked_facture_sale_id(self) -> int:
+        details = self.sale_details or {}
+        for key in ("linked_sale_id", "source_facture_sale_id"):
+            sale_id = _positive_int(details.get(key))
+            if sale_id:
+                return sale_id
+        if self._has_facture_reference():
+            return _positive_int(details.get("sale_id"))
+        return 0
 
     def _facture_reference_label(self) -> str:
         details = self.sale_details or {}
@@ -1825,7 +1968,18 @@ class PaymentHistoryDialog(QDialog):
                 backend_available=self._has_reverse_versement_backend(),
             ),
         )
-        if not self.versement_id or not self._has_reverse_versement_backend():
+        if not self.versement_id:
+            _log_payment_history_event(
+                "warning",
+                "Versement reversal dialog blocked: missing versement id",
+                **self._versement_reversal_context(),
+            )
+            QMessageBox.information(self, "Annulation", "Le versement est introuvable.")
+            return
+        if self._has_facture_reference():
+            self._open_versement_settlement_dialog()
+            return
+        if not self._has_reverse_versement_backend():
             _log_payment_history_event(
                 "warning",
                 "Versement reversal dialog blocked: backend unavailable",
@@ -1845,9 +1999,6 @@ class PaymentHistoryDialog(QDialog):
                     diagnostics=getattr(self, "_last_reversal_diagnostics", []),
                 ),
             )
-            if self._has_facture_reference():
-                QMessageBox.information(self, "Annulation", self._linked_facture_reversal_message())
-                return
             QMessageBox.information(self, "Annulation", "Aucun paiement réversible n'est disponible pour ce versement.")
             return
 
@@ -1960,6 +2111,83 @@ class PaymentHistoryDialog(QDialog):
         self.refresh_data()
         self._refresh_parent_views()
         QMessageBox.information(self, "Annulation", "Paiement annulé dans l'historique du versement.")
+
+    def _open_versement_settlement_dialog(self):
+        if not self._has_ui_permission(PERM_VERSEMENT_REVERSE_PAYMENT):
+            QMessageBox.warning(self, "Permissions", "Vous n'avez pas la permission de regulariser ce versement.")
+            return
+        if not self.versement_id or not self._has_facture_reference():
+            QMessageBox.information(self, "Regularisation", "Aucune facture liee n'est disponible pour ce versement.")
+            return
+        sale_id = self._linked_facture_sale_id()
+        can_cancel_facture = bool(sale_id and self._has_linked_facture_settlement_backend())
+        _log_payment_history_event(
+            "info",
+            "Versement settlement dialog requested",
+            **self._versement_reversal_context(
+                linked_facture_sale_id=sale_id,
+                settlement_backend_available=self._has_linked_facture_settlement_backend(),
+            ),
+        )
+        dialog = VersementSettlementDialog(
+            self.sale_details,
+            self._facture_reference_label(),
+            sale_id,
+            can_cancel_facture,
+            parent=self,
+        )
+        if dialog.exec() != QDialog.Accepted:
+            return
+        if dialog.selected_action() == VersementSettlementDialog.ACTION_CANCEL_FACTURE:
+            self._cancel_linked_facture_for_settlement(sale_id)
+
+    def _cancel_linked_facture_for_settlement(self, sale_id: int):
+        sale_id = _positive_int(sale_id)
+        if not sale_id or not self._has_linked_facture_settlement_backend():
+            QMessageBox.warning(
+                self,
+                "Regularisation",
+                "La facture liee ne peut pas etre retrouvee automatiquement.",
+            )
+            return
+        facture_label = self._facture_reference_label()
+        reply = QMessageBox.question(
+            self,
+            "Confirmer regularisation",
+            (
+                f"Annuler {facture_label} pour liberer le versement ?\n\n"
+                "La facture sera retiree des vues actives, puis le versement pourra etre corrige."
+            ),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        _log_payment_history_event(
+            "info",
+            "Cancelling linked facture for versement settlement",
+            **self._versement_reversal_context(linked_facture_sale_id=sale_id),
+        )
+        try:
+            ok = bool(self.manager.sales.delete_sale(sale_id))
+        except Exception as exc:
+            _log_payment_history_event(
+                "error",
+                "Linked facture settlement failed",
+                **self._versement_reversal_context(linked_facture_sale_id=sale_id, error=str(exc)),
+            )
+            QMessageBox.critical(self, "Regularisation", f"Erreur lors de l'annulation de la facture:\n{exc}")
+            return
+        if not ok:
+            QMessageBox.warning(self, "Regularisation", "Impossible d'annuler la facture liee.")
+            return
+        QMessageBox.information(
+            self,
+            "Regularisation",
+            "Facture liee annulee. Le versement est maintenant disponible pour correction.",
+        )
+        self.refresh_data()
+        self._refresh_parent_views()
 
     def _open_add_versement_dialog(self):
         if not self._has_ui_permission(PERM_VERSEMENT_ADD):
@@ -2166,6 +2394,8 @@ class PaymentHistoryDialog(QDialog):
             parent.load_excel_data(reset=True)
         if parent and hasattr(parent, "load_credit_client_data"):
             parent.load_credit_client_data()
+        if parent and hasattr(parent, "load_sales"):
+            parent.load_sales(reset=False)
 
     def print_receipt_via_parent(self):
         has_permission = getattr(self, "_has_ui_permission", lambda _key: True)

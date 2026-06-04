@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QDateTime, Qt
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton, QWidget
 
 try:
     import qtawesome  # noqa: F401
@@ -1660,17 +1660,19 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.assertFalse(dialog.btn_reverse_payment.isEnabled())
         self.assertFalse(dialog.btn_create_facture.isVisible())
         self.assertFalse(dialog.btn_create_facture.isEnabled())
+        self.assertFalse(dialog.btn_settle_versement.isHidden())
+        self.assertFalse(dialog.btn_settle_versement.isEnabled())
 
-        with patch("ui.widgets.sales.sales.payment_history_dialog.QMessageBox.information") as information:
+        with patch("ui.widgets.sales.sales.payment_history_dialog.VersementSettlementDialog") as settlement_dialog:
+            settlement_dialog.return_value.exec.return_value = QDialog.Rejected
             dialog._open_reverse_versement_payment_dialog()
 
-        information.assert_called_once()
-        message = information.call_args.args[2]
-        self.assertIn("F-000055", message)
-        self.assertIn("verrouille", message)
-        self.assertNotIn("Aucun paiement", message)
+        settlement_dialog.assert_called_once()
+        self.assertEqual(settlement_dialog.call_args.args[1], "F-000055")
+        self.assertEqual(settlement_dialog.call_args.args[2], 55)
+        self.assertFalse(settlement_dialog.call_args.args[3])
 
-    def test_versement_reversal_message_explains_linked_sale_blocker(self):
+    def test_versement_reversal_opens_settlement_for_linked_sale_blocker(self):
         payment = {
             "id": 77,
             "payment_document_type": "PAIEMENT_VERSEMENT",
@@ -1694,7 +1696,10 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
             "payments_history": [payment],
         }
         manager = SimpleNamespace(
-            sales=SimpleNamespace(get_versement_details=MagicMock(return_value=details)),
+            sales=SimpleNamespace(
+                get_versement_details=MagicMock(return_value=details),
+                delete_sale=MagicMock(return_value=True),
+            ),
             client_payments=SimpleNamespace(reverse_versement_payment=MagicMock()),
         )
 
@@ -1704,15 +1709,79 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.assertEqual(dialog._reversible_versement_payments(), [])
         self.assertEqual(dialog._last_reversal_diagnostics[0]["reason"], "linked_facture")
         self.assertFalse(dialog.btn_reverse_payment.isEnabled())
+        self.assertFalse(dialog.btn_settle_versement.isHidden())
+        self.assertTrue(dialog.btn_settle_versement.isEnabled())
 
-        with patch("ui.widgets.sales.sales.payment_history_dialog.QMessageBox.information") as information:
+        with patch("ui.widgets.sales.sales.payment_history_dialog.VersementSettlementDialog") as settlement_dialog:
+            settlement_dialog.return_value.exec.return_value = QDialog.Rejected
             dialog._open_reverse_versement_payment_dialog()
 
-        information.assert_called_once()
-        message = information.call_args.args[2]
-        self.assertIn("#00327", message)
-        self.assertIn("contient bien un paiement", message)
-        self.assertNotIn("Aucun paiement", message)
+        settlement_dialog.assert_called_once()
+        self.assertEqual(settlement_dialog.call_args.args[1], "#00327")
+        self.assertEqual(settlement_dialog.call_args.args[2], 327)
+        self.assertTrue(settlement_dialog.call_args.args[3])
+        manager.sales.delete_sale.assert_not_called()
+        manager.client_payments.reverse_versement_payment.assert_not_called()
+
+    def test_versement_settlement_cancels_linked_sale_and_reenables_payment_reversal(self):
+        payment = {
+            "id": 2,
+            "payment_document_type": "PAIEMENT_VERSEMENT",
+            "amount_base": 52939.70,
+            "paid_weight": 1.230,
+            "source_type": "CASH",
+            "payment_method": "CASH",
+            "notes": "Paiement initial",
+        }
+        linked_details = {
+            "id": 2,
+            "client_id": 99,
+            "client_name": "abdi hanet",
+            "document_number": "V-000002",
+            "versement_type": "VERSEMENT_PRODUIT",
+            "status": "INVOICED",
+            "sale_id": 327,
+            "linked_sale_id": 327,
+            "source_facture_sale_id": None,
+            "facture_number": "",
+            "paid_amount": 52939.70,
+            "paid_weight": 1.230,
+            "payments_history": [payment],
+        }
+        released_details = dict(linked_details)
+        released_details.update({
+            "status": "PAID",
+            "linked_sale_id": None,
+            "source_facture_sale_id": None,
+            "facture_number": None,
+        })
+        parent = QWidget()
+        parent.load_sales = MagicMock()
+        self.addCleanup(parent.deleteLater)
+        manager = SimpleNamespace(
+            sales=SimpleNamespace(
+                get_versement_details=MagicMock(side_effect=[linked_details, released_details]),
+                delete_sale=MagicMock(return_value=True),
+            ),
+            client_payments=SimpleNamespace(reverse_versement_payment=MagicMock()),
+        )
+
+        dialog = PaymentHistoryDialog(None, manager, parent=parent, versement_id=2)
+        self.addCleanup(dialog.close)
+
+        self.assertFalse(dialog.btn_reverse_payment.isEnabled())
+        self.assertTrue(dialog.btn_settle_versement.isEnabled())
+
+        with patch(
+            "ui.widgets.sales.sales.payment_history_dialog.QMessageBox.question",
+            return_value=QMessageBox.Yes,
+        ), patch("ui.widgets.sales.sales.payment_history_dialog.QMessageBox.information"):
+            dialog._cancel_linked_facture_for_settlement(327)
+
+        manager.sales.delete_sale.assert_called_once_with(327)
+        parent.load_sales.assert_called_once_with(reset=False)
+        self.assertTrue(dialog.btn_reverse_payment.isEnabled())
+        self.assertTrue(dialog.btn_settle_versement.isHidden())
         manager.client_payments.reverse_versement_payment.assert_not_called()
 
     def test_receipt_request_preserves_sale_id_when_delegating_to_parent(self):
