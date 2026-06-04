@@ -346,8 +346,15 @@ class DailySalesActivityTests(unittest.TestCase):
                 return ""
 
         class Button:
-            def setEnabled(self, _enabled):
-                pass
+            def __init__(self):
+                self.enabled = None
+                self.text = ""
+
+            def setEnabled(self, enabled):
+                self.enabled = enabled
+
+            def setText(self, text):
+                self.text = text
 
         class Label:
             def setText(self, text):
@@ -402,6 +409,56 @@ class DailySalesActivityTests(unittest.TestCase):
         self.assertEqual(actions.table.rows, 3)
         self.assertEqual(actions.loaded_sales_count, 3)
         self.assertEqual(actions.lbl_results.value, "3 opération(s) affichée(s) - toutes les opérations chargées")
+
+    def test_lazy_sales_loading_does_not_require_manual_page_buttons(self):
+        class Value:
+            def toString(self, _format):
+                return "2026-05-01 00:00:00"
+
+        class Text:
+            def text(self):
+                return ""
+
+        class Label:
+            def setText(self, text):
+                self.value = text
+
+        class Table:
+            def __init__(self):
+                self.rows = 0
+
+            def setUpdatesEnabled(self, _enabled):
+                pass
+
+            def setRowCount(self, rows):
+                self.rows = rows
+
+            def setRowHeight(self, _row, _height):
+                pass
+
+            def scrollToTop(self):
+                pass
+
+        view = SimpleNamespace(
+            is_loading_sales=False,
+            current_page=0,
+            page_size=2,
+            has_next_sales_page=True,
+            period_start=Value(),
+            period_end=Value(),
+            search_client=Text(),
+            lbl_results=Label(),
+            table=Table(),
+            _fetch_sales_activity=Mock(return_value=[{"id": 1}, {"id": 2}, {"id": 3}]),
+            _fill_row=Mock(),
+        )
+
+        DailySalesActions.load_sales(view)
+
+        self.assertEqual(view.table.rows, 2)
+        self.assertEqual(view.loaded_sales_count, 2)
+        self.assertTrue(view.has_next_sales_page)
+        self.assertEqual(view._fill_row.call_count, 2)
 
     def test_previous_page_removes_last_lazy_loaded_batch(self):
         actions = SimpleNamespace(

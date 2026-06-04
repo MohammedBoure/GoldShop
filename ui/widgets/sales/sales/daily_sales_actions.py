@@ -304,6 +304,42 @@ class DailySalesActions:
             if hasattr(dialog, "deleteLater"):
                 dialog.deleteLater()
 
+    @staticmethod
+    def _set_widget_enabled(widget, enabled: bool) -> None:
+        if widget is not None and hasattr(widget, "setEnabled"):
+            widget.setEnabled(bool(enabled))
+
+    @staticmethod
+    def _set_widget_text(widget, text: str) -> None:
+        if widget is not None and hasattr(widget, "setText"):
+            widget.setText(text)
+
+    @staticmethod
+    def _sync_sales_lazy_controls(view, loading: bool = False) -> None:
+        page_sizes = getattr(view, "loaded_sales_page_sizes", []) or []
+        loaded_count = int(getattr(view, "loaded_sales_count", 0) or 0)
+        has_next = bool(getattr(view, "has_next_sales_page", False))
+        page_count = len(page_sizes) if loaded_count > 0 else 0
+
+        DailySalesActions._set_widget_enabled(
+            getattr(view, "btn_previous_page", None),
+            (not loading) and page_count > 1,
+        )
+        DailySalesActions._set_widget_enabled(
+            getattr(view, "btn_next_page", None),
+            (not loading) and has_next,
+        )
+        DailySalesActions._set_widget_text(
+            getattr(view, "btn_previous_page", None),
+            " Page précédente",
+        )
+        next_text = " Chargement..." if loading else (" Page suivante" if has_next else " Fin")
+        DailySalesActions._set_widget_text(getattr(view, "btn_next_page", None), next_text)
+        DailySalesActions._set_widget_text(
+            getattr(view, "lbl_page_status", None),
+            f"Page {page_count}",
+        )
+
     def load_sales(self, reset=True):
         if getattr(self, "is_loading_sales", False):
             return
@@ -316,8 +352,7 @@ class DailySalesActions:
             self.loaded_sales_count = int(getattr(self, "loaded_sales_count", 0) or 0)
 
         self.is_loading_sales = True
-        self.btn_previous_page.setEnabled(False)
-        self.btn_next_page.setEnabled(False)
+        DailySalesActions._sync_sales_lazy_controls(self, loading=True)
         self.lbl_results.setText("Chargement...")
         self.table.setUpdatesEnabled(False)
 
@@ -362,8 +397,7 @@ class DailySalesActions:
         finally:
             self.table.setUpdatesEnabled(True)
             self.is_loading_sales = False
-            self.btn_previous_page.setEnabled(bool(getattr(self, "loaded_sales_page_sizes", [])[1:]))
-            self.btn_next_page.setEnabled(self.has_next_sales_page)
+            DailySalesActions._sync_sales_lazy_controls(self, loading=False)
 
     def load_next_sales_page(self):
         if not self.has_next_sales_page:
@@ -383,8 +417,7 @@ class DailySalesActions:
         self.current_page = max(0, self.current_page - 1)
         self.has_next_sales_page = True
         self.lbl_results.setText(f"{new_rows} opération(s) affichée(s)")
-        self.btn_previous_page.setEnabled(len(page_sizes) > 1)
-        self.btn_next_page.setEnabled(True)
+        DailySalesActions._sync_sales_lazy_controls(self, loading=False)
 
     def _maybe_load_more_sales(self, value=None):
         if getattr(self, "is_loading_sales", False) or not getattr(self, "has_next_sales_page", False):

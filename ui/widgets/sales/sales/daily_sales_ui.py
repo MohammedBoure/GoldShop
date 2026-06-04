@@ -53,6 +53,8 @@ class DailySalesUI:
         self.current_page = 0
         self.has_next_sales_page = True
         self.is_loading_sales = False
+        self.loaded_sales_count = 0
+        self.loaded_sales_page_sizes = []
         self.period_start = QDateTime(QDate.currentDate().addDays(-7), QTime(0, 0, 0))
         self.period_end = QDateTime(QDate.currentDate(), QTime(23, 59, 59))
 
@@ -62,10 +64,7 @@ class DailySalesUI:
 
         layout.addWidget(self._build_filters_box())
         
-        table_container = QHBoxLayout()
-        table_container.addWidget(self._build_table()) 
-        table_container.addLayout(self._build_scroll_buttons()) 
-        layout.addLayout(table_container)
+        layout.addWidget(self._build_table())
         
         layout.addWidget(self._build_bottom_bar())
 
@@ -195,7 +194,7 @@ class DailySalesUI:
         # 1. التمرير بالبكسل بدلاً من التمرير صفاً بصف لضمان سلاسة الحركة
         self.table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.table.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
-        self.table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.table.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
 
         # 2. تفعيل إيماءات اللمس الحقيقية والماوس معاً (للتوافق مع الشاشات والماوس)
         QScroller.grabGesture(self.table.viewport(), QScroller.TouchGesture)
@@ -252,24 +251,6 @@ class DailySalesUI:
         self.lbl_results.setStyleSheet("color:#7f8c8d; font-size:13px; font-weight:bold;")
         bl.addWidget(self.lbl_results)
 
-        page_button_style = """
-            QPushButton { background-color: #3498db; color: white; border-radius: 8px; padding: 0 18px; font-weight: bold; }
-            QPushButton:hover { background-color: #2980b9; }
-            QPushButton:disabled { background-color: #bdc3c7; }
-        """
-        self.btn_previous_page = QPushButton("Réduire")
-        self.btn_previous_page.setFixedHeight(42)
-        self.btn_previous_page.setCursor(Qt.PointingHandCursor)
-        self.btn_previous_page.setStyleSheet(page_button_style)
-        self.btn_previous_page.clicked.connect(self.load_previous_sales_page)
-        bl.addWidget(self.btn_previous_page)
-
-        self.btn_next_page = QPushButton("Charger plus")
-        self.btn_next_page.setFixedHeight(42)
-        self.btn_next_page.setCursor(Qt.PointingHandCursor)
-        self.btn_next_page.setStyleSheet(page_button_style)
-        self.btn_next_page.clicked.connect(self.load_next_sales_page)
-        bl.addWidget(self.btn_next_page)
         return frame
 
     def _update_period_button_text(self):
@@ -332,7 +313,7 @@ class DailySalesUI:
         scrollbar = self.table.verticalScrollBar()
         step = self.table.viewport().height() // 2  
         current_val = scrollbar.value()
-        
+
         if direction == "up":
             new_val = max(scrollbar.minimum(), current_val - step)
         elif direction == "down":

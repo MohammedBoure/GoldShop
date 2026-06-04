@@ -149,6 +149,28 @@ class DailySalesUIBehaviorTests(QtWidgetTestCase):
         DailySalesUI.safe_scroll(view, "down")
         self.assertEqual(bar.value(), 200)
 
+    def test_sales_ui_uses_lazy_scroll_without_manual_arrow_or_page_buttons(self):
+        class View(QDialog, DailySalesUI):
+            def load_sales(self, reset=True):
+                self.last_reset = reset
+
+            def _on_row_double_clicked(self, *_args):
+                pass
+
+            def show_virtual_keyboard(self):
+                pass
+
+        view = View()
+        self.addCleanup(view.deleteLater)
+
+        view.init_ui()
+
+        self.assertEqual(view.table.verticalScrollBarPolicy(), Qt.ScrollBarAsNeeded)
+        self.assertFalse(hasattr(view, "btn_scroll_up"))
+        self.assertFalse(hasattr(view, "btn_scroll_down"))
+        self.assertFalse(hasattr(view, "btn_previous_page"))
+        self.assertFalse(hasattr(view, "btn_next_page"))
+
 
 class DailySalesDialogBehaviorTests(QtWidgetTestCase):
     def test_virtual_keyboard_is_reused_and_closed_when_visible(self):
