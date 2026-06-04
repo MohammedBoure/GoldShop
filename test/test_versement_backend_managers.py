@@ -14,6 +14,16 @@ class VersementBackendManagerTests(unittest.TestCase):
     def _queries(self, cursor):
         return "\n".join(query for query, _ in cursor.executed)
 
+    def _assert_active_versement_payment_filter(self, query):
+        self.assertIn("ClientVersementPayments cvp_visible", query)
+        self.assertIn("cvp_visible.versement_id = v.id", query)
+        self.assertIn("GREATEST(COALESCE(cvp_visible.amount_base, 0), COALESCE(cvp_visible.amount, 0)) > 0.05", query)
+        self.assertIn("COALESCE(cvp_visible.paid_weight, 0) > 0.005", query)
+        self.assertIn("COALESCE(cvp_visible.source_type, '') <> 'CORRECTION'", query)
+        self.assertIn("COALESCE(cvp_visible.payment_method, '') <> 'REVERSAL'", query)
+        self.assertIn("ClientVersementPayments cvp_reversal", query)
+        self.assertIn("cvp_reversal.notes LIKE CONCAT('%REVERSAL_OF_CVP:', cvp_visible.id, '%')", query)
+
     def test_create_product_versement_creates_top_level_document_and_internal_payment(self):
         cursor = ScriptedCursor(
             responses=[
@@ -612,8 +622,7 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertIn("v.versement_type = 'VERSEMENT_LIBRE'", query)
         self.assertIn("available_weight", query)
         self.assertIn("v.available_amount > 0.05", query)
-        self.assertIn("ClientVersementPayments cvp_visible", query)
-        self.assertIn("cvp_visible.versement_id = v.id", query)
+        self._assert_active_versement_payment_filter(query)
 
     def test_open_product_versement_for_inventory_requires_internal_payment(self):
         cursor = ScriptedCursor(responses=[None])
@@ -622,8 +631,7 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertIsNone(manager.get_open_product_versement_for_inventory(12, client_id=8))
 
         query, params = cursor.executed[0]
-        self.assertIn("ClientVersementPayments cvp_visible", query)
-        self.assertIn("cvp_visible.versement_id = v.id", query)
+        self._assert_active_versement_payment_filter(query)
         self.assertEqual(params, (12, 8))
 
     def test_weight_alias_normalizes_to_free_versement(self):
@@ -791,27 +799,25 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertEqual(details["display_number"], "V-000008")
         self.assertEqual(details["items"][0]["description"], "Ring")
         self.assertEqual(details["payments_history"][0]["payment_document_type"], "PAIEMENT_VERSEMENT")
-        self.assertIn("ClientVersementPayments cvp_visible", cursor.executed[0][0])
+        self._assert_active_versement_payment_filter(cursor.executed[0][0])
 
-    def test_reader_hides_empty_top_level_versements_from_lists(self):
+    def test_reader_hides_empty_or_fully_reversed_top_level_versements_from_lists(self):
         cursor = ScriptedCursor(responses=[[]])
         reader = SaleReader(FakeDB(FakeConnection(cursor)))
 
         self.assertEqual(reader.get_client_versements(9), [])
 
         query = cursor.executed[0][0]
-        self.assertIn("ClientVersementPayments cvp_visible", query)
-        self.assertIn("cvp_visible.versement_id = v.id", query)
+        self._assert_active_versement_payment_filter(query)
 
-    def test_client_documents_view_hides_empty_top_level_versements(self):
+    def test_client_documents_view_hides_empty_or_fully_reversed_top_level_versements(self):
         client_documents_view = next(
             query for query in VIEW_QUERIES
             if "ClientDocumentsView" in query
         )
 
         self.assertIn("FROM ClientVersements v", client_documents_view)
-        self.assertIn("ClientVersementPayments cvp_visible", client_documents_view)
-        self.assertIn("cvp_visible.versement_id = v.id", client_documents_view)
+        self._assert_active_versement_payment_filter(client_documents_view)
 
     def test_reader_finds_facture_link_from_sale_source_versement_id(self):
         cursor = ScriptedCursor(responses=[
