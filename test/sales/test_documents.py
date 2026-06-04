@@ -183,6 +183,70 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertNotIn("2026-05-24 09:00", html)
         self.assertIn("2026-06-03_15-45-12_Facture_F-000006.pdf", output_path)
 
+    def test_facture_pdf_direct_print_uses_configured_printer_without_opening_file(self):
+        with tempfile.TemporaryDirectory() as invoice_dir:
+            global_cfg = {
+                "invoice_path": invoice_dir,
+                "shop_name": "Gold Shop",
+                "currency": "DA",
+            }
+            pdf_cfg = invoice_generator.PdfHelper.default_pdf_config()
+            pdf_printer = Mock()
+            pdf_printer.pageLayout.return_value.paintRectPixels.return_value.size.return_value = Mock()
+            direct_printer = Mock()
+            direct_printer.pageLayout.return_value.paintRectPixels.return_value.size.return_value = Mock()
+            pdf_doc = Mock()
+            direct_doc = Mock()
+
+            with patch.object(
+                invoice_generator.PdfHelper,
+                "load_pdf_config",
+                return_value=(global_cfg, pdf_cfg),
+            ), patch.object(
+                invoice_generator.PdfHelper,
+                "get_logo_html",
+                return_value="",
+            ), patch.object(
+                invoice_generator.PdfHelper,
+                "build_qr_html",
+                return_value="",
+            ), patch.object(
+                invoice_generator.PdfHelper,
+                "build_document_code_html",
+                side_effect=lambda _cfg, number, _size: f"[DOC:{number}]",
+            ), patch.object(
+                invoice_generator,
+                "QPrinter",
+                side_effect=[pdf_printer, direct_printer],
+            ), patch.object(
+                invoice_generator,
+                "QTextDocument",
+                side_effect=[pdf_doc, direct_doc],
+            ), patch.object(
+                invoice_generator.QDesktopServices,
+                "openUrl",
+            ) as open_url:
+                result = invoice_generator.generate_invoice_pdf(
+                    sale_id=7,
+                    facture_number="F-000006",
+                    client_name="Aya",
+                    items=[],
+                    total_brut=100,
+                    discount=0,
+                    net=100,
+                    paid=100,
+                    remainder=0,
+                    payments_history=[],
+                    direct_printer_name="Office PDF",
+                    open_pdf=False,
+                )
+
+            self.assertEqual(result, pdf_printer.setOutputFileName.call_args.args[0])
+            direct_printer.setPrinterName.assert_called_once_with("Office PDF")
+            pdf_doc.print_.assert_called_once_with(pdf_printer)
+            direct_doc.print_.assert_called_once_with(direct_printer)
+            open_url.assert_not_called()
+
     def test_pdf_header_uses_configured_theme_colors(self):
         html, _output_path, _result = self._capture_html(
             lambda _directory: invoice_generator.generate_invoice_pdf(

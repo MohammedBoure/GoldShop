@@ -157,6 +157,23 @@ class DailySalesUI:
         self.chk_show_discount.setStyleSheet("font-size: 14px; font-weight: bold; color: #2980b9;")
         fl.addWidget(self.chk_show_discount)
 
+        self.btn_direct_pdf_print = QPushButton(" PDF direct")
+        self.btn_direct_pdf_print.setIcon(qta.icon("fa5s.print", color="#ffffff"))
+        self.btn_direct_pdf_print.setCheckable(True)
+        self.btn_direct_pdf_print.setCursor(Qt.PointingHandCursor)
+        self.btn_direct_pdf_print.setToolTip("Imprimer directement les documents PDF avec l'imprimante PDF configuree.")
+        self.btn_direct_pdf_print.setStyleSheet("""
+            QPushButton {
+                background-color: #7f8c8d; color: white; font-weight: bold;
+                border-radius: 8px; padding: 8px 14px; font-size: 13px;
+            }
+            QPushButton:hover { background-color: #626e70; }
+            QPushButton:checked { background-color: #16a085; }
+        """)
+        if hasattr(self, "toggle_pdf_direct_print"):
+            self.btn_direct_pdf_print.toggled.connect(self.toggle_pdf_direct_print)
+        fl.addWidget(self.btn_direct_pdf_print)
+
         return filters_box
     def _build_table(self) -> QTableWidget:
         self.table = QTableWidget(0, 10)

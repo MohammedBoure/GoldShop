@@ -1440,6 +1440,52 @@ class DailySalesActions:
             return
         PaymentHistoryDialog(None, self.manager, parent=self, client_id=client_id).exec()
 
+    def _configured_pdf_printer_name(self) -> str:
+        try:
+            _, pdf_cfg = PdfHelper.load_pdf_config()
+        except Exception:
+            return ""
+        return str((pdf_cfg or {}).get("printer_name") or "").strip()
+
+    def _direct_pdf_print_enabled(self) -> bool:
+        button = getattr(self, "btn_direct_pdf_print", None)
+        return bool(button and button.isChecked())
+
+    def toggle_pdf_direct_print(self, checked: bool):
+        if not checked:
+            return
+        printer_name = self._configured_pdf_printer_name()
+        if printer_name:
+            self.btn_direct_pdf_print.setToolTip(f"Les documents PDF seront envoyes vers: {printer_name}")
+            return
+        QMessageBox.warning(
+            self,
+            "Imprimante PDF",
+            "Aucune imprimante PDF n'est configuree. Choisissez une imprimante dans Reglages > PDF.",
+        )
+        self.btn_direct_pdf_print.setChecked(False)
+
+    def _direct_pdf_printer_name_for_print(self) -> str:
+        if not self._direct_pdf_print_enabled():
+            return ""
+        printer_name = self._configured_pdf_printer_name()
+        if printer_name:
+            return printer_name
+        QMessageBox.warning(
+            self,
+            "Imprimante PDF",
+            "Aucune imprimante PDF n'est configuree. Le document sera extrait en PDF normal.",
+        )
+        button = getattr(self, "btn_direct_pdf_print", None)
+        if button is not None:
+            button.setChecked(False)
+        return ""
+
+    @staticmethod
+    def _open_pdf_after_generation(pdf_path: str, direct_printer_name: str = "") -> None:
+        if pdf_path and os.path.exists(pdf_path) and not str(direct_printer_name or "").strip():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(pdf_path))
+
     def print_sale(self, sale_id: int, is_thermal: bool = False):
         details = self.manager.sales.get_sale_details(sale_id)
         if not details: return
@@ -1493,6 +1539,7 @@ class DailySalesActions:
         printed_at = datetime.datetime.now()
 
         if not is_thermal:
+            direct_printer_name = self._direct_pdf_printer_name_for_print()
             generate_invoice_pdf(
                 sale_id, client_name, items,
                 total_brut=global_brut, discount=global_brut - global_net, net=global_net,
@@ -1501,6 +1548,8 @@ class DailySalesActions:
                 exact_paid_weight=total_paid_weight,
                 facture_number=facture_number,
                 printed_at=printed_at,
+                direct_printer_name=direct_printer_name,
+                open_pdf=not bool(direct_printer_name),
             )
         else:
             from ui.tools.print_functions import print_thermal_facture
@@ -1679,9 +1728,13 @@ class DailySalesActions:
         os.makedirs(client_dir, exist_ok=True)
         out_path = os.path.abspath(os.path.join(client_dir, build_product_versement_filename(data)))
         try:
-            pdf_path = ReceiptGenerator.generate_product_versement_receipt(data, out_path)
-            if pdf_path and os.path.exists(pdf_path):
-                QDesktopServices.openUrl(QUrl.fromLocalFile(pdf_path))
+            direct_printer_name = self._direct_pdf_printer_name_for_print()
+            pdf_path = ReceiptGenerator.generate_product_versement_receipt(
+                data,
+                out_path,
+                direct_printer_name=direct_printer_name,
+            )
+            self._open_pdf_after_generation(pdf_path, direct_printer_name)
         except Exception as e:
             QMessageBox.critical(self, "Erreur", f"Erreur lors de la génération du reçu :\n{e}")
 
@@ -1718,9 +1771,13 @@ class DailySalesActions:
             build_free_versement_filename(data, datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S')),
         ))
         try:
-            pdf_path = ReceiptGenerator.generate_global_versement_receipt(data, out_path)
-            if pdf_path and os.path.exists(pdf_path):
-                QDesktopServices.openUrl(QUrl.fromLocalFile(pdf_path))
+            direct_printer_name = self._direct_pdf_printer_name_for_print()
+            pdf_path = ReceiptGenerator.generate_global_versement_receipt(
+                data,
+                out_path,
+                direct_printer_name=direct_printer_name,
+            )
+            self._open_pdf_after_generation(pdf_path, direct_printer_name)
         except Exception as e:
             QMessageBox.critical(self, "Erreur", f"Erreur lors de la génération du reçu :\n{e}")
 
@@ -1791,9 +1848,13 @@ class DailySalesActions:
         )
 
         try:
-            pdf_path = ReceiptGenerator.generate_product_versement_receipt(data, out_path)
-            if pdf_path and os.path.exists(pdf_path):
-                QDesktopServices.openUrl(QUrl.fromLocalFile(pdf_path))
+            direct_printer_name = self._direct_pdf_printer_name_for_print()
+            pdf_path = ReceiptGenerator.generate_product_versement_receipt(
+                data,
+                out_path,
+                direct_printer_name=direct_printer_name,
+            )
+            self._open_pdf_after_generation(pdf_path, direct_printer_name)
         except Exception as e:
             QMessageBox.critical(self, "Erreur", f"Erreur lors de la génération du reçu :\n{e}")
 
@@ -1880,9 +1941,13 @@ class DailySalesActions:
         ))
 
         try:
-            pdf_path = ReceiptGenerator.generate_global_versement_receipt(data, out_path)
-            if pdf_path and os.path.exists(pdf_path):
-                QDesktopServices.openUrl(QUrl.fromLocalFile(pdf_path))
+            direct_printer_name = self._direct_pdf_printer_name_for_print()
+            pdf_path = ReceiptGenerator.generate_global_versement_receipt(
+                data,
+                out_path,
+                direct_printer_name=direct_printer_name,
+            )
+            self._open_pdf_after_generation(pdf_path, direct_printer_name)
         except Exception as e:
             QMessageBox.critical(self, "Erreur", f"Erreur lors de la génération du reçu :\n{e}")
 

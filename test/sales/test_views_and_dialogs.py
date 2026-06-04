@@ -170,6 +170,8 @@ class DailySalesUIBehaviorTests(QtWidgetTestCase):
         self.assertFalse(hasattr(view, "btn_scroll_down"))
         self.assertFalse(hasattr(view, "btn_previous_page"))
         self.assertFalse(hasattr(view, "btn_next_page"))
+        self.assertTrue(hasattr(view, "btn_direct_pdf_print"))
+        self.assertTrue(view.btn_direct_pdf_print.isCheckable())
 
 
 class DailySalesDialogBehaviorTests(QtWidgetTestCase):
@@ -293,6 +295,54 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
         self.assertIn("printed_at", generate.call_args.kwargs)
         self.assertNotEqual(generate.call_args.kwargs["printed_at"], details["sale_date"])
         self.assertNotIn("sale_date", generate.call_args.kwargs)
+
+    def test_print_sale_direct_pdf_uses_configured_pdf_printer(self):
+        details = {
+            "id": 321,
+            "facture_number": "F-000006",
+            "client_name": "Aya",
+            "total_amount": 100,
+            "final_amount": 100,
+            "paid_amount": 100,
+            "items": [{"item_name": "Bague", "sold_weight": 1.0, "sold_price": 100, "item_paid_weight": 1.0}],
+            "payments_history": [],
+        }
+        dialog = MagicMock()
+        dialog.exec.return_value = QDialog.Accepted
+        dialog.get_modified_items.return_value = details["items"]
+        dialog.should_show_history.return_value = False
+        dialog.get_printable_payment_history.return_value = []
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.manager = SimpleNamespace(sales=SimpleNamespace(get_sale_details=MagicMock(return_value=details)))
+        view.chk_show_discount = SimpleNamespace(isChecked=lambda: True)
+        view.btn_direct_pdf_print = SimpleNamespace(isChecked=lambda: True)
+
+        with patch(
+            "ui.widgets.sales.sales.daily_sales_actions.InvoiceItemsDialog",
+            return_value=dialog,
+        ), patch(
+            "ui.widgets.sales.sales.daily_sales_actions.PdfHelper.load_pdf_config",
+            return_value=({}, {"printer_name": "Office PDF"}),
+        ), patch(
+            "ui.widgets.sales.sales.daily_sales_actions.generate_invoice_pdf",
+        ) as generate:
+            DailySalesActions.print_sale(view, 321, False)
+
+        self.assertEqual(generate.call_args.kwargs["direct_printer_name"], "Office PDF")
+        self.assertFalse(generate.call_args.kwargs["open_pdf"])
+
+    def test_pdf_direct_toggle_requires_configured_printer(self):
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.btn_direct_pdf_print = MagicMock()
+
+        with patch(
+            "ui.widgets.sales.sales.daily_sales_actions.PdfHelper.load_pdf_config",
+            return_value=({}, {"printer_name": ""}),
+        ), patch("ui.widgets.sales.sales.daily_sales_actions.QMessageBox.warning") as warning:
+            DailySalesActions.toggle_pdf_direct_print(view, True)
+
+        warning.assert_called_once()
+        view.btn_direct_pdf_print.setChecked.assert_called_once_with(False)
 
     def test_print_sale_passes_official_facture_number_to_thermal_printer(self):
         details = {
@@ -495,6 +545,35 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
         self.assertEqual(data["versements"][0]["used_amount"], 0)
         self.assertEqual(data["versements"][0]["remaining_amount"], 6000)
         self.assertEqual(data["versements"][0]["document_type"], "VERSEMENT_LIBRE")
+
+    def test_print_free_versement_direct_pdf_uses_configured_printer_and_skips_open(self):
+        payment = {
+            "id": 44,
+            "client_id": 2,
+            "client_name": "Aya",
+            "phone": "0555",
+            "document_type": "VERSEMENT_LIBRE",
+            "payment_type": "VERSEMENT_LIBRE",
+            "amount": 6000,
+            "remaining_amount": 6000,
+        }
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.manager = SimpleNamespace()
+        view.btn_direct_pdf_print = SimpleNamespace(isChecked=lambda: True)
+
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "ui.widgets.sales.sales.daily_sales_actions.PdfHelper.load_pdf_config",
+            return_value=({"invoice_path": directory}, {"printer_name": "Office PDF"}),
+        ), patch(
+            "ui.widgets.sales.sales.daily_sales_actions.ReceiptGenerator.generate_global_versement_receipt",
+            return_value=os.path.join(directory, "free.pdf"),
+        ) as generate, patch(
+            "ui.widgets.sales.sales.daily_sales_actions.QDesktopServices.openUrl",
+        ) as open_url:
+            DailySalesActions.print_free_versement_receipt(view, payment)
+
+        self.assertEqual(generate.call_args.kwargs["direct_printer_name"], "Office PDF")
+        open_url.assert_not_called()
 
     def test_print_free_versement_receipt_accepts_activity_marked_row(self):
         payment = {

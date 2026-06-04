@@ -92,6 +92,36 @@ def _header_table_style(pdf_cfg: dict, margin_bottom: int = 20) -> str:
         f"background-color: {background_color}; color: {text_color}; padding: {padding};"
     )
 
+
+def _page_size_from_config(pdf_cfg: dict) -> QPageSize:
+    page_size = str((pdf_cfg or {}).get("page_size") or "A5").upper()
+    if page_size == "A4":
+        return QPageSize(QPageSize.A4)
+    if page_size == "A6":
+        return QPageSize(QPageSize.A6)
+    return QPageSize(QPageSize.A5)
+
+
+def _render_html_document(html: str, pdf_cfg: dict, output_path: str = "", printer_name: str = ""):
+    printer = QPrinter()
+    printer_name = str(printer_name or "").strip()
+    if printer_name:
+        printer.setPrinterName(printer_name)
+    if output_path:
+        printer.setOutputFormat(QPrinter.PdfFormat)
+        printer.setOutputFileName(output_path)
+
+    printer.setPageSize(_page_size_from_config(pdf_cfg))
+    printer.setResolution(96)
+
+    doc = QTextDocument()
+    margin_px = int((pdf_cfg or {}).get("margin_mm", 8) * 3.779527)
+    doc.setDocumentMargin(margin_px)
+    doc.setHtml(html)
+    doc.setPageSize(printer.pageLayout().paintRectPixels(printer.resolution()).size())
+    doc.print_(printer)
+    return doc, printer
+
 # ==========================================
 # HELPER CLASS FOR PDF GENERATION (Images & Config)
 # ==========================================
@@ -265,6 +295,8 @@ def generate_invoice_pdf(
     exact_remaining_weight=None,
     facture_number="",
     printed_at=None,
+    direct_printer_name="",
+    open_pdf=True,
 ):
     if payments_history is None: payments_history = []
     
@@ -469,24 +501,14 @@ def generate_invoice_pdf(
         f"{printed_at_stamp}_{file_prefix}_{invoice_file_number}.pdf",
     ))
 
-    printer = QPrinter()
-    printer.setOutputFormat(QPrinter.PdfFormat)
-    printer.setOutputFileName(pdf_path)
-    
-    ps = QPageSize(QPageSize.A4) if pdf_cfg["page_size"] == "A4" else (QPageSize(QPageSize.A6) if pdf_cfg["page_size"] == "A6" else QPageSize(QPageSize.A5))
-    printer.setPageSize(ps)
-    printer.setResolution(96) 
-    
-    doc = QTextDocument()
-    margin_px = int(pdf_cfg.get("margin_mm", 8) * 3.779527)
-    doc.setDocumentMargin(margin_px)
-    doc.setHtml(html)
-    
-    page_size_px = printer.pageLayout().paintRectPixels(printer.resolution()).size()
-    doc.setPageSize(page_size_px)
-    doc.print_(printer)
-    
-    QDesktopServices.openUrl(QUrl.fromLocalFile(pdf_path))
+    _render_html_document(html, pdf_cfg, output_path=pdf_path)
+
+    direct_printer_name = str(direct_printer_name or "").strip()
+    if direct_printer_name:
+        _render_html_document(html, pdf_cfg, printer_name=direct_printer_name)
+
+    if open_pdf:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(pdf_path))
     return pdf_path
 
 
@@ -598,7 +620,7 @@ def build_credit_client_filename(data, timestamp=""):
 class ReceiptGenerator:
     
     @staticmethod
-    def generate_global_versement_receipt(data, output_path="bon_versement.pdf"):
+    def generate_global_versement_receipt(data, output_path="bon_versement.pdf", direct_printer_name=""):
         if _contains_credit_client_document(data):
             raise ValueError("Credit client documents require a dedicated credit-client template.")
 
@@ -727,18 +749,14 @@ class ReceiptGenerator:
         </body></html>
         """
 
-        printer = QPrinter()
-        printer.setOutputFormat(QPrinter.PdfFormat); printer.setOutputFileName(output_path)
-        ps = QPageSize(QPageSize.A4) if pdf_cfg["page_size"] == "A4" else (QPageSize(QPageSize.A6) if pdf_cfg["page_size"] == "A6" else QPageSize(QPageSize.A5))
-        printer.setPageSize(ps); printer.setResolution(96)
-        
-        doc = QTextDocument(); margin_px = int(pdf_cfg.get("margin_mm", 8) * 3.779527); doc.setDocumentMargin(margin_px)
-        doc.setHtml(html); doc.setPageSize(printer.pageLayout().paintRectPixels(printer.resolution()).size())
-        doc.print_(printer)
+        _render_html_document(html, pdf_cfg, output_path=output_path)
+        direct_printer_name = str(direct_printer_name or "").strip()
+        if direct_printer_name:
+            _render_html_document(html, pdf_cfg, printer_name=direct_printer_name)
         return output_path
 
     @staticmethod
-    def generate_product_versement_receipt(data, output_path="bon_versement_produit.pdf"):
+    def generate_product_versement_receipt(data, output_path="bon_versement_produit.pdf", direct_printer_name=""):
         if _contains_credit_client_document(data):
             raise ValueError("Credit client documents require a dedicated credit-client template.")
 
@@ -932,12 +950,8 @@ class ReceiptGenerator:
         </body></html>
         """
 
-        printer = QPrinter()
-        printer.setOutputFormat(QPrinter.PdfFormat); printer.setOutputFileName(output_path)
-        ps = QPageSize(QPageSize.A4) if pdf_cfg["page_size"] == "A4" else (QPageSize(QPageSize.A6) if pdf_cfg["page_size"] == "A6" else QPageSize(QPageSize.A5))
-        printer.setPageSize(ps); printer.setResolution(96)
-        
-        doc = QTextDocument(); margin_px = int(pdf_cfg.get("margin_mm", 8) * 3.779527); doc.setDocumentMargin(margin_px)
-        doc.setHtml(html); doc.setPageSize(printer.pageLayout().paintRectPixels(printer.resolution()).size())
-        doc.print_(printer)
+        _render_html_document(html, pdf_cfg, output_path=output_path)
+        direct_printer_name = str(direct_printer_name or "").strip()
+        if direct_printer_name:
+            _render_html_document(html, pdf_cfg, printer_name=direct_printer_name)
         return output_path
