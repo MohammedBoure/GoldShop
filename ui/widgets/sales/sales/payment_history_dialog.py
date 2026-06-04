@@ -805,6 +805,7 @@ class VersementPaymentReversalDialog(QDialog):
         header.setSectionResizeMode(QHeaderView.ResizeToContents)
         header.setSectionResizeMode(6, QHeaderView.Stretch)
         self.table.itemSelectionChanged.connect(self._sync_selection)
+        self.table.itemDoubleClicked.connect(lambda *_: self.accept())
         layout.addWidget(self.table, 1)
 
         self.lbl_details = QLabel()
@@ -818,7 +819,8 @@ class VersementPaymentReversalDialog(QDialog):
         form.setVerticalSpacing(8)
         self.inp_reason = QLineEdit()
         apply_touch_input_defaults(self.inp_reason)
-        self.inp_reason.setPlaceholderText("Motif obligatoire de l'annulation...")
+        self.inp_reason.setText(self._default_reason())
+        self.inp_reason.setPlaceholderText("Motif de l'annulation...")
         form.addRow("Motif:", self.inp_reason)
         layout.addLayout(form)
 
@@ -904,16 +906,17 @@ class VersementPaymentReversalDialog(QDialog):
         return dict(payment) if isinstance(payment, dict) else None
 
     def reason(self) -> str:
-        return self.inp_reason.text().strip()
+        return self.inp_reason.text().strip() or self._default_reason()
 
     def accept(self):
         if not self.selected_payment():
             QMessageBox.information(self, "Annulation", "Sélectionnez un paiement à annuler.")
             return
-        if not self.reason():
-            QMessageBox.warning(self, "Motif requis", "Saisissez le motif de l'annulation.")
-            return
         super().accept()
+
+    @staticmethod
+    def _default_reason() -> str:
+        return "Correction paiement versement"
 
     @staticmethod
     def _source_label(payment: dict) -> str:
@@ -1813,10 +1816,15 @@ class PaymentHistoryDialog(QDialog):
 
         dialog = VersementPaymentReversalDialog(self.sale_details, payments, parent=self)
         if dialog.exec() != QDialog.Accepted:
+            selected_payment = dialog.selected_payment()
             _log_payment_history_event(
                 "info",
                 "Versement reversal dialog cancelled by user",
-                **self._versement_reversal_context(candidate_count=len(payments)),
+                **self._versement_reversal_context(
+                    candidate_count=len(payments),
+                    selected_payment_id=_positive_int((selected_payment or {}).get("id")),
+                    reason_length=len(dialog.reason() or ""),
+                ),
             )
             return
 

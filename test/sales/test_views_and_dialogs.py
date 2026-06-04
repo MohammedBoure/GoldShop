@@ -1438,9 +1438,10 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.assertEqual(dialog.table.item(0, 0).text(), "#77")
         self.assertEqual(dialog.table.item(0, 5).text(), "Mouvement lié")
         self.assertIn("12,500.00 DA", dialog.lbl_details.text())
-        dialog.inp_reason.setText("Erreur de saisie")
         self.assertEqual(dialog.selected_payment()["id"], 77)
-        self.assertEqual(dialog.reason(), "Erreur de saisie")
+        self.assertEqual(dialog.reason(), "Correction paiement versement")
+        dialog.accept()
+        self.assertEqual(dialog.result(), QDialog.Accepted)
 
     def test_versement_history_opens_reversal_dialog_and_calls_backend(self):
         from database.system_logger import active_user_id
