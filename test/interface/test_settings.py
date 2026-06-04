@@ -735,6 +735,8 @@ class PrinterSettingsLogicTests(unittest.TestCase):
             btn_c_th=MagicMock(),
             btn_c_green=MagicMock(),
             btn_c_red=MagicMock(),
+            btn_c_header_text=MagicMock(),
+            btn_c_header_bg=MagicMock(),
             inp_qr_link=text_widget("https://shop"),
             inp_qr_text=text_widget("Visit"),
             spin_qr_size=value_widget(60),
@@ -764,6 +766,8 @@ class PrinterSettingsLogicTests(unittest.TestCase):
         view.btn_c_th.property.return_value = "#eeeeee"
         view.btn_c_green.property.return_value = "#00aa00"
         view.btn_c_red.property.return_value = "#aa0000"
+        view.btn_c_header_text.property.return_value = "#1f2937"
+        view.btn_c_header_bg.property.return_value = "#fef3c7"
 
         PdfPrinterTab._write_widgets_to_config(view)
 
@@ -771,6 +775,8 @@ class PrinterSettingsLogicTests(unittest.TestCase):
         self.assertEqual(view.pdf_config["texts"]["title_versement_libre"], "BON LIBRE")
         self.assertEqual(view.pdf_config["texts"]["title_versement_produit"], "BON PRODUIT")
         self.assertEqual(view.pdf_config["texts"]["title_credit_client"], "CREDIT CLIENT")
+        self.assertEqual(view.pdf_config["colors"]["header_text"], "#1f2937")
+        self.assertEqual(view.pdf_config["colors"]["header_bg"], "#fef3c7")
         self.assertFalse(view.pdf_config["display"]["show_history"])
         self.assertEqual(view.pdf_config["codes"]["invoice_barcode_mode"], "Texte")
 

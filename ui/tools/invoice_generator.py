@@ -76,6 +76,22 @@ def _format_document_datetime(value) -> str:
     text = str(value or "").strip()
     return text or datetime.now().strftime("%Y-%m-%d %H:%M")
 
+
+def _header_style_colors(pdf_cfg: dict) -> tuple[str, str]:
+    colors = (pdf_cfg or {}).get("colors") or {}
+    text_color = colors.get("header_text") or colors.get("text_primary", "#333333")
+    background_color = colors.get("header_bg") or "transparent"
+    return text_color, background_color
+
+
+def _header_table_style(pdf_cfg: dict, margin_bottom: int = 20) -> str:
+    text_color, background_color = _header_style_colors(pdf_cfg)
+    padding = "8px" if background_color != "transparent" else "0"
+    return (
+        f"border: none; margin-bottom: {margin_bottom}px; "
+        f"background-color: {background_color}; color: {text_color}; padding: {padding};"
+    )
+
 # ==========================================
 # HELPER CLASS FOR PDF GENERATION (Images & Config)
 # ==========================================
@@ -85,7 +101,14 @@ class PdfHelper:
         return {
             "page_size": "A5", "margin_mm": 8,
             "fonts": {"shop_name": 22, "doc_title": 18, "normal": 12, "table_header": 12, "qr_text": 10},
-            "colors": {"text_primary": "#333333", "table_header_bg": "#f5f5f5", "paid_green": "#27ae60", "debt_red": "#c0392b"},
+            "colors": {
+                "text_primary": "#333333",
+                "table_header_bg": "#f5f5f5",
+                "paid_green": "#27ae60",
+                "debt_red": "#c0392b",
+                "header_text": "#333333",
+                "header_bg": "transparent",
+            },
             "logo": {"path": "", "width": 100, "use_bw_filter": False, "threshold": 127, "align": "À gauche du nom"},
             "codes": {"qr_link": "", "qr_text": "Notre Page", "qr_size": 60, "show_qr": True, "invoice_barcode_mode": "Code-Barres + Texte"},
             "display": {
@@ -256,6 +279,8 @@ def generate_invoice_pdf(
     
     c_txt = pdf_cfg["colors"].get("text_primary", "#333"); c_th = pdf_cfg["colors"].get("table_header_bg", "#f5f5f5")
     c_grn = pdf_cfg["colors"].get("paid_green", "#27ae60"); c_red = pdf_cfg["colors"].get("debt_red", "#c0392b")
+    c_header_txt, _c_header_bg = _header_style_colors(pdf_cfg)
+    header_table_style = _header_table_style(pdf_cfg, margin_bottom=20)
     f_shop = pdf_cfg["fonts"].get("shop_name", 22); f_title = pdf_cfg["fonts"].get("doc_title", 18)
     f_norm = pdf_cfg["fonts"].get("normal", 12); f_th = pdf_cfg["fonts"].get("table_header", 12)
     
@@ -390,17 +415,17 @@ def generate_invoice_pdf(
         td {{ padding: 8px; border-bottom: 1px solid #eee; }}
     </style></head><body>
         {block_logo_top}
-        <table width="100%" style="border: none; margin-bottom: 20px;">
+        <table width="100%" style="{header_table_style}">
             <tr>
                 {cell_logo_l}
                 <td style="border:none; padding:0; vertical-align:top;">
-                    <div style="margin:0; font-weight:bold; font-size:{f_shop}px;">{shop_name}</div>
+                    <div style="margin:0; font-weight:bold; font-size:{f_shop}px; color:{c_header_txt};">{shop_name}</div>
                     <div style="margin-top:5px; font-size:{f_norm}px;">{address}<br>Tél: {phone}<br>{rc_nif_txt}</div>
                     {qr_html}
                 </td>
                 {cell_logo_r}
                 <td width="40%" style="text-align:right; border:none; padding:0; vertical-align:top;">
-                    <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_grn if is_fully_paid else c_txt};">{title}</div>
+                    <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_header_txt};">{title}</div>
                     {header_extras}
                     <div style="margin-top:5px; font-size:{f_norm}px;">Date: {printed_at_text}</div>
                     <div style="margin-top:5px; font-weight:bold; font-size:{f_norm}px;">Client: {client_name}</div>
@@ -587,6 +612,8 @@ class ReceiptGenerator:
         
         c_txt = pdf_cfg["colors"].get("text_primary", "#333"); c_th = pdf_cfg["colors"].get("table_header_bg", "#f5f5f5")
         c_grn = pdf_cfg["colors"].get("paid_green", "#27ae60")
+        c_header_txt, _c_header_bg = _header_style_colors(pdf_cfg)
+        header_table_style = _header_table_style(pdf_cfg, margin_bottom=20)
         f_shop = pdf_cfg["fonts"].get("shop_name", 22); f_title = pdf_cfg["fonts"].get("doc_title", 18)
         f_norm = pdf_cfg["fonts"].get("normal", 12); f_th = pdf_cfg["fonts"].get("table_header", 12)
         
@@ -665,16 +692,16 @@ class ReceiptGenerator:
             td {{ padding: 8px; border-bottom: 1px solid #eee; }}
         </style></head><body>
             {block_logo_top}
-            <table width="100%" style="border: none; margin-bottom: 20px;">
+            <table width="100%" style="{header_table_style}">
                 <tr>
                     {cell_logo_l}
                     <td style="border:none; padding:0; vertical-align:top;">
-                        <div style="margin:0; font-weight:bold; font-size:{f_shop}px;">{shop_name}</div>
+                        <div style="margin:0; font-weight:bold; font-size:{f_shop}px; color:{c_header_txt};">{shop_name}</div>
                         <div style="margin-top:5px; font-size:{f_norm}px;">{address}<br>Tél: {phone}<br>{rc_nif_txt}</div>
                     </td>
                     {cell_logo_r}
                     <td width="40%" style="text-align:right; border:none; padding:0; vertical-align:top;">
-                        <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_txt};">{title}</div>
+                        <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_header_txt};">{title}</div>
                         {header_extras}
                         <div style="margin-top:5px; font-size:{f_norm}px;">Date: {datetime.now().strftime('%Y-%m-%d %H:%M')}</div>
                         <div style="margin-top:5px; font-weight:bold; font-size:{f_norm}px;">Client: {customer_name}</div>
@@ -725,6 +752,8 @@ class ReceiptGenerator:
         
         c_txt = pdf_cfg["colors"].get("text_primary", "#333"); c_th = pdf_cfg["colors"].get("table_header_bg", "#f5f5f5")
         c_grn = pdf_cfg["colors"].get("paid_green", "#27ae60"); c_red = pdf_cfg["colors"].get("debt_red", "#c0392b")
+        c_header_txt, _c_header_bg = _header_style_colors(pdf_cfg)
+        header_table_style = _header_table_style(pdf_cfg, margin_bottom=15)
         f_shop = pdf_cfg["fonts"].get("shop_name", 22); f_title = pdf_cfg["fonts"].get("doc_title", 18)
         f_norm = pdf_cfg["fonts"].get("normal", 12); f_th = pdf_cfg["fonts"].get("table_header", 12)
         
@@ -851,16 +880,16 @@ class ReceiptGenerator:
             td {{ padding: 8px; border-bottom: 1px solid #eee; }}
         </style></head><body>
             {block_logo_top}
-            <table width="100%" style="border: none; margin-bottom: 15px;">
+            <table width="100%" style="{header_table_style}">
                 <tr>
                     {cell_logo_l}
                     <td style="border:none; padding:0; vertical-align:top;">
-                        <div style="margin:0; font-weight:bold; font-size:{f_shop}px;">{shop_name}</div>
+                        <div style="margin:0; font-weight:bold; font-size:{f_shop}px; color:{c_header_txt};">{shop_name}</div>
                         <div style="margin-top:5px; font-size:{f_norm}px;">{address}<br>Tél: {phone}<br>{rc_nif_txt}</div>
                     </td>
                     {cell_logo_r}
                     <td width="40%" style="text-align:right; border:none; padding:0; vertical-align:top;">
-                        <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_txt};">{title}</div>
+                        <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_header_txt};">{title}</div>
                         {header_extras}
                         {sale_reference_html}
                         <div style="margin-top:5px; font-size:{f_norm}px;">Date: {datetime.now().strftime('%Y-%m-%d %H:%M')}</div>

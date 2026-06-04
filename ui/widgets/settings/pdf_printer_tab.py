@@ -92,7 +92,14 @@ class PdfPrinterTab(QWidget):
             "active_theme": "Default",
             "page_size": "A5", "margin_mm": 8,
             "fonts": {"shop_name": 22, "doc_title": 18, "normal": 12, "table_header": 12, "qr_text": 10},
-            "colors": {"text_primary": "#333333", "table_header_bg": "#f5f5f5", "paid_green": "#27ae60", "debt_red": "#c0392b"},
+            "colors": {
+                "text_primary": "#333333",
+                "table_header_bg": "#f5f5f5",
+                "paid_green": "#27ae60",
+                "debt_red": "#c0392b",
+                "header_text": "#333333",
+                "header_bg": "transparent",
+            },
             "logo": {"path": "", "width": 100, "use_bw_filter": False, "threshold": 127, "align": "À gauche du nom"},
             "codes": {"qr_link": "", "qr_text": "Notre Page", "qr_size": 60, "show_qr": True, "invoice_barcode_mode": "Code-Barres + Texte"},
             "display": {"show_rc_nif": True, "show_history": True, "show_weight_balance": True, "show_item_note": True, "show_item_code_column": True, "item_code_format": "Code-Barres", "reste_in_weight": True, "item_barcode_w": 70, "item_barcode_h": 20},
@@ -265,14 +272,22 @@ class PdfPrinterTab(QWidget):
 
         # 5. Couleurs
         grp_colors = QGroupBox("5. Couleurs")
-        h_colors = QHBoxLayout(grp_colors)
+        v_colors = QVBoxLayout(grp_colors)
+        h_colors = QHBoxLayout()
+        h_header_colors = QHBoxLayout()
         colors = self.pdf_config["colors"]
         self.btn_c_text = self.create_color_button("text_primary", colors.get("text_primary", "#333333"))
         self.btn_c_th = self.create_color_button("table_header_bg", colors.get("table_header_bg", "#f5f5f5"))
         self.btn_c_green = self.create_color_button("paid_green", colors.get("paid_green", "#27ae60"))
         self.btn_c_red = self.create_color_button("debt_red", colors.get("debt_red", "#c0392b"))
+        self.btn_c_header_text = self.create_color_button("header_text", colors.get("header_text", "#333333"))
+        self.btn_c_header_bg = self.create_color_button("header_bg", colors.get("header_bg", "transparent"))
         h_colors.addWidget(QLabel("Texte:")); h_colors.addWidget(self.btn_c_text); h_colors.addWidget(QLabel("Entête:")); h_colors.addWidget(self.btn_c_th)
         h_colors.addWidget(QLabel("Payé (+):")); h_colors.addWidget(self.btn_c_green); h_colors.addWidget(QLabel("Reste (-):")); h_colors.addWidget(self.btn_c_red)
+        h_header_colors.addWidget(QLabel("Titre haut:")); h_header_colors.addWidget(self.btn_c_header_text); h_header_colors.addWidget(QLabel("Fond haut:")); h_header_colors.addWidget(self.btn_c_header_bg)
+        h_header_colors.addStretch(1)
+        v_colors.addLayout(h_colors)
+        v_colors.addLayout(h_header_colors)
         form_layout.addWidget(grp_colors)
 
         # 6. Textes & Mentions
@@ -367,6 +382,8 @@ class PdfPrinterTab(QWidget):
             "table_header_bg": self.btn_c_th.property("selected_color"),
             "paid_green": self.btn_c_green.property("selected_color"),
             "debt_red": self.btn_c_red.property("selected_color"),
+            "header_text": self.btn_c_header_text.property("selected_color"),
+            "header_bg": self.btn_c_header_bg.property("selected_color"),
         }
         self.pdf_config["codes"] = {
             "qr_link": self.inp_qr_link.text(),
@@ -450,6 +467,8 @@ class PdfPrinterTab(QWidget):
             self._set_color_button(self.btn_c_th, colors.get("table_header_bg", "#f5f5f5"))
             self._set_color_button(self.btn_c_green, colors.get("paid_green", "#27ae60"))
             self._set_color_button(self.btn_c_red, colors.get("debt_red", "#c0392b"))
+            self._set_color_button(self.btn_c_header_text, colors.get("header_text", "#333333"))
+            self._set_color_button(self.btn_c_header_bg, colors.get("header_bg", "transparent"))
 
             texts = theme.get("texts", {})
             self.inp_t_facture.setText(texts.get("title_facture", "FACTURE"))
@@ -621,6 +640,9 @@ class PdfPrinterTab(QWidget):
         self.update_config_dict(); cfg = self.pdf_config
         c_txt = cfg["colors"]["text_primary"]; c_th = cfg["colors"]["table_header_bg"]
         c_grn = cfg["colors"]["paid_green"]; c_red = cfg["colors"]["debt_red"]
+        c_header_txt = cfg["colors"].get("header_text", c_txt)
+        c_header_bg = cfg["colors"].get("header_bg", "transparent")
+        header_padding = "8px" if c_header_bg != "transparent" else "0"
         f_shop = cfg["fonts"]["shop_name"]; f_title = cfg["fonts"]["doc_title"]
         f_norm = cfg["fonts"]["normal"]; f_th = cfg["fonts"]["table_header"]; f_qr = cfg["fonts"]["qr_text"]
         
@@ -715,17 +737,17 @@ class PdfPrinterTab(QWidget):
                 td {{ padding: 8px; border-bottom: 1px solid #eee; }}
             </style></head><body>
                 {block_logo_top}
-                <table width="100%" style="border: none; margin-bottom: 20px;">
+                <table width="100%" style="border: none; margin-bottom: 20px; background-color:{c_header_bg}; color:{c_header_txt}; padding:{header_padding};">
                     <tr>
                         {cell_logo_l}
                         <td style="border:none; padding:0; vertical-align:top;">
-                            <div style="margin:0; font-weight:bold; font-size:{f_shop}px;">BIJOUTERIE GOLDSHOP</div>
+                            <div style="margin:0; font-weight:bold; font-size:{f_shop}px; color:{c_header_txt};">BIJOUTERIE GOLDSHOP</div>
                             <div style="margin-top:5px; font-size:{f_norm}px;">Adresse du Magasin<br>{'RC: 1234567 | NIF: 987654321' if cfg['display']['show_rc_nif'] else ''}</div>
                             {qr_html}
                         </td>
                         {cell_logo_r}
                         <td width="40%" style="text-align:right; border:none; padding:0; vertical-align:top;">
-                            <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_grn};">{title}</div>
+                            <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_header_txt};">{title}</div>
                             {header_extras}
                         </td>
                     </tr>
@@ -754,17 +776,17 @@ class PdfPrinterTab(QWidget):
                 td {{ padding: 8px; border-bottom: 1px solid #eee; }}
             </style></head><body>
                 {block_logo_top}
-                <table width="100%" style="border: none; margin-bottom: 15px;">
+                <table width="100%" style="border: none; margin-bottom: 15px; background-color:{c_header_bg}; color:{c_header_txt}; padding:{header_padding};">
                     <tr>
                         {cell_logo_l}
                         <td style="border:none; padding:0; vertical-align:top;">
-                            <div style="margin:0; font-weight:bold; font-size:{f_shop}px;">BIJOUTERIE GOLDSHOP</div>
+                            <div style="margin:0; font-weight:bold; font-size:{f_shop}px; color:{c_header_txt};">BIJOUTERIE GOLDSHOP</div>
                             <div style="margin-top:5px; font-size:{f_norm}px;">Adresse du Magasin<br>{'RC: 1234567 | NIF: 987654321' if cfg['display']['show_rc_nif'] else ''}</div>
                             {qr_html}
                         </td>
                         {cell_logo_r}
                         <td width="40%" style="text-align:right; border:none; padding:0; vertical-align:top;">
-                            <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_txt};">{title}</div>
+                            <div style="margin:0; font-weight:bold; font-size:{f_title}px; color:{c_header_txt};">{title}</div>
                             {header_extras}
                             <div style="margin-top:5px; font-size:{f_norm}px;">Date: 2026-04-17 12:46</div>
                             <div style="margin-top:5px; font-weight:bold; font-size:{f_norm}px;">Client: test</div>

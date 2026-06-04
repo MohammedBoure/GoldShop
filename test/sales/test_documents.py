@@ -11,7 +11,7 @@ from ui.tools import print_functions
 
 
 class InvoicePdfIdentityTests(unittest.TestCase):
-    def _capture_html(self, render):
+    def _capture_html(self, render, pdf_config_update=None):
         with tempfile.TemporaryDirectory() as invoice_dir:
             global_cfg = {
                 "invoice_path": invoice_dir,
@@ -19,6 +19,12 @@ class InvoicePdfIdentityTests(unittest.TestCase):
                 "currency": "DA",
             }
             pdf_cfg = invoice_generator.PdfHelper.default_pdf_config()
+            if pdf_config_update:
+                for key, value in pdf_config_update.items():
+                    if isinstance(value, dict) and isinstance(pdf_cfg.get(key), dict):
+                        pdf_cfg[key].update(value)
+                    else:
+                        pdf_cfg[key] = value
             printer = Mock()
             printer.pageLayout.return_value.paintRectPixels.return_value.size.return_value = Mock()
             document = Mock()
@@ -176,6 +182,25 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertIn("Date: 2026-06-03 15:45", html)
         self.assertNotIn("2026-05-24 09:00", html)
         self.assertIn("2026-06-03_15-45-12_Facture_F-000006.pdf", output_path)
+
+    def test_pdf_header_uses_configured_theme_colors(self):
+        html, _output_path, _result = self._capture_html(
+            lambda _directory: invoice_generator.generate_invoice_pdf(
+                sale_id=7,
+                client_name="Aya",
+                items=[],
+                total_brut=100,
+                discount=0,
+                net=100,
+                paid=100,
+                remainder=0,
+                payments_history=[],
+            ),
+            {"colors": {"header_text": "#123456", "header_bg": "#fedcba"}},
+        )
+
+        self.assertIn("background-color: #fedcba", html)
+        self.assertIn("color:#123456", html)
 
     def test_product_versement_uses_its_number_without_inventing_facture_reference(self):
         data = {
