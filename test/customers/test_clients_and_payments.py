@@ -785,6 +785,47 @@ class ClientPaymentManagerTests(unittest.TestCase):
         self.assertEqual(conn.commits, 1)
         self.assertEqual(conn.rollbacks, 0)
 
+    def test_withdrawal_consumes_top_level_free_versement(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "id": 30,
+                    "client_id": 6,
+                    "versement_type": "VERSEMENT_LIBRE",
+                    "status": "PAID",
+                    "total_amount": 1000,
+                    "paid_amount": 1000,
+                    "used_amount": 250,
+                    "available_amount": 750,
+                    "linked_sale_id": None,
+                    "source_free_versement_id": None,
+                },
+            ],
+            lastrowid=53,
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        withdrawal_id = manager.withdraw_deposits(
+            6,
+            [{
+                "id": 30,
+                "source_kind": "CLIENT_VERSEMENT",
+                "document_type": "VERSEMENT",
+                "versement_type": "VERSEMENT_LIBRE",
+            }],
+            750,
+            user_id=8,
+        )
+
+        self.assertEqual(withdrawal_id, 53)
+        self.assertIn("FROM ClientVersements", cursor.executed[0][0])
+        self.assertIn("UPDATE ClientVersements", cursor.executed[1][0])
+        self.assertEqual(cursor.executed[1][1], (750.0, 30))
+        self.assertEqual(cursor.executed[2][1], (6, 750.0, 750.0, 8, "Restitution Dépôt: "))
+        self.assertEqual(conn.commits, 1)
+        self.assertEqual(conn.rollbacks, 0)
+
     def test_withdrawal_rolls_back_consumed_balance_when_cash_write_fails(self):
         cursor = ScriptedCursor(
             responses=[

@@ -13,6 +13,17 @@ def _code(value):
     return str(value or "").strip().upper()
 
 
+FREE_VERSEMENT_TYPES = {"VERSEMENT_LIBRE", "LIBRE", "FREE", "WALLET_USE"}
+PRODUCT_VERSEMENT_TYPES = {
+    "VERSEMENT_PRODUIT",
+    "VERSEMENT_POIDS",
+    "PRODUIT",
+    "PRODUCT",
+    "FACTURE",
+}
+PRODUCT_PAYMENT_TYPES = {"ACOMPTE_PRODUIT", "PAIEMENT_FACTURE", "PAIEMENT_VERSEMENT"}
+
+
 def _first_row_value(row, *keys, default=None):
     for key in keys:
         value = row.get(key)
@@ -31,14 +42,65 @@ def _row_float(row, *keys, default=0.0):
         return default
 
 
+def _row_versement_type(row):
+    return _code(_first_row_value(row, "client_document_type", "versement_type"))
+
+
+def _is_top_level_versement_row(row):
+    return (
+        _code(row.get("source_kind")) == "CLIENT_VERSEMENT"
+        or _code(row.get("document_type")) == "VERSEMENT"
+        or bool(row.get("client_versement_id"))
+    )
+
+
 def _row_available_amount(row):
-    value = _first_row_value(row, "remaining_amount", "available_amount")
+    if _is_free_versement_row(row):
+        value = _first_row_value(row, "available_amount", "remaining_amount")
+    else:
+        value = _first_row_value(row, "remaining_amount", "available_amount")
     if value is not None:
         try:
             return float(value or 0)
         except (TypeError, ValueError):
             return 0.0
-    return max(0.0, _row_float(row, "amount", "total_amount") - _row_float(row, "used_amount"))
+    base_amount = _row_float(row, "paid_amount", "amount", "total_amount")
+    return max(0.0, base_amount - _row_float(row, "used_amount"))
+
+
+def _row_payment_amount(row):
+    if _is_top_level_versement_row(row):
+        return _row_float(row, "paid_amount", "amount_base", "amount", "total_amount")
+    return _row_float(row, "amount", "amount_base", "paid_amount", "total_amount")
+
+
+def _row_total_amount(row):
+    return _row_float(row, "total_amount", "final_amount", "amount")
+
+
+def _row_paid_weight(row):
+    if _is_top_level_versement_row(row):
+        return _row_float(row, "paid_weight", "purchased_weight", "weight")
+    return _row_float(row, "purchased_weight", "paid_weight", "weight")
+
+
+def _row_total_weight(row):
+    return _row_float(row, "total_weight", "sold_weight", "purchased_weight", "weight")
+
+
+def _row_available_weight(row, amount_total=None, amount_available=None):
+    available_weight = _row_float(row, "available_weight")
+    if available_weight > 0:
+        return available_weight
+    total_weight = _row_total_weight(row)
+    total_amount = amount_total if amount_total is not None else _row_float(row, "amount", "total_amount")
+    available_amount = amount_available if amount_available is not None else _row_available_amount(row)
+    rate = _row_float(row, "metal_rate_at_payment", "metal_rate_reference")
+    if rate > 0:
+        return available_amount / rate
+    if total_weight > 0 and total_amount > 0:
+        return total_weight * (available_amount / total_amount)
+    return 0.0
 
 
 def _row_date_value(row):
@@ -52,6 +114,54 @@ def _row_date_value(row):
     )
 
 
+def _row_document_number(row):
+    return str(
+        _first_row_value(
+            row,
+            "operation_number",
+            "display_number",
+            "document_number",
+            "versement_number",
+            "receipt_number",
+            "NO",
+            default="",
+        )
+        or ""
+    ).strip()
+
+
+def _row_product_label(row):
+    return str(
+        _first_row_value(
+            row,
+            "product_name",
+            "Objets",
+            "description",
+            "notes",
+            "Observation",
+            default="",
+        )
+        or ""
+    ).strip()
+
+
+def _row_notes(row):
+    return str(_first_row_value(row, "notes", "Observation", "description", default="") or "").strip()
+
+
+def _row_status_label(row):
+    status = _code(_first_row_value(row, "status", "versement_status", "document_status", "Etat"))
+    labels = {
+        "OPEN": "Ouvert",
+        "PAID": "Payee",
+        "PARTIAL": "Partiel",
+        "INVOICED": "Facture",
+        "CANCELLED": "Annule",
+        "ABANDONED": "Abandonne",
+    }
+    return labels.get(status, status.title() if status else "")
+
+
 def _is_credit_client_row(row):
     return (
         _code(row.get("document_type")) == "CREDIT_CLIENT"
@@ -63,8 +173,13 @@ def _is_free_versement_row(row):
     if _is_credit_client_row(row):
         return False
     document_type = _code(row.get("document_type"))
+    versement_type = _row_versement_type(row)
     payment_type = _code(row.get("payment_type"))
-    if document_type in {"VERSEMENT_LIBRE", "WALLET_USE"} or payment_type in {"VERSEMENT_LIBRE", "WALLET_USE"}:
+    if (
+        document_type in FREE_VERSEMENT_TYPES
+        or versement_type in FREE_VERSEMENT_TYPES
+        or payment_type in FREE_VERSEMENT_TYPES
+    ):
         return True
     return not row.get("sale_id") and not document_type and not payment_type
 
@@ -73,11 +188,38 @@ def _is_product_versement_row(row):
     if _is_credit_client_row(row):
         return False
     document_type = _code(row.get("document_type"))
+    versement_type = _row_versement_type(row)
     payment_type = _code(row.get("payment_type"))
-    return bool(row.get("sale_id")) or document_type == "VERSEMENT_PRODUIT" or payment_type in {
-        "ACOMPTE_PRODUIT",
-        "PAIEMENT_FACTURE",
-    }
+    return (
+        bool(row.get("sale_id"))
+        or document_type in PRODUCT_VERSEMENT_TYPES
+        or versement_type in PRODUCT_VERSEMENT_TYPES
+        or payment_type in PRODUCT_PAYMENT_TYPES
+    )
+
+
+def _row_source_key(row):
+    if _is_top_level_versement_row(row):
+        identifier = _first_row_value(row, "client_versement_id", "source_id", "id", "document_number")
+        return f"CV:{identifier}"
+    if row.get("id") is not None:
+        return f"CP:{row.get('id')}"
+    number = _row_document_number(row)
+    return f"ROW:{number}:{_row_date_value(row)}:{_row_payment_amount(row)}"
+
+
+def _product_filter_key(row):
+    if not _is_product_versement_row(row):
+        return None
+    if _is_top_level_versement_row(row):
+        identifier = _first_row_value(row, "client_versement_id", "source_id", "id", "document_number")
+        return f"VP:{identifier}" if identifier is not None else None
+    s_id = row.get('sale_id')
+    p_name = row.get('product_name')
+    inv_id = row.get('inventory_id')
+    if not s_id:
+        return None
+    return f"{s_id}_{inv_id}" if inv_id else (f"{s_id}_{p_name}" if p_name else str(s_id))
 
 
 class DataLoader:
@@ -85,6 +227,48 @@ class DataLoader:
 
     def __init__(self, dlg):
         self.dlg = dlg
+
+    @staticmethod
+    def _append_unique_rows(rows, extra_rows):
+        seen = {_row_source_key(row) for row in rows}
+        for row in extra_rows or []:
+            if not isinstance(row, dict):
+                continue
+            key = _row_source_key(row)
+            if key in seen:
+                continue
+            seen.add(key)
+            rows.append(row)
+        return rows
+
+    def _load_available_free_versements(self):
+        client_payments = getattr(self.dlg.manager, "client_payments", None)
+        getter = getattr(client_payments, "get_available_free_versements", None)
+        if not callable(getter):
+            return []
+        rows = getter(self.dlg.selected_customer_id) or []
+        if not isinstance(rows, list):
+            return []
+        for row in rows:
+            if isinstance(row, dict):
+                row.setdefault("source_kind", "CLIENT_VERSEMENT")
+                row.setdefault("document_type", "VERSEMENT")
+                row.setdefault("versement_type", "VERSEMENT_LIBRE")
+        return rows
+
+    def _load_client_versements(self, versement_type=None):
+        sales_manager = getattr(self.dlg.manager, "sales", None)
+        getter = getattr(sales_manager, "get_client_versements", None)
+        if not callable(getter):
+            return []
+        rows = getter(self.dlg.selected_customer_id, versement_type=versement_type) or []
+        if not isinstance(rows, list):
+            return []
+        for row in rows:
+            if isinstance(row, dict):
+                row.setdefault("source_kind", "CLIENT_VERSEMENT")
+                row.setdefault("document_type", "VERSEMENT")
+        return rows
 
     # ──────────────────────────────────────────────
     #  نقطة الدخول
@@ -106,8 +290,12 @@ class DataLoader:
         total_available_weight = 0.0
 
         try:
-            d.current_available_versements = (
-                d.manager.client_payments.get_available_deposits(d.selected_customer_id)
+            d.current_available_versements = list(
+                d.manager.client_payments.get_available_deposits(d.selected_customer_id) or []
+            )
+            self._append_unique_rows(
+                d.current_available_versements,
+                self._load_available_free_versements(),
             )
             for idx, v in enumerate(d.current_available_versements):
                 d.tbl_active.insertRow(idx)
@@ -121,23 +309,14 @@ class DataLoader:
                 p_name = v.get('product_name')
                 if p_name:
                     date_str += f"\n({p_name})"
-                operation_number = str(
-                    _first_row_value(v, "operation_number", "display_number", "document_number", default="")
-                    or ""
-                ).strip()
+                operation_number = _row_document_number(v)
                 if operation_number:
                     date_str = f"{operation_number}\n{date_str}"
 
                 amt  = _row_float(v, "amount", "total_amount")
                 used = _row_float(v, "used_amount")
                 rem  = _row_available_amount(v)
-                rate = float(v.get('metal_rate_at_payment') or 0)
-                total_weight = _row_float(v, "purchased_weight", "total_weight", "weight")
-                rem_weight = 0.0
-                if rate > 0:
-                    rem_weight = rem / rate
-                elif total_weight > 0 and amt > 0:
-                    rem_weight = total_weight * (rem / amt)
+                rem_weight = _row_available_weight(v, amount_total=amt, amount_available=rem)
                 total_available += rem
                 total_available_weight += rem_weight
 
@@ -214,22 +393,30 @@ class DataLoader:
         d.tbl_ongoing.setRowCount(0)
 
         try:
-            rows = d.manager.client_payments.get_ongoing_product_acomptes(d.selected_customer_id)
+            rows = list(d.manager.client_payments.get_ongoing_product_acomptes(d.selected_customer_id) or [])
+            top_level_rows = [
+                row for row in self._load_client_versements("VERSEMENT_PRODUIT")
+                if _is_product_versement_row(row)
+                and _code(_first_row_value(row, "status", "versement_status", "document_status"))
+                not in {"CANCELLED", "ABANDONED", "INVOICED"}
+            ]
+            self._append_unique_rows(rows, top_level_rows)
             for idx, v in enumerate(rows):
                 d.tbl_ongoing.insertRow(idx)
 
-                sale_id      = v.get('sale_id') or 0
-                product_name = v.get('product_name') or "Article inconnu"
+                sale_id      = v.get('sale_id') or v.get('linked_sale_id') or v.get('source_facture_sale_id') or 0
+                product_name = _row_product_label(v) or "Versement produit"
                 inv_id       = v.get('inventory_id')
                 barcode      = v.get('barcode')
+                is_top_level = _is_top_level_versement_row(v)
 
                 display_name = f"{product_name} (Code: {barcode})" if barcode else product_name
 
-                date_val = v['payment_date']
+                date_val = _row_date_value(v)
                 date_str = (
                     date_val.strftime("%Y-%m-%d")
                     if hasattr(date_val, 'strftime')
-                    else str(date_val).split()[0]
+                    else str(date_val or "").split()[0]
                 )
 
                 item_date = QTableWidgetItem(date_str)
@@ -238,8 +425,14 @@ class DataLoader:
                 
                 d.tbl_ongoing.setItem(idx, 1, QTableWidgetItem(display_name))
 
-                op_number = str(v.get('operation_number') or '').strip()
-                facture_text = f"#{sale_id:05d}"
+                op_number = _row_document_number(v)
+                facture_number = str(v.get("facture_number") or "").strip()
+                if facture_number:
+                    facture_text = facture_number
+                elif sale_id:
+                    facture_text = f"#{int(sale_id):05d}"
+                else:
+                    facture_text = "Sans facture"
                 if op_number:
                     facture_text += f"\n{op_number}"
                 it_fac = QTableWidgetItem(facture_text)
@@ -247,15 +440,25 @@ class DataLoader:
                 it_fac.setForeground(QColor("#7f8c8d"))
                 d.tbl_ongoing.setItem(idx, 2, it_fac)
 
-                amt  = float(v.get('amount') or 0)
-                it_a = QTableWidgetItem(f"{amt:,.2f} DA")
+                paid_amount = _row_payment_amount(v)
+                total_amount = _row_total_amount(v)
+                if is_top_level and total_amount > paid_amount + 0.05:
+                    amount_text = f"{paid_amount:,.2f} / {total_amount:,.2f} DA"
+                else:
+                    amount_text = f"{paid_amount:,.2f} DA"
+                it_a = QTableWidgetItem(amount_text)
                 it_a.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 it_a.setFont(QFont("", -1, QFont.Bold))
                 it_a.setForeground(QColor("#d35400"))
                 d.tbl_ongoing.setItem(idx, 3, it_a)
 
-                w    = float(v.get('purchased_weight') or 0)
-                it_w = QTableWidgetItem(f"{w:.3f} g" if w > 0 else "—")
+                paid_weight = _row_paid_weight(v)
+                total_weight = _row_total_weight(v)
+                if is_top_level and total_weight > paid_weight + 0.005:
+                    weight_text = f"{paid_weight:.3f} / {total_weight:.3f} g"
+                else:
+                    weight_text = f"{paid_weight:.3f} g" if paid_weight > 0 else "-"
+                it_w = QTableWidgetItem(weight_text)
                 it_w.setTextAlignment(Qt.AlignCenter)
                 it_w.setFont(QFont("", -1, QFont.Bold))
                 d.tbl_ongoing.setItem(idx, 4, it_w)
@@ -267,13 +470,18 @@ class DataLoader:
                 action_layout.setSpacing(5)
                 action_layout.setAlignment(Qt.AlignCenter)
 
-                # إضافة زر الحذف لإلغاء العربون (المنتج المحجوز)
-                btn_del = QPushButton("🗑️")
-                btn_del.setStyleSheet("background-color:#e74c3c;color:white;border-radius:5px;font-weight:bold;padding:4px 8px;font-size:12px;")
-                btn_del.setCursor(Qt.PointingHandCursor)
-                btn_del.clicked.connect(lambda _, s=sale_id: d._actions.cancel_sale_acompte(s))
-                
-                action_layout.addWidget(btn_del)
+                if is_top_level and not sale_id:
+                    btn_del = QPushButton("🗑️")
+                    btn_del.setStyleSheet("background-color:#e74c3c;color:white;border-radius:5px;font-weight:bold;padding:4px 8px;font-size:12px;")
+                    btn_del.setCursor(Qt.PointingHandCursor)
+                    btn_del.clicked.connect(lambda _, p=v: d._delete_payment(p))
+                    action_layout.addWidget(btn_del)
+                elif sale_id:
+                    btn_del = QPushButton("🗑️")
+                    btn_del.setStyleSheet("background-color:#e74c3c;color:white;border-radius:5px;font-weight:bold;padding:4px 8px;font-size:12px;")
+                    btn_del.setCursor(Qt.PointingHandCursor)
+                    btn_del.clicked.connect(lambda _, s=sale_id: d._actions.cancel_sale_acompte(s))
+                    action_layout.addWidget(btn_del)
                 d.tbl_ongoing.setCellWidget(idx, 5, action_widget)
 
         except Exception as e:
@@ -288,9 +496,10 @@ class DataLoader:
         d.tree_history.clear()
 
         try:
-            payments_history = d.manager.client_payments.get_payments_by_client(
+            payments_history = list(d.manager.client_payments.get_payments_by_client(
                 d.selected_customer_id
-            )
+            ) or [])
+            self._append_unique_rows(payments_history, self._load_client_versements())
             current_filter = self._refresh_filter_combo(payments_history)
             filtered        = self._filter_payments(payments_history, current_filter)
             grouped, free, credit = self._group_payments(filtered)
@@ -317,18 +526,25 @@ class DataLoader:
         for t in payments_history:
             if _is_credit_client_row(t) or _is_free_versement_row(t):
                 continue
+            key = _product_filter_key(t)
+            if not key:
+                continue
             s_id    = t.get('sale_id')
-            p_name  = t.get('product_name')
-            inv_id  = t.get('inventory_id')
+            p_name  = _row_product_label(t)
             barcode = t.get('barcode')
 
-            if s_id:
-                key = f"{s_id}_{inv_id}" if inv_id else (f"{s_id}_{p_name}" if p_name else str(s_id))
+            if _is_top_level_versement_row(t):
+                doc_number = _row_document_number(t) or str(key).replace("VP:", "")
+                display_name = p_name or "Versement produit"
+                label = f"Versement {doc_number} — {display_name}"
+            elif s_id:
                 display_name = f"{p_name} (Code: {barcode})" if barcode else (p_name or 'Articles Multiples')
-                label = f"Vente #{s_id:05d} — {display_name}"
-                
-                if key not in seen:
-                    seen[key] = label
+                label = f"Vente #{int(s_id):05d} — {display_name}"
+            else:
+                continue
+
+            if key not in seen:
+                seen[key] = label
                     
         for key, label in seen.items():
             d.combo_filter_history.addItem(label, key)
@@ -354,14 +570,8 @@ class DataLoader:
         for t in payments:
             if _is_credit_client_row(t) or _is_free_versement_row(t):
                 continue
-            s_id   = t.get('sale_id')
-            p_name = t.get('product_name')
-            inv_id = t.get('inventory_id')
-            
-            if s_id:
-                key = f"{s_id}_{inv_id}" if inv_id else (f"{s_id}_{p_name}" if p_name else str(s_id))
-                if key != current_filter:
-                    continue
+            key = _product_filter_key(t)
+            if key == current_filter:
                 filtered.append(t)
         return filtered
 
@@ -378,6 +588,34 @@ class DataLoader:
                 free_payments.append(t)
                 continue
             sale_id = t.get('sale_id')
+            if _is_product_versement_row(t) and _is_top_level_versement_row(t):
+                gk = _product_filter_key(t)
+                if not gk:
+                    continue
+                if gk not in grouped:
+                    document_number = _row_document_number(t)
+                    product_name = _row_product_label(t) or "Versement produit"
+                    grouped[gk] = {
+                        'sale_id': sale_id,
+                        'inventory_id': t.get('inventory_id'),
+                        'product_name': product_name,
+                        'raw_product_name': product_name,
+                        'document_number': document_number,
+                        'is_top_level_versement': True,
+                        'total_amount': _row_total_amount(t),
+                        'paid_amount': 0.0,
+                        'remaining_amount': 0.0,
+                        'remaining_weight': 0.0,
+                        'status_label': _row_status_label(t),
+                        'notes': _row_notes(t),
+                        'payments': [],
+                    }
+                grouped[gk]['payments'].append(t)
+                grouped[gk]['paid_amount'] += _row_payment_amount(t)
+                grouped[gk]['total_amount'] = max(grouped[gk]['total_amount'], _row_total_amount(t))
+                grouped[gk]['remaining_amount'] = max(grouped[gk]['remaining_amount'], _row_float(t, "remaining_amount"))
+                grouped[gk]['remaining_weight'] = max(grouped[gk]['remaining_weight'], _row_float(t, "remaining_weight"))
+                continue
             if sale_id:
                 p_name  = t.get('product_name')
                 inv_id  = t.get('inventory_id')
@@ -396,7 +634,7 @@ class DataLoader:
                         'payments': []
                     }
                 grouped[gk]['payments'].append(t)
-                grouped[gk]['total_amount'] += float(t['amount'])
+                grouped[gk]['total_amount'] += _row_payment_amount(t)
         return grouped, free_payments, credit_payments
 
     def _populate_groups(self, grouped, font_bold):
@@ -410,16 +648,68 @@ class DataLoader:
             parent.setData(0, Qt.UserRole, sale_id)
             parent.setSizeHint(0, QSize(0, 46))
             op_numbers = sorted({
-                str(p.get('operation_number') or '').strip()
+                _row_document_number(p)
                 for p in grp['payments']
-                if str(p.get('operation_number') or '').strip()
+                if _row_document_number(p)
             })
             op_suffix = f" | VP {op_numbers[0]}" if op_numbers else ""
-            parent.setText(0, f"📁  Vente #{sale_id:05d}{op_suffix} — {grp['product_name']}")
+            sale_label = f"{int(sale_id):05d}" if sale_id else "-----"
+            parent.setText(0, f"📁  Vente #{sale_label}{op_suffix} — {grp['product_name']}")
             parent.setFont(0, font_bold)
             parent.setForeground(0, QColor("#2c3e50"))
             for col in range(5):
                 parent.setBackground(col, QColor("#eef2f7"))
+
+            if grp.get('is_top_level_versement'):
+                doc_number = grp.get('document_number') or f"#{grp.get('sale_id') or '-'}"
+                sale_suffix = f" | Facture #{int(sale_id):05d}" if sale_id else ""
+                parent.setText(0, f"📁  Versement {doc_number}{sale_suffix} — {grp['product_name']}")
+                parent.setText(1, "Versement produit")
+                parent.setForeground(1, QColor("#d35400"))
+                paid_amount = grp.get('paid_amount', 0.0)
+                total_amount = grp.get('total_amount', 0.0)
+                if total_amount > paid_amount + 0.05:
+                    parent.setText(2, f"{paid_amount:,.2f} / {total_amount:,.2f} DA")
+                else:
+                    parent.setText(2, f"{paid_amount:,.2f} DA")
+                parent.setFont(2, font_bold)
+                parent.setForeground(2, QColor("#2c3e50"))
+                parent.setTextAlignment(2, Qt.AlignRight | Qt.AlignVCenter)
+
+                details = []
+                remaining_amount = grp.get('remaining_amount', 0.0)
+                remaining_weight = grp.get('remaining_weight', 0.0)
+                status_label = grp.get('status_label')
+                if status_label:
+                    details.append(status_label)
+                if remaining_amount > 0.05:
+                    details.append(f"Reste: {remaining_amount:,.2f} DA")
+                if remaining_weight > 0.005:
+                    details.append(f"{remaining_weight:.3f} g")
+                if grp.get('notes'):
+                    details.append(str(grp['notes']))
+                parent.setText(3, " | ".join(details))
+                parent.setForeground(3, QColor("#7f8c8d"))
+
+                if sale_id:
+                    aw = QWidget()
+                    al = QHBoxLayout(aw)
+                    al.setContentsMargins(3, 3, 3, 3)
+                    al.setSpacing(5)
+                    al.setAlignment(Qt.AlignCenter)
+                    btn_pdf = QPushButton("📄 A4/A5")
+                    btn_pdf.setStyleSheet(
+                        "background-color:#3498db;color:white;border-radius:5px;"
+                        "font-weight:bold;padding:4px 10px;font-size:12px;"
+                    )
+                    btn_pdf.setCursor(Qt.PointingHandCursor)
+                    btn_pdf.clicked.connect(
+                        lambda _, s=sale_id, n=raw_name, i=inv_id:
+                            d._print_single({'sale_id': s, 'product_name': n, 'inventory_id': i}, is_thermal=False)
+                    )
+                    al.addWidget(btn_pdf)
+                    d.tree_history.setItemWidget(parent, 4, aw)
+                continue
 
             parent.setText(1, "Versements produit")
             parent.setForeground(1, QColor("#95a5a6"))
@@ -470,20 +760,21 @@ class DataLoader:
         child.setData(0, Qt.UserRole, sale_id)
         child.setSizeHint(0, QSize(0, 40))
 
-        date_val = t['payment_date']
+        date_val = _row_date_value(t)
         ds = (
             date_val.strftime("%Y-%m-%d  %H:%M")
             if isinstance(date_val, datetime.datetime)
-            else str(date_val)
+            else str(date_val or "")
         )
-        op_number = str(t.get('operation_number') or '').strip()
+        op_number = _row_document_number(t)
         op_prefix = f"{op_number} | " if op_number else ""
         child.setText(0, f"       ↳  {op_prefix}{ds}")
         child.setForeground(0, QColor("#555"))
 
         ptype = _code(t.get('payment_type'))
         document_type = _code(t.get('document_type'))
-        if document_type == 'VERSEMENT_PRODUIT' or ptype in {'ACOMPTE_PRODUIT', 'PAIEMENT_FACTURE'}:
+        versement_type = _row_versement_type(t)
+        if document_type == 'VERSEMENT_PRODUIT' or versement_type in PRODUCT_VERSEMENT_TYPES or ptype in PRODUCT_PAYMENT_TYPES:
             ty, clr = "Versement sur produit", "#d35400"
             try:
                 source_payment_id = int(float(t.get('source_payment_id') or 0))
@@ -505,10 +796,10 @@ class DataLoader:
         if ptype == 'WALLET_USE':
             child.setFont(1, font_bold)
 
-        child.setText(2, f"{float(t['amount']):,.2f} DA")
+        child.setText(2, f"{_row_payment_amount(t):,.2f} DA")
         child.setTextAlignment(2, Qt.AlignRight | Qt.AlignVCenter)
         child.setForeground(2, QColor("#2c3e50"))
-        child.setText(3, t.get('notes', ''))
+        child.setText(3, _row_notes(t))
         child.setForeground(3, QColor("#7f8c8d"))
 
         dw = QWidget()
@@ -533,20 +824,21 @@ class DataLoader:
             item = QTreeWidgetItem(d.tree_history)
             item.setSizeHint(0, QSize(0, 40))
 
-            date_val = t['payment_date']
+            date_val = _row_date_value(t)
             ds = (
                 date_val.strftime("%Y-%m-%d  %H:%M")
                 if isinstance(date_val, datetime.datetime)
-                else str(date_val)
+                else str(date_val or "")
             )
-            op_number = str(t.get('operation_number') or '').strip()
+            op_number = _row_document_number(t)
             item.setText(0, f"{op_number}\n{ds}" if op_number else ds)
 
             ptype = _code(t.get('payment_type'))
             document_type = _code(t.get('document_type'))
+            versement_type = _row_versement_type(t)
             if ptype == 'WALLET_USE':
                 ty, clr = "Retrait / solde libre utilisé", "#c0392b"
-            elif document_type == 'VERSEMENT_LIBRE' or ptype == 'VERSEMENT_LIBRE':
+            elif document_type == 'VERSEMENT_LIBRE' or versement_type in FREE_VERSEMENT_TYPES or ptype == 'VERSEMENT_LIBRE':
                 ty, clr = "Versement libre", "#27ae60"
             else:
                 ty, clr = "Solde libre", "#27ae60"
@@ -554,12 +846,15 @@ class DataLoader:
             item.setText(1, ty)
             item.setForeground(1, QColor(clr))
             item.setFont(1, font_bold)
-            item.setText(2, f"{float(t['amount']):,.2f} DA")
+            amount = _row_payment_amount(t)
+            if _is_top_level_versement_row(t) and amount <= 0:
+                amount = _row_total_amount(t)
+            item.setText(2, f"{amount:,.2f} DA")
             item.setTextAlignment(2, Qt.AlignRight | Qt.AlignVCenter)
             item.setFont(2, font_bold)
-            notes = t.get('notes', '') or ''
-            weight = float(t.get('purchased_weight') or 0)
-            rate = float(t.get('metal_rate_at_payment') or 0)
+            notes = _row_notes(t)
+            weight = _row_total_weight(t)
+            rate = _row_float(t, "metal_rate_at_payment", "metal_rate_reference")
             if weight > 0:
                 weight_txt = f"Poids acquis: {weight:.3f} g"
                 if rate > 0:
@@ -568,19 +863,19 @@ class DataLoader:
             item.setText(3, notes)
             item.setForeground(3, QColor("#7f8c8d"))
 
-            btn_del = QPushButton("🗑️")
-            btn_del.setStyleSheet(
-                "background-color:#e74c3c;color:white;border-radius:5px;"
-                "font-weight:bold;padding:3px 8px;font-size:12px;"
-            )
-            btn_del.setCursor(Qt.PointingHandCursor)
-            btn_del.clicked.connect(lambda _, p=t: d._delete_payment(p))
-
             dw = QWidget()
             dl = QHBoxLayout(dw)
             dl.setContentsMargins(3, 3, 3, 3)
             dl.setAlignment(Qt.AlignCenter)
-            dl.addWidget(btn_del)
+            if t.get('id') != -999999:
+                btn_del = QPushButton("🗑️")
+                btn_del.setStyleSheet(
+                    "background-color:#e74c3c;color:white;border-radius:5px;"
+                    "font-weight:bold;padding:3px 8px;font-size:12px;"
+                )
+                btn_del.setCursor(Qt.PointingHandCursor)
+                btn_del.clicked.connect(lambda _, p=t: d._delete_payment(p))
+                dl.addWidget(btn_del)
             d.tree_history.setItemWidget(item, 4, dw)
 
     def _populate_credit_payments(self, credit_payments, font_bold):

@@ -12,11 +12,13 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QDialog,
     QLabel,
     QMessageBox,
     QPushButton,
     QTableWidget,
+    QTreeWidget,
     QWidget,
 )
 
@@ -141,9 +143,12 @@ class ClientSelectionWorkflowTests(QtWidgetTestCase):
 
 
 class CustomerDataLoaderTests(QtWidgetTestCase):
-    def _dialog(self, payments):
+    def _dialog(self, payments, sales=None):
+        manager = SimpleNamespace(client_payments=payments)
+        if sales is not None:
+            manager.sales = sales
         return SimpleNamespace(
-            manager=SimpleNamespace(client_payments=payments),
+            manager=manager,
             selected_customer_id=6,
             current_available_versements=[],
             tbl_active=QTableWidget(0, 6),
@@ -154,6 +159,15 @@ class CustomerDataLoaderTests(QtWidgetTestCase):
             _delete_payment=MagicMock(),
             _actions=SimpleNamespace(cancel_sale_acompte=MagicMock()),
         )
+
+    def _history_dialog(self, payments, sales=None):
+        dialog = self._dialog(payments, sales=sales)
+        dialog.tree_history = QTreeWidget()
+        dialog.tree_history.setColumnCount(5)
+        dialog.combo_filter_history = QComboBox()
+        dialog.combo_filter_history.addItem("Toutes", "ALL")
+        dialog._print_single = MagicMock()
+        return dialog
 
     def test_active_versement_displays_operation_number_and_remaining_gold_weight(self):
         payments = MagicMock()
@@ -196,6 +210,30 @@ class CustomerDataLoaderTests(QtWidgetTestCase):
 
         self.assertIn("V-000022", dialog.tbl_active.item(0, 0).text())
         self.assertEqual(dialog.tbl_active.item(0, 1).text(), "1,000.00 DA")
+        self.assertEqual(dialog.tbl_active.item(0, 3).text(), "750.00 DA")
+        self.assertEqual(dialog.tbl_active.item(0, 4).text(), "1.500 g")
+
+    def test_active_versement_merges_top_level_free_balance(self):
+        payments = MagicMock()
+        payments.get_available_deposits.return_value = []
+        payments.get_available_free_versements.return_value = [{
+            "id": 30,
+            "document_type": "VERSEMENT",
+            "versement_type": "VERSEMENT_LIBRE",
+            "display_number": "V-000030",
+            "opened_at": datetime.datetime(2026, 6, 3, 11, 30),
+            "total_amount": 1000,
+            "paid_amount": 1000,
+            "used_amount": 250,
+            "remaining_amount": 0,
+            "available_amount": 750,
+            "total_weight": 2,
+        }]
+        dialog = self._dialog(payments)
+
+        DataLoader(dialog).load_active_versements()
+
+        self.assertIn("V-000030", dialog.tbl_active.item(0, 0).text())
         self.assertEqual(dialog.tbl_active.item(0, 3).text(), "750.00 DA")
         self.assertEqual(dialog.tbl_active.item(0, 4).text(), "1.500 g")
 
@@ -247,6 +285,37 @@ class CustomerDataLoaderTests(QtWidgetTestCase):
         self.assertEqual(dialog.tbl_ongoing.item(0, 4).text(), "1.250 g")
         dialog.tbl_ongoing.cellWidget(0, 5).findChild(QPushButton).click()
         dialog._actions.cancel_sale_acompte.assert_called_once_with(321)
+
+    def test_ongoing_product_acompte_includes_top_level_product_versement(self):
+        payments = MagicMock()
+        payments.get_ongoing_product_acomptes.return_value = []
+        sales = MagicMock()
+        sales.get_client_versements.return_value = [{
+            "id": 41,
+            "document_type": "VERSEMENT",
+            "versement_type": "VERSEMENT_PRODUIT",
+            "document_number": "V-000041",
+            "opened_at": datetime.datetime(2026, 6, 2, 9, 15),
+            "notes": "Bague reservee",
+            "status": "OPEN",
+            "total_amount": 1000,
+            "paid_amount": 250,
+            "remaining_amount": 750,
+            "total_weight": 5,
+            "paid_weight": 1,
+            "remaining_weight": 4,
+        }]
+        dialog = self._dialog(payments, sales=sales)
+
+        DataLoader(dialog).load_ongoing_acomptes()
+
+        self.assertEqual(dialog.tbl_ongoing.rowCount(), 1)
+        self.assertIn("Bague reservee", dialog.tbl_ongoing.item(0, 1).text())
+        self.assertEqual(dialog.tbl_ongoing.item(0, 2).text(), "Sans facture\nV-000041")
+        self.assertEqual(dialog.tbl_ongoing.item(0, 3).text(), "250.00 / 1,000.00 DA")
+        self.assertEqual(dialog.tbl_ongoing.item(0, 4).text(), "1.000 / 5.000 g")
+        dialog.tbl_ongoing.cellWidget(0, 5).findChild(QPushButton).click()
+        dialog._delete_payment.assert_called_once()
 
     def test_history_grouping_keeps_product_sales_separate_from_free_payments(self):
         rows = [
@@ -300,6 +369,52 @@ class CustomerDataLoaderTests(QtWidgetTestCase):
         self.assertEqual(len(grouped["3"]["payments"]), 1)
         self.assertEqual(free, [rows[2]])
         self.assertEqual(credit, [rows[0]])
+
+    def test_history_displays_top_level_free_and_product_versements(self):
+        payments = MagicMock()
+        payments.get_payments_by_client.return_value = []
+        sales = MagicMock()
+        sales.get_client_versements.return_value = [
+            {
+                "id": 50,
+                "document_type": "VERSEMENT",
+                "versement_type": "VERSEMENT_LIBRE",
+                "document_number": "V-000050",
+                "opened_at": datetime.datetime(2026, 6, 1, 8, 30),
+                "total_amount": 600,
+                "paid_amount": 600,
+                "used_amount": 100,
+                "available_amount": 500,
+                "notes": "Solde libre",
+            },
+            {
+                "id": 51,
+                "document_type": "VERSEMENT",
+                "versement_type": "VERSEMENT_PRODUIT",
+                "document_number": "V-000051",
+                "opened_at": datetime.datetime(2026, 6, 2, 9, 15),
+                "total_amount": 1000,
+                "paid_amount": 250,
+                "remaining_amount": 750,
+                "remaining_weight": 4,
+                "notes": "Bague reservee",
+                "status": "OPEN",
+            },
+        ]
+        dialog = self._history_dialog(payments, sales=sales)
+
+        DataLoader(dialog).load_history()
+
+        top_texts = [
+            dialog.tree_history.topLevelItem(i).text(0)
+            for i in range(dialog.tree_history.topLevelItemCount())
+        ]
+        self.assertTrue(any("V-000050" in text for text in top_texts))
+        self.assertTrue(any("V-000051" in text for text in top_texts))
+        self.assertIn("250.00 / 1,000.00 DA", [
+            dialog.tree_history.topLevelItem(i).text(2)
+            for i in range(dialog.tree_history.topLevelItemCount())
+        ])
 
 
 class CustomerActionWorkflowTests(unittest.TestCase):

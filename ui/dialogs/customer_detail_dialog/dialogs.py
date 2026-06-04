@@ -38,9 +38,14 @@ def _deposit_first_value(row, *keys, default=None):
 
 
 def _deposit_remaining_amount(row):
-    value = _deposit_first_value(row, "remaining_amount", "available_amount")
+    document_type = str(row.get("document_type") or "").strip().upper()
+    source_kind = str(row.get("source_kind") or "").strip().upper()
+    if document_type == "VERSEMENT" or source_kind == "CLIENT_VERSEMENT":
+        value = _deposit_first_value(row, "available_amount", "remaining_amount")
+    else:
+        value = _deposit_first_value(row, "remaining_amount", "available_amount")
     if value is None:
-        total = float(row.get("amount") or row.get("total_amount") or 0)
+        total = float(row.get("paid_amount") or row.get("amount") or row.get("total_amount") or 0)
         used = float(row.get("used_amount") or 0)
         value = max(0.0, total - used)
     try:

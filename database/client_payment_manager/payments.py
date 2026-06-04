@@ -266,6 +266,7 @@ class ClientPaymentWriteMixin:
             cursor = conn.cursor(dictionary=True)
             consumed_total = Decimal('0.00')
             seen_payment_ids = set()
+            seen_versement_ids = set()
             wallet_selected = False
 
             for selected in selected_deposits:
@@ -303,6 +304,78 @@ class ClientPaymentWriteMixin:
                         user_id,
                     ))
                     consumed_total += wallet_balance
+                    continue
+
+                selected_source = str(selected.get('source_kind') or '').upper()
+                selected_document_type = str(selected.get('document_type') or '').upper()
+                selected_versement_type = str(
+                    selected.get('client_document_type')
+                    or selected.get('versement_type')
+                    or ''
+                ).upper()
+                if (
+                    selected_source == "CLIENT_VERSEMENT"
+                    or selected_document_type == "VERSEMENT"
+                    or selected.get("client_versement_id")
+                ):
+                    versement_id = int(
+                        selected.get("client_versement_id")
+                        or selected.get("source_id")
+                        or selected.get("id")
+                        or 0
+                    )
+                    if versement_id <= 0 or versement_id in seen_versement_ids:
+                        conn.rollback()
+                        return None
+                    seen_versement_ids.add(versement_id)
+                    cursor.execute("""
+                        SELECT id, client_id, versement_type, status, total_amount, paid_amount,
+                               used_amount, available_amount, linked_sale_id, source_free_versement_id
+                        FROM ClientVersements
+                        WHERE id = %s
+                        FOR UPDATE
+                    """, (versement_id,))
+                    versement = cursor.fetchone()
+                    versement_type = str((versement or {}).get('versement_type') or selected_versement_type).upper()
+                    if (
+                        not versement
+                        or versement.get('client_id') != client_id
+                        or versement_type != VERSEMENT_LIBRE
+                        or str(versement.get('status') or '').upper() not in {'OPEN', 'PAID'}
+                        or versement.get('linked_sale_id')
+                        or versement.get('source_free_versement_id')
+                    ):
+                        logging.warning(
+                            "Rejected top-level free versement withdrawal row %s for client %s: row=%s.",
+                            versement_id,
+                            client_id,
+                            {
+                                "exists": bool(versement),
+                                "client_id": versement.get('client_id') if versement else None,
+                                "versement_type": versement_type,
+                                "status": versement.get('status') if versement else None,
+                                "linked_sale_id": versement.get('linked_sale_id') if versement else None,
+                            },
+                        )
+                        conn.rollback()
+                        return None
+                    raw_available = versement.get('available_amount')
+                    if raw_available not in (None, ""):
+                        remaining = Decimal(str(raw_available or 0))
+                    else:
+                        total_amount = Decimal(str(versement.get('paid_amount') or versement.get('total_amount') or 0))
+                        used_so_far = Decimal(str(versement.get('used_amount') or 0))
+                        remaining = max(Decimal('0.00'), total_amount - used_so_far)
+                    if remaining <= 0:
+                        conn.rollback()
+                        return None
+                    cursor.execute("""
+                        UPDATE ClientVersements
+                        SET used_amount = used_amount + %s,
+                            updated_at = NOW()
+                        WHERE id = %s
+                    """, (float(remaining), versement_id))
+                    consumed_total += remaining
                     continue
 
                 if payment_id <= 0 or payment_id in seen_payment_ids:

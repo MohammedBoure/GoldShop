@@ -3,6 +3,18 @@ from PySide6.QtWidgets import QMessageBox
 from .dialogs import LegacyPaymentRefundDialog, TransactionDialog
 
 
+def _code(value):
+    return str(value or "").strip().upper()
+
+
+def _is_top_level_versement(payment_data):
+    return (
+        _code(payment_data.get("source_kind")) == "CLIENT_VERSEMENT"
+        or _code(payment_data.get("document_type")) == "VERSEMENT"
+        or bool(payment_data.get("client_versement_id"))
+    )
+
+
 class ActionHandler:
     """مسؤول عن العمليات التفاعلية: إضافة/سحب/حذف/عرض التفاصيل."""
 
@@ -160,18 +172,31 @@ class ActionHandler:
     # ──────────────────────────────────────────────
     def delete_payment(self, payment_data: dict):
         d = self.dlg
-        amount = float(payment_data.get('amount', 0))
+        amount = float(
+            payment_data.get('amount')
+            or payment_data.get('paid_amount')
+            or payment_data.get('total_amount')
+            or 0
+        )
         payment_id = payment_data.get('id')
+        is_client_versement = _is_top_level_versement(payment_data)
         
         reply = QMessageBox.question(
             d, 'Confirmation',
-            f"Supprimer ce paiement de {amount:,.2f} DA ?",
+            f"Supprimer ce {'versement' if is_client_versement else 'paiement'} de {amount:,.2f} DA ?",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No
         )
         
         if reply == QMessageBox.Yes:
+            if is_client_versement:
+                versement_id = (
+                    payment_data.get("client_versement_id")
+                    or payment_data.get("source_id")
+                    or payment_id
+                )
+                ok = d.manager.client_payments.delete_versement(versement_id)
             # Check if the ID is negative (Wallet/Amanat transaction)
-            if payment_id < 0:
+            elif payment_id < 0:
                 actual_id = abs(payment_id)
                 # Call the correct cancellation method for free deposits
                 ok = d.manager.customers.cancel_versement(actual_id)

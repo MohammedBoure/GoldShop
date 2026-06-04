@@ -107,11 +107,21 @@ class PrintHandler:
         rows = []
         for v in versements:
             row = dict(v)
-            amount = float(row.get('amount') or 0)
-            remaining = float(row.get('remaining_amount') or amount)
+            amount = float(row.get('amount') or row.get('total_amount') or row.get('paid_amount') or 0)
+            is_top_level = (
+                str(row.get('source_kind') or '').upper() == 'CLIENT_VERSEMENT'
+                or str(row.get('document_type') or '').upper() == 'VERSEMENT'
+            )
+            if is_top_level:
+                remaining = float(row.get('available_amount') or row.get('remaining_amount') or amount)
+            else:
+                remaining = float(row.get('remaining_amount') or row.get('available_amount') or amount)
             rate = float(row.get('metal_rate_at_payment') or 0)
-            paid_weight = float(row.get('purchased_weight') or row.get('weight') or 0)
-            if rate > 0:
+            available_weight = float(row.get('available_weight') or 0)
+            paid_weight = float(row.get('purchased_weight') or row.get('total_weight') or row.get('weight') or 0)
+            if available_weight > 0:
+                row['weight'] = available_weight
+            elif rate > 0:
                 row['weight'] = remaining / rate
             elif paid_weight > 0 and amount > 0:
                 row['weight'] = paid_weight * (remaining / amount)
