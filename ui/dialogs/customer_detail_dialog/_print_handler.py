@@ -8,11 +8,11 @@ from PySide6.QtWidgets import QMessageBox
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 
-import win32print
 from utils import calculate_and_print
 
 from ui.tools.print_functions import print_thermal_facture, print_thermal_bon_versement
 from ui.tools.invoice_generator import (
+    PdfHelper,
     ReceiptGenerator,
     build_free_versement_filename,
     build_product_versement_filename,
@@ -41,6 +41,27 @@ class PrintHandler:
                 pass
         return cfg
 
+    @staticmethod
+    def _thermal_config(cfg):
+        thermal_cfg = (cfg or {}).get("thermal_config", {})
+        return thermal_cfg if isinstance(thermal_cfg, dict) else {}
+
+    @staticmethod
+    def _pdf_config(cfg):
+        pdf_cfg = (cfg or {}).get("pdf_config", {})
+        return PdfHelper.normalize_pdf_config(pdf_cfg if isinstance(pdf_cfg, dict) else {})
+
+    def _configured_pdf_printer_name(self, cfg=None):
+        return str(self._pdf_config(cfg or self.get_config()).get("printer_name") or "").strip()
+
+    def _configured_thermal_printer_name(self, cfg=None):
+        return str(self._thermal_config(cfg or self.get_config()).get("printer_name") or "").strip()
+
+    @staticmethod
+    def _open_generated_pdf(path, direct_printer_name=""):
+        if path and not str(direct_printer_name or "").strip():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
     # ──────────────────────────────────────────────
     #  Global Versement (الشريط الأخضر كاملاً)
     # ──────────────────────────────────────────────
@@ -68,11 +89,13 @@ class PrintHandler:
                     datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S'),
                 ),
             ))
+            direct_printer_name = self._configured_pdf_printer_name(cfg)
             final = ReceiptGenerator.generate_global_versement_receipt(
                 data_pkg,
-                pdf_path
+                pdf_path,
+                direct_printer_name=direct_printer_name,
             )
-            QDesktopServices.openUrl(QUrl.fromLocalFile(final))
+            self._open_generated_pdf(final, direct_printer_name)
         except Exception as e:
             QMessageBox.warning(d, "Erreur", str(e))
 
@@ -80,12 +103,12 @@ class PrintHandler:
         d = self.dlg
         if not d.current_available_versements:
             return QMessageBox.warning(d, "Attention", "Aucun versement actif à imprimer.")
-        try:
-            printer_name = win32print.GetDefaultPrinter()
-        except Exception:
-            return QMessageBox.warning(d, "Erreur", "Aucune imprimante par défaut.")
 
         cfg = self.get_config()
+        thermal_cfg = self._thermal_config(cfg)
+        printer_name = self._configured_thermal_printer_name(cfg)
+        if not printer_name:
+            return QMessageBox.warning(d, "Erreur", "Aucune imprimante thermique configuree.")
         try:
             calculate_and_print(
                 {'shopName': cfg.get("shop_name", "Mon Magasin"),
@@ -97,7 +120,7 @@ class PrintHandler:
                 print_thermal_bon_versement,
                 f"Bon_Versement_{d.customer['name']}",
                 printer_name,
-                theme=cfg.get("thermal_config", {}).get("print_profile", "default")
+                theme=thermal_cfg.get("print_profile", "default")
             )
         except Exception as e:
             QMessageBox.warning(d, "Erreur", str(e))
@@ -203,12 +226,15 @@ class PrintHandler:
             }
 
             if is_thermal:
+                pname = self._configured_thermal_printer_name(cfg)
+                if not pname:
+                    return QMessageBox.warning(d, "Erreur Impression", "Aucune imprimante thermique configuree.")
                 try:
-                    pname = win32print.GetDefaultPrinter()
+                    thermal_cfg = self._thermal_config(cfg)
                     calculate_and_print(
                         data_pkg, print_thermal_bon_versement,
                         "Global_Acomptes", pname,
-                        theme=cfg.get("thermal_config", {}).get("print_profile", "default")
+                        theme=thermal_cfg.get("print_profile", "default")
                     )
                 except Exception as e:
                     QMessageBox.warning(d, "Erreur Impression", str(e))
@@ -224,8 +250,13 @@ class PrintHandler:
                         datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S'),
                     ),
                 ))
-                final    = ReceiptGenerator.generate_product_versement_receipt(data_pkg, pdf_path)
-                QDesktopServices.openUrl(QUrl.fromLocalFile(final))
+                direct_printer_name = self._configured_pdf_printer_name(cfg)
+                final = ReceiptGenerator.generate_product_versement_receipt(
+                    data_pkg,
+                    pdf_path,
+                    direct_printer_name=direct_printer_name,
+                )
+                self._open_generated_pdf(final, direct_printer_name)
 
         except Exception as e:
             print(f"[PrintHandler] print_all_ongoing_acomptes error: {e}")
@@ -408,6 +439,7 @@ class PrintHandler:
                           exact_paid_weight, total_paid, total_brut, remainder,
                           final_history, items, user_discount, cfg):
         d = self.dlg
+        direct_printer_name = self._configured_pdf_printer_name(cfg)
         if is_acompte:
             data_pkg = {
                 'customer_name': cust_name,
@@ -439,9 +471,10 @@ class PrintHandler:
             )
             final = ReceiptGenerator.generate_product_versement_receipt(
                 data_pkg,
-                pdf_path
+                pdf_path,
+                direct_printer_name=direct_printer_name,
             )
-            QDesktopServices.openUrl(QUrl.fromLocalFile(final))
+            self._open_generated_pdf(final, direct_printer_name)
         else:
             generate_invoice_pdf(
                 sale_id=sale_id, client_name=cust_name, items=items,
@@ -452,6 +485,8 @@ class PrintHandler:
                 payments_history=final_history,
                 exact_paid_weight=exact_paid_weight,
                 printed_at=datetime.datetime.now(),
+                direct_printer_name=direct_printer_name,
+                open_pdf=not bool(direct_printer_name),
             )
 
     def _print_single_thermal(self, sale_id, cust_name, is_acompte, is_fully_paid,
@@ -460,11 +495,9 @@ class PrintHandler:
                               user_discount, shop_name, shop_phone, th_theme):
         d = self.dlg
         cfg = self.get_config()
-        
-        try:
-            printer_name = win32print.GetDefaultPrinter()
-        except Exception:
-            printer_name = ""
+        printer_name = self._configured_thermal_printer_name(cfg)
+        if not printer_name:
+            return QMessageBox.warning(d, "Erreur Impression", "Aucune imprimante thermique configuree.")
 
         # حزمة البيانات الأساسية المشتركة بين الفاتورة والـ Versement
         data_pkg = {

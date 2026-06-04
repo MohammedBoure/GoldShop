@@ -223,14 +223,39 @@ class PrintHandlerWorkflowTests(QtWidgetTestCase):
         data = generate.call_args.args[0]
         self.assertEqual(data["versements"][0]["operation_number"], "VRS-000011")
 
+    def test_global_pdf_uses_configured_pdf_printer_without_opening(self):
+        dialog = payment_dialog()
+        dialog.current_available_versements = [
+            {"operation_number": "VRS-000014", "amount": 40, "remaining_amount": 40}
+        ]
+        handler = PrintHandler(dialog)
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            handler,
+            "get_config",
+            return_value={
+                "invoice_path": directory,
+                "pdf_config": {"printer_name": "Office PDF"},
+            },
+        ), patch.object(
+            print_module.ReceiptGenerator,
+            "generate_global_versement_receipt",
+            return_value=str(Path(directory) / "receipt.pdf"),
+        ) as generate, patch.object(print_module.QDesktopServices, "openUrl") as open_url:
+            handler.print_global_versement()
+
+        self.assertEqual(generate.call_args.kwargs["direct_printer_name"], "Office PDF")
+        open_url.assert_not_called()
+
     def test_global_thermal_print_includes_numbered_versements_and_theme(self):
         dialog = payment_dialog()
         dialog.current_available_versements = [
             {"operation_number": "VRS-000012", "amount": 40, "remaining_amount": 40}
         ]
         handler = PrintHandler(dialog)
-        with patch.object(handler, "get_config", return_value={"thermal_config": {"print_profile": "compact"}}), patch.object(
-            print_module.win32print, "GetDefaultPrinter", return_value="Thermal"
+        with patch.object(
+            handler,
+            "get_config",
+            return_value={"thermal_config": {"printer_name": "Thermal", "print_profile": "compact"}},
         ), patch.object(print_module, "calculate_and_print") as calculate:
             handler.print_thermal_global()
 
@@ -238,6 +263,28 @@ class PrintHandlerWorkflowTests(QtWidgetTestCase):
         self.assertEqual(package["versements"][0]["operation_number"], "VRS-000012")
         self.assertEqual(calculate.call_args.args[3], "Thermal")
         self.assertEqual(calculate.call_args.kwargs["theme"], "compact")
+
+    def test_single_facture_pdf_uses_configured_pdf_printer(self):
+        handler = PrintHandler(payment_dialog())
+        with patch.object(print_module, "generate_invoice_pdf") as generate:
+            handler._print_single_pdf(
+                sale_id=7,
+                cust_name="Aya",
+                is_acompte=False,
+                net=100,
+                total_weight=2,
+                exact_paid_weight=2,
+                total_paid=100,
+                total_brut=120,
+                remainder=0,
+                final_history=[],
+                items=[{"name": "Ring"}],
+                user_discount=True,
+                cfg={"pdf_config": {"printer_name": "Office PDF"}},
+            )
+
+        self.assertEqual(generate.call_args.kwargs["direct_printer_name"], "Office PDF")
+        self.assertFalse(generate.call_args.kwargs["open_pdf"])
 
     def test_all_ongoing_pdf_aggregates_items_and_vrs_history(self):
         manager = customer_manager()
