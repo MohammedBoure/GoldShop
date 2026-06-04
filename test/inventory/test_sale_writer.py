@@ -287,6 +287,48 @@ class SaleWriterTransactionTests(unittest.TestCase):
         writer = SaleWriter(FakeDB(conn))
         self.assertFalse(writer.delete_sale(99))
         self.assertEqual(conn.rollbacks, 1)
+        self.assertEqual(conn.commits, 0)
+        self.assertTrue(conn.closed)
+
+    def test_delete_missing_sale_releases_stale_versement_link(self):
+        cursor = ScriptedCursor(
+            responses=[
+                None,
+                [{
+                    "id": 2,
+                    "client_id": 99,
+                    "linked_sale_id": 327,
+                    "status": "INVOICED",
+                    "document_number": "V-000002",
+                }],
+                [],
+                [],
+                [],
+                [],
+                [],
+            ]
+        )
+        conn = FakeConnection(cursor)
+        writer = SaleWriter(FakeDB(conn))
+
+        self.assertTrue(writer.delete_sale(327))
+
+        queries = [query for query, _params in cursor.executed]
+        self.assertTrue(any("FACTURE_STALE_LINK" in str(params) for _query, params in cursor.executed))
+        release_query, release_params = next(
+            (query, params)
+            for query, params in cursor.executed
+            if "UPDATE ClientVersements" in query and "WHERE linked_sale_id = %s" in query
+        )
+        self.assertIn("status = CASE WHEN status = 'INVOICED'", release_query)
+        self.assertEqual(release_params, (327,))
+        self.assertTrue(any("UPDATE ClientCommands" in query for query in queries))
+        self.assertTrue(any("UPDATE VersementOperations" in query for query in queries))
+        self.assertTrue(any("DELETE FROM ClientPayments" in query for query in queries))
+        self.assertTrue(any("DELETE FROM SaleItems" in query for query in queries))
+        self.assertFalse(any("DELETE FROM Sales" in query for query in queries))
+        self.assertEqual(conn.commits, 1)
+        self.assertEqual(conn.rollbacks, 0)
         self.assertTrue(conn.closed)
 
     def test_delete_unpaid_sale_clears_rows_after_no_refunds_are_needed(self):

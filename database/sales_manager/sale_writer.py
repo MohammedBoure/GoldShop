@@ -27,6 +27,152 @@ class SaleWriter:
     def __init__(self, db):
         self.db = db
 
+    def _release_stale_sale_references(self, cursor, sale_id: int, deleted_by_user_id: int = None) -> bool:
+        """Clear active links pointing to a sale row that is already absent."""
+        cursor.execute(
+            """
+            SELECT *
+            FROM ClientVersements
+            WHERE linked_sale_id = %s
+            ORDER BY updated_at DESC, id DESC
+            FOR UPDATE
+            """,
+            (sale_id,),
+        )
+        versements = cursor.fetchall() or []
+        cursor.execute(
+            """
+            SELECT *
+            FROM ClientCommands
+            WHERE linked_sale_id = %s
+            FOR UPDATE
+            """,
+            (sale_id,),
+        )
+        commands = cursor.fetchall() or []
+        cursor.execute(
+            """
+            SELECT *
+            FROM VersementOperations
+            WHERE sale_id = %s
+            FOR UPDATE
+            """,
+            (sale_id,),
+        )
+        operations = cursor.fetchall() or []
+        cursor.execute(
+            """
+            SELECT *
+            FROM ClientPayments
+            WHERE sale_id = %s
+            ORDER BY id
+            FOR UPDATE
+            """,
+            (sale_id,),
+        )
+        payments = cursor.fetchall() or []
+        payment_ids = [int(row["id"]) for row in payments if row.get("id")]
+
+        money_filter = "related_sale_id = %s"
+        money_params = [sale_id]
+        if payment_ids:
+            placeholders = ", ".join(["%s"] * len(payment_ids))
+            money_filter = f"({money_filter} OR related_payment_id IN ({placeholders}))"
+            money_params.extend(payment_ids)
+        cursor.execute(
+            f"SELECT * FROM MoneyTransactions WHERE {money_filter} ORDER BY id FOR UPDATE",
+            tuple(money_params),
+        )
+        money_transactions = cursor.fetchall() or []
+        cursor.execute(
+            """
+            SELECT *
+            FROM ClientWalletTransactions
+            WHERE description LIKE %s AND transaction_type = 'DEPOSIT'
+            ORDER BY id
+            FOR UPDATE
+            """,
+            (f"ACOMPTE_VENTE|%Vente #{sale_id}%",),
+        )
+        wallet_transactions = cursor.fetchall() or []
+
+        if not any((versements, commands, operations, payments, money_transactions, wallet_transactions)):
+            return False
+
+        client_id = None
+        for row in versements + commands + payments:
+            if row.get("client_id"):
+                client_id = row.get("client_id")
+                break
+        archive_operational_deletion(
+            cursor,
+            "FACTURE_STALE_LINK",
+            sale_id,
+            {
+                "ClientVersements": versements,
+                "ClientCommands": commands,
+                "VersementOperations": operations,
+                "ClientPayments": payments,
+                "MoneyTransactions": money_transactions,
+                "ClientWalletTransactions": wallet_transactions,
+            },
+            document_number=f"F-{sale_id}",
+            client_id=client_id,
+            deleted_by_user_id=deleted_by_user_id,
+            reason="release_stale_sale_references",
+            metadata={
+                "mode": "stale_link_release",
+                "visual_trace_policy": "clear_active_orphan_links",
+            },
+        )
+
+        if money_transactions:
+            money_ids = [int(row["id"]) for row in money_transactions if row.get("id")]
+            if money_ids:
+                placeholders = ", ".join(["%s"] * len(money_ids))
+                cursor.execute(
+                    f"DELETE FROM MoneyTransactions WHERE id IN ({placeholders})",
+                    tuple(money_ids),
+                )
+        cursor.execute("""
+            UPDATE ClientCommands
+            SET linked_sale_id = NULL,
+                updated_at = NOW()
+            WHERE linked_sale_id = %s
+        """, (sale_id,))
+        cursor.execute("""
+            UPDATE ClientVersementItems
+            SET sale_item_id = NULL,
+                updated_at = NOW()
+            WHERE sale_item_id IN (
+                SELECT id
+                FROM SaleItems
+                WHERE sale_id = %s
+            )
+        """, (sale_id,))
+        cursor.execute("""
+            UPDATE VersementOperations
+            SET sale_id = NULL,
+                updated_at = NOW()
+            WHERE sale_id = %s
+        """, (sale_id,))
+        cursor.execute("""
+            UPDATE ClientVersements
+            SET linked_sale_id = NULL,
+                status = CASE WHEN status = 'INVOICED' THEN 'PAID' ELSE status END,
+                invoiced_at = NULL,
+                updated_at = NOW()
+            WHERE linked_sale_id = %s
+        """, (sale_id,))
+        cursor.execute("DELETE FROM ClientPayments WHERE sale_id = %s", (sale_id,))
+        cursor.execute("DELETE FROM SaleItems WHERE sale_id = %s", (sale_id,))
+        cursor.execute(
+            "DELETE FROM ClientWalletTransactions WHERE description LIKE %s AND transaction_type = 'DEPOSIT'",
+            (f"ACOMPTE_VENTE|%Vente #{sale_id}%",),
+        )
+        logger.warning("Released stale active references for missing sale #%s.", sale_id)
+        return True
+
     def create_sale_transaction(self, client_id, items, discount, paid_amount):
         conn = None
         try:
@@ -345,9 +491,17 @@ class SaleWriter:
             conn.start_transaction()
             cursor = conn.cursor(dictionary=True)
 
+            try:
+                deleted_by_user_id = int(active_user_id.get() or 0) or None
+            except (TypeError, ValueError):
+                deleted_by_user_id = None
+
             cursor.execute("SELECT * FROM Sales WHERE id = %s FOR UPDATE", (sale_id,))
             sale_info = cursor.fetchone()
             if not sale_info:
+                if self._release_stale_sale_references(cursor, sale_id, deleted_by_user_id):
+                    conn.commit()
+                    return True
                 conn.rollback()
                 return False
             client_id   = sale_info['client_id']
@@ -406,10 +560,6 @@ class SaleWriter:
                 if source_versement:
                     source_versement_id = source_versement.get("id")
 
-            try:
-                deleted_by_user_id = int(active_user_id.get() or 0) or None
-            except (TypeError, ValueError):
-                deleted_by_user_id = None
             document_number = (
                 sale_info.get("facture_number")
                 or sale_info.get("invoice_number")
