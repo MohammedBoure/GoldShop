@@ -723,6 +723,7 @@ class PrinterSettingsLogicTests(unittest.TestCase):
     def test_pdf_widgets_map_invoice_and_versement_display_settings(self):
         view = SimpleNamespace(
             pdf_config={},
+            cmb_printer=combo_widget("Office PDF"),
             cmb_page_size=combo_widget("A4"),
             spin_margin=value_widget(9),
             lbl_logo_path=text_widget("Aucun logo"),
@@ -779,6 +780,60 @@ class PrinterSettingsLogicTests(unittest.TestCase):
         self.assertEqual(view.pdf_config["colors"]["header_bg"], "#fef3c7")
         self.assertFalse(view.pdf_config["display"]["show_history"])
         self.assertEqual(view.pdf_config["codes"]["invoice_barcode_mode"], "Texte")
+        self.assertEqual(view.pdf_config["printer_name"], "Office PDF")
+
+    def test_pdf_printer_list_refreshes_detected_printers(self):
+        class ComboStore:
+            def __init__(self):
+                self.items = []
+                self.current_text = ""
+
+            def currentText(self):
+                return self.current_text
+
+            def blockSignals(self, _blocked):
+                pass
+
+            def clear(self):
+                self.items = []
+                self.current_text = ""
+
+            def addItem(self, item):
+                self.items.append(item)
+
+            def addItems(self, items):
+                self.items.extend(items)
+
+            def findText(self, text):
+                try:
+                    return self.items.index(text)
+                except ValueError:
+                    return -1
+
+            def setCurrentText(self, text):
+                self.current_text = text
+
+        class LabelStore:
+            def __init__(self):
+                self.text = ""
+
+            def setText(self, text):
+                self.text = text
+
+        view = SimpleNamespace(
+            pdf_config={"printer_name": "Old PDF"},
+            cmb_printer=ComboStore(),
+            lbl_printer_status=LabelStore(),
+            get_system_printers=lambda: ["Office PDF", "Laser"],
+        )
+        view._set_combo_text = MethodType(PdfPrinterTab._set_combo_text, view)
+        view._update_printer_status = MethodType(PdfPrinterTab._update_printer_status, view)
+
+        PdfPrinterTab.refresh_printer_list(view, "Office PDF")
+
+        self.assertEqual(view.cmb_printer.items, ["", "Office PDF", "Laser"])
+        self.assertEqual(view.cmb_printer.currentText(), "Office PDF")
+        self.assertEqual(view.lbl_printer_status.text, "Imprimante selectionnee disponible.")
 
     def test_thermal_runtime_config_uses_active_theme_values(self):
         original_cwd = os.getcwd()

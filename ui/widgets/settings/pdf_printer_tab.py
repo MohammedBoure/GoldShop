@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QSize, QByteArray, QBuffer
 from PySide6.QtGui import QPixmap, QPainter, QTextDocument, QColor, QImage
+from PySide6.QtPrintSupport import QPrinterInfo
 
 from ui.tools.invoice_generator import PdfHelper
 
@@ -90,6 +91,7 @@ class PdfPrinterTab(QWidget):
         
         self.pdf_config = self.config.setdefault("pdf_config", {
             "active_theme": "Default",
+            "printer_name": "",
             "page_size": "A5", "margin_mm": 8,
             "fonts": {"shop_name": 22, "doc_title": 18, "normal": 12, "table_header": 12, "qr_text": 10},
             "colors": {
@@ -131,6 +133,54 @@ class PdfPrinterTab(QWidget):
         self.pdf_config["active_theme"] = active_theme
         self._apply_theme_to_config(themes[active_theme])
         self._loading_theme = False
+
+    def get_system_printers(self):
+        try:
+            names = QPrinterInfo.availablePrinterNames()
+        except Exception:
+            return []
+        clean_names = []
+        for name in names:
+            text = str(name or "").strip()
+            if text and text not in clean_names:
+                clean_names.append(text)
+        return clean_names
+
+    def refresh_printer_list(self, preferred_name=None):
+        if not hasattr(self, "cmb_printer"):
+            return
+
+        printers = self.get_system_printers()
+        selected = str(
+            preferred_name
+            if preferred_name is not None
+            else self.cmb_printer.currentText() or self.pdf_config.get("printer_name", "")
+        ).strip()
+
+        self.cmb_printer.blockSignals(True)
+        self.cmb_printer.clear()
+        self.cmb_printer.addItem("")
+        self.cmb_printer.addItems(printers)
+        if selected:
+            self._set_combo_text(self.cmb_printer, selected)
+        self.cmb_printer.blockSignals(False)
+        self._update_printer_status(printers)
+
+    def _update_printer_status(self, printers=None):
+        if not hasattr(self, "lbl_printer_status"):
+            return
+
+        printers = printers if printers is not None else self.get_system_printers()
+        selected = self.cmb_printer.currentText().strip()
+        if not printers:
+            message = "Aucune imprimante detectee pour le moment."
+        elif not selected:
+            message = f"{len(printers)} imprimante(s) detectee(s). Selectionnez celle a tester plus tard."
+        elif selected in printers:
+            message = "Imprimante selectionnee disponible."
+        else:
+            message = "Imprimante enregistree, mais non detectee actuellement."
+        self.lbl_printer_status.setText(message)
 
     def _theme_from_config(self, source):
         return {
@@ -201,8 +251,24 @@ class PdfPrinterTab(QWidget):
         f_theme.addRow(theme_buttons)
         form_layout.addWidget(grp_theme)
 
-        # 1. Format & Marges
-        grp_format = QGroupBox("1. Format & Marges & Logo")
+        grp_printer = QGroupBox("1. Imprimante PDF")
+        f_printer = QFormLayout(grp_printer)
+        self.cmb_printer = QComboBox()
+        self.btn_refresh_printers = QPushButton("Actualiser")
+        self.btn_refresh_printers.clicked.connect(self.refresh_printer_list)
+        h_printer = QHBoxLayout()
+        h_printer.addWidget(self.cmb_printer, 1)
+        h_printer.addWidget(self.btn_refresh_printers)
+        self.lbl_printer_status = QLabel()
+        self.lbl_printer_status.setStyleSheet("color: #666; font-size: 10px;")
+        self.refresh_printer_list(self.pdf_config.get("printer_name", ""))
+        self.cmb_printer.currentTextChanged.connect(lambda _text: self._update_printer_status())
+        f_printer.addRow("Selection:", h_printer)
+        f_printer.addRow("", self.lbl_printer_status)
+        form_layout.addWidget(grp_printer)
+
+        # 2. Format & Marges
+        grp_format = QGroupBox("2. Format & Marges & Logo")
         f_format = QFormLayout(grp_format)
         self.cmb_page_size = QComboBox(); self.cmb_page_size.addItems(["A4", "A5", "A6"]); self.cmb_page_size.setCurrentText(self.pdf_config.get("page_size", "A5"))
         self.spin_margin = QSpinBox(); self.spin_margin.setRange(0, 50); self.spin_margin.setValue(self.pdf_config.get("margin_mm", 8))
@@ -212,8 +278,8 @@ class PdfPrinterTab(QWidget):
         f_format.addRow("Format Papier:", self.cmb_page_size); f_format.addRow("Marges réelles (mm):", self.spin_margin); f_format.addRow("Logo:", h_logo); f_format.addRow("", self.lbl_logo_path)
         form_layout.addWidget(grp_format)
 
-        # 2. Tailles & Polices
-        grp_fonts = QGroupBox("2. Tailles & Polices (px)")
+        # 3. Tailles & Polices
+        grp_fonts = QGroupBox("3. Tailles & Polices (px)")
         f_fonts = QFormLayout(grp_fonts)
         fonts = self.pdf_config.setdefault("fonts", {})
         self.spin_f_shop = QSpinBox(); self.spin_f_shop.setRange(10, 50); self.spin_f_shop.setValue(fonts.get("shop_name", 22))
@@ -224,8 +290,8 @@ class PdfPrinterTab(QWidget):
         f_fonts.addRow("Texte Général:", self.spin_f_norm); f_fonts.addRow("Entête du Tableau:", self.spin_f_th)
         form_layout.addWidget(grp_fonts)
 
-        # 3. QR Code & Codes
-        grp_qr = QGroupBox("3. QR Code (Sous le nom du magasin)")
+        # 4. QR Code & Codes
+        grp_qr = QGroupBox("4. QR Code (Sous le nom du magasin)")
         f_qr = QFormLayout(grp_qr)
         codes = self.pdf_config.setdefault("codes", {})
         self.chk_show_qr = QCheckBox("Activer le QR Code"); self.chk_show_qr.setChecked(codes.get("show_qr", True))
@@ -237,8 +303,8 @@ class PdfPrinterTab(QWidget):
         f_qr.addRow("Taille QR:", self.spin_qr_size); f_qr.addRow("Taille Texte QR:", self.spin_f_qr)
         form_layout.addWidget(grp_qr)
 
-        # 4. Affichage & Tableau
-        grp_disp = QGroupBox("4. Tableau, Poids & Affichage")
+        # 5. Affichage & Tableau
+        grp_disp = QGroupBox("5. Tableau, Poids & Affichage")
         f_disp = QFormLayout(grp_disp)
         disp = self.pdf_config["display"]
         
@@ -270,8 +336,8 @@ class PdfPrinterTab(QWidget):
         f_disp.addRow("", self.chk_rc); f_disp.addRow("", self.chk_hist); f_disp.addRow("", self.chk_weight)
         form_layout.addWidget(grp_disp)
 
-        # 5. Couleurs
-        grp_colors = QGroupBox("5. Couleurs")
+        # 6. Couleurs
+        grp_colors = QGroupBox("6. Couleurs")
         v_colors = QVBoxLayout(grp_colors)
         h_colors = QHBoxLayout()
         h_header_colors = QHBoxLayout()
@@ -290,8 +356,8 @@ class PdfPrinterTab(QWidget):
         v_colors.addLayout(h_header_colors)
         form_layout.addWidget(grp_colors)
 
-        # 6. Textes & Mentions
-        grp_texts = QGroupBox("6. Textes & Mentions")
+        # 7. Textes & Mentions
+        grp_texts = QGroupBox("7. Textes & Mentions")
         f_texts = QFormLayout(grp_texts)
         texts = self.pdf_config.setdefault("texts", {})
         
@@ -362,6 +428,8 @@ class PdfPrinterTab(QWidget):
         btn.setStyleSheet(f"background-color: {color}; border: 1px solid #777; height: 25px;")
 
     def _write_widgets_to_config(self):
+        if hasattr(self, "cmb_printer"):
+            self.pdf_config["printer_name"] = self.cmb_printer.currentText().strip()
         self.pdf_config["page_size"] = self.cmb_page_size.currentText()
         self.pdf_config["margin_mm"] = self.spin_margin.value()
 
@@ -431,6 +499,7 @@ class PdfPrinterTab(QWidget):
         theme = PdfHelper.normalize_pdf_config(theme or {})
         self._loading_theme = True
         try:
+            self.refresh_printer_list(theme.get("printer_name", ""))
             self._set_combo_text(self.cmb_page_size, theme.get("page_size", "A5"))
             self.spin_margin.setValue(int(theme.get("margin_mm", 8)))
 

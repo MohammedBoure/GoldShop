@@ -99,6 +99,7 @@ class PdfHelper:
     @staticmethod
     def default_pdf_config():
         return {
+            "printer_name": "",
             "page_size": "A5", "margin_mm": 8,
             "fonts": {"shop_name": 22, "doc_title": 18, "normal": 12, "table_header": 12, "qr_text": 10},
             "colors": {
