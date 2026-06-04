@@ -3,6 +3,7 @@ import logging
 import math
 from typing import Dict, Optional
 
+from ..deletion_archive import archive_operational_deletion
 from ..system_logger import active_user_id
 
 
@@ -27,15 +28,43 @@ class ClientPaymentDeletionMixin:
                 logging.warning(f"Rejected deletion of consumed free payment {payment_id}.")
                 return False
 
+            sale_snapshot = None
+            if sale_id:
+                cursor.execute("SELECT * FROM Sales WHERE id = %s FOR UPDATE", (sale_id,))
+                sale_snapshot = cursor.fetchone()
+
+            cursor.execute("""
+                SELECT *
+                FROM MoneyTransactions
+                WHERE related_payment_id = %s
+                ORDER BY id
+            """, (payment_id,))
+            linked_cash_transactions = cursor.fetchall() or []
+            try:
+                deleted_by_user_id = int(active_user_id.get() or 0) or payment.get('user_id')
+            except (TypeError, ValueError):
+                deleted_by_user_id = payment.get('user_id')
+            archive_operational_deletion(
+                cursor,
+                "CLIENT_PAYMENT",
+                payment_id,
+                {
+                    "ClientPayments": [payment],
+                    "MoneyTransactions": linked_cash_transactions,
+                    "Sales": [sale_snapshot] if sale_snapshot else [],
+                },
+                document_number=payment.get('receipt_number') or f"PAY-{payment_id}",
+                client_id=payment.get('client_id'),
+                deleted_by_user_id=deleted_by_user_id,
+                reason="delete_payment",
+                metadata={
+                    "mode": "archived_hard_delete",
+                    "visual_trace_policy": "remove_active_rows",
+                },
+            )
+
             source_payment_id = int(payment.get('source_payment_id') or 0)
-            cash_refund_count = self._reverse_linked_cash_transactions(cursor, payment)
-            if sale_id and source_payment_id <= 0 and cash_refund_count == 0:
-                if not self._record_manual_legacy_refund(cursor, payment, manual_refund):
-                    conn.rollback()
-                    logging.warning(
-                        f"Rejected deletion of sale payment {payment_id} without a linked cash movement."
-                    )
-                    return False
+            self._delete_linked_cash_transactions(cursor, payment)
             
             # 2. إذا كانت الدفعة مرتبطة بفاتورة مبيعات
             if sale_id:
@@ -186,6 +215,15 @@ class ClientPaymentDeletionMixin:
             VALUES (%s, 'Payments', 'LEGACY_PAYMENT_REFUND', %s, '127.0.0.1', NOW())
         """, (operator_id, json.dumps(details, ensure_ascii=False, default=str)))
         return True
+
+    @staticmethod
+    def _delete_linked_cash_transactions(cursor, payment: Dict) -> int:
+        payment_id = payment['id']
+        cursor.execute(
+            "DELETE FROM MoneyTransactions WHERE related_payment_id = %s",
+            (payment_id,),
+        )
+        return int(cursor.rowcount or 0)
 
     @staticmethod
     def _reverse_linked_cash_transactions(cursor, payment: Dict) -> int:

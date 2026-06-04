@@ -365,16 +365,16 @@ class SaleWriterExtendedTests(unittest.TestCase):
         self.assertTrue(conn.closed)
 
     @patch("database.sales_manager.sale_writer.ensure_versement_operation", return_value=42)
-    def test_delete_paid_customer_sale_refunds_and_releases_source_without_free_deposit(self, ensure):
+    def test_delete_paid_customer_sale_archives_and_releases_source_without_visible_refund(self, ensure):
         cursor = ScriptedCursor(
             responses=[
-                {"client_id": 2, "paid_amount": 80},
+                {"id": 5, "client_id": 2, "paid_amount": 80},
                 [{"inventory_id": 7, "sold_weight": 2, "sold_price": 100}],
+                [],
+                [{"id": 44, "location_id": 4, "currency_id": 1, "amount": 80, "session_id": 6}],
+                [],
+                [],
                 {"weight": 2, "selling_price": 100},
-                [],
-                [],
-                [{"location_id": 4, "currency_id": 1, "amount": 80, "session_id": 6}],
-                {"id": 10},
                 [],
                 [{"source_payment_id": 17, "amount": 30}],
                 [],
@@ -392,7 +392,9 @@ class SaleWriterExtendedTests(unittest.TestCase):
         self.assertTrue(writer.delete_sale(5))
 
         queries = [query for query, _params in cursor.executed]
-        self.assertTrue(any("'REFUND'" in query for query in queries))
+        self.assertFalse(any("'REFUND'" in query for query in queries))
+        self.assertTrue(any("OperationalDeletionArchive" in query for query in queries))
+        self.assertTrue(any("DELETE FROM MoneyTransactions" in query for query in queries))
         self.assertFalse(any("payment_type = 'VERSEMENT_LIBRE'" in query for query in queries))
         self.assertFalse(any("Transfert vers Versement Libre" in query for query in queries))
         self.assertFalse(

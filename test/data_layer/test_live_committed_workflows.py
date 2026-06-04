@@ -478,6 +478,13 @@ class LiveLegacyPaymentRegularizationTests(unittest.TestCase):
             like_marker = f"%{self.marker}%"
             cursor.execute("DELETE FROM SystemLogs WHERE details LIKE %s", (like_marker,))
             cursor.execute("DELETE FROM MoneyTransactions WHERE description LIKE %s", (like_marker,))
+            cursor.execute(
+                """
+                DELETE FROM OperationalDeletionArchive
+                WHERE payload_json LIKE %s OR metadata_json LIKE %s OR reason LIKE %s
+                """,
+                (like_marker, like_marker, like_marker),
+            )
             self._delete_ids(cursor, "ClientPayments", self.payment_ids)
             self._delete_ids(cursor, "Sales", self.sale_ids)
             self._delete_ids(cursor, "Clients", self.client_ids)
@@ -505,6 +512,18 @@ class LiveLegacyPaymentRegularizationTests(unittest.TestCase):
             cursor = connection.cursor(dictionary=True)
             cursor.execute(query, params)
             return cursor.fetchall()
+
+    def _read_payment_archive(self, payment_id):
+        return self._read_one(
+            """
+                SELECT entity_type, entity_id, client_id, payload_json, restore_status
+                FROM OperationalDeletionArchive
+                WHERE entity_type = 'CLIENT_PAYMENT' AND entity_id = %s
+                ORDER BY id DESC
+                LIMIT 1
+            """,
+            (payment_id,),
+        )
 
     def _reference_id(self, table, where_clause):
         row = self._read_one(f"SELECT id FROM {table} WHERE {where_clause} LIMIT 1")
@@ -603,27 +622,29 @@ class LiveLegacyPaymentRegularizationTests(unittest.TestCase):
         finally:
             active_user_id.reset(token)
 
-    def test_unlinked_legacy_sale_payment_is_refused_without_any_mutation(self):
+    def test_unlinked_legacy_sale_payment_is_archived_without_visible_refund(self):
         sale_id, (payment_id,) = self._create_legacy_sale([(30, 3)])
-        before = self._read_one(
-            "SELECT paid_amount, paid_weight, payment_status FROM Sales WHERE id = %s",
+
+        self.assertTrue(ClientPaymentManager(self.db).delete_payment(payment_id))
+
+        sale = self._read_one(
+            "SELECT paid_amount, paid_weight, remaining_weight, payment_status FROM Sales WHERE id = %s",
             (sale_id,),
         )
-
-        self.assertFalse(ClientPaymentManager(self.db).delete_payment(payment_id))
-
-        after = self._read_one(
-            "SELECT paid_amount, paid_weight, payment_status FROM Sales WHERE id = %s",
-            (sale_id,),
-        )
-        self.assertEqual(after, before)
-        self.assertIsNotNone(self._read_one("SELECT id FROM ClientPayments WHERE id = %s", (payment_id,)))
+        self.assertEqual(float(sale["paid_amount"]), 0.0)
+        self.assertEqual(float(sale["paid_weight"]), 0.0)
+        self.assertEqual(float(sale["remaining_weight"]), 10.0)
+        self.assertEqual(sale["payment_status"], "Unpaid")
+        self.assertIsNone(self._read_one("SELECT id FROM ClientPayments WHERE id = %s", (payment_id,)))
         self.assertEqual(
             self._read_all("SELECT id FROM MoneyTransactions WHERE related_sale_id = %s", (sale_id,)),
             [],
         )
+        archive = self._read_payment_archive(payment_id)
+        self.assertIsNotNone(archive)
+        self.assertEqual(archive["restore_status"], "AVAILABLE")
 
-    def test_admin_regularization_persists_refund_audit_and_recalculates_sale(self):
+    def test_admin_delete_archives_legacy_payment_and_recalculates_sale(self):
         admin_id = self._create_operator()
         location_id = self._create_location()
         sale_id, (payment_id,) = self._create_legacy_sale([(30, 3)])
@@ -642,44 +663,27 @@ class LiveLegacyPaymentRegularizationTests(unittest.TestCase):
         self.assertEqual(float(sale["remaining_weight"]), 10.0)
         self.assertEqual(sale["payment_status"], "Unpaid")
 
-        refund = self._read_one(
-            """
-                SELECT amount, transaction_type, description, related_payment_id,
-                       related_sale_id, location_id, user_id
-                FROM MoneyTransactions
-                WHERE description LIKE %s
-            """,
-            (f"%{self.marker}%",),
+        self.assertEqual(
+            self._read_all("SELECT id FROM MoneyTransactions WHERE description LIKE %s", (f"%{self.marker}%",)),
+            [],
         )
-        self.assertEqual(float(refund["amount"]), -30.0)
-        self.assertEqual(refund["transaction_type"], "REFUND")
-        self.assertIsNone(refund["related_payment_id"])
-        self.assertEqual(refund["related_sale_id"], sale_id)
-        self.assertEqual(refund["location_id"], location_id)
-        self.assertEqual(refund["user_id"], admin_id)
-        self.assertIn(str(payment_id), refund["description"])
-
-        audit = self._read_one(
-            """
-                SELECT user_id, details
-                FROM SystemLogs
-                WHERE action = 'LEGACY_PAYMENT_REFUND' AND details LIKE %s
-            """,
-            (f"%{self.marker}%",),
+        self.assertEqual(
+            self._read_all(
+                "SELECT id FROM SystemLogs WHERE action = 'LEGACY_PAYMENT_REFUND' AND details LIKE %s",
+                (f"%{self.marker}%",),
+            ),
+            [],
         )
-        details = json.loads(audit["details"])
-        self.assertEqual(audit["user_id"], admin_id)
-        self.assertEqual(details["payment_id"], payment_id)
-        self.assertEqual(details["sale_id"], sale_id)
-        self.assertEqual(details["operator_id"], admin_id)
-        self.assertEqual(details["reason"], self._refund_request(location_id)["reason"])
+        archive = self._read_payment_archive(payment_id)
+        self.assertIsNotNone(archive)
+        self.assertEqual(archive["entity_id"], payment_id)
 
-    def test_unprivileged_operator_cannot_regularize_unlinked_sale_payment(self):
+    def test_unprivileged_operator_can_archive_delete_unlinked_sale_payment(self):
         sales_user_id = self._create_operator(role="Sales")
         location_id = self._create_location()
         sale_id, (payment_id,) = self._create_legacy_sale([(30, 3)])
 
-        self.assertFalse(
+        self.assertTrue(
             self._delete_as(sales_user_id, payment_id, self._refund_request(location_id))
         )
 
@@ -687,20 +691,21 @@ class LiveLegacyPaymentRegularizationTests(unittest.TestCase):
             "SELECT paid_amount, payment_status FROM Sales WHERE id = %s",
             (sale_id,),
         )
-        self.assertEqual(float(sale["paid_amount"]), 30.0)
-        self.assertEqual(sale["payment_status"], "Partial")
-        self.assertIsNotNone(self._read_one("SELECT id FROM ClientPayments WHERE id = %s", (payment_id,)))
+        self.assertEqual(float(sale["paid_amount"]), 0.0)
+        self.assertEqual(sale["payment_status"], "Unpaid")
+        self.assertIsNone(self._read_one("SELECT id FROM ClientPayments WHERE id = %s", (payment_id,)))
         self.assertEqual(
             self._read_all("SELECT id FROM MoneyTransactions WHERE description LIKE %s", (f"%{self.marker}%",)),
             [],
         )
+        self.assertIsNotNone(self._read_payment_archive(payment_id))
 
-    def test_inactive_location_cannot_be_used_for_legacy_regularization(self):
+    def test_inactive_location_is_ignored_for_archive_delete(self):
         admin_id = self._create_operator()
         inactive_location_id = self._create_location(is_active=False)
         sale_id, (payment_id,) = self._create_legacy_sale([(30, 3)])
 
-        self.assertFalse(
+        self.assertTrue(
             self._delete_as(admin_id, payment_id, self._refund_request(inactive_location_id))
         )
 
@@ -708,54 +713,43 @@ class LiveLegacyPaymentRegularizationTests(unittest.TestCase):
             "SELECT paid_amount, payment_status FROM Sales WHERE id = %s",
             (sale_id,),
         )
-        self.assertEqual(float(sale["paid_amount"]), 30.0)
-        self.assertEqual(sale["payment_status"], "Partial")
-        self.assertIsNotNone(self._read_one("SELECT id FROM ClientPayments WHERE id = %s", (payment_id,)))
+        self.assertEqual(float(sale["paid_amount"]), 0.0)
+        self.assertEqual(sale["payment_status"], "Unpaid")
+        self.assertIsNone(self._read_one("SELECT id FROM ClientPayments WHERE id = %s", (payment_id,)))
         self.assertEqual(
             self._read_all("SELECT id FROM MoneyTransactions WHERE description LIKE %s", (f"%{self.marker}%",)),
             [],
         )
+        self.assertIsNotNone(self._read_payment_archive(payment_id))
 
-    def test_regularization_rolls_back_if_cash_or_audit_insert_fails(self):
-        for rejected_fragment in ("INSERT INTO MoneyTransactions", "INSERT INTO SystemLogs"):
-            with self.subTest(rejected_fragment=rejected_fragment):
-                admin_id = self._create_operator()
-                location_id = self._create_location()
-                sale_id, (payment_id,) = self._create_legacy_sale([(30, 3)])
-                failing_db = FailingCommittedDatabase(rejected_fragment)
+    def test_archive_delete_rolls_back_if_archive_insert_fails(self):
+        admin_id = self._create_operator()
+        location_id = self._create_location()
+        sale_id, (payment_id,) = self._create_legacy_sale([(30, 3)])
+        failing_db = FailingCommittedDatabase("INSERT INTO OperationalDeletionArchive")
 
-                self.assertFalse(
-                    self._delete_as(
-                        admin_id,
-                        payment_id,
-                        self._refund_request(location_id),
-                        db=failing_db,
-                    )
-                )
+        self.assertFalse(
+            self._delete_as(
+                admin_id,
+                payment_id,
+                self._refund_request(location_id),
+                db=failing_db,
+            )
+        )
 
-                sale = self._read_one(
-                    "SELECT paid_amount, paid_weight, payment_status FROM Sales WHERE id = %s",
-                    (sale_id,),
-                )
-                self.assertEqual(float(sale["paid_amount"]), 30.0)
-                self.assertEqual(float(sale["paid_weight"]), 3.0)
-                self.assertEqual(sale["payment_status"], "Partial")
-                self.assertIsNotNone(
-                    self._read_one("SELECT id FROM ClientPayments WHERE id = %s", (payment_id,))
-                )
-                self.assertEqual(
-                    self._read_all("SELECT id FROM MoneyTransactions WHERE related_sale_id = %s", (sale_id,)),
-                    [],
-                )
-                self.assertEqual(
-                    self._read_all(
-                        "SELECT id FROM SystemLogs WHERE action = 'LEGACY_PAYMENT_REFUND' AND details LIKE %s",
-                        (f"%{self.marker}%",),
-                    ),
-                    [],
-                )
+        sale = self._read_one(
+            "SELECT paid_amount, paid_weight, payment_status FROM Sales WHERE id = %s",
+            (sale_id,),
+        )
+        self.assertEqual(float(sale["paid_amount"]), 30.0)
+        self.assertEqual(float(sale["paid_weight"]), 3.0)
+        self.assertEqual(sale["payment_status"], "Partial")
+        self.assertIsNotNone(
+            self._read_one("SELECT id FROM ClientPayments WHERE id = %s", (payment_id,))
+        )
+        self.assertIsNone(self._read_payment_archive(payment_id))
 
-    def test_regularizing_one_of_multiple_payments_leaves_other_balance_intact(self):
+    def test_archive_deleting_one_of_multiple_payments_leaves_other_balance_intact(self):
         admin_id = self._create_operator()
         location_id = self._create_location()
         sale_id, payment_ids = self._create_legacy_sale([(30, 3), (20, 2)])
@@ -784,7 +778,8 @@ class LiveLegacyPaymentRegularizationTests(unittest.TestCase):
             "SELECT amount FROM MoneyTransactions WHERE description LIKE %s",
             (f"%{self.marker}%",),
         )
-        self.assertEqual([float(row["amount"]) for row in refunds], [-30.0])
+        self.assertEqual(refunds, [])
+        self.assertIsNotNone(self._read_payment_archive(deleted_id))
 
 
 if __name__ == "__main__":

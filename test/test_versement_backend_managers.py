@@ -196,6 +196,91 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertEqual(conn.commits, 1)
         self.assertEqual(conn.rollbacks, 0)
 
+    def test_delete_versement_payment_archives_and_removes_active_rows(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "id": 77,
+                    "versement_id": 41,
+                    "amount": 200,
+                    "amount_base": 200,
+                    "currency_id": 1,
+                    "paid_weight": 0,
+                    "source_type": "CASH",
+                    "source_free_versement_id": None,
+                    "source_client_payment_id": None,
+                    "legacy_client_payment_id": None,
+                    "money_transaction_id": 55,
+                    "notes": "cash",
+                    "user_id": 4,
+                    "versement_client_id": 9,
+                    "versement_type": "VERSEMENT_PRODUIT",
+                    "versement_status": "PAID",
+                    "versement_total_amount": 800,
+                    "versement_paid_amount": 800,
+                    "versement_used_amount": 0,
+                    "versement_total_weight": 0,
+                    "versement_paid_weight": 0,
+                    "linked_sale_id": None,
+                },
+                [{"id": 55, "amount": 200, "related_client_versement_payment_id": 77}],
+                {"id": 41, "client_id": 9, "versement_number": "V-000041"},
+                [],
+                [],
+                [],
+                [],
+            ]
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        self.assertTrue(manager.delete_versement_payment(77, user_id=4, reason="Erreur"))
+
+        queries = self._queries(cursor)
+        self.assertIn("OperationalDeletionArchive", queries)
+        self.assertIn("DELETE FROM MoneyTransactions", queries)
+        self.assertIn("DELETE FROM ClientVersementPayments", queries)
+        self.assertNotIn("INSERT INTO ClientVersementPayments", queries)
+        self.assertNotIn("INSERT INTO MoneyTransactions", queries)
+        self.assertEqual(conn.commits, 1)
+
+    def test_delete_versement_archives_document_and_removes_active_rows(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "id": 41,
+                    "client_id": 9,
+                    "versement_number": "V-000041",
+                    "versement_type": "VERSEMENT_PRODUIT",
+                    "status": "OPEN",
+                    "used_amount": 0,
+                    "linked_sale_id": None,
+                    "user_id": 4,
+                },
+                [],
+                [{"id": 5, "inventory_id": 12, "paid_weight": 2}],
+                [{"id": 77, "amount": 200, "amount_base": 200, "paid_weight": 2}],
+                [{"id": 55, "related_client_versement_id": 41}],
+                [],
+                [],
+                [],
+                [],
+            ]
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        self.assertTrue(manager.delete_versement(41, user_id=4, reason="Annulation"))
+
+        queries = self._queries(cursor)
+        self.assertIn("OperationalDeletionArchive", queries)
+        self.assertIn("DELETE FROM MoneyTransactions", queries)
+        self.assertIn("DELETE FROM ClientVersements", queries)
+        self.assertIn("UPDATE Inventory", queries)
+        self.assertNotIn("INSERT INTO MoneyTransactions", queries)
+        self.assertNotIn("INSERT INTO ClientVersementPayments", queries)
+        self.assertEqual(conn.commits, 1)
+
     def test_reverse_orphan_invoiced_versement_payment_without_cashbox_refund(self):
         cursor = ScriptedCursor(
             responses=[

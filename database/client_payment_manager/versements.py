@@ -3,6 +3,7 @@ import logging
 from decimal import Decimal
 from typing import Dict, List, Optional
 
+from ..deletion_archive import archive_operational_deletion
 from .operations import ensure_versement_number, normalize_document_number
 from .operations import VERSEMENT_LIBRE, VERSEMENT_PRODUIT
 
@@ -313,6 +314,248 @@ class ClientVersementWorkflowMixin:
             )
             logger.exception("reverse_versement_payment traceback")
             return None
+        finally:
+            if conn:
+                conn.close()
+
+    def delete_versement_payment(self, versement_payment_id: int,
+                                 user_id: Optional[int] = None,
+                                 reason: str = "") -> bool:
+        """Remove one internal versement payment from active records after archiving it."""
+        payment_id = self._positive_payment_id(versement_payment_id)
+        if not payment_id:
+            return False
+
+        conn = None
+        try:
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+
+            payment = self._load_versement_payment_for_reversal(cursor, payment_id)
+            blocker = self._versement_payment_reversal_blocker(payment)
+            if blocker:
+                conn.rollback()
+                _log_versement_workflow_event(
+                    "warning",
+                    "delete_versement_payment rejected",
+                    payment_id=payment_id,
+                    blocker=blocker,
+                    payment=self._versement_payment_reversal_snapshot(payment),
+                )
+                return False
+
+            amount_dec = self._money(payment.get("amount_base") or payment.get("amount"))
+            paid_weight_dec = self._weight(payment.get("paid_weight"))
+            if amount_dec <= 0 and paid_weight_dec <= 0:
+                conn.rollback()
+                return False
+
+            versement_type = str(payment.get("versement_type") or "").upper()
+            if versement_type == VERSEMENT_LIBRE and not self._free_versement_can_release(
+                payment,
+                amount_dec,
+            ):
+                conn.rollback()
+                return False
+
+            money_transaction_id = self._positive_payment_id(payment.get("money_transaction_id")) or 0
+            cursor.execute("""
+                SELECT *
+                FROM MoneyTransactions
+                WHERE related_client_versement_payment_id = %s
+                   OR id = %s
+                ORDER BY id
+            """, (payment_id, money_transaction_id))
+            money_transactions = cursor.fetchall() or []
+
+            cursor.execute(
+                "SELECT * FROM ClientVersements WHERE id = %s FOR UPDATE",
+                (payment.get("versement_id"),),
+            )
+            versement = cursor.fetchone()
+            archive_operational_deletion(
+                cursor,
+                "CLIENT_VERSEMENT_PAYMENT",
+                payment_id,
+                {
+                    "ClientVersementPayments": [payment],
+                    "MoneyTransactions": money_transactions,
+                    "ClientVersements": [versement] if versement else [],
+                },
+                document_number=(versement or {}).get("versement_number") or f"CVP-{payment_id}",
+                client_id=payment.get("versement_client_id"),
+                deleted_by_user_id=user_id or payment.get("user_id"),
+                reason=reason or "delete_versement_payment",
+                metadata={
+                    "mode": "archived_hard_delete",
+                    "visual_trace_policy": "remove_active_rows",
+                },
+            )
+
+            if not self._release_versement_payment_source(cursor, payment, amount_dec):
+                conn.rollback()
+                return False
+
+            self._apply_versement_payment_reversal_totals(
+                cursor,
+                payment,
+                amount_dec,
+                paid_weight_dec,
+            )
+            if paid_weight_dec > 0 and versement_type != VERSEMENT_LIBRE:
+                self._release_versement_item_weight(cursor, payment, paid_weight_dec)
+
+            money_ids = [int(row["id"]) for row in money_transactions if row.get("id")]
+            if money_ids:
+                placeholders = ", ".join(["%s"] * len(money_ids))
+                cursor.execute(
+                    f"DELETE FROM MoneyTransactions WHERE id IN ({placeholders})",
+                    tuple(money_ids),
+                )
+            cursor.execute("DELETE FROM ClientVersementPayments WHERE id = %s", (payment_id,))
+
+            conn.commit()
+            return True
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            _log_versement_workflow_event(
+                "error",
+                "delete_versement_payment failed",
+                payment_id=payment_id,
+                error=str(exc),
+            )
+            logger.exception("delete_versement_payment traceback")
+            return False
+        finally:
+            if conn:
+                conn.close()
+
+    def delete_versement(self, versement_id: int,
+                         user_id: Optional[int] = None,
+                         reason: str = "") -> bool:
+        """Remove a top-level versement from active records after archiving it."""
+        versement_id = self._positive_payment_id(versement_id)
+        if not versement_id:
+            return False
+
+        conn = None
+        try:
+            conn = self.db.get_raw_connection()
+            conn.start_transaction()
+            cursor = conn.cursor(dictionary=True)
+
+            cursor.execute("SELECT * FROM ClientVersements WHERE id = %s FOR UPDATE", (versement_id,))
+            versement = cursor.fetchone()
+            if not versement:
+                conn.rollback()
+                return False
+
+            cursor.execute("""
+                SELECT id
+                FROM Sales
+                WHERE source_versement_id = %s
+                ORDER BY sale_date DESC, id DESC
+                LIMIT 1
+                FOR UPDATE
+            """, (versement_id,))
+            source_facture = cursor.fetchone()
+            if versement.get("linked_sale_id") or source_facture:
+                conn.rollback()
+                _log_versement_workflow_event(
+                    "warning",
+                    "delete_versement rejected because a facture is linked",
+                    versement_id=versement_id,
+                    linked_sale_id=versement.get("linked_sale_id"),
+                    source_facture_sale_id=(source_facture or {}).get("id"),
+                )
+                return False
+
+            versement_type = str(versement.get("versement_type") or "").upper()
+            if versement_type == VERSEMENT_LIBRE and Decimal(str(versement.get("used_amount") or 0)) > Decimal("0.05"):
+                conn.rollback()
+                _log_versement_workflow_event(
+                    "warning",
+                    "delete_versement rejected because free balance is consumed",
+                    versement_id=versement_id,
+                    used_amount=versement.get("used_amount"),
+                )
+                return False
+
+            cursor.execute("""
+                SELECT *
+                FROM ClientVersementItems
+                WHERE versement_id = %s
+                ORDER BY id
+            """, (versement_id,))
+            items = cursor.fetchall() or []
+            cursor.execute("""
+                SELECT *
+                FROM ClientVersementPayments
+                WHERE versement_id = %s
+                ORDER BY id
+            """, (versement_id,))
+            payments = cursor.fetchall() or []
+            payment_ids = [int(row["id"]) for row in payments if row.get("id")]
+
+            money_params = [versement_id]
+            money_filter = "related_client_versement_id = %s"
+            if payment_ids:
+                placeholders = ", ".join(["%s"] * len(payment_ids))
+                money_filter = f"({money_filter} OR related_client_versement_payment_id IN ({placeholders}))"
+                money_params.extend(payment_ids)
+            cursor.execute(
+                f"SELECT * FROM MoneyTransactions WHERE {money_filter} ORDER BY id",
+                tuple(money_params),
+            )
+            money_transactions = cursor.fetchall() or []
+
+            archive_operational_deletion(
+                cursor,
+                "CLIENT_VERSEMENT",
+                versement_id,
+                {
+                    "ClientVersements": [versement],
+                    "ClientVersementItems": items,
+                    "ClientVersementPayments": payments,
+                    "MoneyTransactions": money_transactions,
+                },
+                document_number=versement.get("versement_number") or f"V-{versement_id}",
+                client_id=versement.get("client_id"),
+                deleted_by_user_id=user_id or versement.get("user_id"),
+                reason=reason or "delete_versement",
+                metadata={
+                    "mode": "archived_hard_delete",
+                    "visual_trace_policy": "remove_active_rows",
+                },
+            )
+
+            self._release_deleted_versement_sources(cursor, payments)
+            self._release_deleted_versement_inventory(cursor, versement, items)
+
+            money_ids = [int(row["id"]) for row in money_transactions if row.get("id")]
+            if money_ids:
+                placeholders = ", ".join(["%s"] * len(money_ids))
+                cursor.execute(
+                    f"DELETE FROM MoneyTransactions WHERE id IN ({placeholders})",
+                    tuple(money_ids),
+                )
+            cursor.execute("DELETE FROM ClientVersements WHERE id = %s", (versement_id,))
+
+            conn.commit()
+            return True
+        except Exception as exc:
+            if conn:
+                conn.rollback()
+            _log_versement_workflow_event(
+                "error",
+                "delete_versement failed",
+                versement_id=versement_id,
+                error=str(exc),
+            )
+            logger.exception("delete_versement traceback")
+            return False
         finally:
             if conn:
                 conn.close()
@@ -852,6 +1095,108 @@ class ClientVersementWorkflowMixin:
             versement_id=payment.get("versement_id"),
             remaining_to_release=str(remaining_to_release),
         )
+
+    @classmethod
+    def _release_deleted_versement_sources(cls, cursor, payments: List[Dict]) -> None:
+        free_releases = {}
+        client_payment_releases = {}
+        for payment in payments or []:
+            amount_dec = Decimal(str(payment.get("amount_base") or payment.get("amount") or 0))
+            source_free_versement_id = cls._positive_payment_id(payment.get("source_free_versement_id"))
+            source_client_payment_id = cls._positive_payment_id(payment.get("source_client_payment_id"))
+            if source_free_versement_id:
+                free_releases[source_free_versement_id] = (
+                    free_releases.get(source_free_versement_id, Decimal("0.00")) + amount_dec
+                )
+            if source_client_payment_id:
+                client_payment_releases[source_client_payment_id] = (
+                    client_payment_releases.get(source_client_payment_id, Decimal("0.00")) + amount_dec
+                )
+
+        for source_id, amount_dec in free_releases.items():
+            if amount_dec <= Decimal("0.005"):
+                continue
+            cursor.execute(
+                "SELECT id FROM ClientVersements WHERE id = %s FOR UPDATE",
+                (source_id,),
+            )
+            if cursor.fetchone():
+                cursor.execute("""
+                    UPDATE ClientVersements
+                    SET used_amount = GREATEST(0, used_amount - %s),
+                        updated_at = NOW()
+                    WHERE id = %s
+                """, (float(amount_dec), source_id))
+
+        for source_id, amount_dec in client_payment_releases.items():
+            if amount_dec <= Decimal("0.005"):
+                continue
+            cursor.execute(
+                "SELECT id FROM ClientPayments WHERE id = %s FOR UPDATE",
+                (source_id,),
+            )
+            if cursor.fetchone():
+                cursor.execute("""
+                    UPDATE ClientPayments
+                    SET used_amount = GREATEST(0, used_amount - %s)
+                    WHERE id = %s
+                """, (float(amount_dec), source_id))
+
+    def _release_deleted_versement_inventory(self, cursor, versement: Dict,
+                                             items: List[Dict]) -> None:
+        client_id = (versement or {}).get("client_id")
+        for item in items or []:
+            inventory_id = self._positive_payment_id(item.get("inventory_id"))
+            paid_weight_dec = Decimal(str(item.get("paid_weight") or 0))
+            if not inventory_id or paid_weight_dec <= Decimal("0.005"):
+                continue
+            release = float(paid_weight_dec)
+            cursor.execute("""
+                UPDATE Inventory
+                SET remaining_weight = CASE
+                        WHEN item_type = 'WEIGHT'
+                            THEN LEAST(COALESCE(weight, remaining_weight + %s), remaining_weight + %s)
+                        ELSE remaining_weight
+                    END,
+                    status = CASE
+                        WHEN item_type = 'WEIGHT'
+                             AND LEAST(COALESCE(weight, remaining_weight + %s), remaining_weight + %s)
+                                 >= COALESCE(weight, 0) - 0.005
+                            THEN 'Available'
+                        WHEN item_type = 'WEIGHT' THEN 'Partially_Sold'
+                        ELSE status
+                    END,
+                    sold_at = CASE
+                        WHEN item_type = 'WEIGHT'
+                             AND LEAST(COALESCE(weight, remaining_weight + %s), remaining_weight + %s)
+                                 >= COALESCE(weight, 0) - 0.005
+                            THEN NULL
+                        ELSE sold_at
+                    END,
+                    sold_price = CASE
+                        WHEN item_type = 'WEIGHT'
+                             AND LEAST(COALESCE(weight, remaining_weight + %s), remaining_weight + %s)
+                                 >= COALESCE(weight, 0) - 0.005
+                            THEN NULL
+                        ELSE sold_price
+                    END,
+                    reserved_for_client_id = CASE
+                        WHEN reserved_for_client_id = %s THEN NULL
+                        ELSE reserved_for_client_id
+                    END
+                WHERE id = %s
+            """, (
+                release,
+                release,
+                release,
+                release,
+                release,
+                release,
+                release,
+                release,
+                client_id,
+                inventory_id,
+            ))
 
     @classmethod
     def _reserve_source_free_versement(cls, cursor, versement_id: Optional[int],

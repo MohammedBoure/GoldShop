@@ -1697,6 +1697,27 @@ FINANCIAL_TABLE_QUERIES = [
 # 7. جداول الخدمات والسجلات
 # ============================================================
 SERVICES_LOG_TABLE_QUERIES = [
+    """CREATE TABLE IF NOT EXISTS OperationalDeletionArchive (
+        id BIGINT PRIMARY KEY AUTO_INCREMENT,
+        entity_type VARCHAR(40) NOT NULL,
+        entity_id BIGINT NULL,
+        document_number VARCHAR(80) NULL,
+        client_id BIGINT NULL,
+        deleted_by_user_id BIGINT NULL,
+        reason TEXT NULL,
+        payload_json LONGTEXT NOT NULL,
+        metadata_json LONGTEXT NULL,
+        restore_status VARCHAR(20) NOT NULL DEFAULT 'AVAILABLE',
+        restored_at DATETIME NULL,
+        restored_by_user_id BIGINT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_operational_deletion_entity (entity_type, entity_id),
+        INDEX idx_operational_deletion_client (client_id),
+        INDEX idx_operational_deletion_created (created_at),
+        INDEX idx_operational_deletion_status (restore_status)
+    );""",
+
     """CREATE TABLE IF NOT EXISTS Repairs (
         id INT PRIMARY KEY AUTO_INCREMENT,
         client_name VARCHAR(150) NOT NULL,
