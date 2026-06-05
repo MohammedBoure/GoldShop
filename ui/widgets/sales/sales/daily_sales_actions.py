@@ -166,10 +166,11 @@ class DailySalesActions:
     def _log_versement_event(level: str, message: str, row: dict | None = None, **extra) -> None:
         context = DailySalesActions._versement_log_context(row, **extra)
         try:
-            payload = json.dumps(context, default=str, ensure_ascii=False, sort_keys=True)
+            payload = json.dumps(context, default=str, ensure_ascii=True, sort_keys=True)
         except TypeError:
             payload = str(context)
-        getattr(logger, level, logger.info)("%s | %s", message, payload)
+        log_method = getattr(logger, level, logger.info)
+        log_method(f"{message} | {payload}")
 
     @classmethod
     def _printable_versement_id_from_row(cls, row: dict) -> int | None:

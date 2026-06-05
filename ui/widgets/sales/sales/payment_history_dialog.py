@@ -76,10 +76,11 @@ VERSEMENT_PAYMENT_REVERSAL_MARKER = "REVERSAL_OF_CVP:"
 
 def _log_payment_history_event(level: str, message: str, **context) -> None:
     try:
-        payload = json.dumps(context, default=str, ensure_ascii=False, sort_keys=True)
+        payload = json.dumps(context, default=str, ensure_ascii=True, sort_keys=True)
     except TypeError:
         payload = str(context)
-    getattr(logger, level, logger.info)("%s | %s", message, payload)
+    log_method = getattr(logger, level, logger.info)
+    log_method(f"{message} | {payload}")
 
 
 def _clean_text(value) -> str:

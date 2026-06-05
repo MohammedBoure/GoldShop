@@ -10,6 +10,7 @@ import codecs
 import logging
 import os
 import json
+import time
 from datetime import datetime, date
 from decimal import Decimal
 from logging.handlers import RotatingFileHandler
@@ -35,10 +36,40 @@ def get_external_path(filename: str) -> str:
     return os.path.join(os.path.abspath("."), filename)
 
 
+class WindowsSafeRotatingFileHandler(RotatingFileHandler):
+    """Keep logging alive if Windows blocks log rotation while another process holds the file."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._rollover_blocked_until = 0.0
+
+    def shouldRollover(self, record):
+        if self._rollover_blocked_until and time.monotonic() < self._rollover_blocked_until:
+            return False
+        return super().shouldRollover(record)
+
+    def doRollover(self):
+        try:
+            super().doRollover()
+            self._rollover_blocked_until = 0.0
+        except PermissionError:
+            self._rollover_blocked_until = time.monotonic() + 60.0
+            if self.stream is None:
+                self.stream = self._open()
+            try:
+                self.stream.seek(0, os.SEEK_END)
+            except OSError:
+                pass
+
+
 root_logger = logging.getLogger()
 if root_logger.hasHandlers():
-    for handler in root_logger.handlers:
+    for handler in list(root_logger.handlers):
         root_logger.removeHandler(handler)
+        try:
+            handler.close()
+        except Exception:
+            pass
 
 log_file = get_external_path("app.log")
 logging.basicConfig(
@@ -46,7 +77,7 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
     handlers=[
         logging.StreamHandler(sys.stdout),
-        RotatingFileHandler(log_file, maxBytes=2_000_000, backupCount=3, encoding='utf-8')
+        WindowsSafeRotatingFileHandler(log_file, maxBytes=2_000_000, backupCount=3, encoding='utf-8')
     ]
 )
 for noisy_logger in ("urllib3", "charset_normalizer", "werkzeug"):

@@ -1,13 +1,50 @@
+import logging
+import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
 import database
+from database.base import config as base_config
 from database import LabDataManager
 from database.sales_manager import SalesManager
 from database import system_logger
 
 
 class SystemLoggerTests(unittest.TestCase):
+    def test_windows_safe_rotating_file_handler_keeps_logging_when_rollover_is_locked(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            log_path = f"{tmpdir}/app.log"
+            handler = base_config.WindowsSafeRotatingFileHandler(
+                log_path,
+                maxBytes=1,
+                backupCount=1,
+                encoding="utf-8",
+                delay=True,
+            )
+            handler.setFormatter(logging.Formatter("%(message)s"))
+            try:
+                with patch.object(base_config.RotatingFileHandler, "doRollover", side_effect=PermissionError("locked")):
+                    handler.doRollover()
+
+                self.assertGreater(handler._rollover_blocked_until, time.monotonic())
+                record = logging.LogRecord(
+                    name="test",
+                    level=logging.INFO,
+                    pathname=__file__,
+                    lineno=1,
+                    msg="still written",
+                    args=(),
+                    exc_info=None,
+                )
+
+                handler.emit(record)
+
+                with open(log_path, "r", encoding="utf-8") as fh:
+                    self.assertIn("still written", fh.read())
+            finally:
+                handler.close()
+
     def test_action_types_only_include_mutating_method_prefixes(self):
         expected = {
             "add_item": "CREATE",

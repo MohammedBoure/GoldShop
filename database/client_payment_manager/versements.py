@@ -14,10 +14,11 @@ logger = logging.getLogger("JEWELLERY_SYS")
 
 def _log_versement_workflow_event(level: str, message: str, **context) -> None:
     try:
-        payload = json.dumps(context, default=str, ensure_ascii=False, sort_keys=True)
+        payload = json.dumps(context, default=str, ensure_ascii=True, sort_keys=True)
     except TypeError:
         payload = str(context)
-    getattr(logger, level, logger.info)("%s | %s", message, payload)
+    log_method = getattr(logger, level, logger.info)
+    log_method(f"{message} | {payload}")
 
 
 class ClientVersementWorkflowMixin:
