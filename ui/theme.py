@@ -23,6 +23,13 @@ QHeaderView::section { background: #f1f5f9; padding: 9px; border: 0; font-weight
 QFrame#Card { background: #ffffff; border: 1px solid #e5e7eb; border-radius: 8px; }
 QLabel#PageTitle { font-size: 24px; font-weight: 800; color: #111827; padding: 8px 0; }
 QLabel#KpiValue { font-size: 22px; font-weight: 800; color: #2563eb; }
+QLabel#SectionTitle { font-size: 15px; font-weight: 800; color: #111827; padding-bottom: 6px; }
+QPushButton#FilterButton { background: #f1f5f9; color: #334155; font-weight: 700; }
+QPushButton#FilterButton:hover { background: #e2e8f0; }
+QPushButton#FilterButton:checked { background: #2563eb; color: white; }
+QListWidget#DashboardList { background: transparent; border: 0; outline: 0; color: #334155; }
+QListWidget#DashboardList::item { padding: 7px 4px; border-bottom: 1px solid #f1f5f9; }
+QScrollArea { border: 0; background: transparent; }
 """
 
 DARK_QSS = """
@@ -50,6 +57,13 @@ QHeaderView::section { background: #1f2937; padding: 9px; border: 0; font-weight
 QFrame#Card { background: #111827; border: 1px solid #374151; border-radius: 8px; }
 QLabel#PageTitle { font-size: 24px; font-weight: 800; color: #f9fafb; padding: 8px 0; }
 QLabel#KpiValue { font-size: 22px; font-weight: 800; color: #60a5fa; }
+QLabel#SectionTitle { font-size: 15px; font-weight: 800; color: #f9fafb; padding-bottom: 6px; }
+QPushButton#FilterButton { background: #1f2937; color: #cbd5e1; font-weight: 700; }
+QPushButton#FilterButton:hover { background: #374151; }
+QPushButton#FilterButton:checked { background: #2563eb; color: white; }
+QListWidget#DashboardList { background: transparent; border: 0; outline: 0; color: #cbd5e1; }
+QListWidget#DashboardList::item { padding: 7px 4px; border-bottom: 1px solid #1f2937; }
+QScrollArea { border: 0; background: transparent; }
 """
 
 
