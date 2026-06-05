@@ -1,6 +1,8 @@
 import logging
 from PySide6.QtWidgets import QMessageBox
 
+logger = logging.getLogger("JEWELLERY_SYS")
+
 class POSReservedItemHandler:
     """
     Mixin — معالجة المنتجات المحجوزة مسبقاً (Partially_Sold):
@@ -12,9 +14,9 @@ class POSReservedItemHandler:
         """تجلب رقم الفاتورة القديمة المرتبطة بمنتج محجوز."""
         sale_id = self.manager.sale_items.get_latest_sale_id_for_item(inventory_id)
         if sale_id:
-            print(f"[DEBUG] get_old_sale_id → sale: {sale_id} / item: {inventory_id}")
+            logger.debug("Resolved legacy sale for reserved item %s: sale=%s", inventory_id, sale_id)
         else:
-            print(f"[DEBUG-ERROR] Aucune vente trouvée pour l'article {inventory_id}!")
+            logger.debug("No legacy sale found for reserved item %s", inventory_id)
         return sale_id
 
     @staticmethod
@@ -126,8 +128,12 @@ class POSReservedItemHandler:
                 return True
 
             inventory_id = item['id']
-            print(f"\n[DEBUG-POS] === DEBUT _apply_versement_to_old_sale ===")
-            print(f"[DEBUG-POS] Sale: {old_sale_id} | Item: {inventory_id} | Payé: {amount_paid}")
+            logger.debug(
+                "Applying reserved item payment | sale=%s item=%s amount=%s",
+                old_sale_id,
+                inventory_id,
+                amount_paid,
+            )
 
             # الحسابات الرياضية
             is_w         = (item.get('item_type', 'WEIGHT') == 'WEIGHT')
@@ -150,7 +156,12 @@ class POSReservedItemHandler:
                 ) if (metal_rate > 0 and is_w) else 0.0
             effective_rate = round((amount_paid / paid_weight), 2) if paid_weight > 0 else metal_rate
 
-            print(f"[DEBUG-POS] Metal rate: {metal_rate} | Poids calculé: {paid_weight}")
+            logger.debug(
+                "Reserved item payment weight allocation | item=%s metal_rate=%s paid_weight=%s",
+                inventory_id,
+                metal_rate,
+                paid_weight,
+            )
 
             applications = [
                 app for app in (item.get('wallet_source_applications') or [])
@@ -209,9 +220,9 @@ class POSReservedItemHandler:
 
                 if all_success:
                     self._offer_facture_for_completed_versement(item.get('client_versement_id'))
-                    print(f"[DEBUG-POS] === FIN _apply_versement_to_old_sale SUCCÈS ===\n")
+                    logger.debug("Reserved item payment applied successfully | item=%s", inventory_id)
                 else:
-                    print(f"[DEBUG-POS-ERROR] Echec de la transaction en base de données.")
+                    logger.warning("Reserved item payment failed in database | item=%s", inventory_id)
                 return all_success
 
             # تمرير المعاملة للمدير المالي لضمان الـ ACID
@@ -222,12 +233,11 @@ class POSReservedItemHandler:
 
             if success:
                 self._offer_facture_for_completed_versement(item.get('client_versement_id'))
-                print(f"[DEBUG-POS] === FIN _apply_versement_to_old_sale SUCCÈS ===\n")
+                logger.debug("Reserved item payment applied successfully | item=%s", inventory_id)
             else:
-                print(f"[DEBUG-POS-ERROR] Echec de la transaction en base de données.")
+                logger.warning("Reserved item payment failed in database | item=%s", inventory_id)
             return success
 
         except Exception as e:
-            logging.error(f"Erreur _apply_versement_to_old_sale: {e}")
-            print(f"[DEBUG-POS-ERROR] Erreur: {e}")
+            logger.exception("Erreur _apply_versement_to_old_sale: %s", e)
             return False

@@ -24,6 +24,16 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertIn("ClientVersementPayments cvp_reversal", query)
         self.assertIn("cvp_reversal.notes LIKE CONCAT('%REVERSAL_OF_CVP:', cvp_visible.id, '%')", query)
 
+    def _assert_active_product_versement_item_filter(self, query):
+        self.assertIn("ClientVersementItems cvi_visible", query)
+        self.assertIn("cvi_visible.versement_id = v.id", query)
+        self.assertIn("v.versement_type = 'VERSEMENT_PRODUIT'", query)
+        self.assertIn("COALESCE(v.status, 'OPEN') NOT IN ('CANCELLED', 'ABANDONED')", query)
+        self.assertIn("COALESCE(cvi_visible.status, 'OPEN') <> 'CANCELLED'", query)
+        self.assertIn("COALESCE(cvi_visible.total_amount, 0) > 0.05", query)
+        self.assertIn("COALESCE(cvi_visible.total_weight, 0) > 0.005", query)
+        self.assertIn("COALESCE(cvi_visible.remaining_weight, 0) > 0.005", query)
+
     def test_create_product_versement_creates_top_level_document_and_internal_payment(self):
         cursor = ScriptedCursor(
             responses=[
@@ -824,6 +834,35 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertEqual(details["items"][0]["description"], "Ring")
         self.assertEqual(details["payments_history"][0]["payment_document_type"], "PAIEMENT_VERSEMENT")
         self._assert_active_versement_payment_filter(cursor.executed[0][0])
+        self._assert_active_product_versement_item_filter(cursor.executed[0][0])
+
+    def test_reader_returns_product_versement_with_active_items_without_payments(self):
+        cursor = ScriptedCursor(responses=[
+            {
+                "id": 41,
+                "document_type": "VERSEMENT",
+                "document_sequence": 8,
+                "document_number": "",
+                "versement_sequence": 8,
+                "versement_number": "",
+                "versement_type": "VERSEMENT_PRODUIT",
+                "status": "OPEN",
+                "client_id": 9,
+                "client_name": "Aya",
+            },
+            [{"id": 1, "versement_id": 41, "description": "Ring", "total_weight": 5}],
+            [],
+        ])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        details = reader.get_versement_details(41)
+
+        query = cursor.executed[0][0]
+        self.assertEqual(details["document_number"], "V-000008")
+        self.assertEqual(details["items"][0]["description"], "Ring")
+        self.assertEqual(details["payments_history"], [])
+        self._assert_active_versement_payment_filter(query)
+        self._assert_active_product_versement_item_filter(query)
 
     def test_reader_hides_empty_or_fully_reversed_top_level_versements_from_lists(self):
         cursor = ScriptedCursor(responses=[[]])
@@ -833,6 +872,32 @@ class VersementBackendManagerTests(unittest.TestCase):
 
         query = cursor.executed[0][0]
         self._assert_active_versement_payment_filter(query)
+        self._assert_active_product_versement_item_filter(query)
+
+    def test_reader_lists_product_versement_with_active_items_without_payments(self):
+        cursor = ScriptedCursor(responses=[[
+            {
+                "id": 41,
+                "document_type": "VERSEMENT",
+                "document_sequence": 8,
+                "document_number": "",
+                "versement_sequence": 8,
+                "versement_number": "",
+                "versement_type": "VERSEMENT_PRODUIT",
+                "status": "OPEN",
+                "client_id": 9,
+                "client_name": "Aya",
+            },
+        ]])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        rows = reader.get_client_versements(9, versement_type="VERSEMENT_PRODUIT")
+
+        query = cursor.executed[0][0]
+        self.assertEqual(rows[0]["document_number"], "V-000008")
+        self.assertEqual(rows[0]["versement_type"], "VERSEMENT_PRODUIT")
+        self._assert_active_versement_payment_filter(query)
+        self._assert_active_product_versement_item_filter(query)
 
     def test_client_documents_view_hides_empty_or_fully_reversed_top_level_versements(self):
         client_documents_view = next(
@@ -842,6 +907,7 @@ class VersementBackendManagerTests(unittest.TestCase):
 
         self.assertIn("FROM ClientVersements v", client_documents_view)
         self._assert_active_versement_payment_filter(client_documents_view)
+        self._assert_active_product_versement_item_filter(client_documents_view)
 
     def test_reader_finds_facture_link_from_sale_source_versement_id(self):
         cursor = ScriptedCursor(responses=[

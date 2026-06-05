@@ -187,26 +187,45 @@ VIEW_QUERIES = [
         v.linked_sale_id AS linked_sale_id
     FROM ClientVersements v
     LEFT JOIN Clients c ON c.id = v.client_id
-    WHERE EXISTS (
-        SELECT 1
-        FROM ClientVersementPayments cvp_visible
-        WHERE cvp_visible.versement_id = v.id
-          AND (
-              GREATEST(COALESCE(cvp_visible.amount_base, 0), COALESCE(cvp_visible.amount, 0)) > 0.05
-              OR COALESCE(cvp_visible.paid_weight, 0) > 0.005
-          )
-          AND COALESCE(cvp_visible.source_type, '') <> 'CORRECTION'
-          AND COALESCE(cvp_visible.payment_method, '') <> 'REVERSAL'
-          AND NOT EXISTS (
-              SELECT 1
-              FROM ClientVersementPayments cvp_reversal
-              WHERE cvp_reversal.versement_id = cvp_visible.versement_id
-                AND cvp_reversal.source_type = 'CORRECTION'
-                AND cvp_reversal.payment_method = 'REVERSAL'
-                AND cvp_reversal.notes LIKE CONCAT('%REVERSAL_OF_CVP:', cvp_visible.id, '%')
-              LIMIT 1
-          )
-        LIMIT 1
+    WHERE COALESCE(v.status, 'OPEN') NOT IN ('CANCELLED', 'ABANDONED')
+      AND (
+        EXISTS (
+            SELECT 1
+            FROM ClientVersementPayments cvp_visible
+            WHERE cvp_visible.versement_id = v.id
+              AND (
+                  GREATEST(COALESCE(cvp_visible.amount_base, 0), COALESCE(cvp_visible.amount, 0)) > 0.05
+                  OR COALESCE(cvp_visible.paid_weight, 0) > 0.005
+              )
+              AND COALESCE(cvp_visible.source_type, '') <> 'CORRECTION'
+              AND COALESCE(cvp_visible.payment_method, '') <> 'REVERSAL'
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM ClientVersementPayments cvp_reversal
+                  WHERE cvp_reversal.versement_id = cvp_visible.versement_id
+                    AND cvp_reversal.source_type = 'CORRECTION'
+                    AND cvp_reversal.payment_method = 'REVERSAL'
+                    AND cvp_reversal.notes LIKE CONCAT('%REVERSAL_OF_CVP:', cvp_visible.id, '%')
+                  LIMIT 1
+              )
+            LIMIT 1
+        )
+        OR (
+            v.versement_type = 'VERSEMENT_PRODUIT'
+            AND COALESCE(v.status, 'OPEN') NOT IN ('CANCELLED', 'ABANDONED')
+            AND EXISTS (
+                SELECT 1
+                FROM ClientVersementItems cvi_visible
+                WHERE cvi_visible.versement_id = v.id
+                  AND COALESCE(cvi_visible.status, 'OPEN') <> 'CANCELLED'
+                  AND (
+                      COALESCE(cvi_visible.total_amount, 0) > 0.05
+                      OR COALESCE(cvi_visible.total_weight, 0) > 0.005
+                      OR COALESCE(cvi_visible.remaining_weight, 0) > 0.005
+                  )
+                LIMIT 1
+            )
+        )
     );""",
 
     """CREATE OR REPLACE VIEW ZakatEstimationView AS
