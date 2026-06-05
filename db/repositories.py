@@ -43,6 +43,8 @@ class ProductsRepository:
             params.append(f"%{search}%")
         if stock_filter == "low":
             where.append("stock_quantity <= min_stock_level")
+        elif stock_filter == "normal":
+            where.append("stock_quantity > min_stock_level")
         if where:
             query += " WHERE " + " AND ".join(where)
         query += " ORDER BY name"
@@ -240,6 +242,30 @@ class ClientsRepository:
             result = rows(cur)
             cur.close()
             return result
+
+    def purchase_history(self, client_id: int) -> list[dict[str, Any]]:
+        with get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute(
+                """
+                SELECT s.*, c.name client_name
+                FROM sales s LEFT JOIN clients c ON s.client_id=c.client_id
+                WHERE s.client_id=%s
+                ORDER BY s.date DESC, s.sale_id DESC
+                """,
+                (client_id,),
+            )
+            result = rows(cur)
+            cur.close()
+            return result
+
+    def total_debt(self, client_id: int) -> float:
+        with get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT COALESCE(SUM(remaining),0) FROM sales WHERE client_id=%s AND is_credit=1 AND remaining>0", (client_id,))
+            value = cur.fetchone()[0]
+            cur.close()
+            return money(value)
 
     def top_spenders(self, limit: int = 5) -> list[dict[str, Any]]:
         with get_connection() as conn:
@@ -527,6 +553,23 @@ class PaymentsRepository:
             value = cur.fetchone()[0]
             cur.close()
             return money(value)
+
+    def settle_client_debts(self, client_id: int, notes: str | None = None) -> int | None:
+        with get_connection() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT sale_id, remaining FROM sales WHERE client_id=%s AND is_credit=1 AND remaining>0 ORDER BY date, sale_id", (client_id,))
+            debt_rows = cur.fetchall()
+            cur.close()
+        amount = sum(float(row[1] or 0) for row in debt_rows)
+        if amount <= 0:
+            return None
+        return self.add({
+            "client_id": client_id,
+            "date": date.today().isoformat(),
+            "amount": amount,
+            "notes": notes or "تسوية كل الديون",
+            "sale_ids": [int(row[0]) for row in debt_rows],
+        })
 
 
 def _date_where(alias: str, start: str = "", end: str = "") -> tuple[str, list[Any]]:
