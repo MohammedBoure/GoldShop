@@ -1391,6 +1391,80 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.assertEqual(dialog.btn_reverse_payment.property("permission_key"), PERM_VERSEMENT_REVERSE_PAYMENT)
         self.assertEqual(dialog.btn_create_facture.property("permission_key"), PERM_VERSEMENT_CREATE_FACTURE)
 
+    def test_final_internal_versement_payment_offers_facture_creation(self):
+        from database.system_logger import active_user_id
+
+        active_user_token = active_user_id.set(None)
+        self.addCleanup(active_user_id.reset, active_user_token)
+
+        details = {
+            "id": 41,
+            "client_id": 8,
+            "client_name": "Aya",
+            "document_number": "V-000041",
+            "versement_type": "VERSEMENT_PRODUIT",
+            "status": "OPEN",
+            "total_amount": 12500,
+            "paid_amount": 5000,
+            "remaining_amount": 7500,
+            "total_weight": 2.5,
+            "paid_weight": 1.0,
+            "remaining_weight": 1.5,
+            "payments_history": [],
+        }
+        completed = dict(
+            details,
+            status="PAID",
+            paid_amount=12500,
+            remaining_amount=0,
+            paid_weight=2.5,
+            remaining_weight=0,
+            payments_history=[{
+                "id": 77,
+                "payment_document_type": "PAIEMENT_VERSEMENT",
+                "amount_base": 7500,
+                "paid_weight": 1.5,
+                "source_type": "CASH",
+                "payment_method": "CASH",
+            }],
+        )
+        invoiced = dict(completed, status="INVOICED", linked_sale_id=55, facture_number="F-000055")
+        sales = SimpleNamespace(
+            get_versement_details=MagicMock(side_effect=[details, completed, invoiced]),
+            create_facture_from_versement=MagicMock(return_value=(True, 55)),
+        )
+        client_payments = SimpleNamespace(
+            add_versement_payment=MagicMock(return_value=77),
+            reverse_versement_payment=MagicMock(),
+        )
+        manager = SimpleNamespace(sales=sales, client_payments=client_payments)
+        dialog = PaymentHistoryDialog(None, manager, versement_id=41)
+        self.addCleanup(dialog.close)
+
+        with (
+            patch("ui.widgets.sales.sales.payment_history_dialog.VersementPaymentEntryDialog") as entry_dialog,
+            patch("ui.widgets.sales.sales.payment_history_dialog.QMessageBox.question", return_value=QMessageBox.Yes) as question,
+            patch("ui.widgets.sales.sales.payment_history_dialog.QMessageBox.information") as information,
+        ):
+            entry = entry_dialog.return_value
+            entry.exec.return_value = QDialog.Accepted
+            entry.get_data.return_value = {
+                "amount": 7500.0,
+                "current_gold_rate": 5000.0,
+                "paid_weight": 1.5,
+                "apply_caisse": False,
+                "notes": "solde",
+            }
+
+            dialog._open_add_versement_dialog()
+
+        client_payments.add_versement_payment.assert_called_once()
+        sales.create_facture_from_versement.assert_called_once_with(41, user_id=None)
+        self.assertEqual(sales.get_versement_details.call_count, 3)
+        question.assert_called_once()
+        information.assert_called_once()
+        self.assertFalse(dialog.btn_create_facture.isVisible())
+
     def test_add_weighted_free_versement_creates_free_document_with_weight(self):
         client_payments = SimpleNamespace(
             create_versement=MagicMock(return_value=88),

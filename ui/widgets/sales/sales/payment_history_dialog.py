@@ -1918,44 +1918,102 @@ class PaymentHistoryDialog(QDialog):
     def _versement_is_complete(self) -> bool:
         if not self.versement_id:
             return False
-        if str(self.sale_details.get("versement_type") or "").upper() == VERSEMENT_LIBRE:
+        details = self.sale_details or {}
+        if str(details.get("versement_type") or "").upper() == VERSEMENT_LIBRE:
             return False
-        status = str(self.sale_details.get("status") or self.sale_details.get("document_status") or "").upper()
-        remaining_amount = float(self.sale_details.get("remaining_amount") or 0)
-        remaining_weight = float(self.sale_details.get("remaining_weight") or 0)
-        return status == "PAID" or (remaining_amount <= 0.05 and remaining_weight <= 0.005)
+        status = str(details.get("status") or details.get("document_status") or "").upper()
+        if status == "PAID":
+            return True
 
-    def _create_facture_from_versement(self):
+        total_amount_raw = _first_non_empty(details.get("total_amount"), details.get("final_amount"))
+        paid_amount_raw = details.get("paid_amount")
+        remaining_amount_raw = details.get("remaining_amount")
+        total_weight_raw = details.get("total_weight")
+        paid_weight_raw = details.get("paid_weight")
+        remaining_weight_raw = details.get("remaining_weight")
+
+        has_amount_data = any(value not in (None, "") for value in (
+            total_amount_raw,
+            paid_amount_raw,
+            remaining_amount_raw,
+        ))
+        has_weight_data = any(value not in (None, "") for value in (
+            total_weight_raw,
+            paid_weight_raw,
+            remaining_weight_raw,
+        ))
+        if not has_amount_data and not has_weight_data:
+            return False
+
+        total_amount = _safe_float(total_amount_raw)
+        paid_amount = _safe_float(paid_amount_raw)
+        if remaining_amount_raw not in (None, ""):
+            remaining_amount = _safe_float(remaining_amount_raw)
+        else:
+            remaining_amount = max(0.0, total_amount - paid_amount)
+
+        total_weight = _safe_float(total_weight_raw)
+        paid_weight = _safe_float(paid_weight_raw)
+        if remaining_weight_raw not in (None, ""):
+            remaining_weight = _safe_float(remaining_weight_raw)
+        else:
+            remaining_weight = max(0.0, total_weight - paid_weight)
+
+        amount_is_complete = not has_amount_data or remaining_amount <= 0.05 or paid_amount >= (total_amount - 0.05)
+        weight_is_complete = not has_weight_data or total_weight <= 0.005 or remaining_weight <= 0.005 or paid_weight >= (total_weight - 0.005)
+        return amount_is_complete and weight_is_complete
+
+    def _create_facture_from_versement(self, _checked=False, *, ask_confirmation: bool = True) -> bool:
         if not self.versement_id:
-            return
+            return False
         if not self._has_ui_permission(PERM_VERSEMENT_CREATE_FACTURE):
             QMessageBox.warning(self, "Permissions", "Vous n'avez pas la permission de creer une facture depuis un versement.")
-            return
+            return False
         if self._has_facture_reference():
             QMessageBox.information(self, "Facture", "Une facture est deja liee a ce versement.")
-            return
+            return False
         if not self._versement_is_complete():
             QMessageBox.information(self, "Facture", "Le versement n'est pas encore complet.")
-            return
-        reply = QMessageBox.question(
-            self,
-            "Versement complet - creer facture",
-            "Creer une facture finale pour ce versement complet ?",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
-        )
-        if reply != QMessageBox.Yes:
-            return
+            return False
+        if ask_confirmation:
+            reply = QMessageBox.question(
+                self,
+                "Versement complet - creer facture",
+                "Creer une facture finale pour ce versement complet ?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if reply != QMessageBox.Yes:
+                return False
         ok, sale_id = self.manager.sales.create_facture_from_versement(
             self.versement_id,
             user_id=active_user_id.get(),
         )
         if not ok:
             QMessageBox.warning(self, "Facture", "Impossible de creer la facture depuis ce versement.")
-            return
+            return False
         QMessageBox.information(self, "Facture", f"Facture creee: #{int(sale_id):05d}.")
         self.refresh_data()
         self._refresh_parent_views()
+        return True
+
+    def _offer_facture_creation_after_completed_payment(self) -> bool:
+        if not self.versement_id:
+            return False
+        if not self._has_ui_permission(PERM_VERSEMENT_CREATE_FACTURE):
+            return False
+        if self._has_facture_reference() or not self._versement_is_complete():
+            return False
+        reply = QMessageBox.question(
+            self,
+            "Versement complet",
+            "Le paiement final est enregistre et le versement est complet.\nCreer la facture finale maintenant ?",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes,
+        )
+        if reply != QMessageBox.Yes:
+            return False
+        return self._create_facture_from_versement(ask_confirmation=False)
 
     def _open_reverse_versement_payment_dialog(self):
         if not self._has_ui_permission(PERM_VERSEMENT_REVERSE_PAYMENT):
@@ -2208,6 +2266,8 @@ class PaymentHistoryDialog(QDialog):
                 return
             self.refresh_data()
             self._refresh_parent_views()
+            if self._offer_facture_creation_after_completed_payment():
+                return
             QMessageBox.information(self, "Versement", "Paiement ajoute au versement.")
             return
 
