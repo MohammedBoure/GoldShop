@@ -83,6 +83,9 @@ class CustomerDetailDialog(QDialog):
     def _print_global_versement(self):
         self._printer.print_global_versement()
 
+    def _print_free_versement(self, versement):
+        self._printer.print_free_versement(versement)
+
     def _print_thermal_global(self):
         self._printer.print_thermal_global()
 

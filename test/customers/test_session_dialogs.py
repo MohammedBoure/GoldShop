@@ -156,6 +156,7 @@ class CustomerDataLoaderTests(QtWidgetTestCase):
             lbl_balance=QLabel(),
             btn_print_a4=QPushButton(),
             btn_print_ticket=QPushButton(),
+            _print_free_versement=MagicMock(),
             _delete_payment=MagicMock(),
             _actions=SimpleNamespace(cancel_sale_acompte=MagicMock()),
         )
@@ -189,7 +190,13 @@ class CustomerDataLoaderTests(QtWidgetTestCase):
         self.assertIn("750.00 DA", dialog.lbl_balance.text())
         self.assertIn("3.000 g", dialog.lbl_balance.text())
         self.assertTrue(dialog.btn_print_a4.isEnabled())
-        dialog.tbl_active.cellWidget(0, 5).findChild(QPushButton).click()
+        buttons = dialog.tbl_active.cellWidget(0, 5).findChildren(QPushButton)
+        pdf_button = next(button for button in buttons if "A4/A5" in button.text())
+        delete_button = next(button for button in buttons if "A4/A5" not in button.text())
+
+        pdf_button.click()
+        dialog._print_free_versement.assert_called_once_with(payments.get_available_deposits.return_value[0])
+        delete_button.click()
         dialog._delete_payment.assert_called_once_with(payments.get_available_deposits.return_value[0])
 
     def test_active_versement_accepts_new_free_versement_shape(self):
@@ -236,6 +243,8 @@ class CustomerDataLoaderTests(QtWidgetTestCase):
         self.assertIn("V-000030", dialog.tbl_active.item(0, 0).text())
         self.assertEqual(dialog.tbl_active.item(0, 3).text(), "750.00 DA")
         self.assertEqual(dialog.tbl_active.item(0, 4).text(), "1.500 g")
+        buttons = dialog.tbl_active.cellWidget(0, 5).findChildren(QPushButton)
+        self.assertTrue(any("A4/A5" in button.text() for button in buttons))
 
     def test_no_available_versement_disables_global_print_buttons(self):
         payments = MagicMock()

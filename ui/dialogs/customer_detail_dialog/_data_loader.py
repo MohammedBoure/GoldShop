@@ -354,6 +354,15 @@ class DataLoader:
                 
                 # لا نظهر زر الحذف للرصيد التراكمي الخاص بمحفظة (Amanat)
                 if v.get('id') and v.get('id') != -999999:
+                    btn_pdf = QPushButton("A4/A5")
+                    btn_pdf.setStyleSheet(
+                        "background-color:#8e44ad;color:white;border-radius:5px;"
+                        "font-weight:bold;padding:4px 8px;font-size:12px;"
+                    )
+                    btn_pdf.setCursor(Qt.PointingHandCursor)
+                    btn_pdf.clicked.connect(lambda _, p=v: d._print_free_versement(p))
+                    action_layout.addWidget(btn_pdf)
+
                     btn_del = QPushButton("🗑️")
                     btn_del.setStyleSheet("background-color:#e74c3c;color:white;border-radius:5px;font-weight:bold;padding:4px 8px;font-size:12px;")
                     btn_del.setCursor(Qt.PointingHandCursor)

@@ -256,6 +256,42 @@ class PrintHandlerWorkflowTests(QtWidgetTestCase):
         self.assertEqual(row["receipt_number"], "V-000041")
         self.assertEqual(row["weight"], 1.25)
 
+    def test_single_free_versement_pdf_prints_only_selected_balance(self):
+        dialog = payment_dialog()
+        selected = {
+            "id": 41,
+            "source_kind": "CLIENT_VERSEMENT",
+            "document_type": "VERSEMENT",
+            "versement_type": "VERSEMENT_LIBRE",
+            "document_number": "V-000041",
+            "paid_amount": 7000,
+            "available_amount": 5000,
+        }
+        other = {
+            "id": 42,
+            "source_kind": "CLIENT_VERSEMENT",
+            "document_type": "VERSEMENT",
+            "versement_type": "VERSEMENT_LIBRE",
+            "document_number": "V-000042",
+            "paid_amount": 9000,
+            "available_amount": 9000,
+        }
+        dialog.current_available_versements = [selected, other]
+        handler = PrintHandler(dialog)
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            handler, "get_config", return_value={"invoice_path": directory}
+        ), patch.object(
+            print_module.ReceiptGenerator,
+            "generate_global_versement_receipt",
+            return_value=str(Path(directory) / "receipt.pdf"),
+        ) as generate, patch.object(print_module.QDesktopServices, "openUrl"):
+            handler.print_free_versement(selected)
+
+        data = generate.call_args.args[0]
+        self.assertEqual(len(data["versements"]), 1)
+        self.assertEqual(data["versements"][0]["operation_number"], "V-000041")
+        self.assertEqual(data["versements"][0]["paid_amount"], 7000)
+
     def test_global_pdf_uses_configured_pdf_printer_without_opening(self):
         dialog = payment_dialog()
         dialog.current_available_versements = [

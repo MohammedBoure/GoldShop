@@ -334,9 +334,10 @@ class PrintHandler:
     #  Global Versement (الشريط الأخضر كاملاً)
     # ──────────────────────────────────────────────
 
-    def print_global_versement(self):
+    def _print_free_versement_pdf(self, versements):
         d = self.dlg
-        if not d.current_available_versements:
+        rows = [row for row in (versements or []) if isinstance(row, dict)]
+        if not rows:
             return QMessageBox.warning(d, "Attention", "Aucun versement actif à imprimer.")
 
         cfg       = self.get_config()
@@ -345,7 +346,7 @@ class PrintHandler:
             data_pkg = {
                 'customer_name': cust_name,
                 'phone': d.customer.get('phone', ''),
-                'versements': self._versements_with_print_weight(d.current_available_versements),
+                'versements': self._versements_with_print_weight(rows),
             }
             safe      = re.sub(r'[\\/*?:"<>|]', "", cust_name).strip() or "Client_Inconnu"
             client_dir = os.path.join(cfg.get("invoice_path", "./factures"), safe)
@@ -366,6 +367,12 @@ class PrintHandler:
             self._open_generated_pdf(final, direct_printer_name)
         except Exception as e:
             QMessageBox.warning(d, "Erreur", str(e))
+
+    def print_global_versement(self):
+        return self._print_free_versement_pdf(self.dlg.current_available_versements)
+
+    def print_free_versement(self, versement):
+        return self._print_free_versement_pdf([versement] if isinstance(versement, dict) else [])
 
     def print_thermal_global(self):
         d = self.dlg
