@@ -91,27 +91,39 @@ class POSReservedItemHandler:
 
     def _offer_facture_for_completed_versement(self, versement_id):
         if not versement_id:
-            return
+            return None
         get_details = getattr(self.manager.sales, "get_versement_details", None)
         create_facture = getattr(self.manager.sales, "create_facture_from_versement", None)
         if not get_details or not create_facture:
-            return
+            return None
         details = get_details(int(versement_id)) or {}
         if str(details.get('status') or details.get('versement_status') or '').upper() != 'PAID':
-            return
+            return None
+        if str(details.get('versement_type') or '').upper() != 'VERSEMENT_PRODUIT':
+            return None
         if details.get('linked_sale_id') or details.get('sale_id'):
-            return
-        reply = QMessageBox.question(
-            self,
-            "Versement complet - creer facture",
-            "Versement complet - creer facture ?",
-            QMessageBox.Yes | QMessageBox.No,
-        )
-        if reply != QMessageBox.Yes:
-            return
+            return details.get('linked_sale_id') or details.get('sale_id')
+        logger.info("Completed product versement detected; creating facture | versement_id=%s", versement_id)
         ok, result = create_facture(int(versement_id), user_id=self.session_info.get('user_id'))
         if not ok:
+            logger.warning(
+                "Completed product versement facture creation failed | versement_id=%s reason=%s",
+                versement_id,
+                result,
+            )
             QMessageBox.warning(self, "Facture", str(result))
+            return None
+        logger.info(
+            "Completed product versement facture created | versement_id=%s sale_id=%s",
+            versement_id,
+            result,
+        )
+        QMessageBox.information(
+            self,
+            "Facture",
+            f"Facture creee automatiquement pour le versement #{int(versement_id)}.",
+        )
+        return result
 
     def _apply_versement_to_old_sale(self, client_id, item, amount_paid, old_sale_id):
         """

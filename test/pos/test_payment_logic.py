@@ -721,6 +721,42 @@ class POSReservedItemTests(unittest.TestCase):
 
         self.assertFalse(harness._apply_versement_to_old_sale(3, item, 50, 15))
 
+    def test_completed_product_versement_payment_creates_facture_automatically(self):
+        harness = ReservedHandlerHarness()
+        harness.session_info = {"id": 10, "user_id": 8, "location_id": 2}
+        harness.manager.client_payments = MagicMock()
+        harness.manager.client_payments.add_versement_payment.return_value = 77
+        harness.manager.sales.get_versement_details.return_value = {
+            "id": 41,
+            "status": "PAID",
+            "versement_type": "VERSEMENT_PRODUIT",
+            "linked_sale_id": None,
+            "sale_id": None,
+        }
+        harness.manager.sales.create_facture_from_versement.return_value = (True, 55)
+        item = {
+            "id": 7,
+            "name": "Ring",
+            "item_type": "WEIGHT",
+            "cart_sold_weight": 2.44,
+            "cart_line_total": 104164.6,
+            "allocated_paid_weight": 1.269,
+            "item_discount_ratio": 1,
+            "client_versement_id": 41,
+        }
+
+        with (
+            patch("ui.widgets.sales.POS.pos_reserved_item_handler.QMessageBox.question") as question,
+            patch("ui.widgets.sales.POS.pos_reserved_item_handler.QMessageBox.information") as information,
+        ):
+            self.assertTrue(harness._apply_versement_to_old_sale(51, item, 54164.6, None))
+
+        harness.manager.client_payments.add_versement_payment.assert_called_once()
+        harness.manager.sales.get_versement_details.assert_called_once_with(41)
+        harness.manager.sales.create_facture_from_versement.assert_called_once_with(41, user_id=8)
+        question.assert_not_called()
+        information.assert_called_once()
+
 
 class CartLogicHarness(POSCartManager):
     def __init__(self):

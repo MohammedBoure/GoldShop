@@ -19,10 +19,14 @@ logger = logging.getLogger("JEWELLERY_SYS")
 
 def _log_sale_reader_event(level: str, message: str, **context) -> None:
     try:
-        payload = json.dumps(context, default=str, ensure_ascii=False, sort_keys=True)
+        payload = json.dumps(context, default=str, ensure_ascii=True, sort_keys=True)
     except TypeError:
         payload = str(context)
-    getattr(logger, level, logger.info)("%s | %s", message, payload)
+    try:
+        log_method = getattr(logger, level, logger.info)
+        log_method(f"{message} | {payload}")
+    except Exception:
+        logging.getLogger(__name__).debug("SaleReader log event dropped: %s", message, exc_info=True)
 
 
 ACTIVE_VERSEMENT_PAYMENT_EXISTS_SQL = """
