@@ -358,13 +358,12 @@ class PrintHandler:
                     datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S'),
                 ),
             ))
-            direct_printer_name = self._configured_pdf_printer_name(cfg)
             final = ReceiptGenerator.generate_global_versement_receipt(
                 data_pkg,
                 pdf_path,
-                direct_printer_name=direct_printer_name,
+                direct_printer_name="",
             )
-            self._open_generated_pdf(final, direct_printer_name)
+            self._open_generated_pdf(final, "")
         except Exception as e:
             QMessageBox.warning(d, "Erreur", str(e))
 

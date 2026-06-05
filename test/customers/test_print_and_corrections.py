@@ -292,7 +292,7 @@ class PrintHandlerWorkflowTests(QtWidgetTestCase):
         self.assertEqual(data["versements"][0]["operation_number"], "V-000041")
         self.assertEqual(data["versements"][0]["paid_amount"], 7000)
 
-    def test_global_pdf_uses_configured_pdf_printer_without_opening(self):
+    def test_global_pdf_outputs_file_even_when_pdf_printer_is_configured(self):
         dialog = payment_dialog()
         dialog.current_available_versements = [
             {"operation_number": "VRS-000014", "amount": 40, "remaining_amount": 40}
@@ -312,8 +312,8 @@ class PrintHandlerWorkflowTests(QtWidgetTestCase):
         ) as generate, patch.object(print_module.QDesktopServices, "openUrl") as open_url:
             handler.print_global_versement()
 
-        self.assertEqual(generate.call_args.kwargs["direct_printer_name"], "Office PDF")
-        open_url.assert_not_called()
+        self.assertEqual(generate.call_args.kwargs["direct_printer_name"], "")
+        open_url.assert_called_once()
 
     def test_global_thermal_print_includes_numbered_versements_and_theme(self):
         dialog = payment_dialog()
