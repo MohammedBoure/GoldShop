@@ -598,26 +598,12 @@ class ClientVersementWorkflowMixin:
                       AND v.versement_type = 'VERSEMENT_PRODUIT'
                       AND v.status IN ('OPEN', 'PAID')
                       AND v.linked_sale_id IS NULL
-                      AND EXISTS (
-                          SELECT 1
-                          FROM ClientVersementPayments cvp_visible
-                          WHERE cvp_visible.versement_id = v.id
-                            AND (
-                                GREATEST(COALESCE(cvp_visible.amount_base, 0), COALESCE(cvp_visible.amount, 0)) > 0.05
-                                OR COALESCE(cvp_visible.paid_weight, 0) > 0.005
-                            )
-                            AND COALESCE(cvp_visible.source_type, '') <> 'CORRECTION'
-                            AND COALESCE(cvp_visible.payment_method, '') <> 'REVERSAL'
-                            AND NOT EXISTS (
-                                SELECT 1
-                                FROM ClientVersementPayments cvp_reversal
-                                WHERE cvp_reversal.versement_id = cvp_visible.versement_id
-                                  AND cvp_reversal.source_type = 'CORRECTION'
-                                  AND cvp_reversal.payment_method = 'REVERSAL'
-                                  AND cvp_reversal.notes LIKE CONCAT('%REVERSAL_OF_CVP:', cvp_visible.id, '%')
-                                LIMIT 1
-                            )
-                          LIMIT 1
+                      AND COALESCE(i.status, 'OPEN') <> 'CANCELLED'
+                      AND (
+                          COALESCE(i.remaining_weight, 0) > 0.005
+                          OR COALESCE(v.remaining_amount, 0) > 0.05
+                          OR COALESCE(v.remaining_weight, 0) > 0.005
+                          OR v.status = 'PAID'
                       )
                     ORDER BY v.opened_at DESC, v.id DESC
                     LIMIT 1

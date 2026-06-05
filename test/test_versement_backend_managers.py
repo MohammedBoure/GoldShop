@@ -624,14 +624,38 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertIn("v.available_amount > 0.05", query)
         self._assert_active_versement_payment_filter(query)
 
-    def test_open_product_versement_for_inventory_requires_internal_payment(self):
-        cursor = ScriptedCursor(responses=[None])
+    def test_open_product_versement_for_inventory_returns_active_item_without_prior_payment(self):
+        cursor = ScriptedCursor(responses=[{
+            "client_versement_id": 41,
+            "versement_sequence": 8,
+            "versement_number": "",
+            "versement_type": "VERSEMENT_PRODUIT",
+            "client_id": 8,
+            "versement_status": "OPEN",
+            "total_amount": 1000,
+            "paid_amount": 0,
+            "remaining_amount": 1000,
+            "total_weight": 10,
+            "paid_weight": 0,
+            "remaining_weight": 10,
+            "versement_item_id": 3,
+            "inventory_id": 12,
+            "item_total_amount": 1000,
+            "item_paid_weight": 0,
+            "item_total_weight": 10,
+            "item_remaining_weight": 10,
+        }])
         manager = ClientPaymentManager(FakeDB(FakeConnection(cursor)))
 
-        self.assertIsNone(manager.get_open_product_versement_for_inventory(12, client_id=8))
+        row = manager.get_open_product_versement_for_inventory(12, client_id=8)
 
         query, params = cursor.executed[0]
-        self._assert_active_versement_payment_filter(query)
+        self.assertIsNotNone(row)
+        self.assertEqual(row["client_versement_id"], 41)
+        self.assertEqual(row["document_number"], "V-000008")
+        self.assertIn("COALESCE(i.status, 'OPEN') <> 'CANCELLED'", query)
+        self.assertIn("COALESCE(i.remaining_weight, 0) > 0.005", query)
+        self.assertNotIn("ClientVersementPayments cvp_visible", query)
         self.assertEqual(params, (12, 8))
 
     def test_weight_alias_normalizes_to_free_versement(self):
