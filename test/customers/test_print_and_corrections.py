@@ -223,6 +223,39 @@ class PrintHandlerWorkflowTests(QtWidgetTestCase):
         data = generate.call_args.args[0]
         self.assertEqual(data["versements"][0]["operation_number"], "VRS-000011")
 
+    def test_global_pdf_normalizes_top_level_free_versement_document_number(self):
+        dialog = payment_dialog()
+        dialog.current_available_versements = [
+            {
+                "id": 41,
+                "source_kind": "CLIENT_VERSEMENT",
+                "document_type": "VERSEMENT",
+                "versement_type": "VERSEMENT_LIBRE",
+                "document_number": "V-000041",
+                "opened_at": datetime.datetime(2026, 6, 5, 9, 30),
+                "paid_amount": 7000,
+                "used_amount": 2000,
+                "available_amount": 5000,
+                "total_weight": 2,
+                "available_weight": 1.25,
+            }
+        ]
+        handler = PrintHandler(dialog)
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            handler, "get_config", return_value={"invoice_path": directory}
+        ), patch.object(
+            print_module.ReceiptGenerator,
+            "generate_global_versement_receipt",
+            return_value=str(Path(directory) / "receipt.pdf"),
+        ) as generate, patch.object(print_module.QDesktopServices, "openUrl"):
+            handler.print_global_versement()
+
+        data = generate.call_args.args[0]
+        row = data["versements"][0]
+        self.assertEqual(row["operation_number"], "V-000041")
+        self.assertEqual(row["receipt_number"], "V-000041")
+        self.assertEqual(row["weight"], 1.25)
+
     def test_global_pdf_uses_configured_pdf_printer_without_opening(self):
         dialog = payment_dialog()
         dialog.current_available_versements = [

@@ -56,6 +56,18 @@ def _looks_like_facture_number(value) -> bool:
     return text.startswith("F-")
 
 
+def _entry_versement_number(entry):
+    for key in ("versement_operation_number", "operation_number"):
+        number = str((entry or {}).get(key) or "").strip()
+        if number:
+            return number
+    for key in ("document_number", "display_number", "receipt_number"):
+        number = str((entry or {}).get(key) or "").strip()
+        if number and _looks_like_versement_number(number):
+            return number
+    return ""
+
+
 def _facture_document_number(value) -> str:
     text = str(value or "").strip()
     if not text or _looks_like_versement_number(text):
@@ -518,11 +530,11 @@ def generate_invoice_pdf(
 
 
 def _versement_operation_number(data):
-    number = str(data.get('versement_operation_number') or data.get('operation_number') or '').strip()
+    number = _entry_versement_number(data)
     if number:
         return number
     for payment in data.get('versements') or data.get('payments_history') or []:
-        number = str(payment.get('operation_number') or payment.get('versement_operation_number') or '').strip()
+        number = _entry_versement_number(payment)
         if number:
             return number
     return ""
@@ -538,7 +550,7 @@ def _versement_receipt_display_number(data):
 
 
 def _payment_operation_prefix(payment, f_norm, document_operation_number=""):
-    operation_number = str(payment.get('operation_number') or payment.get('versement_operation_number') or '').strip()
+    operation_number = _entry_versement_number(payment)
     if not operation_number or operation_number == str(document_operation_number or "").strip():
         return ""
     display_number = escape(_combine_versement_number(operation_number))

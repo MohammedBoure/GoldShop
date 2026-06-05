@@ -398,6 +398,10 @@ class PrintHandler:
         rows = []
         for v in versements:
             row = dict(v)
+            document_number = _row_document_number(row)
+            if document_number:
+                row.setdefault('operation_number', document_number)
+                row.setdefault('receipt_number', document_number)
             amount = float(row.get('amount') or row.get('total_amount') or row.get('paid_amount') or 0)
             is_top_level = (
                 str(row.get('source_kind') or '').upper() == 'CLIENT_VERSEMENT'

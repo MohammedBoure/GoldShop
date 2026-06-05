@@ -517,6 +517,36 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertIn("2026-05-24 10:00:00", html)
         self.assertNotIn("Solde libre restant", html)
 
+    def test_free_versement_pdf_uses_top_level_document_number(self):
+        data = {
+            "customer_name": "Aya",
+            "versements": [
+                {
+                    "id": 11,
+                    "activity_date": "2026-06-05 09:30:00",
+                    "paid_amount": 7000,
+                    "used_amount": 2000,
+                    "available_amount": 5000,
+                    "document_number": "V-000011",
+                    "document_type": "VERSEMENT",
+                    "versement_type": "VERSEMENT_LIBRE",
+                }
+            ],
+        }
+        html, _output_path, _result = self._capture_html(
+            lambda directory: invoice_generator.ReceiptGenerator.generate_global_versement_receipt(
+                data,
+                os.path.join(directory, "free.pdf"),
+            )
+        )
+
+        self.assertIn("[DOC:V-000011]", html)
+        self.assertEqual(html.count("V-000011"), 1)
+        self.assertNotIn("[DOC:11]", html)
+        self.assertIn("7,000.00 DA", html)
+        self.assertIn("(-2,000.00 utilis", html)
+        self.assertIn("Versement_Libre_V-000011.pdf", invoice_generator.build_free_versement_filename(data))
+
     def test_ordinary_versement_generators_reject_credit_client_documents(self):
         credit_data = {
             "customer_name": "Aya",
@@ -744,6 +774,21 @@ class VersementDocumentNumberTests(unittest.TestCase):
                 {"versements": [{"operation_number": "VRS-000004", "document_type": "VERSEMENT_LIBRE"}]}
             ),
             "VERSEMENT_LIBRE",
+        )
+        self.assertEqual(
+            print_functions._thermal_document_numbers(
+                {
+                    "versements": [
+                        {
+                            "document_number": "V-000011",
+                            "document_type": "VERSEMENT",
+                            "versement_type": "VERSEMENT_LIBRE",
+                        }
+                    ]
+                },
+                "Versement",
+            ),
+            ("V-000011", "", "V-000011"),
         )
         with self.assertRaises(ValueError):
             print_functions._validate_thermal_versement_payload(

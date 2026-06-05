@@ -239,12 +239,24 @@ def get_thermal_config():
 
 
 def _thermal_versement_operation_number(data):
-    number = str(data.get('versement_operation_number') or data.get('operation_number') or '').strip()
+    number = _thermal_entry_versement_number(data)
     if number:
         return number
     for payment in data.get('versements') or data.get('payments_history') or []:
-        number = str(payment.get('operation_number') or payment.get('versement_operation_number') or '').strip()
+        number = _thermal_entry_versement_number(payment)
         if number:
+            return number
+    return ""
+
+
+def _thermal_entry_versement_number(entry):
+    for key in ("versement_operation_number", "operation_number"):
+        number = str((entry or {}).get(key) or "").strip()
+        if number:
+            return number
+    for key in ("document_number", "display_number", "receipt_number"):
+        number = str((entry or {}).get(key) or "").strip()
+        if number.upper().startswith(("V-", "VL-", "VP-", "VRS-", "VERSEMENT")):
             return number
     return ""
 
@@ -611,7 +623,7 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
         rows = []
         for v in data.get('versements', []):
             d_str = _thermal_payment_datetime(v)[:10]
-            op_num = str(v.get('operation_number') or v.get('versement_operation_number') or '').strip()
+            op_num = _thermal_entry_versement_number(v)
             label = "Versement sur produit" if versement_kind == "VERSEMENT_PRODUIT" else "Versement libre"
             op = f"{label} {op_num}" if op_num else label
             w = _thermal_payment_weight(v)
