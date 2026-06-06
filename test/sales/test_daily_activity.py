@@ -25,7 +25,7 @@ class DailySalesActivityTests(unittest.TestCase):
                     "activity_document_type": "VERSEMENT",
                     "versement_type": "VERSEMENT_PRODUIT",
                     "activity_date": "2026-05-24 10:05:00",
-                    "sale_date": "2026-05-01 12:00:00",
+                    "sale_date": "2026-05-24 10:05:00",
                     "paid_amount": 15,
                 }
             ]]
@@ -59,6 +59,13 @@ class DailySalesActivityTests(unittest.TestCase):
         self.assertIn("COALESCE(paid_amount, 0) <= 0.05", query)
         self.assertIn("COALESCE(paid_weight, 0) <= 0.005", query)
         self.assertIn("FROM ClientVersements v", query)
+        self.assertIn("MAX(cvp_latest.payment_date) AS last_payment_date", query)
+        self.assertIn("cvp_last ON cvp_last.versement_id = v.id", query)
+        self.assertIn("COALESCE(cvp_last.last_payment_date, v.opened_at) AS sale_date", query)
+        self.assertIn("COALESCE(cvp_last.last_payment_date, v.opened_at) AS activity_date", query)
+        self.assertIn("WHERE COALESCE(cvp_last.last_payment_date, v.opened_at) >= %s", query)
+        self.assertIn("AND COALESCE(cvp_last.last_payment_date, v.opened_at) <= %s", query)
+        self.assertIn("ClientVersementPayments cvp_latest_reversal", query)
         self.assertIn("ClientVersementPayments cvp_visible", query)
         self.assertIn("cvp_visible.versement_id = v.id", query)
         self.assertIn("COALESCE(cvp_visible.payment_method, '') <> 'REVERSAL'", query)
@@ -73,6 +80,18 @@ class DailySalesActivityTests(unittest.TestCase):
         self.assertEqual(params[-6:], ("%Aya%", "%Aya%", "%Aya%", "%Aya%", 51, 50))
         self.assertTrue(rows[0]["is_payment_activity"])
         self.assertEqual(rows[0]["display_paid_amount"], 15)
+        self.assertEqual(rows[0]["sale_date"], "2026-05-24 10:05:00")
+
+    def test_latest_versement_payment_date_is_indexed_and_exposed_in_documents_view(self):
+        from database.base.views_indexes import INDEX_QUERIES, VIEW_QUERIES
+
+        index_sql = "\n".join(INDEX_QUERIES)
+        client_documents_view = next(query for query in VIEW_QUERIES if "ClientDocumentsView" in query)
+
+        self.assertIn("idx_client_versement_payments_versement_date", index_sql)
+        self.assertIn("ClientVersementPayments(versement_id, payment_date)", index_sql)
+        self.assertIn("MAX(cvp_latest.payment_date) AS last_payment_date", client_documents_view)
+        self.assertIn("COALESCE(cvp_last.last_payment_date, v.opened_at) AS document_date", client_documents_view)
 
     def test_cash_only_rows_are_not_promoted_to_versement_activity(self):
         cursor = ScriptedCursor(

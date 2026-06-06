@@ -691,8 +691,8 @@ class DailySalesActions:
                     v.client_id,
                     c.name AS client_name,
                     c.phone AS phone,
-                    v.opened_at AS sale_date,
-                    v.opened_at AS activity_date,
+                    COALESCE(cvp_last.last_payment_date, v.opened_at) AS sale_date,
+                    COALESCE(cvp_last.last_payment_date, v.opened_at) AS activity_date,
                     v.versement_number AS document_number,
                     v.versement_sequence AS document_sequence,
                     '{VERSEMENT_DOCUMENT_TYPE}' AS activity_document_type,
@@ -734,7 +734,30 @@ class DailySalesActions:
                     NULL AS operation_number
                 FROM ClientVersements v
                 LEFT JOIN Clients c ON v.client_id = c.id
-                WHERE v.opened_at >= %s AND v.opened_at <= %s
+                LEFT JOIN (
+                    SELECT
+                        cvp_latest.versement_id,
+                        MAX(cvp_latest.payment_date) AS last_payment_date
+                    FROM ClientVersementPayments cvp_latest
+                    WHERE (
+                            GREATEST(COALESCE(cvp_latest.amount_base, 0), COALESCE(cvp_latest.amount, 0)) > 0.05
+                            OR COALESCE(cvp_latest.paid_weight, 0) > 0.005
+                        )
+                      AND COALESCE(cvp_latest.source_type, '') <> 'CORRECTION'
+                      AND COALESCE(cvp_latest.payment_method, '') <> 'REVERSAL'
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM ClientVersementPayments cvp_latest_reversal
+                          WHERE cvp_latest_reversal.versement_id = cvp_latest.versement_id
+                            AND cvp_latest_reversal.source_type = 'CORRECTION'
+                            AND cvp_latest_reversal.payment_method = 'REVERSAL'
+                            AND cvp_latest_reversal.notes LIKE CONCAT('%REVERSAL_OF_CVP:', cvp_latest.id, '%')
+                          LIMIT 1
+                      )
+                    GROUP BY cvp_latest.versement_id
+                ) cvp_last ON cvp_last.versement_id = v.id
+                WHERE COALESCE(cvp_last.last_payment_date, v.opened_at) >= %s
+                  AND COALESCE(cvp_last.last_payment_date, v.opened_at) <= %s
                   AND (
                       EXISTS (
                           SELECT 1

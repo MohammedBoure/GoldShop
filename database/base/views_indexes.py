@@ -203,7 +203,7 @@ VIEW_QUERIES = [
         v.versement_number AS document_number,
         v.client_id,
         c.name AS client_name,
-        v.opened_at AS document_date,
+        COALESCE(cvp_last.last_payment_date, v.opened_at) AS document_date,
         v.total_amount AS total_amount,
         v.paid_amount AS paid_amount,
         v.remaining_amount AS remaining_amount,
@@ -212,6 +212,28 @@ VIEW_QUERIES = [
         v.linked_sale_id AS linked_sale_id
     FROM ClientVersements v
     LEFT JOIN Clients c ON c.id = v.client_id
+    LEFT JOIN (
+        SELECT
+            cvp_latest.versement_id,
+            MAX(cvp_latest.payment_date) AS last_payment_date
+        FROM ClientVersementPayments cvp_latest
+        WHERE (
+                GREATEST(COALESCE(cvp_latest.amount_base, 0), COALESCE(cvp_latest.amount, 0)) > 0.05
+                OR COALESCE(cvp_latest.paid_weight, 0) > 0.005
+            )
+          AND COALESCE(cvp_latest.source_type, '') <> 'CORRECTION'
+          AND COALESCE(cvp_latest.payment_method, '') <> 'REVERSAL'
+          AND NOT EXISTS (
+              SELECT 1
+              FROM ClientVersementPayments cvp_latest_reversal
+              WHERE cvp_latest_reversal.versement_id = cvp_latest.versement_id
+                AND cvp_latest_reversal.source_type = 'CORRECTION'
+                AND cvp_latest_reversal.payment_method = 'REVERSAL'
+                AND cvp_latest_reversal.notes LIKE CONCAT('%REVERSAL_OF_CVP:', cvp_latest.id, '%')
+              LIMIT 1
+          )
+        GROUP BY cvp_latest.versement_id
+    ) cvp_last ON cvp_last.versement_id = v.id
     WHERE COALESCE(v.status, 'OPEN') NOT IN ('CANCELLED', 'ABANDONED')
       AND (
         EXISTS (
@@ -288,6 +310,7 @@ INDEX_QUERIES = [
     "CREATE INDEX idx_inv_metal_status ON Inventory(metal_type_id, status, item_type);",
     "CREATE INDEX idx_inv_location_status ON Inventory(location_id, status, item_type);",
     "CREATE INDEX idx_sales_date ON Sales(sale_date);",
+    "CREATE INDEX idx_client_versement_payments_versement_date ON ClientVersementPayments(versement_id, payment_date);",
     "CREATE INDEX idx_supplier_trans_date ON SupplierTransactions(transaction_date);",
     "CREATE INDEX idx_supplier_trans_supplier_date ON SupplierTransactions(supplier_id, transaction_date);",
     "CREATE INDEX idx_supplier_trans_account_date ON SupplierTransactions(supplier_account_id, transaction_date);",
