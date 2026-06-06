@@ -1159,12 +1159,45 @@ class ClientVersementWorkflowMixin:
                             ELSE remaining_weight
                         END,
                         status = CASE
+                            WHEN item_type = 'WEIGHT'
+                                 AND LEAST(COALESCE(weight, remaining_weight + %s), remaining_weight + %s)
+                                     >= COALESCE(weight, 0) - 0.005
+                                THEN 'Reserved'
+                            WHEN item_type = 'WEIGHT'
+                                 AND LEAST(COALESCE(weight, remaining_weight + %s), remaining_weight + %s)
+                                     <= 0.005
+                                THEN 'Sold'
                             WHEN item_type = 'WEIGHT' THEN 'Partially_Sold'
                             ELSE status
                         END,
-                        reserved_for_client_id = COALESCE(reserved_for_client_id, %s)
+                        sold_at = CASE
+                            WHEN item_type = 'WEIGHT'
+                                 AND LEAST(COALESCE(weight, remaining_weight + %s), remaining_weight + %s)
+                                     >= COALESCE(weight, 0) - 0.005
+                                THEN NULL
+                            ELSE sold_at
+                        END,
+                        sold_price = CASE
+                            WHEN item_type = 'WEIGHT'
+                                 AND LEAST(COALESCE(weight, remaining_weight + %s), remaining_weight + %s)
+                                     >= COALESCE(weight, 0) - 0.005
+                                THEN NULL
+                            ELSE sold_price
+                        END,
+                        reserved_for_client_id = CASE
+                            WHEN item_type = 'WEIGHT' THEN COALESCE(reserved_for_client_id, %s)
+                            ELSE reserved_for_client_id
+                        END
                     WHERE id = %s
                 """, (
+                    float(release),
+                    float(release),
+                    float(release),
+                    float(release),
+                    float(release),
+                    float(release),
+                    float(release),
+                    float(release),
                     float(release),
                     float(release),
                     payment.get("versement_client_id"),

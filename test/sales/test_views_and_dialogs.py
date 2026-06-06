@@ -1846,6 +1846,52 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.assertFalse(dialog.btn_reverse_payment.isHidden())
         self.assertFalse(dialog.btn_reverse_payment.isEnabled())
 
+    def test_versement_reversal_shows_diagnostics_when_no_payment_is_reversible(self):
+        original = {
+            "id": 77,
+            "payment_document_type": "PAIEMENT_VERSEMENT",
+            "amount_base": 12500,
+            "paid_weight": 2.5,
+            "source_type": "CASH",
+            "payment_method": "CASH",
+            "notes": "Acompte",
+        }
+        reversal = {
+            "id": 91,
+            "payment_document_type": "PAIEMENT_VERSEMENT",
+            "amount_base": -12500,
+            "paid_weight": -2.5,
+            "source_type": "CORRECTION",
+            "payment_method": "REVERSAL",
+            "notes": "REVERSAL_OF_CVP:77 | Annulation",
+        }
+        details = {
+            "id": 41,
+            "client_id": 8,
+            "client_name": "Aya",
+            "document_number": "V-000041",
+            "versement_type": "VERSEMENT_PRODUIT",
+            "status": "OPEN",
+            "payments_history": [original, reversal],
+        }
+        manager = SimpleNamespace(
+            sales=SimpleNamespace(get_versement_details=MagicMock(return_value=details)),
+            client_payments=SimpleNamespace(reverse_versement_payment=MagicMock()),
+        )
+
+        dialog = PaymentHistoryDialog(None, manager, versement_id=41)
+        self.addCleanup(dialog.close)
+
+        with patch("ui.widgets.sales.sales.payment_history_dialog.QMessageBox.information") as information:
+            dialog._open_reverse_versement_payment_dialog()
+
+        manager.client_payments.reverse_versement_payment.assert_not_called()
+        information.assert_called_once()
+        message = information.call_args.args[2]
+        self.assertIn("Diagnostic:", message)
+        self.assertIn("paiement deja annule", message)
+        self.assertIn("ligne de correction", message)
+
     def test_versement_history_keeps_reversal_available_when_only_display_sale_id_exists(self):
         payment = {
             "id": 77,

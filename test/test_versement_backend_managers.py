@@ -323,6 +323,7 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertEqual(reversal_id, 91)
         self.assertIn("INSERT INTO ClientVersementPayments", queries)
         self.assertIn("UPDATE ClientVersements", queries)
+        self.assertNotIn("DELETE FROM ClientVersementPayments", queries)
         self.assertNotIn("INSERT INTO MoneyTransactions", queries)
         reversal_params = next(
             params for query, params in cursor.executed
@@ -608,6 +609,15 @@ class VersementBackendManagerTests(unittest.TestCase):
             if "UPDATE ClientVersementItems" in query
         )
         self.assertEqual(item_params, (0.0, "OPEN", 501))
+        inventory_query, inventory_params = next(
+            (query, params)
+            for query, params in cursor.executed
+            if "UPDATE Inventory" in query
+        )
+        self.assertIn("THEN 'Reserved'", inventory_query)
+        self.assertIn("sold_at = CASE", inventory_query)
+        self.assertIn("sold_price = CASE", inventory_query)
+        self.assertEqual(inventory_params[-2:], (9, 1200))
         self.assertEqual(conn.commits, 1)
 
     def test_reverse_free_source_versement_payment_releases_source_without_cash_refund(self):

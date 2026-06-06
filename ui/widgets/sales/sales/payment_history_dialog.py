@@ -1969,6 +1969,46 @@ class PaymentHistoryDialog(QDialog):
             "notes_preview": notes[:180],
         }
 
+    def _no_reversible_payment_message(self) -> str:
+        if self._has_facture_reference():
+            return self._linked_facture_reversal_message()
+        if not self.raw_payments:
+            return (
+                "Aucun paiement reversible n'est disponible pour ce versement.\n\n"
+                "Diagnostic: aucun paiement interne n'a ete trouve dans l'historique du versement."
+            )
+
+        diagnostics = getattr(self, "_last_reversal_diagnostics", []) or []
+        reason_labels = {
+            "already_reversed_by_marker": "paiement deja annule par une ecriture de correction",
+            "correction_source": "ligne de correction, non annulable directement",
+            "reversal_method": "ligne d'annulation, non annulable directement",
+            "reversal_marker_on_row": "ligne contenant deja une reference d'annulation",
+            "non_positive_amount_and_weight": "montant et poids nuls",
+            "missing_payment_id": "identifiant de paiement manquant",
+            "linked_facture": "facture liee: regularisation necessaire",
+            "reversible": "paiement reversible",
+        }
+        counts: dict[str, int] = {}
+        for diagnostic in diagnostics:
+            reason = str(diagnostic.get("reason") or "unknown")
+            counts[reason] = counts.get(reason, 0) + 1
+
+        if not counts:
+            return "Aucun paiement reversible n'est disponible pour ce versement."
+
+        lines = [
+            "Aucun paiement reversible n'est disponible pour ce versement.",
+            "",
+            "Diagnostic:",
+        ]
+        for reason in sorted(counts):
+            label = reason_labels.get(reason, reason.replace("_", " "))
+            lines.append(f"- {label}: {counts[reason]}")
+        lines.append("")
+        lines.append("Les ecritures d'origine et de correction restent visibles dans l'historique.")
+        return "\n".join(lines)
+
     def _sale_is_paid(self) -> bool:
         status = str(self.sale_details.get("payment_status") or "").strip().lower()
         total = float(
@@ -2126,7 +2166,7 @@ class PaymentHistoryDialog(QDialog):
                     diagnostics=getattr(self, "_last_reversal_diagnostics", []),
                 ),
             )
-            QMessageBox.information(self, "Annulation", "Aucun paiement réversible n'est disponible pour ce versement.")
+            QMessageBox.information(self, "Annulation", self._no_reversible_payment_message())
             return
 
         dialog = VersementPaymentReversalDialog(self.sale_details, payments, parent=self)
