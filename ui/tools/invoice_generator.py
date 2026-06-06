@@ -177,6 +177,7 @@ class PdfHelper:
                 "show_item_note": True, "show_item_code_column": True,
                 "item_code_format": "Code-Barres", "reste_in_weight": True,
                 "item_barcode_w": 70, "item_barcode_h": 20,
+                "show_versement_items_section": True,
             },
             "texts": {
                 "title_facture": "FACTURE",
@@ -189,6 +190,27 @@ class PdfHelper:
                 "policy_debt": "Les versements ne sont ni remboursés ni échangés.",
                 "arabic_paid": "الوزن المدفوع",
                 "arabic_debt": "هذه الوثيقة تثبت الدفعات المسبقة الخاصة بالزبون، ومن الضروري إحضارها.",
+                "versement_items_section_title": "Détail des produits réservés",
+                "versement_payments_section_title": "Versements sur produit",
+                "versement_label_article": "Article",
+                "versement_label_code": "Code Produit",
+                "versement_label_total_weight": "Poids total",
+                "versement_label_total_amount": "Montant total",
+                "versement_label_paid_amount": "Montant payé",
+                "versement_label_paid_weight": "Poids payé",
+                "versement_label_remaining_amount": "Reste montant",
+                "versement_label_remaining_weight": "Reste poids",
+                "versement_label_payment_date": "Date",
+                "versement_label_payment_amount": "Montant Versé",
+                "versement_label_payment_weight": "Poids (غرام)",
+                "versement_label_payment_rate": "Prix/g paiement",
+                "versement_summary_invoice_amount": "Montant facture",
+                "versement_summary_total_weight": "Poids Total d'article",
+                "versement_summary_total_quantity": "Quantite totale",
+                "versement_summary_remaining_quantity": "Reste quantite",
+                "versement_summary_total_paid": "Total Payé",
+                "versement_summary_paid_weight": "Poids Acquis",
+                "versement_summary_remaining_weight": "Reste en Poids (الغرام المتبقي)",
             },
         }
 
@@ -839,7 +861,33 @@ class ReceiptGenerator:
         
         show_code = pdf_cfg["display"].get("show_item_code_column", True)
         code_format = pdf_cfg["display"].get("item_code_format", "Code-Barres")
-        th_code_detail = f'<th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Code</th>' if show_code else ""
+        show_items_section = bool(pdf_cfg["display"].get("show_versement_items_section", True))
+
+        def _label(key, default):
+            return escape(str(pdf_cfg["texts"].get(key) or default))
+
+        lbl_items_title = _label("versement_items_section_title", "Détail des produits réservés")
+        lbl_payments_title = _label("versement_payments_section_title", "Versements sur produit")
+        lbl_article = _label("versement_label_article", "Article")
+        lbl_code = _label("versement_label_code", "Code Produit")
+        lbl_total_weight = _label("versement_label_total_weight", "Poids total")
+        lbl_total_amount = _label("versement_label_total_amount", "Montant total")
+        lbl_paid_amount = _label("versement_label_paid_amount", "Montant payé")
+        lbl_paid_weight = _label("versement_label_paid_weight", "Poids payé")
+        lbl_remaining_amount = _label("versement_label_remaining_amount", "Reste montant")
+        lbl_remaining_weight = _label("versement_label_remaining_weight", "Reste poids")
+        lbl_payment_date = _label("versement_label_payment_date", "Date")
+        lbl_payment_amount = _label("versement_label_payment_amount", "Montant Versé")
+        lbl_payment_weight = _label("versement_label_payment_weight", "Poids (غرام)")
+        lbl_payment_rate = _label("versement_label_payment_rate", "Prix/g paiement")
+        lbl_summary_invoice_amount = _label("versement_summary_invoice_amount", "Montant facture")
+        lbl_summary_total_weight = _label("versement_summary_total_weight", "Poids Total d'article")
+        lbl_summary_total_quantity = _label("versement_summary_total_quantity", "Quantite totale")
+        lbl_summary_remaining_quantity = _label("versement_summary_remaining_quantity", "Reste quantite")
+        lbl_summary_total_paid = _label("versement_summary_total_paid", "Total Payé")
+        lbl_summary_paid_weight = _label("versement_summary_paid_weight", "Poids Acquis")
+        lbl_summary_remaining_weight = _label("versement_summary_remaining_weight", "Reste en Poids (الغرام المتبقي)")
+        th_code_detail = f'<th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_code}</th>' if show_code else ""
         
         # استخراج أسماء وباركودات المنتجات الافتراضية
         default_names = " / ".join([str(i.get('item_name') or i.get('name') or 'Article').strip() for i in items]) if items else "Article"
@@ -997,12 +1045,31 @@ class ReceiptGenerator:
             _facture_reference_number(data),
         )
 
-        th_code = f'<th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Code Produit</th>' if show_code else ""
+        th_code = f'<th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_code}</th>' if show_code else ""
         quantity_summary_html = ""
         if total_quantity > 0 or remainder_quantity > 0:
             quantity_summary_html = f"""
-                            <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>Quantite totale :</td><td style='padding:5px; text-align:right; font-weight:bold;'>{total_quantity:g}</td></tr>
-                            <tr><td style='padding:5px; text-align:right; color:{c_red}; font-size:{int(f_norm*0.9)}px;'>Reste quantite :</td><td style='padding:5px; text-align:right; color:{c_red}; font-weight:bold;'>{remainder_quantity:g}</td></tr>
+                            <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>{lbl_summary_total_quantity} :</td><td style='padding:5px; text-align:right; font-weight:bold;'>{total_quantity:g}</td></tr>
+                            <tr><td style='padding:5px; text-align:right; color:{c_red}; font-size:{int(f_norm*0.9)}px;'>{lbl_summary_remaining_quantity} :</td><td style='padding:5px; text-align:right; color:{c_red}; font-weight:bold;'>{remainder_quantity:g}</td></tr>
+            """
+
+        items_section_html = ""
+        if show_items_section:
+            items_section_html = f"""
+            <h4 style="margin: 0 0 6px 0; font-size: {f_th}px; color: #2c3e50; text-transform: uppercase;">{lbl_items_title}</h4>
+            <table width="100%" style="border-collapse: collapse; margin-bottom: 15px;">
+                <tr>
+                    <th style="text-align:left; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_article}</th>
+                    {th_code_detail}
+                    <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_total_weight}</th>
+                    <th style="text-align:right; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_total_amount}</th>
+                    <th style="text-align:right; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_paid_amount}</th>
+                    <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_paid_weight}</th>
+                    <th style="text-align:right; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_remaining_amount}</th>
+                    <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_remaining_weight}</th>
+                </tr>
+                {items_detail_html}
+            </table>
             """
 
         # 🟢 تجميع الـ HTML النهائي بدون جدول "Détails des Produits"
@@ -1031,30 +1098,17 @@ class ReceiptGenerator:
                 </tr>
             </table>
 
-            <h4 style="margin: 0 0 6px 0; font-size: {f_th}px; color: #2c3e50; text-transform: uppercase;">Détail des produits réservés</h4>
-            <table width="100%" style="border-collapse: collapse; margin-bottom: 15px;">
-                <tr>
-                    <th style="text-align:left; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Article</th>
-                    {th_code_detail}
-                    <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Poids total</th>
-                    <th style="text-align:right; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Montant total</th>
-                    <th style="text-align:right; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Montant payé</th>
-                    <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Poids payé</th>
-                    <th style="text-align:right; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Reste montant</th>
-                    <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Reste poids</th>
-                </tr>
-                {items_detail_html}
-            </table>
+            {items_section_html}
 
-            <h4 style="margin: 0 0 6px 0; font-size: {f_th}px; color: #2c3e50; text-transform: uppercase;">Versements sur produit</h4>
+            <h4 style="margin: 0 0 6px 0; font-size: {f_th}px; color: #2c3e50; text-transform: uppercase;">{lbl_payments_title}</h4>
             <table width="100%" style="border-collapse: collapse; margin-bottom: 15px;">
                 <tr>
-                    <th style="text-align:left; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Date</th>
-                    <th style="text-align:left; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Article</th>
+                    <th style="text-align:left; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_payment_date}</th>
+                    <th style="text-align:left; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_article}</th>
                     {th_code}
-                    <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Montant Versé</th>
-                    <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Poids (غرام)</th>
-                    <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Prix/g paiement</th>
+                    <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_payment_amount}</th>
+                    <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_payment_weight}</th>
+                    <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_payment_rate}</th>
                 </tr>
                 {versements_html}
             </table>
@@ -1066,12 +1120,12 @@ class ReceiptGenerator:
                     </td>
                     <td width="50%" style="vertical-align: top; padding: 0;">
                         <table width="100%" style="border-collapse: collapse;">
-                            <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>Montant facture :</td><td style='padding:5px; text-align:right; font-weight:bold;'>{total_price:,.2f} {currency}</td></tr>
-                            <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>Poids Total d'article :</td><td style='padding:5px; text-align:right; font-weight:bold;'>{total_weight:.2f} g</td></tr>
+                            <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>{lbl_summary_invoice_amount} :</td><td style='padding:5px; text-align:right; font-weight:bold;'>{total_price:,.2f} {currency}</td></tr>
+                            <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>{lbl_summary_total_weight} :</td><td style='padding:5px; text-align:right; font-weight:bold;'>{total_weight:.2f} g</td></tr>
                             {quantity_summary_html}
-                            <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>Total Payé :</td><td style='padding:5px; text-align:right; color:{c_grn}; font-weight:bold;'>{total_paid:,.2f} {currency}</td></tr>
-                            <tr><td style='padding:5px; text-align:right; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px;'>Poids Acquis ({pdf_cfg['texts'].get('arabic_paid', 'الوزن المدفوع')}) :</td><td style='padding:5px; text-align:right; color:#2980b9; font-weight:bold; border-bottom:1px solid #eee;'>{total_paid_weight:.2f} g</td></tr>
-                            <tr><td style='padding:8px 5px; text-align:right; font-weight:bold; color:{c_red};'>Reste en Poids (الغرام المتبقي) :</td><td style='padding:8px 5px; text-align:right; font-weight:bold; background-color:#f9f9f9; border:1px solid #eee; color:{c_red};'>{remainder_weight:.2f} g</td></tr>
+                            <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>{lbl_summary_total_paid} :</td><td style='padding:5px; text-align:right; color:{c_grn}; font-weight:bold;'>{total_paid:,.2f} {currency}</td></tr>
+                            <tr><td style='padding:5px; text-align:right; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px;'>{lbl_summary_paid_weight} ({pdf_cfg['texts'].get('arabic_paid', 'الوزن المدفوع')}) :</td><td style='padding:5px; text-align:right; color:#2980b9; font-weight:bold; border-bottom:1px solid #eee;'>{total_paid_weight:.2f} g</td></tr>
+                            <tr><td style='padding:8px 5px; text-align:right; font-weight:bold; color:{c_red};'>{lbl_summary_remaining_weight} :</td><td style='padding:8px 5px; text-align:right; font-weight:bold; background-color:#f9f9f9; border:1px solid #eee; color:{c_red};'>{remainder_weight:.2f} g</td></tr>
                         </table>
                     </td>
                 </tr>

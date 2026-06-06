@@ -527,6 +527,61 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertIn("30,000.00 DA", b_row)
         self.assertIn("0.000 g", b_row)
 
+    def test_product_versement_pdf_can_hide_item_section_and_use_custom_labels(self):
+        data = {
+            "customer_name": "Aya",
+            "sale_id": 7,
+            "items": [
+                {
+                    "name": "Produit masque",
+                    "cart_sold_weight": 5.0,
+                    "cart_line_total": 50000,
+                    "item_paid_amount": 20000,
+                    "item_paid_weight": 2.0,
+                    "item_remaining_amount": 30000,
+                    "item_remaining_weight": 3.0,
+                },
+            ],
+            "total_price": 50000,
+            "total_paid": 20000,
+            "remaining_amount": 30000,
+            "total_weight": 5.0,
+            "exact_paid_weight": 2.0,
+            "remaining_weight": 3.0,
+            "versements": [
+                {
+                    "payment_date": "2026-06-06 10:00",
+                    "product_name": "Paiement visible",
+                    "amount": 20000,
+                    "paid_weight": 2.0,
+                    "metal_rate_reference": 10000,
+                    "operation_number": "V-000041",
+                },
+            ],
+        }
+        html, _output_path, _result = self._capture_html(
+            lambda directory: invoice_generator.ReceiptGenerator.generate_product_versement_receipt(
+                data,
+                os.path.join(directory, "receipt.pdf"),
+            ),
+            {
+                "display": {"show_versement_items_section": False},
+                "texts": {
+                    "versement_items_section_title": "MES ARTICLES",
+                    "versement_payments_section_title": "MES PAIEMENTS",
+                    "versement_label_payment_rate": "COURS CLIENT",
+                    "versement_summary_total_paid": "TOTAL CLIENT",
+                },
+            },
+        )
+
+        self.assertNotIn("MES ARTICLES", html)
+        self.assertNotIn("Produit masque", html)
+        self.assertIn("MES PAIEMENTS", html)
+        self.assertIn("Paiement visible", html)
+        self.assertIn("COURS CLIENT", html)
+        self.assertIn("TOTAL CLIENT", html)
+
     def test_product_versement_pdf_lists_each_payment_date_weight_and_rate(self):
         data = {
             "customer_name": "Aya",
@@ -717,6 +772,8 @@ class PdfHelperTests(unittest.TestCase):
         self.assertEqual(config["logo"]["align"], "À droite du nom")
         self.assertFalse(config["display"]["show_history"])
         self.assertIn("normal", config["fonts"])
+        self.assertTrue(config["display"]["show_versement_items_section"])
+        self.assertEqual(config["texts"]["versement_payments_section_title"], "Versements sur produit")
 
     def test_document_text_code_pads_numeric_facture_identifier(self):
         config = invoice_generator.PdfHelper.default_pdf_config()

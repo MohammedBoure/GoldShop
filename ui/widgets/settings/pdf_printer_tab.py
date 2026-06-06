@@ -104,8 +104,8 @@ class PdfPrinterTab(QWidget):
             },
             "logo": {"path": "", "width": 100, "use_bw_filter": False, "threshold": 127, "align": "À gauche du nom"},
             "codes": {"qr_link": "", "qr_text": "Notre Page", "qr_size": 60, "show_qr": True, "invoice_barcode_mode": "Code-Barres + Texte"},
-            "display": {"show_rc_nif": True, "show_history": True, "show_weight_balance": True, "show_item_note": True, "show_item_code_column": True, "item_code_format": "Code-Barres", "reste_in_weight": True, "item_barcode_w": 70, "item_barcode_h": 20},
-            "texts": {"title_facture": "FACTURE", "title_versement": "BON DE VERSEMENT", "title_versement_libre": "BON DE VERSEMENT LIBRE", "title_versement_produit": "BON DE VERSEMENT SUR PRODUIT", "title_credit_client": "DOCUMENT CREDIT CLIENT", "text_arrete": "Arrêté la présente somme de :", "policy_paid": "Le produit vendu n'est ni repris ni échangé.", "policy_debt": "Les versements ne sont ni remboursés ni échangés.", "arabic_paid": "الوزن المدفوع", "arabic_debt": "هذه الوثيقة تثبت الدفعات المسبقة الخاصة بالزبون، ومن الضروري إحضارها."}
+            "display": {"show_rc_nif": True, "show_history": True, "show_weight_balance": True, "show_item_note": True, "show_item_code_column": True, "item_code_format": "Code-Barres", "reste_in_weight": True, "item_barcode_w": 70, "item_barcode_h": 20, "show_versement_items_section": True},
+            "texts": {"title_facture": "FACTURE", "title_versement": "BON DE VERSEMENT", "title_versement_libre": "BON DE VERSEMENT LIBRE", "title_versement_produit": "BON DE VERSEMENT SUR PRODUIT", "title_credit_client": "DOCUMENT CREDIT CLIENT", "text_arrete": "Arrêté la présente somme de :", "policy_paid": "Le produit vendu n'est ni repris ni échangé.", "policy_debt": "Les versements ne sont ni remboursés ni échangés.", "arabic_paid": "الوزن المدفوع", "arabic_debt": "هذه الوثيقة تثبت الدفعات المسبقة الخاصة بالزبون، ومن الضروري إحضارها.", "versement_items_section_title": "Détail des produits réservés", "versement_payments_section_title": "Versements sur produit", "versement_label_article": "Article", "versement_label_code": "Code Produit", "versement_label_total_weight": "Poids total", "versement_label_total_amount": "Montant total", "versement_label_paid_amount": "Montant payé", "versement_label_paid_weight": "Poids payé", "versement_label_remaining_amount": "Reste montant", "versement_label_remaining_weight": "Reste poids", "versement_label_payment_date": "Date", "versement_label_payment_amount": "Montant Versé", "versement_label_payment_weight": "Poids (غرام)", "versement_label_payment_rate": "Prix/g paiement", "versement_summary_invoice_amount": "Montant facture", "versement_summary_total_weight": "Poids Total d'article", "versement_summary_total_quantity": "Quantite totale", "versement_summary_remaining_quantity": "Reste quantite", "versement_summary_total_paid": "Total Payé", "versement_summary_paid_weight": "Poids Acquis", "versement_summary_remaining_weight": "Reste en Poids (الغرام المتبقي)"}
         })
         self.pdf_config = PdfHelper.normalize_pdf_config(self.pdf_config)
         self.config["pdf_config"] = self.pdf_config
@@ -382,6 +382,52 @@ class PdfPrinterTab(QWidget):
         f_texts.addRow("Arabe (Bilan Poids):", self.inp_a_paid); f_texts.addRow("Arabe (Note Dette):", self.inp_a_debt)
         form_layout.addWidget(grp_texts)
 
+        grp_versement = QGroupBox("8. Bon de Versement produit")
+        f_versement = QFormLayout(grp_versement)
+        self.chk_versement_items_section = QCheckBox("Afficher le bloc Articles réservés en haut")
+        self.chk_versement_items_section.setChecked(disp.get("show_versement_items_section", True))
+        self.inp_v_items_title = QLineEdit(texts.get("versement_items_section_title", "Détail des produits réservés"))
+        self.inp_v_payments_title = QLineEdit(texts.get("versement_payments_section_title", "Versements sur produit"))
+        self.inp_v_label_article = QLineEdit(texts.get("versement_label_article", "Article"))
+        self.inp_v_label_code = QLineEdit(texts.get("versement_label_code", "Code Produit"))
+        self.inp_v_label_total_weight = QLineEdit(texts.get("versement_label_total_weight", "Poids total"))
+        self.inp_v_label_total_amount = QLineEdit(texts.get("versement_label_total_amount", "Montant total"))
+        self.inp_v_label_paid_amount = QLineEdit(texts.get("versement_label_paid_amount", "Montant payé"))
+        self.inp_v_label_paid_weight = QLineEdit(texts.get("versement_label_paid_weight", "Poids payé"))
+        self.inp_v_label_remaining_amount = QLineEdit(texts.get("versement_label_remaining_amount", "Reste montant"))
+        self.inp_v_label_remaining_weight = QLineEdit(texts.get("versement_label_remaining_weight", "Reste poids"))
+        self.inp_v_label_payment_date = QLineEdit(texts.get("versement_label_payment_date", "Date"))
+        self.inp_v_label_payment_amount = QLineEdit(texts.get("versement_label_payment_amount", "Montant Versé"))
+        self.inp_v_label_payment_weight = QLineEdit(texts.get("versement_label_payment_weight", "Poids (غرام)"))
+        self.inp_v_label_payment_rate = QLineEdit(texts.get("versement_label_payment_rate", "Prix/g paiement"))
+        self.inp_v_summary_invoice = QLineEdit(texts.get("versement_summary_invoice_amount", "Montant facture"))
+        self.inp_v_summary_total_weight = QLineEdit(texts.get("versement_summary_total_weight", "Poids Total d'article"))
+        self.inp_v_summary_total_paid = QLineEdit(texts.get("versement_summary_total_paid", "Total Payé"))
+        self.inp_v_summary_paid_weight = QLineEdit(texts.get("versement_summary_paid_weight", "Poids Acquis"))
+        self.inp_v_summary_remaining_weight = QLineEdit(texts.get("versement_summary_remaining_weight", "Reste en Poids (الغرام المتبقي)"))
+
+        f_versement.addRow("", self.chk_versement_items_section)
+        f_versement.addRow("Titre bloc Articles:", self.inp_v_items_title)
+        f_versement.addRow("Titre bloc Paiements:", self.inp_v_payments_title)
+        f_versement.addRow("Libellé Article:", self.inp_v_label_article)
+        f_versement.addRow("Libellé Code:", self.inp_v_label_code)
+        f_versement.addRow("Libellé Poids total:", self.inp_v_label_total_weight)
+        f_versement.addRow("Libellé Montant total:", self.inp_v_label_total_amount)
+        f_versement.addRow("Libellé Montant payé:", self.inp_v_label_paid_amount)
+        f_versement.addRow("Libellé Poids payé:", self.inp_v_label_paid_weight)
+        f_versement.addRow("Libellé Reste montant:", self.inp_v_label_remaining_amount)
+        f_versement.addRow("Libellé Reste poids:", self.inp_v_label_remaining_weight)
+        f_versement.addRow("Libellé Date paiement:", self.inp_v_label_payment_date)
+        f_versement.addRow("Libellé Montant verse:", self.inp_v_label_payment_amount)
+        f_versement.addRow("Libellé Poids paiement:", self.inp_v_label_payment_weight)
+        f_versement.addRow("Libellé Prix/g:", self.inp_v_label_payment_rate)
+        f_versement.addRow("Résumé Montant:", self.inp_v_summary_invoice)
+        f_versement.addRow("Résumé Poids total:", self.inp_v_summary_total_weight)
+        f_versement.addRow("Résumé Total payé:", self.inp_v_summary_total_paid)
+        f_versement.addRow("Résumé Poids acquis:", self.inp_v_summary_paid_weight)
+        f_versement.addRow("Résumé Reste poids:", self.inp_v_summary_remaining_weight)
+        form_layout.addWidget(grp_versement)
+
         form_layout.addStretch(); scroll.setWidget(content); settings_layout.addWidget(scroll)
         btn_save = QPushButton("💾 Enregistrer Configuration PDF")
         btn_save.setStyleSheet("background-color: #2980b9; color: white; padding: 12px; font-weight: bold; border-radius: 4px;")
@@ -406,11 +452,18 @@ class PdfPrinterTab(QWidget):
                   self.spin_f_shop, self.spin_f_title, self.spin_f_norm, self.spin_f_th, self.spin_f_qr,
                   self.inp_t_facture, self.inp_t_vers, self.inp_t_vers_libre, self.inp_t_vers_product, self.inp_t_credit,
                   self.inp_t_arrete, self.inp_p_paid, self.inp_p_debt, self.inp_a_paid, self.inp_a_debt,
+                  self.inp_v_items_title, self.inp_v_payments_title, self.inp_v_label_article, self.inp_v_label_code,
+                  self.inp_v_label_total_weight, self.inp_v_label_total_amount, self.inp_v_label_paid_amount,
+                  self.inp_v_label_paid_weight, self.inp_v_label_remaining_amount, self.inp_v_label_remaining_weight,
+                  self.inp_v_label_payment_date, self.inp_v_label_payment_amount,
+                  self.inp_v_label_payment_weight, self.inp_v_label_payment_rate, self.inp_v_summary_invoice,
+                  self.inp_v_summary_total_weight, self.inp_v_summary_total_paid, self.inp_v_summary_paid_weight,
+                  self.inp_v_summary_remaining_weight,
                   self.spin_item_bc_w, self.spin_item_bc_h, self.cmb_inv_bc_mode]: 
             try: w.valueChanged.connect(self.generate_preview)
             except: w.currentTextChanged.connect(self.generate_preview) if isinstance(w, QComboBox) else w.textChanged.connect(self.generate_preview)
             
-        for chk in [self.chk_rc, self.chk_hist, self.chk_weight, self.chk_item_note, self.chk_col_code, self.chk_show_qr, self.chk_reste_weight]:
+        for chk in [self.chk_rc, self.chk_hist, self.chk_weight, self.chk_item_note, self.chk_col_code, self.chk_show_qr, self.chk_reste_weight, self.chk_versement_items_section]:
             chk.stateChanged.connect(self.generate_preview)
             
         def toggle_bc_sizes():
@@ -471,6 +524,7 @@ class PdfPrinterTab(QWidget):
             "reste_in_weight": self.chk_reste_weight.isChecked(),
             "item_barcode_w": self.spin_item_bc_w.value(),
             "item_barcode_h": self.spin_item_bc_h.value(),
+            "show_versement_items_section": self.chk_versement_items_section.isChecked(),
         }
 
         def _text(name, fallback=""):
@@ -489,6 +543,25 @@ class PdfPrinterTab(QWidget):
             "policy_debt": _text("inp_p_debt", ""),
             "arabic_paid": _text("inp_a_paid", ""),
             "arabic_debt": _text("inp_a_debt", ""),
+            "versement_items_section_title": _text("inp_v_items_title", "Détail des produits réservés"),
+            "versement_payments_section_title": _text("inp_v_payments_title", "Versements sur produit"),
+            "versement_label_article": _text("inp_v_label_article", "Article"),
+            "versement_label_code": _text("inp_v_label_code", "Code Produit"),
+            "versement_label_total_weight": _text("inp_v_label_total_weight", "Poids total"),
+            "versement_label_total_amount": _text("inp_v_label_total_amount", "Montant total"),
+            "versement_label_paid_amount": _text("inp_v_label_paid_amount", "Montant payé"),
+            "versement_label_paid_weight": _text("inp_v_label_paid_weight", "Poids payé"),
+            "versement_label_remaining_amount": _text("inp_v_label_remaining_amount", "Reste montant"),
+            "versement_label_remaining_weight": _text("inp_v_label_remaining_weight", "Reste poids"),
+            "versement_label_payment_date": _text("inp_v_label_payment_date", "Date"),
+            "versement_label_payment_amount": _text("inp_v_label_payment_amount", "Montant Versé"),
+            "versement_label_payment_weight": _text("inp_v_label_payment_weight", "Poids (غرام)"),
+            "versement_label_payment_rate": _text("inp_v_label_payment_rate", "Prix/g paiement"),
+            "versement_summary_invoice_amount": _text("inp_v_summary_invoice", "Montant facture"),
+            "versement_summary_total_weight": _text("inp_v_summary_total_weight", "Poids Total d'article"),
+            "versement_summary_total_paid": _text("inp_v_summary_total_paid", "Total Payé"),
+            "versement_summary_paid_weight": _text("inp_v_summary_paid_weight", "Poids Acquis"),
+            "versement_summary_remaining_weight": _text("inp_v_summary_remaining_weight", "Reste en Poids (الغرام المتبقي)"),
         }
 
     def _collect_theme_from_widgets(self):
@@ -530,6 +603,7 @@ class PdfPrinterTab(QWidget):
             self.chk_hist.setChecked(bool(disp.get("show_history", True)))
             self.chk_weight.setChecked(bool(disp.get("show_weight_balance", True)))
             self.chk_reste_weight.setChecked(bool(disp.get("reste_in_weight", True)))
+            self.chk_versement_items_section.setChecked(bool(disp.get("show_versement_items_section", True)))
 
             colors = theme.get("colors", {})
             self._set_color_button(self.btn_c_text, colors.get("text_primary", "#333333"))
@@ -553,6 +627,25 @@ class PdfPrinterTab(QWidget):
             self.inp_p_debt.setText(texts.get("policy_debt", "Les versements ne sont ni rembourses ni echanges."))
             self.inp_a_paid.setText(texts.get("arabic_paid", ""))
             self.inp_a_debt.setText(texts.get("arabic_debt", ""))
+            self.inp_v_items_title.setText(texts.get("versement_items_section_title", "Détail des produits réservés"))
+            self.inp_v_payments_title.setText(texts.get("versement_payments_section_title", "Versements sur produit"))
+            self.inp_v_label_article.setText(texts.get("versement_label_article", "Article"))
+            self.inp_v_label_code.setText(texts.get("versement_label_code", "Code Produit"))
+            self.inp_v_label_total_weight.setText(texts.get("versement_label_total_weight", "Poids total"))
+            self.inp_v_label_total_amount.setText(texts.get("versement_label_total_amount", "Montant total"))
+            self.inp_v_label_paid_amount.setText(texts.get("versement_label_paid_amount", "Montant payé"))
+            self.inp_v_label_paid_weight.setText(texts.get("versement_label_paid_weight", "Poids payé"))
+            self.inp_v_label_remaining_amount.setText(texts.get("versement_label_remaining_amount", "Reste montant"))
+            self.inp_v_label_remaining_weight.setText(texts.get("versement_label_remaining_weight", "Reste poids"))
+            self.inp_v_label_payment_date.setText(texts.get("versement_label_payment_date", "Date"))
+            self.inp_v_label_payment_amount.setText(texts.get("versement_label_payment_amount", "Montant Versé"))
+            self.inp_v_label_payment_weight.setText(texts.get("versement_label_payment_weight", "Poids (غرام)"))
+            self.inp_v_label_payment_rate.setText(texts.get("versement_label_payment_rate", "Prix/g paiement"))
+            self.inp_v_summary_invoice.setText(texts.get("versement_summary_invoice_amount", "Montant facture"))
+            self.inp_v_summary_total_weight.setText(texts.get("versement_summary_total_weight", "Poids Total d'article"))
+            self.inp_v_summary_total_paid.setText(texts.get("versement_summary_total_paid", "Total Payé"))
+            self.inp_v_summary_paid_weight.setText(texts.get("versement_summary_paid_weight", "Poids Acquis"))
+            self.inp_v_summary_remaining_weight.setText(texts.get("versement_summary_remaining_weight", "Reste en Poids (الغرام المتبقي)"))
         finally:
             self._loading_theme = False
 
@@ -714,20 +807,44 @@ class PdfPrinterTab(QWidget):
         header_padding = "8px" if c_header_bg != "transparent" else "0"
         f_shop = cfg["fonts"]["shop_name"]; f_title = cfg["fonts"]["doc_title"]
         f_norm = cfg["fonts"]["normal"]; f_th = cfg["fonts"]["table_header"]; f_qr = cfg["fonts"]["qr_text"]
+        display = cfg.get("display", {})
+        texts = cfg.get("texts", {})
         
-        bc_w = cfg["display"].get("item_barcode_w", 70)
-        bc_h = cfg["display"].get("item_barcode_h", 20)
+        bc_w = display.get("item_barcode_w", 70)
+        bc_h = display.get("item_barcode_h", 20)
         
         is_paid = "Facture" in self.cmb_preview_type.currentText()
         title = (
-            cfg["texts"].get("title_facture", "FACTURE")
+            texts.get("title_facture", "FACTURE")
             if is_paid
-            else cfg["texts"].get(
+            else texts.get(
                 "title_versement_produit",
-                cfg["texts"].get("title_versement", "BON DE VERSEMENT"),
+                texts.get("title_versement", "BON DE VERSEMENT"),
             )
         )
-        text_arrete = cfg["texts"].get("text_arrete", "Arrêté la présente somme de :")
+        text_arrete = texts.get("text_arrete", "Arrêté la présente somme de :")
+
+        def _txt(key, fallback):
+            return texts.get(key) or fallback
+
+        lbl_items_title = _txt("versement_items_section_title", "Détail des produits réservés")
+        lbl_payments_title = _txt("versement_payments_section_title", "Versements sur produit")
+        lbl_article = _txt("versement_label_article", "Article")
+        lbl_code = _txt("versement_label_code", "Code Produit")
+        lbl_total_weight = _txt("versement_label_total_weight", "Poids total")
+        lbl_total_amount = _txt("versement_label_total_amount", "Montant total")
+        lbl_paid_amount = _txt("versement_label_paid_amount", "Montant payé")
+        lbl_remaining_amount = _txt("versement_label_remaining_amount", "Reste montant")
+        lbl_remaining_weight = _txt("versement_label_remaining_weight", "Reste poids")
+        lbl_payment_date = _txt("versement_label_payment_date", "Date")
+        lbl_payment_amount = _txt("versement_label_payment_amount", "Montant Versé")
+        lbl_payment_weight = _txt("versement_label_payment_weight", "Poids (غرام)")
+        lbl_payment_rate = _txt("versement_label_payment_rate", "Prix/g paiement")
+        lbl_summary_invoice = _txt("versement_summary_invoice_amount", "Montant facture")
+        lbl_summary_total_weight = _txt("versement_summary_total_weight", "Poids Total d'article")
+        lbl_summary_total_paid = _txt("versement_summary_total_paid", "Total Payé")
+        lbl_summary_paid_weight = _txt("versement_summary_paid_weight", "Poids Acquis")
+        lbl_summary_remaining_weight = _txt("versement_summary_remaining_weight", "Reste en Poids (الغرام المتبقي)")
         
         logo_html = ""
         if cfg["logo"].get("path") and os.path.exists(cfg["logo"]["path"]):
@@ -773,9 +890,9 @@ class PdfPrinterTab(QWidget):
             header_extras = f"<div style='margin-top:5px; font-size:{f_norm}px; font-weight:bold;'>N° {inv_num_str}</div>"
 
         # 🟢 إعدادات المنتجات المشتركة
-        show_code = cfg["display"]["show_item_code_column"]
-        code_format = cfg["display"]["item_code_format"]
-        th_code = f'<th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Code Produit</th>' if show_code else ""
+        show_code = display["show_item_code_column"]
+        code_format = display["item_code_format"]
+        th_code = f'<th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_code}</th>' if show_code else ""
         
         td_code_content = "6096164524333"
         if show_code and code_format == "Code-Barres":
@@ -783,8 +900,9 @@ class PdfPrinterTab(QWidget):
             if b64_prod: td_code_content = f"<img src='{b64_prod}' width='{bc_w}' height='{bc_h}'/><br><span style='font-size:{int(f_norm*0.8)}px;'>6096164524333</span>"
         code_td = f"<td style='text-align:center; padding:6px 5px; border-bottom:1px solid #eee;'>{td_code_content}</td>" if show_code else ""
 
-        prod_note = f"<br><span style='font-size:{int(f_norm*0.85)}px; color:#7f8c8d; font-style:italic;'>Importation Chick Or 18K Garantie</span>" if cfg["display"]["show_item_note"] else ""
-        reste_val = "2.50 g" if cfg["display"]["reste_in_weight"] else "25 000 DA"
+        prod_note = f"<br><span style='font-size:{int(f_norm*0.85)}px; color:#7f8c8d; font-style:italic;'>Importation Chick Or 18K Garantie</span>" if display["show_item_note"] else ""
+        reste_val = "2.50 g" if display["reste_in_weight"] else "25 000 DA"
+        lbl_reste = lbl_remaining_weight if display["reste_in_weight"] else lbl_remaining_amount
 
         # 🟢 جدول المنتجات (Détails des Produits)
         items_html = f"""
@@ -797,6 +915,22 @@ class PdfPrinterTab(QWidget):
             <td style="padding:6px 5px; border-bottom:1px solid #eee; text-align:center; color:{c_red}; font-weight:bold; vertical-align:middle;">{reste_val}</td>
         </tr>
         """
+        versement_items_html = ""
+        if display.get("show_versement_items_section", True):
+            versement_items_html = f"""
+                <h4 style="margin: 0 0 6px 0; font-size: {f_th}px; color: #2c3e50; text-transform: uppercase;">{lbl_items_title}</h4>
+                <table width="100%" style="border-collapse: collapse; margin-bottom: 15px;">
+                    <tr>
+                        {th_code}
+                        <th style="text-align:left; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_article}</th>
+                        <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_total_weight}</th>
+                        <th style="text-align:right; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_total_amount}</th>
+                        <th style="text-align:right; color:{c_grn}; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_paid_amount}</th>
+                        <th style="text-align:center; color:{c_red}; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_reste}</th>
+                    </tr>
+                    {items_html}
+                </table>
+            """
 
         if is_paid:
             html = f"""
@@ -835,6 +969,7 @@ class PdfPrinterTab(QWidget):
                 {code_td}
                 <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:{c_grn}; text-align:center; font-weight:bold;">10,000.00 DA</td>
                 <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:#2980b9; text-align:center;">+ 0.240 g</td>
+                <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:#2c3e50; text-align:center;">41,666.67 DA/g</td>
             </tr>
             """
 
@@ -863,27 +998,17 @@ class PdfPrinterTab(QWidget):
                     </tr>
                 </table>
 
-                <h4 style="margin: 0 0 6px 0; font-size: {f_th}px; color: #2c3e50; text-transform: uppercase;">Détails des Produits</h4>
-                <table width="100%" style="border-collapse: collapse; margin-bottom: 15px;">
-                    <tr>
-                        {th_code}
-                        <th style="text-align:left; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Désignation</th>
-                        <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Qté/Pds</th>
-                        <th style="text-align:right; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Total</th>
-                        <th style="text-align:right; color:{c_grn}; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Payé</th>
-                        <th style="text-align:center; color:{c_red}; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Reste</th>
-                    </tr>
-                    {items_html}
-                </table>
+                {versement_items_html}
 
-                <h4 style="margin: 0 0 6px 0; font-size: {f_th}px; color: #2c3e50; text-transform: uppercase;">Historique des Versements</h4>
+                <h4 style="margin: 0 0 6px 0; font-size: {f_th}px; color: #2c3e50; text-transform: uppercase;">{lbl_payments_title}</h4>
                 <table width="100%" style="border-collapse: collapse; margin-bottom: 15px;">
                     <tr>
-                        <th style="text-align:left; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Date</th>
-                        <th style="text-align:left; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Article</th>
+                        <th style="text-align:left; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_payment_date}</th>
+                        <th style="text-align:left; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_article}</th>
                         {th_code}
-                        <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Montant Versé</th>
-                        <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Poids (غرام)</th>
+                        <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_payment_amount}</th>
+                        <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_payment_weight}</th>
+                        <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_payment_rate}</th>
                     </tr>
                     {versements_html}
                 </table>
@@ -895,10 +1020,11 @@ class PdfPrinterTab(QWidget):
                         </td>
                         <td width="50%" style="vertical-align: top; padding: 0;">
                             <table width="100%" style="border-collapse: collapse;">
-                                <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>Poids Total d'article :</td><td style='padding:5px; text-align:right; font-weight:bold;'>4.50 g</td></tr>
-                                <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>Total Payé :</td><td style='padding:5px; text-align:right; color:{c_grn}; font-weight:bold;'>10,000.00 DA</td></tr>
-                                <tr><td style='padding:5px; text-align:right; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px;'>Poids Acquis ({cfg['texts'].get('arabic_paid', '')}) :</td><td style='padding:5px; text-align:right; color:#2980b9; font-weight:bold; border-bottom:1px solid #eee;'>0.24 g</td></tr>
-                                <tr><td style='padding:8px 5px; text-align:right; font-weight:bold; color:{c_red};'>Reste en Poids (الغرام المتبقي) :</td><td style='padding:8px 5px; text-align:right; font-weight:bold; background-color:#f9f9f9; border:1px solid #eee; color:{c_red};'>4.26 g</td></tr>
+                                <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>{lbl_summary_invoice} :</td><td style='padding:5px; text-align:right; font-weight:bold;'>45,000.00 DA</td></tr>
+                                <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>{lbl_summary_total_weight} :</td><td style='padding:5px; text-align:right; font-weight:bold;'>4.50 g</td></tr>
+                                <tr><td style='padding:5px; text-align:right; font-size:{int(f_norm*0.9)}px;'>{lbl_summary_total_paid} :</td><td style='padding:5px; text-align:right; color:{c_grn}; font-weight:bold;'>10,000.00 DA</td></tr>
+                                <tr><td style='padding:5px; text-align:right; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px;'>{lbl_summary_paid_weight} ({texts.get('arabic_paid', '')}) :</td><td style='padding:5px; text-align:right; color:#2980b9; font-weight:bold; border-bottom:1px solid #eee;'>0.24 g</td></tr>
+                                <tr><td style='padding:8px 5px; text-align:right; font-weight:bold; color:{c_red};'>{lbl_summary_remaining_weight} :</td><td style='padding:8px 5px; text-align:right; font-weight:bold; background-color:#f9f9f9; border:1px solid #eee; color:{c_red};'>4.26 g</td></tr>
                             </table>
                         </td>
                     </tr>

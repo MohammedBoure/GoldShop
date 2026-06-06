@@ -750,6 +750,7 @@ class PrinterSettingsLogicTests(unittest.TestCase):
             chk_col_code=checked_widget(True),
             cmb_code_format=combo_widget("Code-Barres"),
             chk_reste_weight=checked_widget(True),
+            chk_versement_items_section=checked_widget(False),
             spin_item_bc_w=value_widget(70),
             spin_item_bc_h=value_widget(20),
             inp_t_facture=text_widget("FACTURE"),
@@ -762,6 +763,25 @@ class PrinterSettingsLogicTests(unittest.TestCase):
             inp_p_debt=text_widget("Debt"),
             inp_a_paid=text_widget("Arabic paid"),
             inp_a_debt=text_widget("Arabic debt"),
+            inp_v_items_title=text_widget("MES ARTICLES"),
+            inp_v_payments_title=text_widget("MES PAIEMENTS"),
+            inp_v_label_article=text_widget("Produit"),
+            inp_v_label_code=text_widget("Ref"),
+            inp_v_label_total_weight=text_widget("Poids reserve"),
+            inp_v_label_total_amount=text_widget("Total reserve"),
+            inp_v_label_paid_amount=text_widget("Montant acquis"),
+            inp_v_label_paid_weight=text_widget("Poids acquis"),
+            inp_v_label_remaining_amount=text_widget("Montant restant"),
+            inp_v_label_remaining_weight=text_widget("Poids restant"),
+            inp_v_label_payment_date=text_widget("Date versement"),
+            inp_v_label_payment_amount=text_widget("Montant verse"),
+            inp_v_label_payment_weight=text_widget("Poids verse"),
+            inp_v_label_payment_rate=text_widget("Cours paiement"),
+            inp_v_summary_invoice=text_widget("Total bon"),
+            inp_v_summary_total_weight=text_widget("Poids global"),
+            inp_v_summary_total_paid=text_widget("Total client"),
+            inp_v_summary_paid_weight=text_widget("Poids client"),
+            inp_v_summary_remaining_weight=text_widget("Reste client"),
         )
         view.btn_c_text.property.return_value = "#111111"
         view.btn_c_th.property.return_value = "#eeeeee"
@@ -779,8 +799,13 @@ class PrinterSettingsLogicTests(unittest.TestCase):
         self.assertEqual(view.pdf_config["colors"]["header_text"], "#1f2937")
         self.assertEqual(view.pdf_config["colors"]["header_bg"], "#fef3c7")
         self.assertFalse(view.pdf_config["display"]["show_history"])
+        self.assertFalse(view.pdf_config["display"]["show_versement_items_section"])
         self.assertEqual(view.pdf_config["codes"]["invoice_barcode_mode"], "Texte")
         self.assertEqual(view.pdf_config["printer_name"], "Office PDF")
+        self.assertEqual(view.pdf_config["texts"]["versement_items_section_title"], "MES ARTICLES")
+        self.assertEqual(view.pdf_config["texts"]["versement_payments_section_title"], "MES PAIEMENTS")
+        self.assertEqual(view.pdf_config["texts"]["versement_label_payment_rate"], "Cours paiement")
+        self.assertEqual(view.pdf_config["texts"]["versement_summary_total_paid"], "Total client")
 
     def test_pdf_printer_list_refreshes_detected_printers(self):
         class ComboStore:
