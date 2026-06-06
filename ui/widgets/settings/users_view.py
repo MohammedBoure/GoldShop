@@ -1342,6 +1342,10 @@ class UsersManagementView(QWidget):
             "publish",
             "override",
             "reverse",
+            "regularise",
+            "regulariser",
+            "withdraw",
+            "retirer",
         )
         return any(marker in folded for marker in markers)
 

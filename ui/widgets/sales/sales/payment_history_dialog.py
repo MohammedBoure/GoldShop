@@ -54,6 +54,8 @@ PERM_VERSEMENT_ADD = "act_versement_add"
 PERM_VERSEMENT_PRINT = "act_versement_print"
 PERM_VERSEMENT_CREATE_FACTURE = "act_versement_create_facture"
 PERM_VERSEMENT_REVERSE_PAYMENT = "act_versement_reverse_payment"
+PERM_VERSEMENT_REGULARISE_FACTURE = "act_versement_regularise_facture"
+PERM_VERSEMENT_WITHDRAW_FREE = "act_versement_withdraw_free"
 logger = logging.getLogger("JEWELLERY_SYS")
 PRODUCT_PAYMENT_TYPES = {
     "ACOMPTE_PRODUIT",
@@ -1035,7 +1037,7 @@ class VersementSettlementDialog(QDialog):
         self.btn_close.clicked.connect(self.reject)
 
         self.btn_cancel_facture = QPushButton(" Annuler la facture liee")
-        self.btn_cancel_facture.setProperty("permission_key", PERM_VERSEMENT_REVERSE_PAYMENT)
+        self.btn_cancel_facture.setProperty("permission_key", PERM_VERSEMENT_REGULARISE_FACTURE)
         self.btn_cancel_facture.setProperty("permission_label", "Regulariser versement facture")
         self.btn_cancel_facture.setIcon(qta.icon("fa5s.unlink", color="white"))
         apply_touch_button_defaults(self.btn_cancel_facture, primary=True)
@@ -1192,7 +1194,7 @@ class PaymentHistoryDialog(QDialog):
         self.btn_reverse_payment.hide()
 
         self.btn_settle_versement = QPushButton(" Regulariser")
-        self.btn_settle_versement.setProperty("permission_key", PERM_VERSEMENT_REVERSE_PAYMENT)
+        self.btn_settle_versement.setProperty("permission_key", PERM_VERSEMENT_REGULARISE_FACTURE)
         self.btn_settle_versement.setProperty("permission_label", "Regulariser versement facture")
         self.btn_settle_versement.setIcon(qta.icon("fa5s.unlink", color="white"))
         apply_touch_button_defaults(self.btn_settle_versement, primary=True)
@@ -1710,7 +1712,7 @@ class PaymentHistoryDialog(QDialog):
             can_create_facture = can_create_facture and self._has_ui_permission(PERM_VERSEMENT_CREATE_FACTURE)
             can_settle_linked_facture = (
                 can_settle_linked_facture
-                and self._has_ui_permission(PERM_VERSEMENT_REVERSE_PAYMENT)
+                and self._has_ui_permission(PERM_VERSEMENT_REGULARISE_FACTURE)
             )
             self.btn_add_versement.setEnabled(can_add_payment)
             if versement_type == VERSEMENT_LIBRE:
@@ -2280,7 +2282,7 @@ class PaymentHistoryDialog(QDialog):
         QMessageBox.information(self, "Annulation", "Paiement annulé dans l'historique du versement.")
 
     def _open_versement_settlement_dialog(self):
-        if not self._has_ui_permission(PERM_VERSEMENT_REVERSE_PAYMENT):
+        if not self._has_ui_permission(PERM_VERSEMENT_REGULARISE_FACTURE):
             QMessageBox.warning(self, "Permissions", "Vous n'avez pas la permission de regulariser ce versement.")
             return
         if not self.versement_id or not self._has_facture_reference():
@@ -2309,6 +2311,9 @@ class PaymentHistoryDialog(QDialog):
             self._cancel_linked_facture_for_settlement(sale_id)
 
     def _cancel_linked_facture_for_settlement(self, sale_id: int):
+        if not self._has_ui_permission(PERM_VERSEMENT_REGULARISE_FACTURE):
+            QMessageBox.warning(self, "Permissions", "Vous n'avez pas la permission de regulariser ce versement.")
+            return
         sale_id = _positive_int(sale_id)
         if not sale_id or not self._has_linked_facture_settlement_backend():
             QMessageBox.warning(

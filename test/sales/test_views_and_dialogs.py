@@ -28,8 +28,10 @@ from ui.widgets.sales.sales.payment_history_dialog import (
     PERM_VERSEMENT_ADD,
     PERM_VERSEMENT_CREATE_FACTURE,
     PERM_VERSEMENT_PRINT,
+    PERM_VERSEMENT_REGULARISE_FACTURE,
     PERM_VERSEMENT_REVERSE_PAYMENT,
     PERM_VERSEMENT_VIEW,
+    PERM_VERSEMENT_WITHDRAW_FREE,
     PaymentHistoryDialog,
     VersementEntryDialog,
     VersementPaymentReversalDialog,
@@ -575,6 +577,40 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
 
         view._print_versement_action_receipt.assert_called_once_with(sale)
         view.show_versement_reversal_action.assert_called_once_with(99, row=sale)
+
+    def test_daily_sales_free_withdraw_button_uses_dedicated_permission(self):
+        sale = {
+            "id": 44,
+            "source_id": 44,
+            "versement_id": 44,
+            "activity_document_type": "VERSEMENT",
+            "document_type": "VERSEMENT",
+            "versement_type": "VERSEMENT_LIBRE",
+            "client_id": 2,
+            "client_name": "Aya",
+            "remaining_amount": 2500,
+        }
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.manager = SimpleNamespace(
+            client_payments=SimpleNamespace(reverse_versement_payment=MagicMock())
+        )
+        view.has_permission = lambda key: key != PERM_VERSEMENT_WITHDRAW_FREE
+        view.show_versement_history = MagicMock()
+        view._print_versement_action_receipt = MagicMock()
+        view.show_versement_reversal_action = MagicMock()
+        view.withdraw_free_versement = MagicMock()
+
+        widget = DailySalesActions._build_action_buttons(view, sale)
+        self.addCleanup(widget.deleteLater)
+        withdraw_buttons = [
+            button for button in widget.findChildren(QPushButton)
+            if button.property("permission_key") == PERM_VERSEMENT_WITHDRAW_FREE
+        ]
+
+        self.assertEqual(len(withdraw_buttons), 1)
+        self.assertFalse(withdraw_buttons[0].isEnabled())
+        withdraw_buttons[0].click()
+        view.withdraw_free_versement.assert_not_called()
 
     def test_daily_sales_reversal_action_is_available_only_on_versement_rows(self):
         view = type("DailySalesViewDouble", (DailySalesActions,), {})()
@@ -1492,6 +1528,7 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.assertEqual(dialog.btn_add_versement.property("permission_key"), PERM_VERSEMENT_ADD)
         self.assertEqual(dialog.btn_print.property("permission_key"), PERM_VERSEMENT_PRINT)
         self.assertEqual(dialog.btn_reverse_payment.property("permission_key"), PERM_VERSEMENT_REVERSE_PAYMENT)
+        self.assertEqual(dialog.btn_settle_versement.property("permission_key"), PERM_VERSEMENT_REGULARISE_FACTURE)
         self.assertEqual(dialog.btn_create_facture.property("permission_key"), PERM_VERSEMENT_CREATE_FACTURE)
 
     def test_final_internal_versement_payment_offers_facture_creation(self):
@@ -2153,6 +2190,66 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.assertTrue(dialog.btn_reverse_payment.isEnabled())
         self.assertTrue(dialog.btn_settle_versement.isHidden())
         manager.client_payments.reverse_versement_payment.assert_not_called()
+
+    def test_versement_settlement_direct_call_requires_regularise_permission(self):
+        class PermissionParent(QWidget):
+            def has_permission(self, key):
+                return key != PERM_VERSEMENT_REGULARISE_FACTURE
+
+        details = {
+            "id": 2,
+            "client_id": 99,
+            "client_name": "Aya",
+            "document_number": "V-000002",
+            "versement_type": "VERSEMENT_PRODUIT",
+            "status": "INVOICED",
+            "linked_sale_id": 327,
+            "payments_history": [],
+        }
+        parent = PermissionParent()
+        self.addCleanup(parent.deleteLater)
+        manager = SimpleNamespace(
+            sales=SimpleNamespace(
+                get_versement_details=MagicMock(return_value=details),
+                delete_sale=MagicMock(return_value=True),
+            ),
+            client_payments=SimpleNamespace(reverse_versement_payment=MagicMock()),
+        )
+
+        dialog = PaymentHistoryDialog(None, manager, parent=parent, versement_id=2)
+        self.addCleanup(dialog.close)
+
+        self.assertFalse(dialog.btn_settle_versement.isEnabled())
+        with patch("ui.widgets.sales.sales.payment_history_dialog.QMessageBox.warning") as warning, patch(
+            "ui.widgets.sales.sales.payment_history_dialog.VersementSettlementDialog"
+        ) as settlement_dialog:
+            dialog._open_versement_settlement_dialog()
+            dialog._cancel_linked_facture_for_settlement(327)
+
+        self.assertEqual(warning.call_count, 2)
+        settlement_dialog.assert_not_called()
+        manager.sales.delete_sale.assert_not_called()
+
+    def test_withdraw_free_versement_direct_call_requires_withdraw_permission(self):
+        payment = {
+            "id": 44,
+            "client_id": 2,
+            "client_name": "Aya",
+            "document_type": "VERSEMENT_LIBRE",
+            "payment_type": "VERSEMENT_LIBRE",
+            "amount": 6000,
+            "remaining_amount": 2500,
+        }
+        client_payments = SimpleNamespace(withdraw_deposits=MagicMock(return_value=91))
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.manager = SimpleNamespace(client_payments=client_payments)
+        view.has_permission = lambda key: key != PERM_VERSEMENT_WITHDRAW_FREE
+
+        with patch("ui.widgets.sales.sales.daily_sales_actions.QMessageBox.warning") as warning:
+            DailySalesActions.withdraw_free_versement(view, payment)
+
+        warning.assert_called_once()
+        client_payments.withdraw_deposits.assert_not_called()
 
     def test_receipt_request_preserves_sale_id_when_delegating_to_parent(self):
         parent = MagicMock()

@@ -251,6 +251,10 @@ class UsersManagementViewUiTests(unittest.TestCase):
         self.users.update_user.assert_not_called()
         self.users.update_permissions.assert_not_called()
 
+    def test_versement_sensitive_permissions_are_flagged(self):
+        self.assertTrue(UsersManagementView._is_sensitive_permission_key("act_versement_regularise_facture"))
+        self.assertTrue(UsersManagementView._is_sensitive_permission_key("act_versement_withdraw_free"))
+
     def test_confirmed_deletion_removes_selected_user_and_resets_editor(self):
         self.view.current_edit_id = 12
         self.view.inp_username.setText("obsolete")
@@ -437,6 +441,45 @@ class UsersManagementViewUiTests(unittest.TestCase):
             set(json.loads(dialog.get_selected_permissions())),
             {"nav_sales", "sales_view", "act_pos_discount", "nav_settings", "act_users_manage"},
         )
+
+    def test_large_permissions_dialog_shows_and_searches_versement_workflow_keys(self):
+        versement_tree = [{
+            "key": "nav_versement",
+            "label": "Versements et dettes",
+            "children": [
+                {"key": "versement_view", "label": "Consulter details versements"},
+                {"key": "act_versement_add", "label": "Ajouter paiement ou versement"},
+                {"key": "act_versement_print", "label": "Imprimer Bon de Versement"},
+                {"key": "act_versement_create_facture", "label": "Creer facture depuis versement complet"},
+                {"key": "act_versement_reverse_payment", "label": "Annuler paiement de versement"},
+                {"key": "act_versement_regularise_facture", "label": "Regulariser facture liee au versement"},
+                {"key": "act_versement_withdraw_free", "label": "Retirer versement libre"},
+            ],
+        }]
+
+        def find_item(parent, key):
+            for index in range(parent.childCount() if hasattr(parent, "childCount") else parent.topLevelItemCount()):
+                item = parent.child(index) if hasattr(parent, "child") else parent.topLevelItem(index)
+                if item.data(0, Qt.UserRole) == key:
+                    return item
+                found = find_item(item, key)
+                if found:
+                    return found
+            return None
+
+        with patch("ui.widgets.settings.users_view.apply_dialog_theme"), patch(
+            "ui.widgets.settings.users_view.get_permission_tree",
+            return_value=versement_tree,
+        ):
+            dialog = PermissionsTreeDialog(search_text="retirer")
+        self.addCleanup(dialog.deleteLater)
+
+        withdraw_item = find_item(dialog.tree_perms, "act_versement_withdraw_free")
+        regularise_item = find_item(dialog.tree_perms, "act_versement_regularise_facture")
+        self.assertIsNotNone(withdraw_item)
+        self.assertIsNotNone(regularise_item)
+        self.assertFalse(withdraw_item.isHidden())
+        self.assertTrue(regularise_item.isHidden())
 
     def test_profile_dialog_returns_trimmed_form_values(self):
         with patch("ui.widgets.settings.users_view.apply_dialog_theme"):

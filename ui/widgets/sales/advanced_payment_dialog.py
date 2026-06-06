@@ -17,6 +17,9 @@ from ui.touch_design import (
 from ui.widgets.sales.POS.pos_checkout_manager import POSCheckoutManager
 from ui.widgets.sales.POS.pos_reserved_item_handler import POSReservedItemHandler
 
+PERM_VERSEMENT_ADD = "act_versement_add"
+
+
 class AdvancedPaymentDialog(QDialog):
     """
     Advanced Payment Dialog: Allows recording historical sales and payments with old gold prices
@@ -330,6 +333,8 @@ class AdvancedPaymentDialog(QDialog):
         btn_kb.clicked.connect(self.show_virtual_keyboard)
 
         btn_save = QPushButton("✅ Enregistrer la Vente et l'Acompte")
+        btn_save.setProperty("permission_key", PERM_VERSEMENT_ADD)
+        btn_save.setProperty("permission_label", "Ajouter paiement ou versement")
         apply_touch_button_defaults(btn_save, primary=True)
         btn_save.setStyleSheet("background-color: #27ae60; color: white; font-weight: bold; font-size: 16px; border-radius: 6px;")
         btn_save.clicked.connect(self.handle_save)
@@ -354,6 +359,22 @@ class AdvancedPaymentDialog(QDialog):
 
         self.update_table_and_calculations()
         self.update_wallet_detail_label()
+
+    def _has_ui_permission(self, permission_key: str) -> bool:
+        permission_key = str(permission_key or "").strip()
+        if not permission_key:
+            return True
+        widget = self
+        while widget is not None:
+            checker = getattr(widget, "has_permission", None)
+            if callable(checker):
+                try:
+                    return bool(checker(permission_key))
+                except Exception:
+                    return False
+            parent_getter = getattr(widget, "parentWidget", None)
+            widget = parent_getter() if callable(parent_getter) else None
+        return True
 
     # --- Discount Handling Functions ---
     def _wallet_used(self):
@@ -749,6 +770,9 @@ class AdvancedPaymentDialog(QDialog):
             conn.commit()
 
     def handle_save(self):
+        if not AdvancedPaymentDialog._has_ui_permission(self, PERM_VERSEMENT_ADD):
+            QMessageBox.warning(self, "Permissions", "Vous n'avez pas la permission de creer ou completer un versement.")
+            return
         update = getattr(self, 'update_table_and_calculations', None)
         if callable(update):
             update()

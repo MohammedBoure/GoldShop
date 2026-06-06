@@ -49,6 +49,25 @@ class POSInterfaceWidget(
 
         self.init_ui()
 
+    def _has_ui_permission(self, permission_key: str) -> bool:
+        permission_key = str(permission_key or "").strip()
+        if not permission_key:
+            return True
+        widget = self
+        while widget is not None:
+            checker = getattr(widget, "has_permission", None)
+            if callable(checker):
+                try:
+                    return bool(checker(permission_key))
+                except Exception:
+                    return False
+            parent_getter = getattr(widget, "parentWidget", None)
+            widget = parent_getter() if callable(parent_getter) else None
+        return True
+
+    def _warn_permission_denied(self, message: str = "Action non autorisee."):
+        QMessageBox.warning(self, "Permissions", message)
+
     def open_quick_add_product(self):
         from ui.dialogs.quick_add_product import QuickAddProductDialog
 

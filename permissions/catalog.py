@@ -98,6 +98,8 @@ PERMISSION_TREE = [
                     {"key": "act_versement_print", "label": "Imprimer Bon de Versement", "icon": "fa5s.print"},
                     {"key": "act_versement_create_facture", "label": "Creer facture depuis versement complet", "icon": "fa5s.file-invoice"},
                     {"key": "act_versement_reverse_payment", "label": "Annuler paiement de versement", "icon": "fa5s.undo-alt"},
+                    {"key": "act_versement_regularise_facture", "label": "Regulariser facture liee au versement", "icon": "fa5s.unlink"},
+                    {"key": "act_versement_withdraw_free", "label": "Retirer versement libre", "icon": "fa5s.wallet"},
                     {"key": "act_sale_correction", "label": "Correction avancee des ventes", "icon": "fa5s.user-shield"},
                 ],
             },

@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt
 from ui.touch_design import apply_touch_button_defaults
 
 logger = logging.getLogger("JEWELLERY_SYS")
+PERM_VERSEMENT_ADD = "act_versement_add"
 
 
 class POSCheckoutManager:
@@ -40,6 +41,27 @@ class POSCheckoutManager:
             "Ce produit reserve n'a ni versement actif ni facture legacy. "
             "Le paiement n'a pas ete enregistre.",
         )
+        return False
+
+    def _has_versement_add_permission(self) -> bool:
+        return bool(getattr(self, "_has_ui_permission", lambda _key: True)(PERM_VERSEMENT_ADD))
+
+    def _reject_versement_permission_denied(self) -> bool:
+        QMessageBox.warning(
+            self,
+            "Permissions",
+            "Vous n'avez pas la permission de creer ou completer un versement.",
+        )
+        return False
+
+    @staticmethod
+    def _reserved_items_require_versement_permission(items) -> bool:
+        for item in items or []:
+            if (
+                float(item.get('allocated_payment') or 0) > 0
+                or float(item.get('item_discount_ratio') or 1.0) < 1.0
+            ):
+                return True
         return False
 
     # ================================================================ دفع سريع DZD
@@ -93,6 +115,13 @@ class POSCheckoutManager:
             item['item_discount_ratio']  = discount_ratio
 
         new_items, reserved_items = self._split_new_reserved()
+        if (
+            self._reserved_items_require_versement_permission(reserved_items)
+            and not self._has_versement_add_permission()
+        ):
+            self._reject_versement_permission_denied()
+            self.inp_barcode.setFocus()
+            return
 
         success = True
         sale_id = None
@@ -110,6 +139,9 @@ class POSCheckoutManager:
             for item in reserved_items:
                 alloc_pay = float(item.get('allocated_payment', 0))
                 if alloc_pay > 0 or item.get('item_discount_ratio', 1.0) < 1.0:
+                    if not self._has_versement_add_permission():
+                        success = self._reject_versement_permission_denied()
+                        break
                     old_sale_id = item.get('original_sale_id') or (
                         None if item.get('client_versement_id') else self.get_old_sale_id(item['id'])
                     )
@@ -254,6 +286,13 @@ class POSCheckoutManager:
             self._assign_wallet_sources_to_items(self.cart_items, wallet_plan)
 
         new_items, reserved_items = self._split_new_reserved()
+        if (
+            self._reserved_items_require_versement_permission(reserved_items)
+            and not self._has_versement_add_permission()
+        ):
+            self._reject_versement_permission_denied()
+            self.inp_barcode.setFocus()
+            return
 
         success = True
         sale_id = None
@@ -278,14 +317,19 @@ class POSCheckoutManager:
                         sale_is_fully_paid=new_sale_is_fully_paid,
                     )
             else:
-                versement_id = self._create_versement_for_new_items(
-                    client_id,
-                    new_items,
-                    discount_ratio,
-                    payments_dict,
-                )
-                success = bool(versement_id)
-                sale_id = None
+                if not self._has_versement_add_permission():
+                    self._reject_versement_permission_denied()
+                    self.inp_barcode.setFocus()
+                    return
+                else:
+                    versement_id = self._create_versement_for_new_items(
+                        client_id,
+                        new_items,
+                        discount_ratio,
+                        payments_dict,
+                    )
+                    success = bool(versement_id)
+                    sale_id = None
         else:
             new_sale_is_fully_paid = False
 
@@ -293,6 +337,9 @@ class POSCheckoutManager:
             for item in reserved_items:
                 alloc_pay = float(item.get('allocated_payment', 0))
                 if alloc_pay > 0 or item.get('item_discount_ratio', 1.0) < 1.0:
+                    if not self._has_versement_add_permission():
+                        success = self._reject_versement_permission_denied()
+                        break
                     old_sale_id = item.get('original_sale_id') or (
                         None if item.get('client_versement_id') else self.get_old_sale_id(item['id'])
                     )
@@ -972,6 +1019,9 @@ class POSCheckoutManager:
         return True
 
     def _create_versement_for_new_items(self, client_id, items, discount_ratio, payments_dict):
+        if not self._has_versement_add_permission():
+            self._reject_versement_permission_denied()
+            return None
         total_amount = round(
             sum(float(item.get('cart_line_total') or 0) * discount_ratio for item in items),
             2,

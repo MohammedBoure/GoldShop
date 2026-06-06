@@ -28,6 +28,7 @@ from .payment_history_dialog import (
     PERM_VERSEMENT_PRINT,
     PERM_VERSEMENT_REVERSE_PAYMENT,
     PERM_VERSEMENT_VIEW,
+    PERM_VERSEMENT_WITHDRAW_FREE,
     PaymentHistoryDialog,
 )
 
@@ -1322,7 +1323,7 @@ class DailySalesActions:
                     "Retirer / restituer ce versement libre",
                     lambda row=dict(sale): self.withdraw_free_versement(row),
                     enabled=self._free_available_amount(sale) > 0.05,
-                    permission_key=PERM_VERSEMENT_REVERSE_PAYMENT,
+                    permission_key=PERM_VERSEMENT_WITHDRAW_FREE,
                 ))
             return btn_widget
 
@@ -1357,12 +1358,14 @@ class DailySalesActions:
                 "Details des versements libres du client",
                 lambda cid=client_id: self.show_free_versement_history(cid),
                 enabled=bool(client_id),
+                permission_key=PERM_VERSEMENT_VIEW,
             ))
             bl.addWidget(make_btn(
                 "fa5s.file-invoice-dollar",
                 "#16a085",
                 "Imprimer Bon de Versement libre",
                 lambda row=dict(sale): self.print_free_versement_receipt(row),
+                permission_key=PERM_VERSEMENT_PRINT,
             ))
             bl.addWidget(make_btn(
                 "fa5s.undo",
@@ -1370,6 +1373,7 @@ class DailySalesActions:
                 "Retirer / restituer ce versement libre",
                 lambda row=dict(sale): self.withdraw_free_versement(row),
                 enabled=self._free_available_amount(sale) > 0.05,
+                permission_key=PERM_VERSEMENT_WITHDRAW_FREE,
             ))
             return btn_widget
         product_versement_callback = (
@@ -1999,7 +2003,7 @@ class DailySalesActions:
             QMessageBox.critical(self, "Erreur", f"Erreur lors de la génération du reçu :\n{e}")
 
     def withdraw_free_versement(self, payment_row: dict):
-        if not self._has_ui_permission(PERM_VERSEMENT_REVERSE_PAYMENT):
+        if not self._has_ui_permission(PERM_VERSEMENT_WITHDRAW_FREE):
             QMessageBox.warning(self, "Permissions", "Vous n'avez pas la permission de retirer un versement libre.")
             return
         payment = dict(payment_row or {})

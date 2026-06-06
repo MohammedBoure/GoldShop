@@ -289,9 +289,39 @@ class POSUIBuilderTests(QtWidgetTestCase):
         self.assertEqual(host.btn_advanced_payment.text(), "")
         self.assertEqual(host.btn_add_versement.toolTip(), "Versement libre")
         self.assertEqual(host.btn_advanced_payment.toolTip(), "Versement produit")
+        self.assertEqual(host.btn_add_versement.property("permission_key"), "act_versement_add")
+        self.assertEqual(host.btn_advanced_payment.property("permission_key"), "act_versement_add")
         host.btn_add_versement.click()
         host.add_client_versement.assert_called_once_with()
         single_shot.assert_called_once_with(0, host.load_inventory_cache)
+
+    def test_builder_disables_pos_versement_buttons_without_permission(self):
+        host = QWidget()
+        self.addCleanup(host.close)
+        host.session_info = {"location_name": "Main"}
+        callback_names = (
+            "refresh_data", "open_quick_add_product", "perform_audit", "open_daily_sales",
+            "request_close", "open_client_selection_dialog", "add_client_versement",
+            "open_advanced_payment_dialog", "on_barcode_entered", "on_text_changed_auto_add",
+            "on_completer_activated", "open_numpad_for_barcode", "open_weight_filter",
+            "clear_cart_with_confirmation", "quick_checkout_dzd", "checkout",
+            "open_numpad_for_discount_pct", "open_numpad_for_price_per_gram",
+            "open_numpad_for_final_price", "load_inventory_cache",
+        )
+        for name in callback_names:
+            setattr(host, name, MagicMock())
+        host._has_ui_permission = lambda key: key != "act_versement_add"
+
+        with patch("ui.widgets.sales.POS.pos_ui_builder.QTimer.singleShot"):
+            POSUIBuilder.init_ui(host)
+
+        self.assertFalse(host.btn_add_versement.isEnabled())
+        self.assertFalse(host.btn_advanced_payment.isEnabled())
+        self.assertIn("Acces refuse", host.btn_add_versement.toolTip())
+        host.btn_add_versement.click()
+        host.btn_advanced_payment.click()
+        host.add_client_versement.assert_not_called()
+        host.open_advanced_payment_dialog.assert_not_called()
 
 
 class SessionStartWorkflowTests(unittest.TestCase):
@@ -589,6 +619,40 @@ class AdvancedPaymentWorkflowTests(unittest.TestCase):
         self.assertEqual(len(cursor.executed), 3)
         information.assert_called_once()
         dialog.accept.assert_called_once_with()
+
+    def test_advanced_payment_save_requires_versement_permission(self):
+        item = {
+            "id": 7,
+            "name": "Chain",
+            "barcode": "C-7",
+            "status": "Available",
+            "item_type": "WEIGHT",
+            "cart_sold_weight": 2.0,
+            "calculated_hist_unit_net": 100.0,
+            "calculated_line_net": 200.0,
+            "calculated_purchased_weight": 1.5,
+            "allocated_payment": 150.0,
+            "allocated_paid_weight": 1.5,
+            "calculated_item_discount": 20.0,
+        }
+        manager = SimpleNamespace(
+            sales=MagicMock(),
+            client_payments=MagicMock(),
+            cash_box=MagicMock(),
+            db=FakeDB(FakeConnection(ScriptedCursor())),
+        )
+        dialog = AdvancedPaymentSaveHarness(item, manager, paid=150.0)
+        dialog.has_permission = MagicMock(return_value=False)
+
+        with patch("ui.widgets.sales.advanced_payment_dialog.QMessageBox.warning") as warning, patch(
+            "ui.widgets.sales.advanced_payment_dialog.QMessageBox.question"
+        ) as question:
+            dialog.handle_save()
+
+        warning.assert_called_once()
+        question.assert_not_called()
+        manager.client_payments.create_versement.assert_not_called()
+        manager.sales.create_sale_transaction.assert_not_called()
 
     def test_saving_full_available_item_records_invoice_without_payment_row(self):
         item = {

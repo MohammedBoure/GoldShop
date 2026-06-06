@@ -14,6 +14,8 @@ from ui.touch_design import (
     apply_touch_table_defaults,
 )
 
+PERM_VERSEMENT_ADD = "act_versement_add"
+
 
 def _pos_theme_colors(widget):
     palette = widget.palette()
@@ -66,17 +68,24 @@ class POSUIBuilder:
             button.clicked.connect(slot)
         return button
 
-    def _pos_filled_icon_button(self, icon_name, tooltip, bg_color, slot=None, *, object_name=""):
+    def _pos_filled_icon_button(self, icon_name, tooltip, bg_color, slot=None, *, object_name="", permission_key=None):
         button = QPushButton()
         if object_name:
             button.setObjectName(object_name)
+        if permission_key:
+            button.setProperty("permission_key", permission_key)
+            button.setProperty("permission_label", tooltip)
+        has_permission = getattr(self, "_has_ui_permission", None)
+        allowed = True if not permission_key or not callable(has_permission) else bool(has_permission(permission_key))
         button.setText("")
         button.setIcon(qta.icon(icon_name, color="white"))
         button.setIconSize(QSize(23, 23))
         button.setFixedSize(54, 54)
         button.setToolTip(tooltip)
         button.setAccessibleName(tooltip)
-        button.setCursor(Qt.PointingHandCursor)
+        if permission_key and not allowed:
+            button.setToolTip(f"{tooltip}\nAcces refuse par les permissions.")
+        button.setCursor(Qt.PointingHandCursor if allowed else Qt.ArrowCursor)
         apply_touch_button_defaults(button, primary=True)
         button.setStyleSheet(f"""
             QPushButton {{
@@ -94,8 +103,13 @@ class POSUIBuilder:
                 background-color: {bg_color};
                 border: 2px solid rgba(0, 0, 0, 0.18);
             }}
+            QPushButton:disabled {{
+                background-color: #7f8c8d;
+                color: rgba(255, 255, 255, 0.55);
+            }}
         """)
-        if slot is not None:
+        button.setEnabled(allowed)
+        if slot is not None and allowed:
             button.clicked.connect(slot)
         return button
 
@@ -221,6 +235,7 @@ class POSUIBuilder:
             "#27ae60",
             self.add_client_versement,
             object_name="btn_pos_free_versement",
+            permission_key=PERM_VERSEMENT_ADD,
         )
         client_btns_layout.addWidget(self.btn_add_versement)
 
@@ -231,6 +246,7 @@ class POSUIBuilder:
             "#8e44ad",
             self.open_advanced_payment_dialog,
             object_name="btn_pos_product_versement",
+            permission_key=PERM_VERSEMENT_ADD,
         )
         client_btns_layout.addWidget(self.btn_advanced_payment)
         client_btns_layout.addStretch()

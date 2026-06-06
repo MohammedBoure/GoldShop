@@ -56,6 +56,8 @@ DEFAULT_PERMISSION_PROFILES = [
             "act_versement_print",
             "act_versement_create_facture",
             "act_versement_reverse_payment",
+            "act_versement_regularise_facture",
+            "act_versement_withdraw_free",
             "act_sale_correction",
             "nav_client_commands",
             "client_command_view",

@@ -2,6 +2,8 @@ import logging
 from PySide6.QtWidgets import QMessageBox
 
 logger = logging.getLogger("JEWELLERY_SYS")
+PERM_VERSEMENT_ADD = "act_versement_add"
+PERM_VERSEMENT_CREATE_FACTURE = "act_versement_create_facture"
 
 class POSReservedItemHandler:
     """
@@ -27,6 +29,12 @@ class POSReservedItemHandler:
             source_id = 0
         return source_id if source_id > 0 else None
 
+    def _has_versement_permission(self, permission_key):
+        return bool(getattr(self, "_has_ui_permission", lambda _key: True)(permission_key))
+
+    def _warn_versement_permission_denied(self, message):
+        QMessageBox.warning(self, "Permissions", message)
+
     def _record_reserved_product_payment(self, client_id, inventory_id, old_sale_id,
                                          amount_paid, applied_discount, paid_weight,
                                          metal_rate, item, source_payment_id=None,
@@ -35,6 +43,12 @@ class POSReservedItemHandler:
         amount_paid = float(amount_paid or 0)
         if amount_paid <= 0.005:
             return True
+        if not POSReservedItemHandler._has_versement_permission(self, PERM_VERSEMENT_ADD):
+            POSReservedItemHandler._warn_versement_permission_denied(
+                self,
+                "Vous n'avez pas la permission de completer un versement produit."
+            )
+            return False
         client_versement_id = item.get('client_versement_id')
         if client_versement_id:
             location_id = self.session_info.get('location_id')
@@ -120,6 +134,16 @@ class POSReservedItemHandler:
             return None
         if details.get('linked_sale_id') or details.get('sale_id'):
             return details.get('linked_sale_id') or details.get('sale_id')
+        if not POSReservedItemHandler._has_versement_permission(self, PERM_VERSEMENT_CREATE_FACTURE):
+            logger.warning(
+                "Completed product versement facture creation blocked by permissions | versement_id=%s",
+                versement_id,
+            )
+            POSReservedItemHandler._warn_versement_permission_denied(
+                self,
+                "Vous n'avez pas la permission de creer une facture depuis ce versement complet.",
+            )
+            return None
         logger.info("Completed product versement detected; creating facture | versement_id=%s", versement_id)
         ok, result = create_facture(int(versement_id), user_id=self.session_info.get('user_id'))
         if not ok:

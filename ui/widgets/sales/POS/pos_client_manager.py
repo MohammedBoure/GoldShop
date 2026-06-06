@@ -1,4 +1,8 @@
 from PySide6.QtWidgets import QMessageBox, QDialog
+
+PERM_VERSEMENT_ADD = "act_versement_add"
+
+
 class POSClientManager:
     """
     Mixin — إدارة العملاء، تحديد العميل الحالي، الدفعات الحرة.
@@ -117,6 +121,9 @@ class POSClientManager:
             self.load_clients(keep_client_id=dlg.selected_client_id)
 
     def open_advanced_payment_dialog(self):
+        if not getattr(self, "_has_ui_permission", lambda _key: True)(PERM_VERSEMENT_ADD):
+            QMessageBox.warning(self, "Permissions", "Vous n'avez pas la permission de creer un versement produit.")
+            return
         try:
             from ui.widgets.sales.advanced_payment_dialog import AdvancedPaymentDialog
         except ImportError:
@@ -160,6 +167,9 @@ class POSClientManager:
             # self.refresh_cart()
 
     def add_client_versement(self):
+        if not getattr(self, "_has_ui_permission", lambda _key: True)(PERM_VERSEMENT_ADD):
+            QMessageBox.warning(self, "Permissions", "Vous n'avez pas la permission de creer un versement libre.")
+            return
         client_id = self.get_valid_client_id()
         if client_id is None or client_id == 1:
             QMessageBox.warning(

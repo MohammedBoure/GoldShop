@@ -141,8 +141,14 @@ class PermissionCatalogTests(unittest.TestCase):
             "act_versement_print",
             "act_versement_create_facture",
             "act_versement_reverse_payment",
+            "act_versement_regularise_facture",
+            "act_versement_withdraw_free",
         ):
             self.assertIn(key, keys)
+            self.assertIsNotNone(permissions_catalog.find_permission_node(
+                permissions_catalog.get_permission_tree(),
+                key,
+            ))
 
         expanded = permissions_catalog.expand_permission_keys(["act_versement_reverse_payment"])
         self.assertIn("nav_versement", expanded)
@@ -270,11 +276,15 @@ class PermissionProfileTests(unittest.TestCase):
         self.assertIn("act_versement_print", counter_permissions)
         self.assertIn("act_versement_create_facture", counter_permissions)
         self.assertNotIn("act_versement_reverse_payment", counter_permissions)
+        self.assertNotIn("act_versement_regularise_facture", counter_permissions)
+        self.assertNotIn("act_versement_withdraw_free", counter_permissions)
 
         supervisor_permissions = permission_profiles.resolve_profile_permissions(
             permission_profiles.get_permission_profile("sales_supervisor")
         )
         self.assertIn("act_versement_reverse_payment", supervisor_permissions)
+        self.assertIn("act_versement_regularise_facture", supervisor_permissions)
+        self.assertIn("act_versement_withdraw_free", supervisor_permissions)
 
     def test_malformed_custom_profile_file_is_ignored(self):
         self.profile_path.write_text("{invalid", encoding="utf-8")
