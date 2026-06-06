@@ -398,7 +398,7 @@ class SaleReaderTests(unittest.TestCase):
         )
 
         query, _params = cursor.executed[-1]
-        self.assertIn("document_type = 'VERSEMENT' AND versement_type = 'LIBRE'", query)
+        self.assertIn("document_type = 'VERSEMENT' AND client_document_type = 'VERSEMENT_LIBRE'", query)
         self.assertIn("Disponible > 0.05", query)
 
     def test_transaction_listing_can_select_only_factures(self):
@@ -457,14 +457,14 @@ class SaleReaderTests(unittest.TestCase):
         reader.get_excel_style_transactions_paginated(debt_status="CONSUMED", payment_type="FREE")
         consumed_query, _params = consumed_cursor.executed[-1]
         self.assertIn("Disponible <= 0.05", consumed_query)
-        self.assertIn("versement_type = 'LIBRE'", consumed_query)
+        self.assertIn("client_document_type = 'VERSEMENT_LIBRE'", consumed_query)
 
         product_cursor = ScriptedCursor(responses=[[]])
         reader = SaleReader(FakeDB(FakeConnection(product_cursor)))
         reader.get_excel_style_transactions_paginated(payment_type="PRODUCT")
         product_query, _params = product_cursor.executed[-1]
         self.assertIn(
-            "document_type = 'VERSEMENT' AND client_document_type IN ('VERSEMENT_PRODUIT', 'VERSEMENT_POIDS')",
+            "document_type = 'VERSEMENT' AND client_document_type = 'VERSEMENT_PRODUIT'",
             product_query,
         )
 

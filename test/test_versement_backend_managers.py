@@ -1320,6 +1320,10 @@ class VersementBackendManagerTests(unittest.TestCase):
         )
 
         self.assertIn("FROM ClientVersements v", client_documents_view)
+        self.assertIn("THEN 'CREDIT_CLIENT'", client_documents_view)
+        self.assertIn("COALESCE(s.source_type, 'NORMAL') IN ('LEGACY_CLIENT_CREDIT', 'LEGACY_OPENING_BALANCE')", client_documents_view)
+        self.assertIn("UPPER(COALESCE(s.payment_status, '')) NOT IN ('CANCELLED', 'CANCELED', 'ABANDONED')", client_documents_view)
+        self.assertNotIn("'PAIEMENT_VERSEMENT' AS document_type", client_documents_view)
         self._assert_active_versement_payment_filter(client_documents_view)
         self._assert_active_product_versement_item_filter(client_documents_view)
 
@@ -1345,6 +1349,88 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertEqual(rows[0]["document_number"], "F-000006")
         self.assertEqual(rows[0]["display_number"], "F-000006")
         self.assertEqual(rows[0]["source_versement_id"], 41)
+
+    def test_reader_client_documents_filters_product_versements_only(self):
+        cursor = ScriptedCursor(responses=[[
+            {
+                "document_type": "VERSEMENT",
+                "versement_type": "VERSEMENT_PRODUIT",
+                "document_sequence": 12,
+                "document_number": "",
+                "source_id": 41,
+                "client_id": 9,
+                "client_name": "Aya",
+            },
+        ]])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        rows = reader.get_client_documents(9, document_type="VERSEMENT_PRODUIT")
+
+        query, params = cursor.executed[0]
+        self.assertEqual(params, (9, "VERSEMENT", "VERSEMENT_PRODUIT"))
+        self.assertIn("document_type = %s", query)
+        self.assertIn("versement_type = %s", query)
+        self.assertEqual(rows[0]["document_number"], "V-000012")
+        self.assertEqual(rows[0]["versement_type"], "VERSEMENT_PRODUIT")
+
+    def test_reader_client_documents_filters_free_versements_only(self):
+        cursor = ScriptedCursor(responses=[[
+            {
+                "document_type": "VERSEMENT",
+                "versement_type": "VERSEMENT_LIBRE",
+                "document_sequence": 13,
+                "document_number": "",
+                "source_id": 42,
+                "client_id": 9,
+                "client_name": "Aya",
+            },
+        ]])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        rows = reader.get_client_documents(9, document_type="VERSEMENT_LIBRE")
+
+        query, params = cursor.executed[0]
+        self.assertEqual(params, (9, "VERSEMENT", "VERSEMENT_LIBRE"))
+        self.assertIn("document_type = %s", query)
+        self.assertIn("versement_type = %s", query)
+        self.assertEqual(rows[0]["document_number"], "V-000013")
+        self.assertEqual(rows[0]["versement_type"], "VERSEMENT_LIBRE")
+
+    def test_reader_client_documents_keeps_credit_client_separate_from_factures(self):
+        cursor = ScriptedCursor(responses=[[
+            {
+                "document_type": "CREDIT_CLIENT",
+                "versement_type": "CREDIT_CLIENT",
+                "document_sequence": None,
+                "document_number": "",
+                "source_id": 72,
+                "client_id": 9,
+                "client_name": "Aya",
+            },
+        ]])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        rows = reader.get_client_documents(9, document_type="CREDIT_CLIENT")
+
+        query, params = cursor.executed[0]
+        self.assertEqual(params, (9, "CREDIT_CLIENT"))
+        self.assertIn("document_type = %s", query)
+        self.assertEqual(rows[0]["document_number"], "CC-000072")
+        self.assertEqual(rows[0]["display_number"], "CC-000072")
+
+    def test_reader_client_documents_search_uses_official_numbers_not_technical_ids(self):
+        cursor = ScriptedCursor(responses=[[]])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        rows = reader.get_client_documents(search_text="F-000006")
+
+        query, params = cursor.executed[0]
+        self.assertEqual(rows, [])
+        self.assertEqual(params, ("%F-000006%", "%F-000006%"))
+        self.assertIn("document_number LIKE %s", query)
+        self.assertIn("client_name LIKE %s", query)
+        self.assertNotIn("CAST(source_id AS CHAR)", query)
+        self.assertIn("ORDER BY document_date DESC, document_type ASC, source_id DESC", query)
 
     def test_reader_finds_facture_link_from_sale_source_versement_id(self):
         cursor = ScriptedCursor(responses=[
@@ -1385,6 +1471,19 @@ class VersementBackendManagerTests(unittest.TestCase):
         source_facture_index = query.index("WHEN NULLIF(s_source.facture_number, '') LIKE 'F-%'")
         linked_id_fallback_index = query.index("CASE WHEN s_linked.id IS NOT NULL THEN LPAD(s_linked.id, 5, '0') END")
         self.assertLess(source_facture_index, linked_id_fallback_index)
+
+    def test_reader_excel_register_keeps_top_level_versement_type_business_value(self):
+        cursor = ScriptedCursor(responses=[[], []])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        reader.get_excel_style_transactions_paginated(payment_type="VERSEMENT_PRODUIT")
+
+        query = cursor.executed[-1][0]
+        self.assertIn("v.versement_type AS versement_type", query)
+        self.assertIn("ELSE 'VERSEMENT_PRODUIT'", query)
+        self.assertNotIn("ELSE 'FACTURE'\n                            END AS versement_type", query)
+        self.assertIn("AND document_type = 'VERSEMENT' AND client_document_type = 'VERSEMENT_PRODUIT'", query)
+        self.assertIn("ORDER BY Dates DESC, record_type ASC, client_id DESC, NO DESC", query)
 
     def test_cash_box_links_internal_payment_without_reserving_document_numbers(self):
         cursor = ScriptedCursor(lastrowid=91)

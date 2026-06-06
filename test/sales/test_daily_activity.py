@@ -46,6 +46,10 @@ class DailySalesActivityTests(unittest.TestCase):
         self.assertNotIn("DATE(payment_date)", query)
         self.assertNotIn("DATE(transaction_date)", query)
         self.assertIn("COALESCE(client_name, 'Passager') LIKE %s", query)
+        self.assertIn("COALESCE(document_number, '') LIKE %s", query)
+        self.assertIn("COALESCE(receipt_number, '') LIKE %s", query)
+        self.assertIn("COALESCE(operation_number, '') LIKE %s", query)
+        self.assertNotIn("CAST(source_id AS CHAR)", query)
         self.assertIn("activity_document_type <> 'CREDIT_CLIENT'", query)
         self.assertIn("UPPER(COALESCE(document_status, '')) IN ('CANCELLED', 'CANCELED', 'ABANDONED')", query)
         self.assertIn("activity_document_type = 'VERSEMENT_LIBRE'", query)
@@ -60,10 +64,13 @@ class DailySalesActivityTests(unittest.TestCase):
         self.assertIn("COALESCE(cvp_visible.payment_method, '') <> 'REVERSAL'", query)
         self.assertIn("ClientVersementPayments cvp_reversal", query)
         self.assertIn("REVERSAL_OF_CVP:", query)
+        self.assertIn("ClientVersementItems cvi_visible", query)
+        self.assertIn("cvi_visible.versement_id = v.id", query)
         self.assertIn("'VERSEMENT_PRODUIT'", query)
         self.assertNotIn("'DEBT_PAYMENT'", query)
+        self.assertNotIn("'PAIEMENT_VERSEMENT'", query)
         self.assertIn("LIMIT %s OFFSET %s", query)
-        self.assertEqual(params[-3:], ("%Aya%", 51, 50))
+        self.assertEqual(params[-6:], ("%Aya%", "%Aya%", "%Aya%", "%Aya%", 51, 50))
         self.assertTrue(rows[0]["is_payment_activity"])
         self.assertEqual(rows[0]["display_paid_amount"], 15)
 
@@ -174,9 +181,29 @@ class DailySalesActivityTests(unittest.TestCase):
             "2026-05-24 08:00:00",
             "2026-05-24 18:30:00",
             "%Aya%",
+            "%Aya%",
+            "%Aya%",
+            "%Aya%",
             51,
             0,
         ))
+
+    def test_document_filters_target_one_activity_family(self):
+        facture_clause, facture_params = DailySalesActions._document_filter_sql("FACTURE")
+        product_clause, product_params = DailySalesActions._document_filter_sql("VERSEMENT_PRODUIT")
+        free_clause, free_params = DailySalesActions._document_filter_sql("VERSEMENT_LIBRE")
+        credit_clause, credit_params = DailySalesActions._document_filter_sql("CREDIT_CLIENT")
+
+        self.assertEqual(facture_clause, "AND activity_document_type = 'FACTURE'")
+        self.assertEqual(facture_params, [])
+        self.assertIn("activity_document_type = 'VERSEMENT'", product_clause)
+        self.assertIn("versement_type = %s", product_clause)
+        self.assertEqual(product_params, ["VERSEMENT_PRODUIT"])
+        self.assertIn("activity_document_type = 'VERSEMENT'", free_clause)
+        self.assertIn("activity_document_type = 'VERSEMENT_LIBRE'", free_clause)
+        self.assertEqual(free_params, ["VERSEMENT_LIBRE"])
+        self.assertEqual(credit_clause, "AND activity_document_type = 'CREDIT_CLIENT'")
+        self.assertEqual(credit_params, [])
 
     def test_free_versement_document_filter_matches_top_level_and_legacy_rows(self):
         clause, params = DailySalesActions._document_filter_sql("VERSEMENT_LIBRE")
@@ -459,6 +486,79 @@ class DailySalesActivityTests(unittest.TestCase):
         self.assertEqual(view.loaded_sales_count, 2)
         self.assertTrue(view.has_next_sales_page)
         self.assertEqual(view._fill_row.call_count, 2)
+
+    def test_lazy_next_and_previous_keep_rendered_order_and_count(self):
+        class Value:
+            def toString(self, _format):
+                return "2026-05-01 00:00:00"
+
+        class Text:
+            def text(self):
+                return ""
+
+        class Table:
+            def __init__(self):
+                self.rows = 0
+
+            def setUpdatesEnabled(self, _enabled):
+                pass
+
+            def setRowCount(self, rows):
+                self.rows = rows
+
+            def setRowHeight(self, _row, _height):
+                pass
+
+            def scrollToTop(self):
+                pass
+
+        class Label:
+            def setText(self, text):
+                self.value = text
+
+        rendered = []
+
+        def fetch_page(**kwargs):
+            if kwargs["offset"] == 0:
+                return [{"id": 10}, {"id": 9}, {"id": 8}]
+            if kwargs["offset"] == 2:
+                return [{"id": 8}, {"id": 7}]
+            return []
+
+        class Harness(DailySalesActions):
+            pass
+
+        view = Harness()
+        view.is_loading_sales = False
+        view.current_page = 0
+        view.page_size = 2
+        view.has_next_sales_page = True
+        view.period_start = Value()
+        view.period_end = Value()
+        view.search_client = Text()
+        view.lbl_results = Label()
+        view.btn_previous_page = Mock()
+        view.btn_next_page = Mock()
+        view.table = Table()
+        view.loaded_sales_count = 0
+        view.loaded_sales_page_sizes = []
+        view._fetch_sales_activity = Mock(side_effect=fetch_page)
+        view._fill_row = Mock(side_effect=lambda row, sale, _client: rendered.append((row, sale["id"])))
+
+        DailySalesActions.load_sales(view)
+        view.load_next_sales_page()
+
+        self.assertEqual([call.kwargs["offset"] for call in view._fetch_sales_activity.call_args_list], [0, 2])
+        self.assertEqual(rendered, [(0, 10), (1, 9), (2, 8), (3, 7)])
+        self.assertEqual(view.loaded_sales_count, 4)
+        self.assertEqual(view.loaded_sales_page_sizes, [2, 2])
+
+        DailySalesActions.load_previous_sales_page(view)
+
+        self.assertEqual(view.table.rows, 2)
+        self.assertEqual(view.loaded_sales_count, 2)
+        self.assertEqual(view.loaded_sales_page_sizes, [2])
+        self.assertTrue(view.has_next_sales_page)
 
     def test_previous_page_removes_last_lazy_loaded_batch(self):
         actions = SimpleNamespace(

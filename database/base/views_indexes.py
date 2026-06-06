@@ -149,12 +149,36 @@ VIEW_QUERIES = [
 
     """CREATE OR REPLACE VIEW ClientDocumentsView AS
     SELECT
-        CONCAT('FACTURE:', s.id) AS document_uid,
-        'FACTURE' AS document_type,
-        NULL AS versement_type,
+        CONCAT(
+            CASE
+                WHEN COALESCE(s.source_type, 'NORMAL') IN ('LEGACY_CLIENT_CREDIT', 'LEGACY_OPENING_BALANCE')
+                    THEN 'CREDIT_CLIENT'
+                ELSE 'FACTURE'
+            END,
+            ':',
+            s.id
+        ) AS document_uid,
+        CASE
+            WHEN COALESCE(s.source_type, 'NORMAL') IN ('LEGACY_CLIENT_CREDIT', 'LEGACY_OPENING_BALANCE')
+                THEN 'CREDIT_CLIENT'
+            ELSE 'FACTURE'
+        END AS document_type,
+        CASE
+            WHEN COALESCE(s.source_type, 'NORMAL') IN ('LEGACY_CLIENT_CREDIT', 'LEGACY_OPENING_BALANCE')
+                THEN 'CREDIT_CLIENT'
+            ELSE NULL
+        END AS versement_type,
         s.id AS source_id,
-        s.facture_sequence AS document_sequence,
-        s.facture_number AS document_number,
+        CASE
+            WHEN COALESCE(s.source_type, 'NORMAL') IN ('LEGACY_CLIENT_CREDIT', 'LEGACY_OPENING_BALANCE')
+                THEN NULL
+            ELSE s.facture_sequence
+        END AS document_sequence,
+        CASE
+            WHEN COALESCE(s.source_type, 'NORMAL') IN ('LEGACY_CLIENT_CREDIT', 'LEGACY_OPENING_BALANCE')
+                THEN COALESCE(NULLIF(s.legacy_source_ref, ''), NULLIF(s.facture_number, ''))
+            ELSE s.facture_number
+        END AS document_number,
         s.client_id,
         c.name AS client_name,
         s.sale_date AS document_date,
@@ -166,6 +190,7 @@ VIEW_QUERIES = [
         NULL AS linked_sale_id
     FROM Sales s
     LEFT JOIN Clients c ON c.id = s.client_id
+    WHERE UPPER(COALESCE(s.payment_status, '')) NOT IN ('CANCELLED', 'CANCELED', 'ABANDONED')
 
     UNION ALL
 

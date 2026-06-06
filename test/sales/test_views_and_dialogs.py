@@ -634,6 +634,56 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
             for button in widget.findChildren(QPushButton)
         ))
 
+    def test_daily_sales_row_actions_follow_facture_vs_versement_document_type(self):
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.print_sale = MagicMock()
+        view.print_versement_receipt = MagicMock()
+        view.show_payment_history = MagicMock()
+        view.show_versement_history = MagicMock()
+        view._print_versement_action_receipt = MagicMock()
+        view.show_versement_reversal_action = MagicMock()
+        view.retour_sale = MagicMock()
+        view.manager = SimpleNamespace(
+            client_payments=SimpleNamespace(reverse_versement_payment=MagicMock())
+        )
+
+        facture_widget = DailySalesActions._build_action_buttons(view, {
+            "id": 11,
+            "activity_document_type": "FACTURE",
+            "document_type": "FACTURE",
+        })
+        self.addCleanup(facture_widget.deleteLater)
+        facture_tooltips = {
+            button.toolTip(): button.isEnabled()
+            for button in facture_widget.findChildren(QPushButton)
+        }
+
+        self.assertTrue(facture_tooltips["Imprimer Facture (A4/A5)"])
+        self.assertTrue(facture_tooltips["Imprimer Facture (Thermique)"])
+        self.assertFalse(any(
+            tooltip == "Annuler / corriger un paiement du versement"
+            for tooltip in facture_tooltips
+        ))
+
+        versement_widget = DailySalesActions._build_action_buttons(view, {
+            "id": 41,
+            "source_id": 41,
+            "versement_id": 41,
+            "activity_document_type": "VERSEMENT",
+            "document_type": "VERSEMENT",
+            "versement_type": "VERSEMENT_PRODUIT",
+        })
+        self.addCleanup(versement_widget.deleteLater)
+        versement_tooltips = [
+            button.toolTip()
+            for button in versement_widget.findChildren(QPushButton)
+        ]
+
+        self.assertIn("Details du versement et de ses paiements", versement_tooltips)
+        self.assertIn("Imprimer Bon de Versement", versement_tooltips)
+        self.assertIn("Annuler / corriger un paiement du versement", versement_tooltips)
+        self.assertFalse(any("Imprimer Facture" in tooltip for tooltip in versement_tooltips))
+
     def test_daily_sales_reversal_action_opens_payment_history_reversal_flow(self):
         view = type("DailySalesViewDouble", (DailySalesActions,), {})()
         view.manager = SimpleNamespace()

@@ -435,22 +435,25 @@ class SaleReader:
             if document_type in {"FACTURE", "VERSEMENT", "CREDIT_CLIENT"}:
                 filters.append("document_type = %s")
                 params.append(document_type)
+            elif document_type in {"VERSEMENT_PRODUIT", "VERSEMENT_LIBRE", "VERSEMENT_POIDS"}:
+                filters.append("document_type = %s")
+                filters.append("versement_type = %s")
+                params.extend(["VERSEMENT", document_type])
             if search_text:
                 search_value = f"%{search_text}%"
                 filters.append("""
                     (
                         document_number LIKE %s
                         OR client_name LIKE %s
-                        OR CAST(source_id AS CHAR) LIKE %s
                     )
                 """)
-                params.extend([search_value, search_value, search_value])
+                params.extend([search_value, search_value])
             where_clause = "WHERE " + " AND ".join(filters) if filters else ""
             query = f"""
                 SELECT *
                 FROM ClientDocumentsView
                 {where_clause}
-                ORDER BY document_date DESC, source_id DESC
+                ORDER BY document_date DESC, document_type ASC, source_id DESC
                 LIMIT {limit} OFFSET {offset}
             """
             with self.db.get_db_connection() as conn:
@@ -857,8 +860,9 @@ class SaleReader:
                             {payment_client_document_type} AS client_document_type,
                             CASE
                                 WHEN {payment_client_document_type} = 'CREDIT_CLIENT' THEN 'CREDIT_CLIENT'
-                                WHEN cp.sale_id IS NULL THEN 'LIBRE'
-                                ELSE 'FACTURE'
+                                WHEN {payment_client_document_type} = 'VERSEMENT_LIBRE' THEN 'VERSEMENT_LIBRE'
+                                WHEN cp.sale_id IS NULL THEN 'VERSEMENT_LIBRE'
+                                ELSE 'VERSEMENT_PRODUIT'
                             END AS versement_type,
                             cp.sale_id AS sale_id,
                             CASE
@@ -950,10 +954,7 @@ class SaleReader:
                             'PAYMENT' AS record_type,
                             'VERSEMENT' AS document_type,
                             v.versement_type AS client_document_type,
-                            CASE
-                                WHEN v.versement_type = 'VERSEMENT_LIBRE' THEN 'LIBRE'
-                                ELSE 'FACTURE'
-                            END AS versement_type,
+                            v.versement_type AS versement_type,
                             COALESCE(s_linked.id, s_source.id) AS sale_id,
                             {versement_facture_number_expr} AS facture_number,
                             NULL AS payment_id,
@@ -1047,20 +1048,20 @@ class SaleReader:
                 elif debt_status == "PAID":
                     query += " AND document_type = 'FACTURE' AND (Reste_g <= 0.005 AND Reste_DA <= 0.05)"
                 elif debt_status == "AVAILABLE":
-                    query += " AND document_type = 'VERSEMENT' AND versement_type = 'LIBRE' AND Disponible > 0.05"
+                    query += " AND document_type = 'VERSEMENT' AND client_document_type = 'VERSEMENT_LIBRE' AND Disponible > 0.05"
                 elif debt_status == "CONSUMED":
-                    query += " AND document_type = 'VERSEMENT' AND versement_type = 'LIBRE' AND Disponible <= 0.05"
+                    query += " AND document_type = 'VERSEMENT' AND client_document_type = 'VERSEMENT_LIBRE' AND Disponible <= 0.05"
 
                 if payment_type in {"INVOICE", "FACTURE", "FACTURE_VENTE"}:
                     query += " AND document_type = 'FACTURE'"
                 elif payment_type == "VERSEMENT":
                     query += " AND document_type = 'VERSEMENT'"
                 elif payment_type in {"PRODUCT", "VERSEMENT_PRODUIT"}:
-                    query += " AND document_type = 'VERSEMENT' AND client_document_type IN ('VERSEMENT_PRODUIT', 'VERSEMENT_POIDS')"
+                    query += " AND document_type = 'VERSEMENT' AND client_document_type = 'VERSEMENT_PRODUIT'"
                 elif payment_type in {"WEIGHT", "POIDS", "VERSEMENT_POIDS"}:
                     query += " AND document_type = 'VERSEMENT' AND client_document_type = 'VERSEMENT_POIDS'"
                 elif payment_type in {"FREE", "VERSEMENT_LIBRE"}:
-                    query += " AND document_type = 'VERSEMENT' AND client_document_type = 'VERSEMENT_LIBRE' AND versement_type = 'LIBRE'"
+                    query += " AND document_type = 'VERSEMENT' AND client_document_type = 'VERSEMENT_LIBRE'"
                 elif payment_type == "CREDIT_CLIENT":
                     query += " AND client_document_type = 'CREDIT_CLIENT'"
 
@@ -1073,7 +1074,7 @@ class SaleReader:
                     query += " AND COALESCE(source_type, 'NORMAL') = %s AND client_document_type <> 'CREDIT_CLIENT'"
                     params.append("NORMAL")
 
-                query += f" ORDER BY Dates DESC LIMIT {limit} OFFSET {offset}"
+                query += f" ORDER BY Dates DESC, record_type ASC, client_id DESC, NO DESC LIMIT {limit} OFFSET {offset}"
                 cursor.execute(query, tuple(params))
                 return cursor.fetchall()
 
