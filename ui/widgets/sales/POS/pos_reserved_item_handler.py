@@ -74,6 +74,22 @@ class POSReservedItemHandler:
                 })
             return bool(payment_id)
 
+        if not old_sale_id:
+            logger.warning(
+                "Reserved product payment rejected without client_versement_id or legacy sale | "
+                "client=%s inventory=%s amount=%s",
+                client_id,
+                inventory_id,
+                amount_paid,
+            )
+            QMessageBox.warning(
+                self,
+                "Versement produit introuvable",
+                "Ce produit reserve n'a ni versement actif ni facture legacy. "
+                "Le paiement n'a pas ete enregistre.",
+            )
+            return False
+
         return self.manager.sales.process_reserved_item_payment(
             client_id=client_id,
             inventory_id=inventory_id,

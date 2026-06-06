@@ -169,6 +169,75 @@ class POSCheckoutHelperTests(unittest.TestCase):
         self.assertEqual(rows[0]["weight"], 3)
         self.assertEqual(rows[0]["quantity"], 1)
 
+    def test_quick_dzd_full_checkout_creates_facture_only(self):
+        class AcceptingMessage:
+            Question = 1
+            AcceptRole = 2
+            RejectRole = 3
+
+            def __init__(self, parent=None):
+                self._accepted = MagicMock()
+
+            def setWindowTitle(self, *_args):
+                pass
+
+            def setText(self, *_args):
+                pass
+
+            def setIcon(self, *_args):
+                pass
+
+            def addButton(self, _text, role):
+                button = MagicMock()
+                if role == self.AcceptRole:
+                    self._accepted = button
+                return button
+
+            def exec(self):
+                return None
+
+            def clickedButton(self):
+                return self._accepted
+
+        harness = CheckoutLogicHarness()
+        harness.cart_items = [{
+            "id": 4,
+            "name": "Ring",
+            "item_type": "WEIGHT",
+            "cart_line_total": 100.0,
+            "cart_sold_weight": 5.0,
+            "cart_sold_qty": 1,
+        }]
+        harness.calculated_discount_amount = 0.0
+        harness.session_info = {"id": 10, "location_id": 2, "user_id": 7}
+        harness.inp_barcode = MagicMock()
+        harness.verify_session_active = MagicMock(return_value=True)
+        harness.get_valid_client_id = MagicMock(return_value=3)
+        harness.reset_pos = MagicMock()
+        harness.manager = SimpleNamespace(
+            client_payments=SimpleNamespace(
+                create_versement=MagicMock(),
+                add_versement_payment=MagicMock(),
+            ),
+            sales=SimpleNamespace(create_sale_transaction=MagicMock(return_value=(True, 55))),
+            cash_box=SimpleNamespace(add_transaction=MagicMock()),
+        )
+
+        with (
+            patch("ui.widgets.sales.POS.pos_checkout_manager.QMessageBox", AcceptingMessage),
+            patch("ui.widgets.sales.POS.pos_checkout_manager.apply_touch_button_defaults", side_effect=lambda button, **_kwargs: button),
+        ):
+            harness.quick_checkout_dzd()
+
+        harness.manager.sales.create_sale_transaction.assert_called_once()
+        harness.manager.client_payments.create_versement.assert_not_called()
+        harness.manager.client_payments.add_versement_payment.assert_not_called()
+        cash_kwargs = harness.manager.cash_box.add_transaction.call_args.kwargs
+        self.assertEqual(cash_kwargs["transaction_type"], "SALE")
+        self.assertEqual(cash_kwargs["client_operation_type"], "FACTURE_VENTE")
+        self.assertEqual(cash_kwargs["related_sale_id"], 55)
+        harness.reset_pos.assert_called_once_with(keep_client_id=3)
+
     def test_multi_currency_checkout_creates_paid_sale(self):
         harness = CheckoutLogicHarness()
         harness.cart_items = [{
@@ -194,6 +263,8 @@ class POSCheckoutHelperTests(unittest.TestCase):
                 get_available_free_versements=MagicMock(return_value=[]),
                 add_payment=MagicMock(),
                 consume_payment=MagicMock(),
+                create_versement=MagicMock(),
+                add_versement_payment=MagicMock(),
             ),
             sales=SimpleNamespace(create_sale_transaction=MagicMock(return_value=(True, 55))),
             cash_box=SimpleNamespace(add_transaction=MagicMock()),
@@ -215,6 +286,8 @@ class POSCheckoutHelperTests(unittest.TestCase):
         cash_kwargs = harness.manager.cash_box.add_transaction.call_args.kwargs
         self.assertEqual(cash_kwargs["transaction_type"], "SALE")
         self.assertEqual(cash_kwargs["related_sale_id"], 55)
+        harness.manager.client_payments.create_versement.assert_not_called()
+        harness.manager.client_payments.add_versement_payment.assert_not_called()
         harness.reset_pos.assert_called_once_with(keep_client_id=3)
 
     def test_multi_currency_checkout_reports_sale_creation_failure(self):
@@ -309,6 +382,174 @@ class POSCheckoutHelperTests(unittest.TestCase):
         self.assertEqual(kwargs["total_amount"], 100.0)
         self.assertEqual(kwargs["total_weight"], 5.0)
         harness.reset_pos.assert_called_once_with(keep_client_id=3)
+
+    def test_partial_dzd_checkout_creates_product_versement_only(self):
+        harness = CheckoutLogicHarness()
+        harness.cart_items = [{
+            "id": 4,
+            "name": "Ring",
+            "item_type": "WEIGHT",
+            "cart_line_total": 100.0,
+            "cart_sold_weight": 5.0,
+            "cart_sold_qty": 1,
+            "allocated_payment": 40.0,
+            "allocated_paid_weight": 2.0,
+        }]
+        harness.calculated_discount_amount = 0.0
+        harness.session_info = {"id": 10, "location_id": 2, "user_id": 7}
+        harness.inp_barcode = MagicMock()
+        harness.verify_session_active = MagicMock(return_value=True)
+        harness.get_valid_client_id = MagicMock(return_value=3)
+        harness.reset_pos = MagicMock()
+        harness.manager = SimpleNamespace(
+            currencies=SimpleNamespace(get_all_currencies=MagicMock(return_value=[
+                {"id": 1, "code": "DZD", "exchange_rate": 1.0, "is_base": True}
+            ])),
+            client_payments=SimpleNamespace(
+                get_available_deposits=MagicMock(return_value=[]),
+                get_available_free_versements=MagicMock(return_value=[]),
+                create_versement=MagicMock(return_value=66),
+                add_versement_payment=MagicMock(return_value=91),
+            ),
+            sales=SimpleNamespace(create_sale_transaction=MagicMock()),
+            cash_box=SimpleNamespace(add_transaction=MagicMock()),
+        )
+        dialog = MagicMock()
+        dialog.exec.return_value = QDialog.Accepted
+        dialog.get_result.return_value = ({1: {"amount": 40.0, "rate": 1.0, "code": "DZD"}}, 40.0, 0.0, 0.0)
+        dialog.weighted_wallet_plan = None
+        dialog.wallet_used = 0.0
+
+        with patch("ui.widgets.sales.multi_currency_dialog.MultiCurrencyPaymentDialog", return_value=dialog):
+            harness.checkout()
+
+        harness.manager.sales.create_sale_transaction.assert_not_called()
+        harness.manager.client_payments.create_versement.assert_called_once()
+        versement_kwargs = harness.manager.client_payments.create_versement.call_args.kwargs
+        self.assertEqual(versement_kwargs["versement_type"], "VERSEMENT_PRODUIT")
+        self.assertEqual(versement_kwargs["initial_payment_amount"], 0.0)
+        harness.manager.client_payments.add_versement_payment.assert_called_once()
+        payment_call = harness.manager.client_payments.add_versement_payment.call_args
+        self.assertEqual(payment_call.args[:2], (66, 40.0))
+        self.assertEqual(payment_call.kwargs["paid_weight"], 2.0)
+        self.assertEqual(payment_call.kwargs["cash_transaction"]["transaction_type"], "VERSEMENT_PAYMENT")
+        harness.manager.cash_box.add_transaction.assert_not_called()
+        harness.reset_pos.assert_called_once_with(keep_client_id=3)
+
+    def test_partial_multi_currency_checkout_creates_product_versement_only(self):
+        harness = CheckoutLogicHarness()
+        harness.cart_items = [{
+            "id": 4,
+            "name": "Ring",
+            "item_type": "WEIGHT",
+            "cart_line_total": 100.0,
+            "cart_sold_weight": 5.0,
+            "cart_sold_qty": 1,
+            "allocated_payment": 40.0,
+            "allocated_paid_weight": 2.0,
+        }]
+        harness.calculated_discount_amount = 0.0
+        harness.session_info = {"id": 10, "location_id": 2, "user_id": 7}
+        harness.inp_barcode = MagicMock()
+        harness.verify_session_active = MagicMock(return_value=True)
+        harness.get_valid_client_id = MagicMock(return_value=3)
+        harness.reset_pos = MagicMock()
+        harness.manager = SimpleNamespace(
+            currencies=SimpleNamespace(get_all_currencies=MagicMock(return_value=[
+                {"id": 1, "code": "DZD", "exchange_rate": 1.0, "is_base": True},
+                {"id": 3, "code": "EUR", "exchange_rate": 100.0, "is_base": False},
+            ])),
+            client_payments=SimpleNamespace(
+                get_available_deposits=MagicMock(return_value=[]),
+                get_available_free_versements=MagicMock(return_value=[]),
+                create_versement=MagicMock(return_value=66),
+                add_versement_payment=MagicMock(side_effect=[91, 92]),
+            ),
+            sales=SimpleNamespace(create_sale_transaction=MagicMock()),
+            cash_box=SimpleNamespace(add_transaction=MagicMock()),
+        )
+        dialog = MagicMock()
+        dialog.exec.return_value = QDialog.Accepted
+        dialog.get_result.return_value = (
+            {
+                1: {"amount": 20.0, "rate": 1.0, "code": "DZD"},
+                3: {"amount": 0.2, "rate": 100.0, "code": "EUR"},
+            },
+            40.0,
+            0.0,
+            0.0,
+        )
+        dialog.weighted_wallet_plan = None
+        dialog.wallet_used = 0.0
+
+        with patch("ui.widgets.sales.multi_currency_dialog.MultiCurrencyPaymentDialog", return_value=dialog):
+            harness.checkout()
+
+        harness.manager.sales.create_sale_transaction.assert_not_called()
+        harness.manager.client_payments.create_versement.assert_called_once()
+        calls = harness.manager.client_payments.add_versement_payment.call_args_list
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0].args[:2], (66, 20.0))
+        self.assertEqual(calls[0].kwargs["currency_id"], 1)
+        self.assertEqual(calls[0].kwargs["paid_weight"], 1.0)
+        self.assertEqual(calls[1].args[:2], (66, 20.0))
+        self.assertEqual(calls[1].kwargs["currency_id"], 3)
+        self.assertEqual(calls[1].kwargs["paid_weight"], 1.0)
+        self.assertEqual(calls[1].kwargs["cash_transaction"]["amount"], 0.2)
+        harness.manager.cash_box.add_transaction.assert_not_called()
+        harness.reset_pos.assert_called_once_with(keep_client_id=3)
+
+    def test_reserved_checkout_without_versement_or_legacy_sale_is_rejected(self):
+        harness = CheckoutLogicHarness()
+        harness.cart_items = [{
+            "id": 4,
+            "name": "Reserved Ring",
+            "status": "Partially_Sold",
+            "item_type": "WEIGHT",
+            "cart_line_total": 100.0,
+            "cart_sold_weight": 5.0,
+            "cart_sold_qty": 1,
+            "allocated_payment": 40.0,
+            "allocated_paid_weight": 2.0,
+        }]
+        harness.calculated_discount_amount = 0.0
+        harness.session_info = {"id": 10, "location_id": 2, "user_id": 7}
+        harness.inp_barcode = MagicMock()
+        harness.verify_session_active = MagicMock(return_value=True)
+        harness.get_valid_client_id = MagicMock(return_value=3)
+        harness.get_old_sale_id = MagicMock(return_value=None)
+        harness._apply_versement_to_old_sale = MagicMock()
+        harness.reset_pos = MagicMock()
+        harness.manager = SimpleNamespace(
+            currencies=SimpleNamespace(get_all_currencies=MagicMock(return_value=[
+                {"id": 1, "code": "DZD", "exchange_rate": 1.0, "is_base": True}
+            ])),
+            client_payments=SimpleNamespace(
+                get_available_deposits=MagicMock(return_value=[]),
+                get_available_free_versements=MagicMock(return_value=[]),
+            ),
+            sales=SimpleNamespace(create_sale_transaction=MagicMock()),
+            cash_box=SimpleNamespace(add_transaction=MagicMock()),
+        )
+        dialog = MagicMock()
+        dialog.exec.return_value = QDialog.Accepted
+        dialog.get_result.return_value = ({1: {"amount": 40.0, "rate": 1.0, "code": "DZD"}}, 40.0, 0.0, 0.0)
+        dialog.weighted_wallet_plan = None
+        dialog.wallet_used = 0.0
+
+        with (
+            patch("ui.widgets.sales.multi_currency_dialog.MultiCurrencyPaymentDialog", return_value=dialog),
+            patch("ui.widgets.sales.POS.pos_checkout_manager.QMessageBox.warning") as warning,
+            patch("ui.widgets.sales.POS.pos_checkout_manager.QMessageBox.critical") as critical,
+        ):
+            harness.checkout()
+
+        warning.assert_called_once()
+        critical.assert_called_once()
+        harness.manager.sales.create_sale_transaction.assert_not_called()
+        harness._apply_versement_to_old_sale.assert_not_called()
+        harness.manager.cash_box.add_transaction.assert_not_called()
+        harness.reset_pos.assert_not_called()
 
     def test_product_versement_records_paid_weight_without_double_counting_wallet(self):
         harness = CheckoutLogicHarness()
@@ -752,10 +993,52 @@ class POSReservedItemTests(unittest.TestCase):
             self.assertTrue(harness._apply_versement_to_old_sale(51, item, 54164.6, None))
 
         harness.manager.client_payments.add_versement_payment.assert_called_once()
+        payment_call = harness.manager.client_payments.add_versement_payment.call_args
+        self.assertEqual(payment_call.args[:2], (41, 54164.6))
+        self.assertEqual(payment_call.kwargs["inventory_id"], 7)
+        self.assertEqual(payment_call.kwargs["cash_transaction"]["transaction_type"], "VERSEMENT_PAYMENT")
+        harness.manager.sales.process_reserved_item_payment.assert_not_called()
         harness.manager.sales.get_versement_details.assert_called_once_with(41)
         harness.manager.sales.create_facture_from_versement.assert_called_once_with(41, user_id=8)
         question.assert_not_called()
         information.assert_called_once()
+
+    def test_completed_product_versement_does_not_create_duplicate_facture(self):
+        harness = ReservedHandlerHarness()
+        harness.session_info = {"id": 10, "user_id": 8, "location_id": 2}
+        harness.manager.sales.get_versement_details.return_value = {
+            "id": 41,
+            "status": "PAID",
+            "versement_type": "VERSEMENT_PRODUIT",
+            "linked_sale_id": 55,
+            "sale_id": None,
+        }
+
+        sale_id = harness._offer_facture_for_completed_versement(41)
+
+        self.assertEqual(sale_id, 55)
+        harness.manager.sales.create_facture_from_versement.assert_not_called()
+
+    def test_reserved_payment_without_versement_or_legacy_sale_is_rejected(self):
+        harness = ReservedHandlerHarness()
+        harness.session_info = {"id": 10, "user_id": 8, "location_id": 2}
+        harness.manager.client_payments = MagicMock()
+        item = {
+            "id": 7,
+            "name": "Ring",
+            "item_type": "WEIGHT",
+            "cart_sold_weight": 5,
+            "cart_line_total": 100,
+            "allocated_paid_weight": 2.5,
+            "item_discount_ratio": 1,
+        }
+
+        with patch("ui.widgets.sales.POS.pos_reserved_item_handler.QMessageBox.warning") as warning:
+            self.assertFalse(harness._apply_versement_to_old_sale(3, item, 50, None))
+
+        warning.assert_called_once()
+        harness.manager.client_payments.add_versement_payment.assert_not_called()
+        harness.manager.sales.process_reserved_item_payment.assert_not_called()
 
 
 class CartLogicHarness(POSCartManager):

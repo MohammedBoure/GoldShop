@@ -1,7 +1,11 @@
+import logging
+
 from PySide6.QtWidgets import QMessageBox
 from PySide6.QtCore import Qt
 
 from ui.touch_design import apply_touch_button_defaults
+
+logger = logging.getLogger("JEWELLERY_SYS")
 
 
 class POSCheckoutManager:
@@ -24,6 +28,19 @@ class POSCheckoutManager:
             sale_item['quantity']      = item.get('cart_sold_qty', 0)
             sale_items_data.append(sale_item)
         return sale_items_data
+
+    def _reject_missing_reserved_payment_target(self, item):
+        logger.warning(
+            "Reserved POS payment rejected without client_versement_id or legacy sale | item=%s",
+            item.get('id') or item.get('inventory_id'),
+        )
+        QMessageBox.warning(
+            self,
+            "Versement produit introuvable",
+            "Ce produit reserve n'a ni versement actif ni facture legacy. "
+            "Le paiement n'a pas ete enregistre.",
+        )
+        return False
 
     # ================================================================ دفع سريع DZD
     def quick_checkout_dzd(self):
@@ -105,6 +122,9 @@ class POSCheckoutManager:
                             sale_id = old_sale_id
                         if not success:
                             break
+                    else:
+                        success = self._reject_missing_reserved_payment_target(item)
+                        break
 
         if success:
             new_cash_total = sum(float(i.get('allocated_payment', 0)) for i in new_items)
@@ -285,6 +305,9 @@ class POSCheckoutManager:
                             sale_id = old_sale_id
                         if not success:
                             break
+                    else:
+                        success = self._reject_missing_reserved_payment_target(item)
+                        break
 
         if success:
             change_to_return = max(0.0, total_paid - final_net)
