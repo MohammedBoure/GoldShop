@@ -117,6 +117,17 @@ def _thermal_payment_weight(entry):
     )
 
 
+def _thermal_payment_rate(entry):
+    rate = _thermal_safe_float(
+        _thermal_first_value(entry, "metal_rate_reference", "metal_rate_at_payment", "current_gold_rate", default=0)
+    )
+    if rate > 0:
+        return rate
+    amount = _thermal_payment_amount(entry)
+    weight = _thermal_payment_weight(entry)
+    return round(amount / weight, 2) if amount > 0 and weight > 0 else 0.0
+
+
 def _thermal_facture_number_from_entry(entry):
     number = str(
         _thermal_first_value(entry, "facture_number", "invoice_number", "sale_number", default="")
@@ -667,8 +678,8 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
         draw_text_center(str(data.get('amount_in_words', '.............................................')), f_small)
 
     elif doc_type == "Versement":
-        headers = ["Date", "Opération", "Poids", "Montant"]
-        ratios = [0.25, 0.35, 0.15, 0.25]
+        headers = ["Date", "Opération", "Poids", "Prix/g", "Montant"]
+        ratios = [0.22, 0.30, 0.14, 0.16, 0.18]
         rows = []
         for v in data.get('versements', []):
             d_str = _thermal_payment_datetime(v)[:10]
@@ -677,9 +688,10 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
             op = f"{label} {op_num}" if op_num else label
             w = _thermal_payment_weight(v)
             w_str = f"+{w:.2f} Gr" if w > 0 else "-"
+            rate = _thermal_payment_rate(v)
+            rate_str = f"{rate:,.0f}" if rate > 0 else "-"
             amt = f"{_thermal_payment_amount(v):,.2f} {currency}"
-            note = str(v.get('note') or v.get('notes') or '')
-            rows.append([d_str, op, w_str, amt, note])
+            rows.append([d_str, op, w_str, rate_str, amt])
 
         if rows: draw_table(headers, ratios, rows)
 

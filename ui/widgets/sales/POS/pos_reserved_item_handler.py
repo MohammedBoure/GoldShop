@@ -52,6 +52,7 @@ class POSReservedItemHandler:
                 int(client_versement_id),
                 amount_paid,
                 paid_weight=max(0.0, float(paid_weight or 0)),
+                current_gold_rate=max(0.0, float(metal_rate or 0)),
                 currency_id=1,
                 user_id=self.session_info['user_id'],
                 notes=f"Ajouter un paiement au versement: {item.get('name', 'Article')}",

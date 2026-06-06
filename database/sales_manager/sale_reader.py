@@ -309,6 +309,7 @@ class SaleReader:
                         "amount": payment.get("amount"),
                         "amount_base": payment.get("amount_base"),
                         "paid_weight": payment.get("paid_weight"),
+                        "metal_rate_reference": payment.get("metal_rate_reference"),
                         "payment_method": payment.get("payment_method"),
                         "source_type": payment.get("source_type"),
                         "money_transaction_id": payment.get("money_transaction_id"),

@@ -148,6 +148,82 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertNotIn(101, item_update_params)
         self.assertEqual(conn.commits, 1)
 
+    def test_product_versement_payments_keep_each_payment_day_rate_and_weight(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "id": 41,
+                    "client_id": 9,
+                    "versement_type": "VERSEMENT_PRODUIT",
+                    "status": "OPEN",
+                    "total_amount": 50000,
+                    "paid_amount": 0,
+                    "total_weight": 5,
+                    "paid_weight": 0,
+                },
+                [],
+                [],
+                [],
+                [],
+                {
+                    "id": 41,
+                    "client_id": 9,
+                    "versement_type": "VERSEMENT_PRODUIT",
+                    "status": "OPEN",
+                    "total_amount": 50000,
+                    "paid_amount": 20000,
+                    "total_weight": 5,
+                    "paid_weight": 2,
+                },
+                [],
+                [],
+                [],
+                [],
+            ],
+            lastrowid=77,
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        first_payment_id = manager.add_versement_payment(
+            41,
+            20000,
+            paid_weight=2.0,
+            current_gold_rate=10000,
+            inventory_id=101,
+            notes="payment at first rate",
+        )
+        second_payment_id = manager.add_versement_payment(
+            41,
+            12000,
+            paid_weight=1.0,
+            current_gold_rate=12000,
+            inventory_id=101,
+            notes="payment at second rate",
+        )
+
+        self.assertEqual(first_payment_id, 77)
+        self.assertEqual(second_payment_id, 77)
+        insert_params = [
+            params
+            for query, params in cursor.executed
+            if "INSERT INTO ClientVersementPayments" in query
+        ]
+        self.assertEqual(len(insert_params), 2)
+        self.assertEqual(insert_params[0][5], 2.0)
+        self.assertEqual(insert_params[0][6], 10000.0)
+        self.assertEqual(insert_params[1][5], 1.0)
+        self.assertEqual(insert_params[1][6], 12000.0)
+
+        versement_updates = [
+            params
+            for query, params in cursor.executed
+            if "SET paid_amount = %s" in query
+        ]
+        self.assertEqual(versement_updates[0], (20000.0, 2.0, "OPEN", "OPEN", 41))
+        self.assertEqual(versement_updates[1], (32000.0, 3.0, "OPEN", "OPEN", 41))
+        self.assertEqual(conn.commits, 2)
+
     def test_add_payment_delegates_to_internal_versement_payment_when_versement_id_is_given(self):
         manager = ClientPaymentManager(FakeDB())
 
@@ -254,7 +330,7 @@ class VersementBackendManagerTests(unittest.TestCase):
         )
         self.assertEqual(reversal_params[2], -200.0)
         self.assertEqual(reversal_params[4], -200.0)
-        self.assertIn("REVERSAL_OF_CVP:77", reversal_params[9])
+        self.assertIn("REVERSAL_OF_CVP:77", reversal_params[10])
         versement_update_params = next(
             params for query, params in cursor.executed
             if "SET paid_amount = %s" in query
@@ -631,6 +707,7 @@ class VersementBackendManagerTests(unittest.TestCase):
                     "amount_base": 20000,
                     "currency_id": 1,
                     "paid_weight": 2.0,
+                    "metal_rate_reference": 10000,
                     "source_type": "CASH",
                     "money_transaction_id": None,
                     "versement_client_id": 9,
@@ -663,6 +740,12 @@ class VersementBackendManagerTests(unittest.TestCase):
         )
         self.assertIn("AND inventory_id = %s", item_select_query)
         self.assertEqual(item_select_params, (41, 102))
+        reversal_params = next(
+            params for query, params in cursor.executed
+            if "INSERT INTO ClientVersementPayments" in query
+        )
+        self.assertEqual(reversal_params[5], -2.0)
+        self.assertEqual(reversal_params[6], 10000.0)
         item_update_params = next(
             params for query, params in cursor.executed
             if "UPDATE ClientVersementItems" in query and "WHERE id = %s" in query

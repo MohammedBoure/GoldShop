@@ -527,6 +527,51 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertIn("30,000.00 DA", b_row)
         self.assertIn("0.000 g", b_row)
 
+    def test_product_versement_pdf_lists_each_payment_date_weight_and_rate(self):
+        data = {
+            "customer_name": "Aya",
+            "sale_id": 7,
+            "items": [],
+            "total_price": 50000,
+            "total_paid": 32000,
+            "remaining_amount": 18000,
+            "total_weight": 5.0,
+            "exact_paid_weight": 3.0,
+            "remaining_weight": 2.0,
+            "versements": [
+                {
+                    "id": 77,
+                    "payment_date": "2026-06-06 10:00",
+                    "amount": 20000,
+                    "paid_weight": 2.0,
+                    "metal_rate_reference": 10000,
+                    "operation_number": "V-000041",
+                },
+                {
+                    "id": 78,
+                    "payment_date": "2026-06-07 11:30",
+                    "amount": 12000,
+                    "paid_weight": 1.0,
+                    "metal_rate_reference": 12000,
+                    "operation_number": "V-000041",
+                },
+            ],
+        }
+        html, _output_path, _result = self._capture_html(
+            lambda directory: invoice_generator.ReceiptGenerator.generate_product_versement_receipt(
+                data,
+                os.path.join(directory, "receipt.pdf"),
+            )
+        )
+
+        self.assertIn("Prix/g paiement", html)
+        self.assertIn("2026-06-06 10:00", html)
+        self.assertIn("+ 2.000 g", html)
+        self.assertIn("10,000.00 DA/g", html)
+        self.assertIn("2026-06-07 11:30", html)
+        self.assertIn("+ 1.000 g", html)
+        self.assertIn("12,000.00 DA/g", html)
+
     def test_free_versement_pdf_uses_free_operation_number(self):
         html, _output_path, _result = self._capture_html(
             lambda directory: invoice_generator.ReceiptGenerator.generate_global_versement_receipt(
@@ -1006,6 +1051,20 @@ class VersementDocumentNumberTests(unittest.TestCase):
                 {"activity_date": "2026-05-24 10:00:00"}
             ),
             "2026-05-24 10:00:00",
+        )
+
+    def test_thermal_versement_payment_rate_uses_payment_record(self):
+        self.assertEqual(
+            print_functions._thermal_payment_rate(
+                {"amount": 20000, "paid_weight": 2.0, "metal_rate_reference": 10000}
+            ),
+            10000,
+        )
+        self.assertEqual(
+            print_functions._thermal_payment_rate(
+                {"amount": 12000, "paid_weight": 1.0}
+            ),
+            12000,
         )
 
     def test_thermal_free_receipt_falls_back_to_receipt_id_when_no_vrs_exists(self):

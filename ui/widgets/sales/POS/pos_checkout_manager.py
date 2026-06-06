@@ -916,10 +916,12 @@ class POSCheckoutManager:
 
             if base_part <= 0.005:
                 continue
+            payment_rate = round((base_part / weight_part), 2) if weight_part > 0 else 0.0
             payment_id = self.manager.client_payments.add_versement_payment(
                 versement_id,
                 base_part,
                 paid_weight=weight_part,
+                current_gold_rate=payment_rate,
                 currency_id=currency_id,
                 user_id=self.session_info['user_id'],
                 notes=description,
@@ -948,10 +950,12 @@ class POSCheckoutManager:
                 source_payment_id = self._positive_source_payment_id(app)
                 source_free_versement_id = self._positive_source_free_versement_id(app)
                 paid_weight = float(app.get('applied_weight') or 0)
+                payment_rate = round((amount / paid_weight), 2) if paid_weight > 0 else 0.0
                 payment_id = self.manager.client_payments.add_versement_payment(
                     versement_id,
                     amount,
                     paid_weight=paid_weight,
+                    current_gold_rate=payment_rate,
                     currency_id=1,
                     user_id=self.session_info['user_id'],
                     notes=f"Solde libre lie au versement: {item.get('name', 'Article')}",

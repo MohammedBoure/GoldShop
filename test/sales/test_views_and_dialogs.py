@@ -1535,6 +1535,49 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         information.assert_called_once()
         self.assertFalse(dialog.btn_create_facture.isVisible())
 
+    def test_versement_history_shows_each_payment_rate_from_its_record(self):
+        details = {
+            "id": 41,
+            "client_id": 8,
+            "client_name": "Aya",
+            "document_number": "V-000041",
+            "versement_type": "VERSEMENT_PRODUIT",
+            "status": "OPEN",
+            "total_amount": 50000,
+            "paid_amount": 32000,
+            "remaining_amount": 18000,
+            "total_weight": 5.0,
+            "paid_weight": 3.0,
+            "remaining_weight": 2.0,
+            "payments_history": [
+                {
+                    "id": 77,
+                    "amount_base": 20000,
+                    "paid_weight": 2.0,
+                    "metal_rate_reference": 10000,
+                    "payment_date": datetime.datetime(2026, 6, 6, 10, 0),
+                },
+                {
+                    "id": 78,
+                    "amount_base": 12000,
+                    "paid_weight": 1.0,
+                    "payment_date": datetime.datetime(2026, 6, 7, 11, 30),
+                },
+            ],
+        }
+        manager = SimpleNamespace(
+            sales=SimpleNamespace(get_versement_details=MagicMock(return_value=details)),
+            client_payments=SimpleNamespace(reverse_versement_payment=MagicMock()),
+        )
+        dialog = PaymentHistoryDialog(None, manager, versement_id=41)
+        self.addCleanup(dialog.close)
+
+        self.assertEqual(dialog.table.rowCount(), 2)
+        self.assertEqual(dialog.table.item(0, 4).text(), "2.000 g")
+        self.assertEqual(dialog.table.item(0, 5).text(), "10,000.00 DA/g")
+        self.assertEqual(dialog.table.item(1, 4).text(), "1.000 g")
+        self.assertEqual(dialog.table.item(1, 5).text(), "12,000.00 DA/g")
+
     def test_add_weighted_free_versement_creates_free_document_with_weight(self):
         client_payments = SimpleNamespace(
             create_versement=MagicMock(return_value=88),
@@ -1681,7 +1724,8 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
 
         self.assertEqual(dialog.table.rowCount(), 1)
         self.assertEqual(dialog.table.item(0, 0).text(), "#77")
-        self.assertEqual(dialog.table.item(0, 5).text(), "Mouvement lié")
+        self.assertEqual(dialog.table.item(0, 5).text(), "5,000.00 DA/g")
+        self.assertEqual(dialog.table.item(0, 6).text(), "Mouvement lié")
         self.assertIn("12,500.00 DA", dialog.lbl_details.text())
         self.assertEqual(dialog.selected_payment()["id"], 77)
         self.assertEqual(dialog.reason(), "Correction paiement versement")

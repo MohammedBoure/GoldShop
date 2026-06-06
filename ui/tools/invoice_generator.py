@@ -82,6 +82,19 @@ def _safe_float(value, default=0.0):
         return float(default)
 
 
+def _payment_rate_reference(payment: dict) -> float:
+    rate = _safe_float(
+        payment.get("metal_rate_reference")
+        or payment.get("metal_rate_at_payment")
+        or payment.get("current_gold_rate")
+    )
+    if rate > 0:
+        return rate
+    amount = _safe_float(payment.get("amount") or payment.get("amount_base"))
+    weight = _safe_float(payment.get("weight") or payment.get("purchased_weight") or payment.get("paid_weight"))
+    return round(amount / weight, 2) if amount > 0 and weight > 0 else 0.0
+
+
 def _format_document_datetime(value) -> str:
     if hasattr(value, "strftime"):
         return value.strftime("%Y-%m-%d %H:%M")
@@ -912,7 +925,8 @@ class ReceiptGenerator:
                 date_val = v.get('payment_date') or v.get('activity_date') or v.get('date') or datetime.now()
                 date_str = date_val.strftime("%Y-%m-%d %H:%M") if hasattr(date_val, 'strftime') else str(date_val)
                 amount = _safe_float(v.get('amount'))
-                weight = _safe_float(v.get('weight', v.get('purchased_weight', 0)))
+                weight = _safe_float(v.get('weight', v.get('purchased_weight', v.get('paid_weight', 0))))
+                rate = _payment_rate_reference(v)
                 total_paid += amount; total_paid_weight += weight
                 pay_id = v.get('id', '')
                 operation_prefix = _payment_operation_prefix(v, f_norm, operation_number)
@@ -937,10 +951,11 @@ class ReceiptGenerator:
                     {code_td_v}
                     <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:{c_grn}; text-align:center; font-weight:bold;">{amount:,.2f} {currency}</td>
                     <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:#2980b9; text-align:center;">+ {weight:.3f} g</td>
+                    <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:#555; text-align:center;">{rate:,.2f} {currency}/g</td>
                 </tr>
                 """
         else:
-            cols = 5 if show_code else 4
+            cols = 6 if show_code else 5
             versements_html = f"<tr><td colspan='{cols}' style='text-align:center; font-style:italic; padding:10px;'>Aucun versement</td></tr>"
 
         if declared_total_paid is not None:
@@ -1034,6 +1049,7 @@ class ReceiptGenerator:
                     {th_code}
                     <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Montant Versé</th>
                     <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Poids (غرام)</th>
+                    <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Prix/g paiement</th>
                 </tr>
                 {versements_html}
             </table>

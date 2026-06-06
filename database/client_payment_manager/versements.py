@@ -1,6 +1,6 @@
 import json
 import logging
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Dict, List, Optional
 
 from ..deletion_archive import archive_operational_deletion
@@ -84,6 +84,7 @@ class ClientVersementWorkflowMixin:
                     versement_id,
                     float(initial_payment_dec),
                     paid_weight=float(self._weight(initial_paid_weight)),
+                    metal_rate_reference=metal_rate_reference,
                     currency_id=currency_id,
                     user_id=user_id,
                     notes=notes,
@@ -126,6 +127,8 @@ class ClientVersementWorkflowMixin:
 
     def add_versement_payment(self, versement_id: int, amount: float,
                               paid_weight: float = 0.0, currency_id: int = 1,
+                              current_gold_rate: Optional[float] = None,
+                              metal_rate_reference: Optional[float] = None,
                               user_id: Optional[int] = None, notes: str = "",
                               cash_transaction: Optional[Dict] = None,
                               source_free_versement_id: Optional[int] = None,
@@ -147,6 +150,7 @@ class ClientVersementWorkflowMixin:
                 versement_id,
                 float(amount_dec),
                 paid_weight=float(self._weight(paid_weight)),
+                metal_rate_reference=metal_rate_reference if metal_rate_reference is not None else current_gold_rate,
                 currency_id=currency_id,
                 user_id=user_id,
                 notes=notes,
@@ -797,6 +801,7 @@ class ClientVersementWorkflowMixin:
             "amount": payment.get("amount"),
             "amount_base": payment.get("amount_base"),
             "paid_weight": payment.get("paid_weight"),
+            "metal_rate_reference": payment.get("metal_rate_reference"),
             "inventory_id": payment.get("inventory_id"),
             "currency_id": payment.get("currency_id"),
             "payment_method": payment.get("payment_method"),
@@ -968,10 +973,10 @@ class ClientVersementWorkflowMixin:
         cursor.execute("""
             INSERT INTO ClientVersementPayments
             (versement_id, inventory_id, payment_date, amount, currency_id, exchange_rate_at_time,
-             amount_base, paid_weight, payment_method, source_type,
+             amount_base, paid_weight, metal_rate_reference, payment_method, source_type,
              source_free_versement_id, source_client_payment_id, legacy_client_payment_id,
              notes, user_id, created_at, updated_at)
-            VALUES (%s, %s, NOW(), %s, %s, 1.0000, %s, %s, 'REVERSAL',
+            VALUES (%s, %s, NOW(), %s, %s, 1.0000, %s, %s, %s, 'REVERSAL',
                     'CORRECTION', %s, %s, %s, %s, %s, NOW(), NOW())
         """, (
             payment.get("versement_id"),
@@ -980,6 +985,7 @@ class ClientVersementWorkflowMixin:
             payment.get("currency_id") or 1,
             -float(amount_dec),
             -float(paid_weight_dec),
+            float(payment.get("metal_rate_reference") or 0),
             payment.get("source_free_versement_id"),
             payment.get("source_client_payment_id"),
             payment.get("legacy_client_payment_id"),
@@ -1318,6 +1324,7 @@ class ClientVersementWorkflowMixin:
 
     def _insert_versement_payment(self, cursor, versement_id: int, amount: float,
                                   paid_weight: float = 0.0, currency_id: int = 1,
+                                  metal_rate_reference: Optional[float] = None,
                                   user_id: Optional[int] = None, notes: str = "",
                                   cash_transaction: Optional[Dict] = None,
                                   source_free_versement_id: Optional[int] = None,
@@ -1331,6 +1338,9 @@ class ClientVersementWorkflowMixin:
             if source_amount_to_use is not None else amount_dec
         )
         paid_weight_dec = self._weight(paid_weight)
+        rate_dec = self._money(metal_rate_reference)
+        if rate_dec <= 0 and paid_weight_dec > 0 and amount_dec > 0:
+            rate_dec = (amount_dec / paid_weight_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         inventory_id = self._positive_payment_id(inventory_id)
         cursor.execute("""
             SELECT id, client_id, versement_type, status, total_amount, paid_amount, total_weight, paid_weight
@@ -1355,10 +1365,10 @@ class ClientVersementWorkflowMixin:
         cursor.execute("""
             INSERT INTO ClientVersementPayments
             (versement_id, inventory_id, payment_date, amount, currency_id, exchange_rate_at_time,
-             amount_base, paid_weight, payment_method, source_type,
+             amount_base, paid_weight, metal_rate_reference, payment_method, source_type,
              source_free_versement_id, source_client_payment_id, notes, user_id,
              created_at, updated_at)
-            VALUES (%s, %s, NOW(), %s, %s, 1.0000, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
+            VALUES (%s, %s, NOW(), %s, %s, 1.0000, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
         """, (
             versement_id,
             inventory_id,
@@ -1366,6 +1376,7 @@ class ClientVersementWorkflowMixin:
             currency_id or 1,
             float(amount_dec),
             float(paid_weight_dec),
+            float(rate_dec),
             payment_method,
             source_type,
             source_free_versement_id,

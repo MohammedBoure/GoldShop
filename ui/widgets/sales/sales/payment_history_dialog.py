@@ -229,6 +229,19 @@ def _safe_float(value, default=0.0) -> float:
         return default
 
 
+def _payment_rate_reference(payment: dict) -> float:
+    rate = _safe_float(
+        payment.get("metal_rate_reference")
+        or payment.get("metal_rate_at_payment")
+        or payment.get("current_gold_rate")
+    )
+    if rate > 0:
+        return rate
+    amount = _safe_float(payment.get("amount_base") or payment.get("amount"))
+    weight = _safe_float(payment.get("paid_weight") or payment.get("weight") or payment.get("purchased_weight"))
+    return round(amount / weight, 2) if amount > 0 and weight > 0 else 0.0
+
+
 def _positive_int(value) -> int:
     try:
         numeric = int(value or 0)
@@ -794,8 +807,8 @@ class VersementPaymentReversalDialog(QDialog):
         self.lbl_context.setTextInteractionFlags(Qt.TextSelectableByMouse)
         layout.addWidget(self.lbl_context)
 
-        self.table = QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(["Paiement", "Date", "Origine", "Montant", "Poids", "Caisse", "Observation"])
+        self.table = QTableWidget(0, 8)
+        self.table.setHorizontalHeaderLabels(["Paiement", "Date", "Origine", "Montant", "Poids", "Prix/g", "Caisse", "Observation"])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
@@ -804,7 +817,7 @@ class VersementPaymentReversalDialog(QDialog):
         apply_touch_table_defaults(self.table)
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(6, QHeaderView.Stretch)
+        header.setSectionResizeMode(7, QHeaderView.Stretch)
         self.table.itemSelectionChanged.connect(self._sync_selection)
         self.table.itemDoubleClicked.connect(lambda *_: self.accept())
         layout.addWidget(self.table, 1)
@@ -850,6 +863,7 @@ class VersementPaymentReversalDialog(QDialog):
             date_str = date_val.strftime("%Y-%m-%d %H:%M") if hasattr(date_val, "strftime") else str(date_val or "")
             amount = _safe_float(payment.get("amount_base") or payment.get("amount"))
             weight = _safe_float(payment.get("paid_weight") or payment.get("weight") or payment.get("purchased_weight"))
+            rate = _payment_rate_reference(payment)
             source = self._source_label(payment)
             cash = self._cash_label(payment)
             note = str(payment.get("notes") or payment.get("note") or "")
@@ -859,8 +873,9 @@ class VersementPaymentReversalDialog(QDialog):
             self._set_cell(row, 2, source)
             self._set_cell(row, 3, f"{amount:,.2f} DA", align=Qt.AlignRight | Qt.AlignVCenter, bold=True)
             self._set_cell(row, 4, f"{weight:.3f} g" if weight > 0 else "-", align=Qt.AlignCenter, bold=True)
-            self._set_cell(row, 5, cash)
-            self._set_cell(row, 6, note)
+            self._set_cell(row, 5, f"{rate:,.2f} DA/g" if rate > 0 else "-", align=Qt.AlignCenter)
+            self._set_cell(row, 6, cash)
+            self._set_cell(row, 7, note)
             self.table.setRowHeight(row, 58)
 
         if self.payments:
@@ -888,11 +903,13 @@ class VersementPaymentReversalDialog(QDialog):
         pay_id = _positive_int(payment.get("id"))
         amount = _safe_float(payment.get("amount_base") or payment.get("amount"))
         weight = _safe_float(payment.get("paid_weight") or payment.get("weight") or payment.get("purchased_weight"))
+        rate = _payment_rate_reference(payment)
         source = self._source_label(payment)
         cash = self._cash_label(payment)
         note = str(payment.get("notes") or payment.get("note") or "").strip() or "-"
         self.lbl_details.setText(
-            f"Paiement #{pay_id} | {source} | {amount:,.2f} DA | {weight:.3f} g\n"
+            f"Paiement #{pay_id} | {source} | {amount:,.2f} DA | {weight:.3f} g"
+            f" | {rate:,.2f} DA/g\n"
             f"Caisse: {cash} | Note: {note}"
         )
 
@@ -1131,8 +1148,8 @@ class PaymentHistoryDialog(QDialog):
         self.payments_title.setObjectName("sectionTitle")
         layout.addWidget(self.payments_title)
 
-        self.table = QTableWidget(0, 6)
-        self.table.setHorizontalHeaderLabels(["N° Opération", "Date", "Type", "Montant", "Poids Équiv.", "Observation"])
+        self.table = QTableWidget(0, 7)
+        self.table.setHorizontalHeaderLabels(["N° Opération", "Date", "Type", "Montant", "Poids Équiv.", "Prix/g paiement", "Observation"])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
@@ -1141,7 +1158,7 @@ class PaymentHistoryDialog(QDialog):
 
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(5, QHeaderView.Stretch)
+        header.setSectionResizeMode(6, QHeaderView.Stretch)
         layout.addWidget(self.table, 2)
 
         self.lbl_empty = QLabel()
@@ -1585,6 +1602,10 @@ class PaymentHistoryDialog(QDialog):
             it_w.setFont(QFont("", 12, QFont.Bold))
             it_w.setForeground(QColor("#2980b9"))
 
+            rate = _payment_rate_reference(payment)
+            it_rate = QTableWidgetItem(f"{rate:,.2f} DA/g" if rate > 0 else "-")
+            it_rate.setTextAlignment(Qt.AlignCenter)
+
             note = payment.get("note")
             if note is None:
                 note = payment.get("notes") or payment.get("product_name") or ""
@@ -1595,7 +1616,8 @@ class PaymentHistoryDialog(QDialog):
             self.table.setItem(row, 2, it_type)
             self.table.setItem(row, 3, it_amt)
             self.table.setItem(row, 4, it_w)
-            self.table.setItem(row, 5, it_note)
+            self.table.setItem(row, 5, it_rate)
+            self.table.setItem(row, 6, it_note)
             self.table.setRowHeight(row, 58 if display_number else 46)
 
         if self.versement_id:
@@ -1907,6 +1929,7 @@ class PaymentHistoryDialog(QDialog):
         )
         amount = _safe_float(amount_raw)
         weight = _safe_float(weight_raw)
+        rate = _payment_rate_reference(payment)
         reason = "reversible"
         if not pay_id:
             reason = "missing_payment_id"
@@ -1939,6 +1962,7 @@ class PaymentHistoryDialog(QDialog):
             "amount_base_raw": payment.get("amount_base"),
             "amount_raw": payment.get("amount"),
             "weight": weight,
+            "metal_rate_reference": rate,
             "paid_weight_raw": payment.get("paid_weight"),
             "weight_raw": payment.get("weight"),
             "purchased_weight_raw": payment.get("purchased_weight"),

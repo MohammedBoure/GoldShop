@@ -41,6 +41,7 @@ class SalePaymentProcessor:
             versement_id,
             amount,
             paid_weight=paid_weight,
+            current_gold_rate=current_gold_rate,
             user_id=user_id,
             notes=notes,
             cash_transaction=cash_transaction,
