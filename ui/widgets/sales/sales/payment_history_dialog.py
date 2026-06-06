@@ -2058,8 +2058,11 @@ class PaymentHistoryDialog(QDialog):
         if not ok:
             QMessageBox.warning(self, "Facture", "Impossible de creer la facture depuis ce versement.")
             return False
-        QMessageBox.information(self, "Facture", f"Facture creee: #{int(sale_id):05d}.")
         self.refresh_data()
+        facture_label = self._facture_reference_label()
+        if facture_label.startswith("#") and sale_id:
+            facture_label = f"#{int(sale_id):05d}"
+        QMessageBox.information(self, "Facture", f"Facture creee: {facture_label}.")
         self._refresh_parent_views()
         return True
 

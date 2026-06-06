@@ -698,8 +698,6 @@ class SaleReader:
                     "                                    WHEN COALESCE(s_linked.facture_sequence, 0) > 0\n"
                     "                                        THEN CONCAT('F-', LPAD(s_linked.facture_sequence, 6, '0'))\n"
                     "                                END,\n"
-                    "                                NULLIF(s_linked.facture_number, ''),\n"
-                    "                                CASE WHEN s_linked.id IS NOT NULL THEN LPAD(s_linked.id, 5, '0') END,\n"
                     "                                CASE\n"
                     "                                    WHEN NULLIF(s_source.facture_number, '') LIKE 'F-%'\n"
                     "                                        THEN s_source.facture_number\n"
@@ -709,7 +707,9 @@ class SaleReader:
                     "                                        THEN CONCAT('F-', LPAD(s_source.facture_sequence, 6, '0'))\n"
                     "                                END,\n"
                     "                                NULLIF(s_source.facture_number, ''),\n"
-                    "                                CASE WHEN s_source.id IS NOT NULL THEN LPAD(s_source.id, 5, '0') END\n"
+                    "                                NULLIF(s_linked.facture_number, ''),\n"
+                    "                                CASE WHEN s_source.id IS NOT NULL THEN LPAD(s_source.id, 5, '0') END,\n"
+                    "                                CASE WHEN s_linked.id IS NOT NULL THEN LPAD(s_linked.id, 5, '0') END\n"
                     "                            )"
                 )
 

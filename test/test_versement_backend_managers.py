@@ -992,6 +992,77 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertNotIn("ClientFactureDocumentSequence", queries)
         self.assertEqual(conn.commits, 1)
 
+    def test_completed_versement_reuses_linked_facture_and_backfills_source_link(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "id": 41,
+                    "client_id": 9,
+                    "versement_type": "VERSEMENT_PRODUIT",
+                    "linked_sale_id": 55,
+                    "total_amount": 1000,
+                    "paid_amount": 1000,
+                    "total_weight": 10,
+                    "paid_weight": 10,
+                },
+                {"id": 55, "source_versement_id": None},
+            ],
+            lastrowid=99,
+        )
+        conn = FakeConnection(cursor)
+        writer = SaleWriter(FakeDB(conn))
+
+        ok, sale_id = writer.create_facture_from_versement(41)
+
+        queries = self._queries(cursor)
+        self.assertTrue(ok)
+        self.assertEqual(sale_id, 55)
+        self.assertIn("UPDATE Sales", queries)
+        self.assertIn("SET source_versement_id = %s", queries)
+        self.assertIn("UPDATE ClientVersements", queries)
+        self.assertNotIn("INSERT INTO Sales", queries)
+        self.assertNotIn("ClientFactureDocumentSequence", queries)
+        self.assertEqual(conn.commits, 1)
+
+    def test_completed_versement_with_stale_link_creates_active_facture(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "id": 41,
+                    "client_id": 9,
+                    "versement_type": "VERSEMENT_PRODUIT",
+                    "status": "INVOICED",
+                    "linked_sale_id": 321,
+                    "total_amount": 1000,
+                    "paid_amount": 1000,
+                    "total_weight": 10,
+                    "paid_weight": 10,
+                },
+                None,
+                [],
+                [],
+                [],
+                [],
+                None,
+                [],
+                {"facture_sequence": 5},
+            ],
+            lastrowid=56,
+        )
+        conn = FakeConnection(cursor)
+        writer = SaleWriter(FakeDB(conn))
+
+        ok, sale_id = writer.create_facture_from_versement(41)
+
+        queries = self._queries(cursor)
+        self.assertTrue(ok)
+        self.assertEqual(sale_id, 56)
+        self.assertIn("SET linked_sale_id = NULL", queries)
+        self.assertIn("INSERT INTO Sales", queries)
+        self.assertIn("source_versement_id", queries)
+        self.assertIn("ClientFactureDocumentSequence", queries)
+        self.assertEqual(conn.commits, 1)
+
     def test_reader_returns_top_level_versement_with_internal_payments(self):
         cursor = ScriptedCursor(responses=[
             {
@@ -1095,6 +1166,29 @@ class VersementBackendManagerTests(unittest.TestCase):
         self._assert_active_versement_payment_filter(client_documents_view)
         self._assert_active_product_versement_item_filter(client_documents_view)
 
+    def test_reader_client_documents_lists_facture_created_from_versement(self):
+        cursor = ScriptedCursor(responses=[[
+            {
+                "document_type": "FACTURE",
+                "document_sequence": 6,
+                "document_number": "",
+                "source_id": 55,
+                "source_versement_id": 41,
+                "client_id": 9,
+                "client_name": "Aya",
+            },
+        ]])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        rows = reader.get_client_documents(9, document_type="FACTURE")
+
+        query, params = cursor.executed[0]
+        self.assertEqual(params, (9, "FACTURE"))
+        self.assertIn("FROM ClientDocumentsView", query)
+        self.assertEqual(rows[0]["document_number"], "F-000006")
+        self.assertEqual(rows[0]["display_number"], "F-000006")
+        self.assertEqual(rows[0]["source_versement_id"], 41)
+
     def test_reader_finds_facture_link_from_sale_source_versement_id(self):
         cursor = ScriptedCursor(responses=[
             {
@@ -1123,6 +1217,17 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertEqual(details["source_facture_sale_id"], 55)
         self.assertEqual(details["facture_number"], "F-000004")
         self.assertIn("s2.source_versement_id = v.id", cursor.executed[0][0])
+
+    def test_reader_prefers_source_facture_number_over_linked_technical_id_fallback(self):
+        cursor = ScriptedCursor(responses=[[], []])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        reader.get_excel_style_transactions_paginated()
+
+        query = cursor.executed[-1][0]
+        source_facture_index = query.index("WHEN NULLIF(s_source.facture_number, '') LIKE 'F-%'")
+        linked_id_fallback_index = query.index("CASE WHEN s_linked.id IS NOT NULL THEN LPAD(s_linked.id, 5, '0') END")
+        self.assertLess(source_facture_index, linked_id_fallback_index)
 
     def test_cash_box_links_internal_payment_without_reserving_document_numbers(self):
         cursor = ScriptedCursor(lastrowid=91)

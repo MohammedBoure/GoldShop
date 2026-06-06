@@ -363,8 +363,43 @@ class SaleWriter:
                 conn.rollback()
                 return False, "Versement introuvable."
             if versement.get("linked_sale_id"):
-                conn.commit()
-                return True, versement.get("linked_sale_id")
+                linked_sale_id = versement.get("linked_sale_id")
+                cursor.execute("""
+                    SELECT id, source_versement_id
+                    FROM Sales
+                    WHERE id = %s
+                    FOR UPDATE
+                """, (linked_sale_id,))
+                linked_sale = cursor.fetchone()
+                if linked_sale:
+                    existing_source_id = linked_sale.get("source_versement_id")
+                    if existing_source_id and int(existing_source_id) != int(versement_id):
+                        conn.rollback()
+                        return False, "La facture liee appartient deja a un autre versement."
+                    if not existing_source_id:
+                        cursor.execute("""
+                            UPDATE Sales
+                            SET source_versement_id = %s
+                            WHERE id = %s
+                        """, (versement_id, linked_sale_id))
+                    cursor.execute("""
+                        UPDATE ClientVersements
+                        SET linked_sale_id = %s,
+                            status = 'INVOICED',
+                            invoiced_at = COALESCE(invoiced_at, NOW()),
+                            updated_at = NOW()
+                        WHERE id = %s
+                    """, (linked_sale_id, versement_id))
+                    conn.commit()
+                    return True, linked_sale_id
+                cursor.execute("""
+                    UPDATE ClientVersements
+                    SET linked_sale_id = NULL,
+                        status = CASE WHEN status = 'INVOICED' THEN 'PAID' ELSE status END,
+                        invoiced_at = NULL,
+                        updated_at = NOW()
+                    WHERE id = %s
+                """, (versement_id,))
             if str(versement.get("versement_type") or "").upper() == VERSEMENT_LIBRE:
                 conn.rollback()
                 return False, "Un versement libre ne cree pas de facture directement."

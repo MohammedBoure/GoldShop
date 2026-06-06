@@ -1533,6 +1533,8 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.assertEqual(sales.get_versement_details.call_count, 3)
         question.assert_called_once()
         information.assert_called_once()
+        self.assertIn("F-000055", information.call_args.args[2])
+        self.assertNotIn("#00055", information.call_args.args[2])
         self.assertFalse(dialog.btn_create_facture.isVisible())
 
     def test_versement_history_shows_each_payment_rate_from_its_record(self):
