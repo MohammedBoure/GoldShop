@@ -1212,7 +1212,11 @@ class POSCheckoutManager:
             to_use = min(available, rem_to_consume)
 
             if source_free_versement_id > 0:
-                self.manager.client_payments.consume_free_versement(source_free_versement_id, to_use)
+                self.manager.client_payments.consume_free_versement(
+                    source_free_versement_id,
+                    to_use,
+                    client_id=client_id,
+                )
             elif dep_id == -999999:
                 try:
                     with self.manager.db.get_db_connection() as conn:

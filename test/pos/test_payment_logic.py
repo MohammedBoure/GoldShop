@@ -1224,6 +1224,8 @@ class ClientLogicHarness(POSClientManager):
             customers=MagicMock(),
             client_payments=MagicMock(),
         )
+        self.manager.client_payments.get_available_deposits.return_value = []
+        self.manager.client_payments.get_available_free_versements.return_value = []
         self.clients_data = []
         self.current_client_id = None
         self.btn_select_client = MagicMock()
@@ -1256,6 +1258,27 @@ class POSClientLogicTests(unittest.TestCase):
         harness.lbl_client_balance.show.assert_called_once_with()
         harness.btn_select_client.setText.assert_called_once_with(" Nadia (Réservé)")
 
+    def test_selected_client_balance_displays_top_level_free_versements(self):
+        harness = ClientLogicHarness()
+        harness.clients_data = [{"id": 7, "name": "Nadia"}]
+        harness.manager.client_payments.get_available_deposits.return_value = []
+        harness.manager.client_payments.get_available_free_versements.return_value = [
+            {
+                "id": 12,
+                "versement_type": "VERSEMENT_LIBRE",
+                "remaining_amount": 120,
+                "total_amount": 300,
+                "available_weight": 1.5,
+            }
+        ]
+
+        harness.set_current_client(7)
+
+        balance_text = harness.lbl_client_balance.setText.call_args.args[0]
+        self.assertIn("120.00 DA", balance_text)
+        self.assertIn("1.500 g", balance_text)
+        harness.lbl_client_balance.show.assert_called_once_with()
+
     def test_pos_product_versement_opens_wallet_only_dialog(self):
         harness = ClientLogicHarness()
         harness.current_client_id = 7
@@ -1279,7 +1302,7 @@ class POSClientLogicTests(unittest.TestCase):
         harness.manager.currencies = MagicMock()
         harness.manager.currencies.get_all_currencies.return_value = [{"id": 1, "code": "DZD"}]
         harness.manager.cash_box = MagicMock()
-        harness.manager.client_payments.add_free_deposit.return_value = 81
+        harness.manager.client_payments.create_free_versement.return_value = 81
         harness.set_current_client = MagicMock()
         transaction_dialog = MagicMock()
         transaction_dialog.exec.return_value = True
@@ -1303,13 +1326,12 @@ class POSClientLogicTests(unittest.TestCase):
             harness.add_client_versement()
 
         self.assertFalse(dialog_cls.call_args.kwargs["allow_weight_deposit"])
-        kwargs = harness.manager.client_payments.add_free_deposit.call_args.kwargs
+        kwargs = harness.manager.client_payments.create_free_versement.call_args.kwargs
         self.assertEqual(kwargs["client_id"], 7)
-        self.assertEqual(kwargs["metal_rate_at_payment"], 0.0)
-        self.assertEqual(kwargs["metal_purity_at_payment"], 0.0)
-        self.assertEqual(kwargs["purchased_weight"], 0.0)
+        self.assertEqual(kwargs["currency_id"], 1)
         self.assertEqual(kwargs["cash_transaction"]["session_id"], 10)
         self.assertEqual(kwargs["cash_transaction"]["location_id"], 2)
+        harness.manager.client_payments.add_free_deposit.assert_not_called()
         harness.manager.cash_box.add_transaction.assert_not_called()
         harness.set_current_client.assert_called_once_with(7)
 
@@ -1321,7 +1343,7 @@ class POSClientLogicTests(unittest.TestCase):
         harness.manager.treasury.get_all_locations.return_value = [{"id": 2}]
         harness.manager.currencies = MagicMock()
         harness.manager.currencies.get_all_currencies.return_value = [{"id": 1, "code": "DZD"}]
-        harness.manager.client_payments.add_free_deposit.return_value = 82
+        harness.manager.client_payments.create_free_versement.return_value = 82
         harness.set_current_client = MagicMock()
         transaction_dialog = MagicMock()
         transaction_dialog.exec.return_value = True
@@ -1345,10 +1367,10 @@ class POSClientLogicTests(unittest.TestCase):
             harness.add_client_versement()
 
         self.assertFalse(dialog_cls.call_args.kwargs["allow_weight_deposit"])
-        kwargs = harness.manager.client_payments.add_free_deposit.call_args.kwargs
-        self.assertEqual(kwargs["metal_rate_at_payment"], 0.0)
-        self.assertEqual(kwargs["metal_purity_at_payment"], 0.0)
-        self.assertEqual(kwargs["purchased_weight"], 0.0)
+        kwargs = harness.manager.client_payments.create_free_versement.call_args.kwargs
+        self.assertNotIn("metal_rate_at_payment", kwargs)
+        self.assertNotIn("metal_purity_at_payment", kwargs)
+        self.assertNotIn("purchased_weight", kwargs)
         self.assertNotIn("Poids acquis", kwargs["notes"])
 
     def test_foreign_amanat_deposit_posts_wallet_and_cash_atomically(self):

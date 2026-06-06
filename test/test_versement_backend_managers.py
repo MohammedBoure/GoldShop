@@ -73,6 +73,54 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertNotIn("INSERT INTO ClientPayments", queries)
         self.assertEqual(conn.commits, 1)
 
+    def test_create_free_versement_creates_top_level_document_and_internal_payment(self):
+        cursor = ScriptedCursor(
+            responses=[
+                [],
+                {"versement_sequence": 6},
+                [],
+                {
+                    "id": 42,
+                    "client_id": 9,
+                    "versement_type": "VERSEMENT_LIBRE",
+                    "status": "OPEN",
+                    "total_amount": 750,
+                    "paid_amount": 0,
+                    "total_weight": 0,
+                    "paid_weight": 0,
+                },
+            ],
+            lastrowid=42,
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        versement_id = manager.create_free_versement(
+            client_id=9,
+            amount=750,
+            user_id=4,
+            notes="depot libre",
+        )
+
+        queries = self._queries(cursor)
+        self.assertEqual(versement_id, 42)
+        self.assertIn("ClientVersementDocumentSequence", queries)
+        self.assertIn("INSERT INTO ClientVersements", queries)
+        self.assertIn("INSERT INTO ClientVersementPayments", queries)
+        self.assertNotIn("INSERT INTO ClientPayments", queries)
+        versement_insert_params = next(
+            params for query, params in cursor.executed
+            if "INSERT INTO ClientVersements" in query
+        )
+        self.assertEqual(versement_insert_params[3], "VERSEMENT_LIBRE")
+        self.assertEqual(versement_insert_params[5], 750.0)
+        payment_insert_params = next(
+            params for query, params in cursor.executed
+            if "INSERT INTO ClientVersementPayments" in query
+        )
+        self.assertEqual(payment_insert_params[2], 750.0)
+        self.assertEqual(conn.commits, 1)
+
     def test_later_payment_goes_inside_same_versement_without_new_document_number(self):
         cursor = ScriptedCursor(
             responses=[
@@ -259,10 +307,14 @@ class VersementBackendManagerTests(unittest.TestCase):
                 },
                 {
                     "id": 12,
+                    "client_id": 9,
                     "versement_type": "VERSEMENT_LIBRE",
                     "total_amount": 500,
                     "used_amount": 100,
+                    "available_amount": 400,
                     "status": "PAID",
+                    "linked_sale_id": None,
+                    "source_free_versement_id": None,
                 },
             ],
             lastrowid=78,
@@ -281,6 +333,100 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertIn("UPDATE ClientVersements\n            SET used_amount = used_amount + %s", queries)
         self.assertEqual(cursor.executed[2][1], (200.0, 12))
         self.assertEqual(conn.commits, 1)
+
+    def test_consume_free_versement_updates_available_balance_for_same_client(self):
+        cursor = ScriptedCursor(responses=[{
+            "id": 12,
+            "client_id": 9,
+            "versement_type": "VERSEMENT_LIBRE",
+            "total_amount": 500,
+            "used_amount": 100,
+            "available_amount": 400,
+            "status": "PAID",
+            "linked_sale_id": None,
+            "source_free_versement_id": None,
+        }])
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        self.assertTrue(manager.consume_free_versement(12, 250, client_id=9))
+
+        self.assertIn("FOR UPDATE", cursor.executed[0][0])
+        self.assertIn("UPDATE ClientVersements", cursor.executed[1][0])
+        self.assertEqual(cursor.executed[1][1], (250.0, 12))
+        self.assertEqual(conn.commits, 1)
+        self.assertEqual(conn.rollbacks, 0)
+
+    def test_consume_free_versement_rejects_non_active_or_non_top_level_sources(self):
+        cases = [
+            {
+                "id": 12,
+                "client_id": 8,
+                "versement_type": "VERSEMENT_LIBRE",
+                "total_amount": 500,
+                "used_amount": 0,
+                "available_amount": 500,
+                "status": "PAID",
+                "linked_sale_id": None,
+                "source_free_versement_id": None,
+            },
+            {
+                "id": 12,
+                "client_id": 9,
+                "versement_type": "VERSEMENT_LIBRE",
+                "total_amount": 500,
+                "used_amount": 0,
+                "available_amount": 500,
+                "status": "CANCELLED",
+                "linked_sale_id": None,
+                "source_free_versement_id": None,
+            },
+            {
+                "id": 12,
+                "client_id": 9,
+                "versement_type": "VERSEMENT_LIBRE",
+                "total_amount": 500,
+                "used_amount": 0,
+                "available_amount": 500,
+                "status": "PAID",
+                "linked_sale_id": 321,
+                "source_free_versement_id": None,
+            },
+            {
+                "id": 12,
+                "client_id": 9,
+                "versement_type": "VERSEMENT_LIBRE",
+                "total_amount": 500,
+                "used_amount": 0,
+                "available_amount": 500,
+                "status": "PAID",
+                "linked_sale_id": None,
+                "source_free_versement_id": 6,
+            },
+            {
+                "id": 12,
+                "client_id": 9,
+                "versement_type": "VERSEMENT_PRODUIT",
+                "total_amount": 500,
+                "used_amount": 0,
+                "available_amount": 500,
+                "status": "OPEN",
+                "linked_sale_id": None,
+                "source_free_versement_id": None,
+            },
+        ]
+
+        for source in cases:
+            with self.subTest(source=source):
+                cursor = ScriptedCursor(responses=[source])
+                conn = FakeConnection(cursor)
+                manager = ClientPaymentManager(FakeDB(conn))
+
+                self.assertFalse(manager.consume_free_versement(12, 50, client_id=9))
+
+                self.assertNotIn("UPDATE ClientVersements", self._queries(cursor))
+                self.assertEqual(conn.commits, 0)
+                self.assertEqual(conn.rollbacks, 1)
 
     def test_reverse_cash_versement_payment_records_negative_payment_without_cashbox_refund(self):
         cursor = ScriptedCursor(
@@ -820,7 +966,8 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertIn("v.source_free_versement_id IS NULL", query)
         self.assertIn("v.versement_type = 'VERSEMENT_LIBRE'", query)
         self.assertIn("available_weight", query)
-        self.assertIn("v.available_amount > 0.05", query)
+        self.assertIn("COALESCE(v.total_amount, 0) - COALESCE(v.used_amount, 0)", query)
+        self.assertIn("> 0.05", query)
         self._assert_active_versement_payment_filter(query)
 
     def test_open_product_versement_for_inventory_returns_active_item_without_prior_payment(self):

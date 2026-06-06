@@ -28,11 +28,42 @@ class POSClientManager:
 
         if client:
             # 1. حساب الرصيد المتاح
-            available_deposits = self.manager.client_payments.get_available_deposits(client_id)
-            total_available = sum(float(d['remaining_amount']) for d in available_deposits)
+            available_deposits = list(self.manager.client_payments.get_available_deposits(client_id) or [])
+            free_versement_getter = getattr(self.manager.client_payments, "get_available_free_versements", None)
+            if free_versement_getter:
+                for versement in free_versement_getter(client_id) or []:
+                    item = dict(versement)
+                    item["remaining_amount"] = float(
+                        item.get("remaining_amount")
+                        or item.get("available_amount")
+                        or 0
+                    )
+                    item["amount"] = float(
+                        item.get("amount")
+                        or item.get("total_amount")
+                        or item.get("paid_amount")
+                        or 0
+                    )
+                    item["purchased_weight"] = float(
+                        item.get("available_weight")
+                        or item.get("total_weight")
+                        or item.get("paid_weight")
+                        or 0
+                    )
+                    item["metal_rate_at_payment"] = float(item.get("metal_rate_reference") or 0)
+                    available_deposits.append(item)
+
+            total_available = sum(
+                float(d.get('remaining_amount') or d.get('available_amount') or 0)
+                for d in available_deposits
+            )
             total_available_weight = 0.0
             for dep in available_deposits:
-                remaining = float(dep.get('remaining_amount') or 0)
+                remaining = float(dep.get('remaining_amount') or dep.get('available_amount') or 0)
+                available_weight = float(dep.get('available_weight') or 0)
+                if available_weight > 0:
+                    total_available_weight += available_weight
+                    continue
                 rate = float(dep.get('metal_rate_at_payment') or 0)
                 amount = float(dep.get('amount') or 0)
                 purchased_weight = float(dep.get('purchased_weight') or 0)
@@ -184,10 +215,6 @@ class POSClientManager:
                 QMessageBox.warning(self, "Erreur", "Impossible d'enregistrer l'opération et son mouvement de caisse.")
             return
 
-        metal_rate = 0.0
-        metal_purity = 0.0
-        purchased_weight = 0.0
-
         notes = data['notes'] or "Depot d'acompte / Versement"
 
         cash_transaction = None
@@ -200,17 +227,15 @@ class POSClientManager:
                 'session_id': self.session_info['id'],
             }
 
-        payment_id = self.manager.client_payments.add_free_deposit(
+        versement_id = self.manager.client_payments.create_free_versement(
             client_id=client_id,
             amount=amount,
             user_id=self.session_info['user_id'],
             notes=notes,
-            metal_rate_at_payment=metal_rate,
-            purchased_weight=purchased_weight,
-            metal_purity_at_payment=metal_purity,
+            currency_id=1,
             cash_transaction=cash_transaction,
         )
-        if payment_id:
+        if versement_id:
             msg = f"Versement de {amount:,.2f} DA enregistre avec succes."
             QMessageBox.information(self, "Succes", msg)
             self.set_current_client(client_id)

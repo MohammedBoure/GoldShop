@@ -682,12 +682,22 @@ class ClientVersementWorkflowMixin:
                         v.versement_sequence AS document_sequence,
                         v.versement_number AS document_number,
                         v.source_free_versement_id AS parent_free_versement_id,
-                        v.available_amount AS remaining_amount,
+                        GREATEST(
+                            COALESCE(v.total_amount, 0) - COALESCE(v.used_amount, 0),
+                            0
+                        ) AS remaining_amount,
                         CASE
                             WHEN COALESCE(v.total_weight, 0) > 0
                                  AND COALESCE(v.total_amount, 0) > 0
-                                 AND COALESCE(v.available_amount, 0) > 0
-                            THEN ROUND(v.total_weight * (v.available_amount / v.total_amount), 3)
+                                 AND GREATEST(COALESCE(v.total_amount, 0) - COALESCE(v.used_amount, 0), 0) > 0
+                            THEN ROUND(
+                                v.total_weight
+                                * (
+                                    GREATEST(COALESCE(v.total_amount, 0) - COALESCE(v.used_amount, 0), 0)
+                                    / v.total_amount
+                                ),
+                                3
+                            )
                             ELSE 0
                         END AS available_weight
                     FROM ClientVersements v
@@ -696,7 +706,7 @@ class ClientVersementWorkflowMixin:
                       AND v.status IN ('OPEN', 'PAID')
                       AND v.linked_sale_id IS NULL
                       AND v.source_free_versement_id IS NULL
-                      AND v.available_amount > 0.05
+                      AND GREATEST(COALESCE(v.total_amount, 0) - COALESCE(v.used_amount, 0), 0) > 0.05
                       AND EXISTS (
                           SELECT 1
                           FROM ClientVersementPayments cvp_visible
@@ -735,7 +745,10 @@ class ClientVersementWorkflowMixin:
             logging.error(f"Error retrieving free versements for client {client_id}: {exc}")
             return []
 
-    def consume_free_versement(self, versement_id: int, amount_to_use: float) -> bool:
+    def consume_free_versement(self, versement_id: int, amount_to_use: float,
+                               client_id: Optional[int] = None,
+                               user_id: Optional[int] = None,
+                               notes: str = "") -> bool:
         conn = None
         try:
             amount_dec = self._money(amount_to_use)
@@ -744,7 +757,12 @@ class ClientVersementWorkflowMixin:
             conn = self.db.get_raw_connection()
             conn.start_transaction()
             cursor = conn.cursor(dictionary=True)
-            if not self._reserve_source_free_versement(cursor, versement_id, float(amount_dec)):
+            if not self._reserve_source_free_versement(
+                cursor,
+                versement_id,
+                float(amount_dec),
+                expected_client_id=client_id,
+            ):
                 conn.rollback()
                 return False
             conn.commit()
@@ -1326,7 +1344,8 @@ class ClientVersementWorkflowMixin:
 
     @classmethod
     def _reserve_source_free_versement(cls, cursor, versement_id: Optional[int],
-                                       amount_to_use: float) -> bool:
+                                       amount_to_use: float,
+                                       expected_client_id: Optional[int] = None) -> bool:
         versement_id = cls._positive_payment_id(versement_id)
         if not versement_id:
             return True
@@ -1334,17 +1353,43 @@ class ClientVersementWorkflowMixin:
         if amount_needed <= Decimal("0"):
             return False
         cursor.execute("""
-            SELECT id, versement_type, total_amount, used_amount, status
+            SELECT id, client_id, versement_type, total_amount, used_amount,
+                   available_amount, status, linked_sale_id, source_free_versement_id
             FROM ClientVersements
             WHERE id = %s
             FOR UPDATE
         """, (versement_id,))
         source = cursor.fetchone()
-        if not source or str(source.get("versement_type") or "").upper() != VERSEMENT_LIBRE:
+        if not source:
             return False
-        total_amount = Decimal(str(source.get("total_amount") or 0))
-        used_amount = Decimal(str(source.get("used_amount") or 0))
-        available = total_amount - used_amount
+
+        source_client_id = cls._row_value(source, "client_id", 1)
+        if expected_client_id is not None:
+            try:
+                if int(source_client_id or 0) != int(expected_client_id or 0):
+                    return False
+            except (TypeError, ValueError):
+                return False
+
+        versement_type = str(cls._row_value(source, "versement_type", 2, "") or "").upper()
+        status = str(cls._row_value(source, "status", 6, "") or "").upper()
+        linked_sale_id = cls._row_value(source, "linked_sale_id", 7)
+        parent_free_versement_id = cls._row_value(source, "source_free_versement_id", 8)
+        if (
+            versement_type != VERSEMENT_LIBRE
+            or status not in {"OPEN", "PAID"}
+            or linked_sale_id
+            or parent_free_versement_id
+        ):
+            return False
+
+        available_raw = cls._row_value(source, "available_amount", 5)
+        if available_raw not in (None, ""):
+            available = Decimal(str(available_raw or 0))
+        else:
+            total_amount = Decimal(str(cls._row_value(source, "total_amount", 3, 0) or 0))
+            used_amount = Decimal(str(cls._row_value(source, "used_amount", 4, 0) or 0))
+            available = total_amount - used_amount
         if available <= Decimal("0") or available < (amount_needed - Decimal("0.05")):
             return False
         cursor.execute("""
@@ -1391,6 +1436,7 @@ class ClientVersementWorkflowMixin:
             cursor,
             source_free_versement_id,
             float(source_amount_dec),
+            expected_client_id=versement.get("client_id"),
         ):
             raise ValueError(f"Free versement balance is not available: {source_free_versement_id}")
 

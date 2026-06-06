@@ -2028,16 +2028,21 @@ class DailySalesActions:
             )
             if reply != QMessageBox.Yes:
                 return
-            try:
-                ok = self.manager.client_payments.consume_free_versement(
-                    top_level_free_versement_id,
-                    remaining_amount,
-                    user_id=active_user_id.get(),
-                    notes="Retrait / abandon depuis le registre des ventes",
-                )
-            except TypeError:
-                ok = self.manager.client_payments.consume_free_versement(top_level_free_versement_id, remaining_amount)
-            if not ok:
+            withdrawal_id = self.manager.client_payments.withdraw_deposits(
+                client_id=client_id,
+                selected_deposits=[{
+                    "id": top_level_free_versement_id,
+                    "client_versement_id": top_level_free_versement_id,
+                    "source_kind": "CLIENT_VERSEMENT",
+                    "document_type": VERSEMENT_DOCUMENT_TYPE,
+                    "versement_type": FREE_VERSEMENT_DOCUMENT_TYPE,
+                    "remaining_amount": remaining_amount,
+                }],
+                amount=remaining_amount,
+                user_id=active_user_id.get(),
+                notes="Retrait / abandon depuis le registre des ventes",
+            )
+            if not withdrawal_id:
                 self._log_versement_event(
                     "warning",
                     "Daily sales top-level free versement withdrawal rejected",

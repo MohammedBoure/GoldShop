@@ -35,6 +35,10 @@ from ui.widgets.sales.sales.payment_history_dialog import (
     VersementPaymentReversalDialog,
 )
 from ui.widgets.sales.sales.sale_details_dialog import SaleDetailsDialog
+from ui.dialogs.customer_detail_dialog._data_loader import (
+    _is_free_versement_row,
+    _row_available_amount,
+)
 
 
 class QtWidgetTestCase(unittest.TestCase):
@@ -75,6 +79,34 @@ class ScrollBar:
 
     def setValue(self, value):
         self._value = value
+
+
+class CustomerDetailFreeVersementHelpersTests(unittest.TestCase):
+    def test_free_versement_helpers_keep_credit_and_product_rows_separate(self):
+        free_row = {
+            "document_type": "VERSEMENT",
+            "versement_type": "VERSEMENT_LIBRE",
+            "total_amount": 1000,
+            "used_amount": 350,
+            "available_amount": 650,
+        }
+        credit_row = {
+            "document_type": "CREDIT_CLIENT",
+            "payment_type": "CREDIT_CLIENT",
+            "amount": 1000,
+            "used_amount": 0,
+        }
+        product_row = {
+            "document_type": "VERSEMENT",
+            "versement_type": "VERSEMENT_PRODUIT",
+            "sale_id": 44,
+            "amount": 1000,
+        }
+
+        self.assertTrue(_is_free_versement_row(free_row))
+        self.assertEqual(_row_available_amount(free_row), 650.0)
+        self.assertFalse(_is_free_versement_row(credit_row))
+        self.assertFalse(_is_free_versement_row(product_row))
 
 
 class DailySalesUIBehaviorTests(QtWidgetTestCase):
@@ -784,7 +816,7 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
         view.print_versement_receipt.assert_called_once_with(321)
         information.assert_not_called()
 
-    def test_withdraw_top_level_free_versement_activity_consumes_document_balance(self):
+    def test_withdraw_top_level_free_versement_activity_records_wallet_use_audit(self):
         payment = {
             "id": 44,
             "source_id": 44,
@@ -799,10 +831,7 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
             "amount": 6000,
             "remaining_amount": 2500,
         }
-        client_payments = SimpleNamespace(
-            consume_free_versement=MagicMock(return_value=True),
-            withdraw_deposits=MagicMock(),
-        )
+        client_payments = SimpleNamespace(withdraw_deposits=MagicMock(return_value=91))
         view = type("DailySalesViewDouble", (DailySalesActions,), {})()
         view.manager = SimpleNamespace(client_payments=client_payments)
         view.load_sales = MagicMock()
@@ -814,11 +843,15 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
         ):
             DailySalesActions.withdraw_free_versement(view, payment)
 
-        client_payments.consume_free_versement.assert_called_once()
-        args, kwargs = client_payments.consume_free_versement.call_args
-        self.assertEqual(args[:2], (44, 2500))
+        client_payments.withdraw_deposits.assert_called_once()
+        kwargs = client_payments.withdraw_deposits.call_args.kwargs
+        self.assertEqual(kwargs["client_id"], 2)
+        self.assertEqual(kwargs["amount"], 2500)
+        self.assertEqual(kwargs["selected_deposits"][0]["client_versement_id"], 44)
+        self.assertEqual(kwargs["selected_deposits"][0]["source_kind"], "CLIENT_VERSEMENT")
+        self.assertEqual(kwargs["selected_deposits"][0]["document_type"], "VERSEMENT")
+        self.assertEqual(kwargs["selected_deposits"][0]["versement_type"], "VERSEMENT_LIBRE")
         self.assertIn("Retrait / abandon", kwargs["notes"])
-        client_payments.withdraw_deposits.assert_not_called()
         transaction_dialog.assert_not_called()
         view.load_sales.assert_called_once_with(reset=False)
 
