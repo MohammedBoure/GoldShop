@@ -706,9 +706,10 @@ class ReceiptGenerator:
                     or 0
                 )
                 used = _safe_float(v.get('used_amount'))
+                available = v.get('available_amount')
                 remaining = v.get('remaining_amount')
                 if remaining in (None, ""):
-                    remaining = max(0.0, amount - used)
+                    remaining = available if available not in (None, "") else max(0.0, amount - used)
                 remaining = max(0.0, _safe_float(remaining))
                 rate = _safe_float(v.get('metal_rate_at_payment'))
                 paid_weight = _safe_float(v.get('purchased_weight') or v.get('weight') or 0)
@@ -724,7 +725,11 @@ class ReceiptGenerator:
                 )
                 
                 used_str = f"<br><span style='font-size:{int(f_norm*0.85)}px; color:#c0392b;'>(-{used:,.2f} utilisé)</span>" if used > 0 else ""
-                used_str += weight_str
+                balance_str = (
+                    f"<br><span style='font-size:{int(f_norm*0.9)}px; color:{c_grn}; font-weight:bold;'>"
+                    f"Disponible: {remaining:,.2f} {currency}</span>"
+                )
+                used_str += balance_str + weight_str
                 raw_id = v.get('id', '')
                 v_id = abs(int(raw_id)) if str(raw_id).lstrip('-').isdigit() else ''
                 operation_prefix = _payment_operation_prefix(v, f_norm, operation_number)

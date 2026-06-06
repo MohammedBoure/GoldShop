@@ -394,15 +394,29 @@ def _thermal_free_summary_lines(data, currency):
     if payments:
         total_amount = sum(_thermal_payment_amount(payment) for payment in payments)
         used_amount = sum(_thermal_safe_float(payment.get("used_amount")) for payment in payments)
+        available_values = [
+            _thermal_safe_float(value)
+            for payment in payments
+            for value in [_thermal_first_value(payment, "remaining_amount", "available_amount", default=None)]
+            if value not in (None, "")
+        ]
+        available_amount = sum(available_values) if available_values else max(0.0, total_amount - used_amount)
     else:
         total_amount = _thermal_safe_float(_thermal_first_value(data, "total_amount", "amount", default=0))
         used_amount = _thermal_safe_float(data.get("used_amount"))
+        available_value = _thermal_first_value(data, "remaining_amount", "available_amount", default=None)
+        available_amount = (
+            _thermal_safe_float(available_value)
+            if available_value not in (None, "")
+            else max(0.0, total_amount - used_amount)
+        )
 
     lines = []
     if total_amount > 0:
         lines.append(("Montant libre :", f"{total_amount:,.2f} {currency}"))
     if used_amount > 0:
         lines.append(("Montant utilise :", f"{used_amount:,.2f} {currency}"))
+    lines.append(("Disponible :", f"{max(0.0, available_amount):,.2f} {currency}"))
     return lines
 
 

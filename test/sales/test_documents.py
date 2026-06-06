@@ -594,6 +594,7 @@ class InvoicePdfIdentityTests(unittest.TestCase):
 
         self.assertIn("BON DE VERSEMENT LIBRE", html)
         self.assertIn("[DOC:VRS-000001]", html)
+        self.assertIn("Disponible: 50.00 DA", html)
         self.assertEqual(html.count("VRS-000001"), 1)
         self.assertNotIn("Solde libre restant", html)
         self.assertNotIn("SOLDE LIBRE DISPONIBLE", html)
@@ -624,6 +625,7 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertIn("BON DE VERSEMENT LIBRE", html)
         self.assertIn("[DOC:VL-000012]", html)
         self.assertIn("7,000.00 DA", html)
+        self.assertIn("Disponible: 7,000.00 DA", html)
         self.assertIn("2026-05-24 10:00:00", html)
         self.assertNotIn("Solde libre restant", html)
 
@@ -655,6 +657,7 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertNotIn("[DOC:11]", html)
         self.assertIn("7,000.00 DA", html)
         self.assertIn("(-2,000.00 utilis", html)
+        self.assertIn("Disponible: 5,000.00 DA", html)
         self.assertIn("Versement_Libre_V-000011.pdf", invoice_generator.build_free_versement_filename(data))
 
     def test_ordinary_versement_generators_reject_credit_client_documents(self):
@@ -847,6 +850,26 @@ class VersementDocumentNumberTests(unittest.TestCase):
         )
 
         self.assertEqual(numbers, ("F-000006", "", ""))
+
+    def test_thermal_core_numbers_match_a4_document_helpers(self):
+        product_data = {
+            "sale_id": 321,
+            "facture_number": "F-000006",
+            "versements": [{"operation_number": "V-000016"}],
+        }
+        self.assertEqual(invoice_generator._versement_operation_number(product_data), "V-000016")
+        self.assertEqual(invoice_generator._facture_reference_number(product_data), "F-000006")
+        self.assertEqual(
+            print_functions._thermal_document_numbers(product_data, "Versement"),
+            ("V-000016", "F-000006", "V-000016"),
+        )
+
+        facture_data = {"sale_id": 321, "facture_number": "F-000006"}
+        self.assertEqual(invoice_generator._facture_document_number(facture_data["facture_number"]), "F-000006")
+        self.assertEqual(
+            print_functions._thermal_document_numbers(facture_data, "Facture"),
+            ("F-000006", "", ""),
+        )
 
     def test_thermal_facture_preserves_legacy_facture_number_for_actual_facture(self):
         numbers = print_functions._thermal_document_numbers(
@@ -1045,6 +1068,7 @@ class VersementDocumentNumberTests(unittest.TestCase):
             "DA",
         )
         self.assertIn(("Montant libre :", "7,000.00 DA"), free_summary)
+        self.assertIn(("Disponible :", "5,000.00 DA"), free_summary)
         self.assertNotIn(("Solde libre :", "5,000.00 DA"), free_summary)
         self.assertEqual(
             print_functions._thermal_payment_datetime(
