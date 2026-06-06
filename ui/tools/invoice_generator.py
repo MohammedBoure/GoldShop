@@ -68,6 +68,18 @@ def _entry_versement_number(entry):
     return ""
 
 
+def _legacy_versement_document_number(value) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if _looks_like_versement_number(text):
+        return text
+    try:
+        return f"VRS-{int(text):06d}"
+    except (TypeError, ValueError):
+        return ""
+
+
 def _facture_document_number(value) -> str:
     text = str(value or "").strip()
     if not text or _looks_like_versement_number(text):
@@ -581,7 +593,19 @@ def _combine_versement_number(operation_number):
 
 
 def _versement_receipt_display_number(data):
-    return _versement_operation_number(data)
+    operation_number = _versement_operation_number(data)
+    if operation_number:
+        return operation_number
+    for key in ("receipt_id", "id", "versement_id", "source_versement_id"):
+        legacy_number = _legacy_versement_document_number(data.get(key))
+        if legacy_number:
+            return legacy_number
+    for payment in data.get('versements') or data.get('payments_history') or []:
+        for key in ("receipt_id", "id", "versement_id", "source_versement_id"):
+            legacy_number = _legacy_versement_document_number((payment or {}).get(key))
+            if legacy_number:
+                return legacy_number
+    return ""
 
 
 def _payment_operation_prefix(payment, f_norm, document_operation_number=""):
@@ -709,9 +733,7 @@ class ReceiptGenerator:
         qr_html = PdfHelper.build_qr_html(pdf_cfg)
 
         operation_number = _versement_operation_number(data)
-        receipt_number = _versement_receipt_display_number(data) or data.get('receipt_id')
-        if not receipt_number and data.get('versements'):
-            receipt_number = data['versements'][0].get('id', '')
+        receipt_number = _versement_receipt_display_number(data)
         header_extras = PdfHelper.build_document_code_html(pdf_cfg, receipt_number, f_norm)
 
         versements_html = ""

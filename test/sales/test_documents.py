@@ -132,13 +132,20 @@ class InvoicePdfIdentityTests(unittest.TestCase):
                 net=100,
                 paid=100,
                 remainder=0,
-                payments_history=[],
+                payments_history=[
+                    {
+                        "payment_date": "2026-06-03",
+                        "amount": 100,
+                        "operation_number": "VRS-000099",
+                    }
+                ],
             )
         )
 
         self.assertIn("FACTURE", html)
         self.assertIn("[DOC:F-000006]", html)
         self.assertNotIn("[DOC:321]", html)
+        self.assertNotIn("[DOC:VRS-000099]", html)
         self.assertTrue(os.path.basename(output_path).endswith("_Facture_F-000006.pdf"))
 
     def test_facture_pdf_preserves_legacy_facture_number_for_actual_facture(self):
@@ -714,6 +721,28 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertIn("(-2,000.00 utilis", html)
         self.assertIn("Disponible: 5,000.00 DA", html)
         self.assertIn("Versement_Libre_V-000011.pdf", invoice_generator.build_free_versement_filename(data))
+
+    def test_free_versement_pdf_formats_legacy_numeric_id_as_vrs_document_number(self):
+        html, _output_path, _result = self._capture_html(
+            lambda directory: invoice_generator.ReceiptGenerator.generate_global_versement_receipt(
+                {
+                    "customer_name": "Aya",
+                    "versements": [
+                        {
+                            "id": 11,
+                            "payment_date": "2026-05-24",
+                            "amount": 50,
+                            "remaining_amount": 50,
+                            "used_amount": 0,
+                        }
+                    ],
+                },
+                os.path.join(directory, "free.pdf"),
+            )
+        )
+
+        self.assertIn("[DOC:VRS-000011]", html)
+        self.assertNotIn("[DOC:11]", html)
 
     def test_ordinary_versement_generators_reject_credit_client_documents(self):
         credit_data = {

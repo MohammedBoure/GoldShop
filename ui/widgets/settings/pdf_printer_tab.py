@@ -878,7 +878,7 @@ class PdfPrinterTab(QWidget):
                 """
 
         inv_mode = cfg["codes"].get("invoice_barcode_mode", "Code-Barres + Texte")
-        inv_num_str = "00148" if is_paid else "00151"
+        inv_num_str = "F-000148" if is_paid else "VRS-000151"
         header_extras = ""
         inv_barcode_b64 = self.get_base64_barcode(inv_num_str, height=5)
         
