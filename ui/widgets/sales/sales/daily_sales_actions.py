@@ -843,8 +843,8 @@ class DailySalesActions:
                   UPPER(COALESCE(document_status, '')) IN ('CANCELLED', 'CANCELED', 'ABANDONED')
                   OR (
                       (
-                          activity_document_type = '{FREE_VERSEMENT_DOCUMENT_TYPE}'
-                          OR versement_type = '{FREE_VERSEMENT_DOCUMENT_TYPE}'
+                          COALESCE(activity_document_type, '') = '{FREE_VERSEMENT_DOCUMENT_TYPE}'
+                          OR COALESCE(versement_type, '') = '{FREE_VERSEMENT_DOCUMENT_TYPE}'
                       )
                       AND COALESCE(remaining_amount, 0) <= 0.05
                   )
