@@ -634,6 +634,40 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertIn("+ 1.000 g", html)
         self.assertIn("12,000.00 DA/g", html)
 
+    def test_product_versement_pdf_can_hide_payment_rate_column(self):
+        data = {
+            "customer_name": "Aya",
+            "sale_id": 7,
+            "items": [],
+            "total_price": 50000,
+            "total_paid": 20000,
+            "remaining_amount": 30000,
+            "total_weight": 5.0,
+            "exact_paid_weight": 2.0,
+            "remaining_weight": 3.0,
+            "versements": [
+                {
+                    "payment_date": "2026-06-06 10:00",
+                    "amount": 20000,
+                    "paid_weight": 2.0,
+                    "metal_rate_reference": 10000,
+                    "operation_number": "V-000041",
+                },
+            ],
+        }
+        html, _output_path, _result = self._capture_html(
+            lambda directory: invoice_generator.ReceiptGenerator.generate_product_versement_receipt(
+                data,
+                os.path.join(directory, "receipt.pdf"),
+            ),
+            {"display": {"show_versement_payment_rate": False}},
+        )
+
+        self.assertNotIn("Prix/g paiement", html)
+        self.assertNotIn("10,000.00 DA/g", html)
+        self.assertIn("20,000.00 DA", html)
+        self.assertIn("+ 2.000 g", html)
+
     def test_free_versement_pdf_uses_free_operation_number(self):
         html, _output_path, _result = self._capture_html(
             lambda directory: invoice_generator.ReceiptGenerator.generate_global_versement_receipt(
@@ -802,6 +836,7 @@ class PdfHelperTests(unittest.TestCase):
         self.assertFalse(config["display"]["show_history"])
         self.assertIn("normal", config["fonts"])
         self.assertTrue(config["display"]["show_versement_items_section"])
+        self.assertTrue(config["display"]["show_versement_payment_rate"])
         self.assertEqual(config["texts"]["versement_payments_section_title"], "Versements sur produit")
 
     def test_document_text_code_pads_numeric_facture_identifier(self):

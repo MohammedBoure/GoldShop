@@ -104,7 +104,7 @@ class PdfPrinterTab(QWidget):
             },
             "logo": {"path": "", "width": 100, "use_bw_filter": False, "threshold": 127, "align": "À gauche du nom"},
             "codes": {"qr_link": "", "qr_text": "Notre Page", "qr_size": 60, "show_qr": True, "invoice_barcode_mode": "Code-Barres + Texte"},
-            "display": {"show_rc_nif": True, "show_history": True, "show_weight_balance": True, "show_item_note": True, "show_item_code_column": True, "item_code_format": "Code-Barres", "reste_in_weight": True, "item_barcode_w": 70, "item_barcode_h": 20, "show_versement_items_section": True},
+            "display": {"show_rc_nif": True, "show_history": True, "show_weight_balance": True, "show_item_note": True, "show_item_code_column": True, "item_code_format": "Code-Barres", "reste_in_weight": True, "item_barcode_w": 70, "item_barcode_h": 20, "show_versement_items_section": True, "show_versement_payment_rate": True},
             "texts": {"title_facture": "FACTURE", "title_versement": "BON DE VERSEMENT", "title_versement_libre": "BON DE VERSEMENT LIBRE", "title_versement_produit": "BON DE VERSEMENT SUR PRODUIT", "title_credit_client": "DOCUMENT CREDIT CLIENT", "text_arrete": "Arrêté la présente somme de :", "policy_paid": "Le produit vendu n'est ni repris ni échangé.", "policy_debt": "Les versements ne sont ni remboursés ni échangés.", "arabic_paid": "الوزن المدفوع", "arabic_debt": "هذه الوثيقة تثبت الدفعات المسبقة الخاصة بالزبون، ومن الضروري إحضارها.", "versement_items_section_title": "Détail des produits réservés", "versement_payments_section_title": "Versements sur produit", "versement_label_article": "Article", "versement_label_code": "Code Produit", "versement_label_total_weight": "Poids total", "versement_label_total_amount": "Montant total", "versement_label_paid_amount": "Montant payé", "versement_label_paid_weight": "Poids payé", "versement_label_remaining_amount": "Reste montant", "versement_label_remaining_weight": "Reste poids", "versement_label_payment_date": "Date", "versement_label_payment_amount": "Montant Versé", "versement_label_payment_weight": "Poids (غرام)", "versement_label_payment_rate": "Prix/g paiement", "versement_summary_invoice_amount": "Montant facture", "versement_summary_total_weight": "Poids Total d'article", "versement_summary_total_quantity": "Quantite totale", "versement_summary_remaining_quantity": "Reste quantite", "versement_summary_total_paid": "Total Payé", "versement_summary_paid_weight": "Poids Acquis", "versement_summary_remaining_weight": "Reste en Poids (الغرام المتبقي)"}
         })
         self.pdf_config = PdfHelper.normalize_pdf_config(self.pdf_config)
@@ -386,6 +386,8 @@ class PdfPrinterTab(QWidget):
         f_versement = QFormLayout(grp_versement)
         self.chk_versement_items_section = QCheckBox("Afficher le bloc Articles réservés en haut")
         self.chk_versement_items_section.setChecked(disp.get("show_versement_items_section", True))
+        self.chk_versement_payment_rate = QCheckBox("Afficher la colonne Prix/g dans les paiements")
+        self.chk_versement_payment_rate.setChecked(disp.get("show_versement_payment_rate", True))
         self.inp_v_items_title = QLineEdit(texts.get("versement_items_section_title", "Détail des produits réservés"))
         self.inp_v_payments_title = QLineEdit(texts.get("versement_payments_section_title", "Versements sur produit"))
         self.inp_v_label_article = QLineEdit(texts.get("versement_label_article", "Article"))
@@ -407,6 +409,7 @@ class PdfPrinterTab(QWidget):
         self.inp_v_summary_remaining_weight = QLineEdit(texts.get("versement_summary_remaining_weight", "Reste en Poids (الغرام المتبقي)"))
 
         f_versement.addRow("", self.chk_versement_items_section)
+        f_versement.addRow("", self.chk_versement_payment_rate)
         f_versement.addRow("Titre bloc Articles:", self.inp_v_items_title)
         f_versement.addRow("Titre bloc Paiements:", self.inp_v_payments_title)
         f_versement.addRow("Libellé Article:", self.inp_v_label_article)
@@ -463,7 +466,7 @@ class PdfPrinterTab(QWidget):
             try: w.valueChanged.connect(self.generate_preview)
             except: w.currentTextChanged.connect(self.generate_preview) if isinstance(w, QComboBox) else w.textChanged.connect(self.generate_preview)
             
-        for chk in [self.chk_rc, self.chk_hist, self.chk_weight, self.chk_item_note, self.chk_col_code, self.chk_show_qr, self.chk_reste_weight, self.chk_versement_items_section]:
+        for chk in [self.chk_rc, self.chk_hist, self.chk_weight, self.chk_item_note, self.chk_col_code, self.chk_show_qr, self.chk_reste_weight, self.chk_versement_items_section, self.chk_versement_payment_rate]:
             chk.stateChanged.connect(self.generate_preview)
             
         def toggle_bc_sizes():
@@ -525,6 +528,7 @@ class PdfPrinterTab(QWidget):
             "item_barcode_w": self.spin_item_bc_w.value(),
             "item_barcode_h": self.spin_item_bc_h.value(),
             "show_versement_items_section": self.chk_versement_items_section.isChecked(),
+            "show_versement_payment_rate": self.chk_versement_payment_rate.isChecked(),
         }
 
         def _text(name, fallback=""):
@@ -604,6 +608,7 @@ class PdfPrinterTab(QWidget):
             self.chk_weight.setChecked(bool(disp.get("show_weight_balance", True)))
             self.chk_reste_weight.setChecked(bool(disp.get("reste_in_weight", True)))
             self.chk_versement_items_section.setChecked(bool(disp.get("show_versement_items_section", True)))
+            self.chk_versement_payment_rate.setChecked(bool(disp.get("show_versement_payment_rate", True)))
 
             colors = theme.get("colors", {})
             self._set_color_button(self.btn_c_text, colors.get("text_primary", "#333333"))
@@ -845,6 +850,7 @@ class PdfPrinterTab(QWidget):
         lbl_summary_total_paid = _txt("versement_summary_total_paid", "Total Payé")
         lbl_summary_paid_weight = _txt("versement_summary_paid_weight", "Poids Acquis")
         lbl_summary_remaining_weight = _txt("versement_summary_remaining_weight", "Reste en Poids (الغرام المتبقي)")
+        show_payment_rate = bool(display.get("show_versement_payment_rate", True))
         
         logo_html = ""
         if cfg["logo"].get("path") and os.path.exists(cfg["logo"]["path"]):
@@ -962,6 +968,14 @@ class PdfPrinterTab(QWidget):
                 </table>
             """
         else: # 🟢 Bon de Versement (فيه جدولين: المنتجات والدفعات)
+            rate_td = (
+                f'<td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:#2c3e50; text-align:center;">41,666.67 DA/g</td>'
+                if show_payment_rate else ""
+            )
+            th_payment_rate = (
+                f'<th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_payment_rate}</th>'
+                if show_payment_rate else ""
+            )
             versements_html = f"""
             <tr>
                 <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:#333333;"><span style='color:#7f8c8d; font-weight:bold;'>N°86</span> - 2026-04-17 08:53</td>
@@ -969,7 +983,7 @@ class PdfPrinterTab(QWidget):
                 {code_td}
                 <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:{c_grn}; text-align:center; font-weight:bold;">10,000.00 DA</td>
                 <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:#2980b9; text-align:center;">+ 0.240 g</td>
-                <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:#2c3e50; text-align:center;">41,666.67 DA/g</td>
+                {rate_td}
             </tr>
             """
 
@@ -1008,7 +1022,7 @@ class PdfPrinterTab(QWidget):
                         {th_code}
                         <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_payment_amount}</th>
                         <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_payment_weight}</th>
-                        <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_payment_rate}</th>
+                        {th_payment_rate}
                     </tr>
                     {versements_html}
                 </table>

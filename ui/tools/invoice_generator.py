@@ -190,6 +190,7 @@ class PdfHelper:
                 "item_code_format": "Code-Barres", "reste_in_weight": True,
                 "item_barcode_w": 70, "item_barcode_h": 20,
                 "show_versement_items_section": True,
+                "show_versement_payment_rate": True,
             },
             "texts": {
                 "title_facture": "FACTURE",
@@ -884,6 +885,7 @@ class ReceiptGenerator:
         show_code = pdf_cfg["display"].get("show_item_code_column", True)
         code_format = pdf_cfg["display"].get("item_code_format", "Code-Barres")
         show_items_section = bool(pdf_cfg["display"].get("show_versement_items_section", True))
+        show_payment_rate = bool(pdf_cfg["display"].get("show_versement_payment_rate", True))
 
         def _label(key, default):
             return escape(str(pdf_cfg["texts"].get(key) or default))
@@ -1018,6 +1020,10 @@ class ReceiptGenerator:
                             td_code_content_v = f"<img src='{b64_prod}' width='{bc_w}' height='{bc_h}'/><br><span style='font-size:{int(f_norm*0.8)}px;'>{v_barcode}</span>"
                 
                 code_td_v = f"<td style='text-align:center; padding:4px 5px; border-bottom:1px solid #eee;'>{td_code_content_v}</td>" if show_code else ""
+                rate_td_v = (
+                    f"<td style=\"padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:#555; text-align:center;\">{rate:,.2f} {currency}/g</td>"
+                    if show_payment_rate else ""
+                )
                 
                 versements_html += f"""
                 <tr>
@@ -1026,11 +1032,11 @@ class ReceiptGenerator:
                     {code_td_v}
                     <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:{c_grn}; text-align:center; font-weight:bold;">{amount:,.2f} {currency}</td>
                     <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:#2980b9; text-align:center;">+ {weight:.3f} g</td>
-                    <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:#555; text-align:center;">{rate:,.2f} {currency}/g</td>
+                    {rate_td_v}
                 </tr>
                 """
         else:
-            cols = 6 if show_code else 5
+            cols = (6 if show_code else 5) if show_payment_rate else (5 if show_code else 4)
             versements_html = f"<tr><td colspan='{cols}' style='text-align:center; font-style:italic; padding:10px;'>Aucun versement</td></tr>"
 
         if declared_total_paid is not None:
@@ -1068,6 +1074,10 @@ class ReceiptGenerator:
         )
 
         th_code = f'<th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_code}</th>' if show_code else ""
+        th_payment_rate = (
+            f'<th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_payment_rate}</th>'
+            if show_payment_rate else ""
+        )
         quantity_summary_html = ""
         if total_quantity > 0 or remainder_quantity > 0:
             quantity_summary_html = f"""
@@ -1130,7 +1140,7 @@ class ReceiptGenerator:
                     {th_code}
                     <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_payment_amount}</th>
                     <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_payment_weight}</th>
-                    <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">{lbl_payment_rate}</th>
+                    {th_payment_rate}
                 </tr>
                 {versements_html}
             </table>

@@ -751,6 +751,7 @@ class PrinterSettingsLogicTests(unittest.TestCase):
             cmb_code_format=combo_widget("Code-Barres"),
             chk_reste_weight=checked_widget(True),
             chk_versement_items_section=checked_widget(False),
+            chk_versement_payment_rate=checked_widget(False),
             spin_item_bc_w=value_widget(70),
             spin_item_bc_h=value_widget(20),
             inp_t_facture=text_widget("FACTURE"),
@@ -800,6 +801,7 @@ class PrinterSettingsLogicTests(unittest.TestCase):
         self.assertEqual(view.pdf_config["colors"]["header_bg"], "#fef3c7")
         self.assertFalse(view.pdf_config["display"]["show_history"])
         self.assertFalse(view.pdf_config["display"]["show_versement_items_section"])
+        self.assertFalse(view.pdf_config["display"]["show_versement_payment_rate"])
         self.assertEqual(view.pdf_config["codes"]["invoice_barcode_mode"], "Texte")
         self.assertEqual(view.pdf_config["printer_name"], "Office PDF")
         self.assertEqual(view.pdf_config["texts"]["versement_items_section_title"], "MES ARTICLES")
