@@ -462,6 +462,71 @@ class InvoicePdfIdentityTests(unittest.TestCase):
         self.assertIn("Reste quantite", html)
         self.assertIn("1.50 g", html)
 
+    def test_product_versement_pdf_shows_distinct_per_item_remaining_weights(self):
+        data = {
+            "customer_name": "Aya",
+            "sale_id": 7,
+            "items": [
+                {
+                    "name": "Produit A",
+                    "cart_sold_weight": 5.0,
+                    "cart_line_total": 50000,
+                    "item_paid_amount": 20000,
+                    "item_paid_weight": 2.0,
+                    "item_remaining_amount": 30000,
+                    "item_remaining_weight": 3.0,
+                    "status": "OPEN",
+                },
+                {
+                    "name": "Produit B",
+                    "cart_sold_weight": 3.0,
+                    "cart_line_total": 30000,
+                    "item_paid_amount": 30000,
+                    "item_paid_weight": 3.0,
+                    "item_remaining_amount": 0,
+                    "item_remaining_weight": 0.0,
+                    "status": "DELIVERED",
+                },
+            ],
+            "total_price": 80000,
+            "total_paid": 50000,
+            "remaining_amount": 30000,
+            "total_weight": 8.0,
+            "exact_paid_weight": 5.0,
+            "remaining_weight": 3.0,
+            "versements": [
+                {
+                    "payment_date": "2026-06-06 10:00",
+                    "amount": 30000,
+                    "weight": 3.0,
+                    "operation_number": "V-000041",
+                },
+                {
+                    "payment_date": "2026-06-06 12:00",
+                    "amount": 20000,
+                    "weight": 2.0,
+                    "operation_number": "V-000041",
+                },
+            ],
+        }
+        html, _output_path, _result = self._capture_html(
+            lambda directory: invoice_generator.ReceiptGenerator.generate_product_versement_receipt(
+                data,
+                os.path.join(directory, "receipt.pdf"),
+            )
+        )
+
+        self.assertIn("Détail des produits réservés", html)
+        a_row = html[html.index("Produit A"):html.index("</tr>", html.index("Produit A"))]
+        b_row = html[html.index("Produit B"):html.index("</tr>", html.index("Produit B"))]
+        self.assertIn("50,000.00 DA", a_row)
+        self.assertIn("20,000.00 DA", a_row)
+        self.assertIn("30,000.00 DA", a_row)
+        self.assertIn("3.000 g", a_row)
+        self.assertNotIn("0.000 g", a_row)
+        self.assertIn("30,000.00 DA", b_row)
+        self.assertIn("0.000 g", b_row)
+
     def test_free_versement_pdf_uses_free_operation_number(self):
         html, _output_path, _result = self._capture_html(
             lambda directory: invoice_generator.ReceiptGenerator.generate_global_versement_receipt(
@@ -892,6 +957,34 @@ class VersementDocumentNumberTests(unittest.TestCase):
         self.assertNotIn(("Reste DA :", "15,000.00 DA"), product_summary)
         self.assertIn(("Poids acquis :", "0.50 Gr"), product_summary)
         self.assertIn(("Reste poids :", "1.50 Gr"), product_summary)
+
+        product_rows = print_functions._thermal_product_item_rows(
+            {
+                "items": [
+                    {
+                        "name": "Produit A",
+                        "cart_sold_weight": 5,
+                        "cart_line_total": 50000,
+                        "item_paid_weight": 2,
+                        "item_paid_amount": 20000,
+                        "item_remaining_weight": 3,
+                        "item_remaining_amount": 30000,
+                    },
+                    {
+                        "name": "Produit B",
+                        "cart_sold_weight": 3,
+                        "cart_line_total": 30000,
+                        "item_paid_weight": 3,
+                        "item_paid_amount": 30000,
+                        "item_remaining_weight": 0,
+                        "item_remaining_amount": 0,
+                    },
+                ]
+            },
+            "DA",
+        )
+        self.assertEqual(product_rows[0][3], "3.00 Gr\n30,000.00 DA")
+        self.assertEqual(product_rows[1][3], "0.00 Gr\n0.00 DA")
 
         free_summary = print_functions._thermal_free_summary_lines(
             {

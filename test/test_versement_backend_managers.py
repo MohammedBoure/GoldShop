@@ -102,6 +102,52 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertNotIn("VersementOperations", queries)
         self.assertEqual(conn.commits, 1)
 
+    def test_multi_product_later_payment_updates_only_target_versement_item(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "id": 41,
+                    "client_id": 9,
+                    "versement_type": "VERSEMENT_PRODUIT",
+                    "status": "OPEN",
+                    "total_amount": 80000,
+                    "paid_amount": 30000,
+                    "total_weight": 8,
+                    "paid_weight": 3,
+                },
+            ],
+            lastrowid=77,
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        payment_id = manager.add_versement_payment(
+            41,
+            20000,
+            paid_weight=2.0,
+            inventory_id=102,
+            notes="complete product B",
+        )
+
+        self.assertEqual(payment_id, 77)
+        insert_query, insert_params = next(
+            (query, params)
+            for query, params in cursor.executed
+            if "INSERT INTO ClientVersementPayments" in query
+        )
+        self.assertIn("(versement_id, inventory_id, payment_date", insert_query)
+        self.assertEqual(insert_params[0], 41)
+        self.assertEqual(insert_params[1], 102)
+
+        item_update_params = next(
+            params for query, params in cursor.executed
+            if "UPDATE ClientVersementItems" in query
+            and "WHERE versement_id = %s AND inventory_id = %s" in query
+        )
+        self.assertEqual(item_update_params, (2.0, 2.0, 41, 102))
+        self.assertNotIn(101, item_update_params)
+        self.assertEqual(conn.commits, 1)
+
     def test_add_payment_delegates_to_internal_versement_payment_when_versement_id_is_given(self):
         manager = ClientPaymentManager(FakeDB())
 
@@ -206,9 +252,9 @@ class VersementBackendManagerTests(unittest.TestCase):
             params for query, params in cursor.executed
             if "INSERT INTO ClientVersementPayments" in query
         )
-        self.assertEqual(reversal_params[1], -200.0)
-        self.assertEqual(reversal_params[3], -200.0)
-        self.assertIn("REVERSAL_OF_CVP:77", reversal_params[8])
+        self.assertEqual(reversal_params[2], -200.0)
+        self.assertEqual(reversal_params[4], -200.0)
+        self.assertIn("REVERSAL_OF_CVP:77", reversal_params[9])
         versement_update_params = next(
             params for query, params in cursor.executed
             if "SET paid_amount = %s" in query
@@ -479,8 +525,8 @@ class VersementBackendManagerTests(unittest.TestCase):
             params for query, params in cursor.executed
             if "INSERT INTO ClientVersementPayments" in query
         )
-        self.assertEqual(reversal_params[1], -0.0)
-        self.assertEqual(reversal_params[4], -3.5)
+        self.assertEqual(reversal_params[2], -0.0)
+        self.assertEqual(reversal_params[5], -3.5)
         item_params = next(
             params for query, params in cursor.executed
             if "UPDATE ClientVersementItems" in query
@@ -574,6 +620,56 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertEqual(conn.commits, 0)
         self.assertEqual(conn.rollbacks, 1)
 
+    def test_reverse_versement_payment_releases_only_original_payment_inventory_item(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {
+                    "id": 77,
+                    "versement_id": 41,
+                    "inventory_id": 102,
+                    "amount": 20000,
+                    "amount_base": 20000,
+                    "currency_id": 1,
+                    "paid_weight": 2.0,
+                    "source_type": "CASH",
+                    "money_transaction_id": None,
+                    "versement_client_id": 9,
+                    "versement_type": "VERSEMENT_PRODUIT",
+                    "versement_status": "OPEN",
+                    "versement_total_amount": 80000,
+                    "versement_paid_amount": 50000,
+                    "versement_used_amount": 0,
+                    "versement_total_weight": 8,
+                    "versement_paid_weight": 5,
+                    "linked_sale_id": None,
+                },
+                [],
+                [],
+                [],
+                [{"id": 2, "inventory_id": 102, "total_weight": 3, "paid_weight": 3}],
+            ],
+            lastrowid=93,
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        reversal_id = manager.reverse_versement_payment(77, user_id=4, reason="wrong product split")
+
+        self.assertEqual(reversal_id, 93)
+        item_select_query, item_select_params = next(
+            (query, params)
+            for query, params in cursor.executed
+            if "FROM ClientVersementItems" in query and "FOR UPDATE" in query
+        )
+        self.assertIn("AND inventory_id = %s", item_select_query)
+        self.assertEqual(item_select_params, (41, 102))
+        item_update_params = next(
+            params for query, params in cursor.executed
+            if "UPDATE ClientVersementItems" in query and "WHERE id = %s" in query
+        )
+        self.assertEqual(item_update_params, (1.0, "OPEN", 2))
+        self.assertEqual(conn.commits, 1)
+
     def test_reverse_free_versement_payment_reduces_available_document_amount(self):
         cursor = ScriptedCursor(
             responses=[
@@ -665,6 +761,9 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertEqual(row["document_number"], "V-000008")
         self.assertIn("COALESCE(i.status, 'OPEN') <> 'CANCELLED'", query)
         self.assertIn("COALESCE(i.remaining_weight, 0) > 0.005", query)
+        self.assertIn("cvp_item.inventory_id = i.inventory_id", query)
+        self.assertIn("AS item_paid_amount", query)
+        self.assertIn("AS item_remaining_amount", query)
         self.assertNotIn("ClientVersementPayments cvp_visible", query)
         self.assertEqual(params, (12, 8))
 
@@ -835,6 +934,10 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertEqual(details["payments_history"][0]["payment_document_type"], "PAIEMENT_VERSEMENT")
         self._assert_active_versement_payment_filter(cursor.executed[0][0])
         self._assert_active_product_versement_item_filter(cursor.executed[0][0])
+        item_query = cursor.executed[1][0]
+        self.assertIn("cvp_item.inventory_id = cvi.inventory_id", item_query)
+        self.assertIn("AS item_paid_amount", item_query)
+        self.assertIn("AS item_remaining_amount", item_query)
 
     def test_reader_returns_product_versement_with_active_items_without_payments(self):
         cursor = ScriptedCursor(responses=[

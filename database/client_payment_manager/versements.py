@@ -589,9 +589,52 @@ class ClientVersementWorkflowMixin:
                         i.id AS versement_item_id,
                         i.inventory_id,
                         i.total_amount AS item_total_amount,
+                        COALESCE(
+                            (
+                                SELECT SUM(COALESCE(cvp_item.amount_base, cvp_item.amount, 0))
+                                FROM ClientVersementPayments cvp_item
+                                WHERE cvp_item.versement_id = i.versement_id
+                                  AND cvp_item.inventory_id = i.inventory_id
+                            ),
+                            CASE
+                                WHEN COALESCE(i.total_weight, 0) > 0
+                                     AND COALESCE(i.paid_weight, 0) > 0
+                                    THEN ROUND(
+                                        COALESCE(i.total_amount, 0)
+                                        * COALESCE(i.paid_weight, 0)
+                                        / i.total_weight,
+                                        2
+                                    )
+                                ELSE 0
+                            END
+                        ) AS item_paid_amount,
+                        GREATEST(
+                            COALESCE(i.total_amount, 0)
+                            - COALESCE(
+                                (
+                                    SELECT SUM(COALESCE(cvp_item.amount_base, cvp_item.amount, 0))
+                                    FROM ClientVersementPayments cvp_item
+                                    WHERE cvp_item.versement_id = i.versement_id
+                                      AND cvp_item.inventory_id = i.inventory_id
+                                ),
+                                CASE
+                                    WHEN COALESCE(i.total_weight, 0) > 0
+                                         AND COALESCE(i.paid_weight, 0) > 0
+                                        THEN ROUND(
+                                            COALESCE(i.total_amount, 0)
+                                            * COALESCE(i.paid_weight, 0)
+                                            / i.total_weight,
+                                            2
+                                        )
+                                    ELSE 0
+                                END
+                            ),
+                            0
+                        ) AS item_remaining_amount,
                         i.paid_weight AS item_paid_weight,
                         i.total_weight AS item_total_weight,
-                        i.remaining_weight AS item_remaining_weight
+                        i.remaining_weight AS item_remaining_weight,
+                        i.status AS item_status
                     FROM ClientVersementItems i
                     JOIN ClientVersements v ON v.id = i.versement_id
                     WHERE i.inventory_id = %s
@@ -754,6 +797,7 @@ class ClientVersementWorkflowMixin:
             "amount": payment.get("amount"),
             "amount_base": payment.get("amount_base"),
             "paid_weight": payment.get("paid_weight"),
+            "inventory_id": payment.get("inventory_id"),
             "currency_id": payment.get("currency_id"),
             "payment_method": payment.get("payment_method"),
             "source_type": payment.get("source_type"),
@@ -923,14 +967,15 @@ class ClientVersementWorkflowMixin:
 
         cursor.execute("""
             INSERT INTO ClientVersementPayments
-            (versement_id, payment_date, amount, currency_id, exchange_rate_at_time,
+            (versement_id, inventory_id, payment_date, amount, currency_id, exchange_rate_at_time,
              amount_base, paid_weight, payment_method, source_type,
              source_free_versement_id, source_client_payment_id, legacy_client_payment_id,
              notes, user_id, created_at, updated_at)
-            VALUES (%s, NOW(), %s, %s, 1.0000, %s, %s, 'REVERSAL',
+            VALUES (%s, %s, NOW(), %s, %s, 1.0000, %s, %s, 'REVERSAL',
                     'CORRECTION', %s, %s, %s, %s, %s, NOW(), NOW())
         """, (
             payment.get("versement_id"),
+            payment.get("inventory_id"),
             -float(amount_dec),
             payment.get("currency_id") or 1,
             -float(amount_dec),
@@ -1036,21 +1081,34 @@ class ClientVersementWorkflowMixin:
     def _release_versement_item_weight(self, cursor, payment: Dict,
                                        paid_weight_dec: Decimal) -> None:
         remaining_to_release = paid_weight_dec
+        target_inventory_id = self._positive_payment_id(payment.get("inventory_id"))
         _log_versement_workflow_event(
             "info",
             "reverse_versement_payment item weight release started",
             payment_id=payment.get("id"),
             versement_id=payment.get("versement_id"),
             paid_weight_to_release=str(paid_weight_dec),
+            target_inventory_id=target_inventory_id,
         )
-        cursor.execute("""
-            SELECT id, inventory_id, total_weight, paid_weight
-            FROM ClientVersementItems
-            WHERE versement_id = %s
-              AND paid_weight > 0
-            ORDER BY updated_at DESC, id DESC
-            FOR UPDATE
-        """, (payment.get("versement_id"),))
+        if target_inventory_id:
+            cursor.execute("""
+                SELECT id, inventory_id, total_weight, paid_weight
+                FROM ClientVersementItems
+                WHERE versement_id = %s
+                  AND inventory_id = %s
+                  AND paid_weight > 0
+                ORDER BY id DESC
+                FOR UPDATE
+            """, (payment.get("versement_id"), target_inventory_id))
+        else:
+            cursor.execute("""
+                SELECT id, inventory_id, total_weight, paid_weight
+                FROM ClientVersementItems
+                WHERE versement_id = %s
+                  AND paid_weight > 0
+                ORDER BY updated_at DESC, id DESC
+                FOR UPDATE
+            """, (payment.get("versement_id"),))
         items = cursor.fetchall()
         for item in items:
             if remaining_to_release <= Decimal("0.000"):
@@ -1273,6 +1331,7 @@ class ClientVersementWorkflowMixin:
             if source_amount_to_use is not None else amount_dec
         )
         paid_weight_dec = self._weight(paid_weight)
+        inventory_id = self._positive_payment_id(inventory_id)
         cursor.execute("""
             SELECT id, client_id, versement_type, status, total_amount, paid_amount, total_weight, paid_weight
             FROM ClientVersements
@@ -1295,13 +1354,14 @@ class ClientVersementWorkflowMixin:
         source_type = "VERSEMENT_LIBRE" if source_free_versement_id else "CASH"
         cursor.execute("""
             INSERT INTO ClientVersementPayments
-            (versement_id, payment_date, amount, currency_id, exchange_rate_at_time,
+            (versement_id, inventory_id, payment_date, amount, currency_id, exchange_rate_at_time,
              amount_base, paid_weight, payment_method, source_type,
              source_free_versement_id, source_client_payment_id, notes, user_id,
              created_at, updated_at)
-            VALUES (%s, NOW(), %s, %s, 1.0000, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
+            VALUES (%s, %s, NOW(), %s, %s, 1.0000, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), NOW())
         """, (
             versement_id,
+            inventory_id,
             float(amount_dec),
             currency_id or 1,
             float(amount_dec),
@@ -1337,7 +1397,6 @@ class ClientVersementWorkflowMixin:
             versement_id,
         ))
 
-        inventory_id = self._positive_payment_id(inventory_id)
         if inventory_id and paid_weight_dec > 0:
             cursor.execute("""
                 UPDATE ClientVersementItems

@@ -250,10 +250,42 @@ class SaleReader:
                 self._normalize_document_numbers([versement])
 
                 cursor.execute("""
-                    SELECT *
-                    FROM ClientVersementItems
-                    WHERE versement_id = %s
-                    ORDER BY id ASC
+                    SELECT
+                        versement_items.*,
+                        GREATEST(
+                            COALESCE(versement_items.total_amount, 0)
+                            - COALESCE(versement_items.item_paid_amount, 0),
+                            0
+                        ) AS item_remaining_amount
+                    FROM (
+                        SELECT
+                            cvi.*,
+                            inv.name AS item_name,
+                            inv.barcode AS item_barcode,
+                            COALESCE(
+                                (
+                                    SELECT SUM(COALESCE(cvp_item.amount_base, cvp_item.amount, 0))
+                                    FROM ClientVersementPayments cvp_item
+                                    WHERE cvp_item.versement_id = cvi.versement_id
+                                      AND cvp_item.inventory_id = cvi.inventory_id
+                                ),
+                                CASE
+                                    WHEN COALESCE(cvi.total_weight, 0) > 0
+                                         AND COALESCE(cvi.paid_weight, 0) > 0
+                                        THEN ROUND(
+                                            COALESCE(cvi.total_amount, 0)
+                                            * COALESCE(cvi.paid_weight, 0)
+                                            / cvi.total_weight,
+                                            2
+                                        )
+                                    ELSE 0
+                                END
+                            ) AS item_paid_amount
+                        FROM ClientVersementItems cvi
+                        LEFT JOIN Inventory inv ON inv.id = cvi.inventory_id
+                        WHERE cvi.versement_id = %s
+                    ) AS versement_items
+                    ORDER BY versement_items.id ASC
                 """, (versement_id,))
                 versement["items"] = cursor.fetchall()
 

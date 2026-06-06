@@ -184,7 +184,18 @@ class POSInventoryLoader:
                     versement_info = client_payments.get_open_product_versement_for_inventory(item['id'])
                     if versement_info:
                         item_total = float(versement_info.get('item_total_amount') or versement_info.get('total_amount') or 0)
-                        paid_amount = float(versement_info.get('paid_amount') or 0)
+                        item_paid_amount_value = versement_info.get('item_paid_amount')
+                        paid_amount = float(
+                            item_paid_amount_value
+                            if item_paid_amount_value is not None
+                            else versement_info.get('paid_amount') or 0
+                        )
+                        item_remaining_amount_value = versement_info.get('item_remaining_amount')
+                        remaining_amount = float(
+                            item_remaining_amount_value
+                            if item_remaining_amount_value is not None
+                            else max(0.0, round(item_total - paid_amount, 2))
+                        )
                         item_total_weight = float(
                             versement_info.get('item_total_weight')
                             or versement_info.get('total_weight')
@@ -210,7 +221,7 @@ class POSInventoryLoader:
                             'paid_weight': item_paid_weight,
                             'purchased_weight': item_paid_weight,
                             'remaining_weight': item_remaining_weight,
-                            'exact_remaining_debt': max(0.0, round(item_total - paid_amount, 2)),
+                            'exact_remaining_debt': max(0.0, round(remaining_amount, 2)),
                         }
                 if not debt_info:
                     debt_info = self.manager.sale_items.get_item_debt_details(item['id'])

@@ -329,6 +329,55 @@ def _thermal_product_summary_lines(data, currency):
     return lines
 
 
+def _thermal_product_item_rows(data, currency):
+    rows = []
+    for item in data.get("items") or []:
+        name = str(_thermal_first_value(item, "name", "item_name", "description", default="Article")).strip()
+        total_weight = _thermal_safe_float(
+            _thermal_first_value(item, "cart_sold_weight", "total_weight", "sold_weight", "weight", default=0)
+        )
+        total_amount = _thermal_safe_float(
+            _thermal_first_value(item, "cart_line_total", "total_amount", "sold_price", default=0)
+        )
+        paid_weight = _thermal_safe_float(
+            _thermal_first_value(item, "item_paid_weight", "paid_weight", default=0)
+        )
+
+        paid_amount_value = item.get("item_paid_amount")
+        if paid_amount_value is None:
+            paid_amount_value = item.get("allocated_payment")
+        if paid_amount_value is None and total_weight > 0:
+            paid_amount = total_amount * min(max(paid_weight, 0.0), total_weight) / total_weight
+        else:
+            paid_amount = _thermal_safe_float(paid_amount_value)
+        paid_amount = min(max(paid_amount, 0.0), total_amount) if total_amount > 0 else max(paid_amount, 0.0)
+
+        remaining_amount_value = item.get("item_remaining_amount")
+        if remaining_amount_value is None:
+            remaining_amount_value = item.get("remaining_amount")
+        if remaining_amount_value is None:
+            remaining_amount = max(0.0, total_amount - paid_amount)
+        else:
+            remaining_amount = max(0.0, _thermal_safe_float(remaining_amount_value))
+
+        remaining_weight_value = item.get("item_remaining_weight")
+        if remaining_weight_value is None:
+            remaining_weight_value = item.get("remaining_weight")
+        if remaining_weight_value is None:
+            remaining_weight = max(0.0, total_weight - paid_weight)
+        else:
+            remaining_weight = max(0.0, _thermal_safe_float(remaining_weight_value))
+
+        rows.append([
+            name or "Article",
+            f"{total_weight:.2f} Gr\n{total_amount:,.2f} {currency}",
+            f"{paid_weight:.2f} Gr\n{paid_amount:,.2f} {currency}",
+            f"{remaining_weight:.2f} Gr\n{remaining_amount:,.2f} {currency}",
+            str(item.get("status") or "").strip(),
+        ])
+    return rows
+
+
 def _thermal_free_summary_lines(data, currency):
     payments = _thermal_payment_entries(data)
     if payments:
@@ -640,6 +689,11 @@ def _draw_thermal_receipt(painter, width, data, tc, doc_type):
                 draw_text_absolute("Produit Concerne :", m, y, f_norm)
                 draw_text_absolute(product_name, m + 150, y, f_norm, bold=True)
                 y += f_norm + 15
+
+            product_rows = _thermal_product_item_rows(data, currency)
+            if product_rows:
+                draw_text_center("Details produits", f_norm, bold=True)
+                draw_table(["Article", "Total", "Paye", "Reste"], [0.30, 0.24, 0.23, 0.23], product_rows)
 
             for label, value in _thermal_product_summary_lines(data, currency):
                 draw_text_absolute(label, totals_x, y, f_norm)

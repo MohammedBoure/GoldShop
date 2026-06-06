@@ -1432,6 +1432,45 @@ class PaymentHistoryDialog(QDialog):
             return "Versement produit"
         return "Versement"
 
+    @staticmethod
+    def _versement_item_amounts(item: dict) -> tuple[float, float, float]:
+        total_amount = float(item.get("total_amount") or item.get("cart_line_total") or 0)
+        total_weight = float(item.get("total_weight") or item.get("cart_sold_weight") or 0)
+        paid_weight = float(item.get("paid_weight") or item.get("item_paid_weight") or 0)
+
+        paid_amount_value = (
+            item.get("item_paid_amount")
+            if item.get("item_paid_amount") is not None
+            else item.get("allocated_payment")
+        )
+        if paid_amount_value is None and total_weight > 0:
+            paid_amount = total_amount * min(max(paid_weight, 0.0), total_weight) / total_weight
+        else:
+            paid_amount = float(paid_amount_value or 0)
+        paid_amount = min(max(paid_amount, 0.0), total_amount) if total_amount > 0 else max(paid_amount, 0.0)
+
+        remaining_amount_value = (
+            item.get("item_remaining_amount")
+            if item.get("item_remaining_amount") is not None
+            else item.get("remaining_amount")
+        )
+        if remaining_amount_value is None:
+            remaining_amount = max(0.0, total_amount - paid_amount)
+        else:
+            remaining_amount = max(0.0, float(remaining_amount_value or 0))
+
+        remaining_weight_value = (
+            item.get("item_remaining_weight")
+            if item.get("item_remaining_weight") is not None
+            else item.get("remaining_weight")
+        )
+        if remaining_weight_value is None:
+            remaining_weight = max(0.0, total_weight - paid_weight)
+        else:
+            remaining_weight = max(0.0, float(remaining_weight_value or 0))
+
+        return paid_amount, remaining_amount, remaining_weight
+
     def _populate_items(self):
         items = self.sale_details.get("items") or []
         self.items_table.setRowCount(0)
@@ -1444,12 +1483,14 @@ class PaymentHistoryDialog(QDialog):
             for row, item in enumerate(items):
                 total_weight = float(item.get("total_weight") or 0)
                 paid_weight = float(item.get("paid_weight") or 0)
-                remaining_weight = float(item.get("remaining_weight") or max(0.0, total_weight - paid_weight))
+                paid_amount, remaining_amount, remaining_weight = self._versement_item_amounts(item)
                 self._set_item_cell(row, 0, item.get("description") or item.get("item_name") or "Versement")
                 self._set_item_cell(row, 1, f"{total_weight:.3f} g" if total_weight > 0 else "-")
                 self._set_item_cell(row, 2, f"{float(item.get('total_amount') or 0):,.2f} DA")
-                self._set_item_cell(row, 3, f"{paid_weight:.3f} g" if total_weight > 0 else f"{float(self.sale_details.get('paid_amount') or 0):,.2f} DA")
-                self._set_item_cell(row, 4, f"{remaining_weight:.3f} g" if total_weight > 0 else f"{float(self.sale_details.get('remaining_amount') or 0):,.2f} DA")
+                paid_text = f"{paid_amount:,.2f} DA\n{paid_weight:.3f} g" if total_weight > 0 else f"{paid_amount:,.2f} DA"
+                remaining_text = f"{remaining_amount:,.2f} DA\n{remaining_weight:.3f} g" if total_weight > 0 else f"{remaining_amount:,.2f} DA"
+                self._set_item_cell(row, 3, paid_text)
+                self._set_item_cell(row, 4, remaining_text)
                 self._set_item_cell(row, 5, str(item.get("status") or self.sale_details.get("status") or "-"))
                 self.items_table.setRowHeight(row, max(self.items_table.rowHeight(row), 64))
             if not items:
@@ -2554,14 +2595,21 @@ class PaymentHistoryDialog(QDialog):
                 total_weight = float(item.get("total_weight") or 0)
                 item_kind = str(item.get("item_kind") or "").upper()
                 is_weight = total_weight > 0 or item_kind == "WEIGHT"
+                paid_amount, remaining_amount, remaining_weight = self._versement_item_amounts(item)
                 items_for_pdf.append({
                     "name": item.get("description") or "Article",
+                    "barcode": item.get("item_barcode") or item.get("barcode"),
+                    "inventory_id": item.get("inventory_id"),
                     "item_type": "WEIGHT" if is_weight else "QTY",
                     "cart_sold_weight": total_weight,
                     "cart_sold_qty": 1,
                     "cart_line_total": float(item.get("total_amount") or 0),
-                    "allocated_payment": min(float(item.get("total_amount") or 0), float(details.get("paid_amount") or 0)),
+                    "allocated_payment": paid_amount,
+                    "item_paid_amount": paid_amount,
                     "item_paid_weight": float(item.get("paid_weight") or 0),
+                    "item_remaining_amount": remaining_amount,
+                    "item_remaining_weight": remaining_weight,
+                    "status": item.get("status"),
                 })
                 if not is_weight:
                     total_quantity += 1

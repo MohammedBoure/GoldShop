@@ -1684,6 +1684,45 @@ class DailySalesActions:
             })
         return payments
 
+    @staticmethod
+    def _versement_item_pdf_amounts(item: dict) -> tuple[float, float, float]:
+        total_amount = float(item.get("total_amount") or item.get("cart_line_total") or 0)
+        total_weight = float(item.get("total_weight") or item.get("cart_sold_weight") or 0)
+        paid_weight = float(item.get("paid_weight") or item.get("item_paid_weight") or 0)
+
+        paid_amount_value = (
+            item.get("item_paid_amount")
+            if item.get("item_paid_amount") is not None
+            else item.get("allocated_payment")
+        )
+        if paid_amount_value is None and total_weight > 0:
+            paid_amount = total_amount * min(max(paid_weight, 0.0), total_weight) / total_weight
+        else:
+            paid_amount = float(paid_amount_value or 0)
+        paid_amount = min(max(paid_amount, 0.0), total_amount) if total_amount > 0 else max(paid_amount, 0.0)
+
+        remaining_amount_value = (
+            item.get("item_remaining_amount")
+            if item.get("item_remaining_amount") is not None
+            else item.get("remaining_amount")
+        )
+        if remaining_amount_value is None:
+            remaining_amount = max(0.0, total_amount - paid_amount)
+        else:
+            remaining_amount = max(0.0, float(remaining_amount_value or 0))
+
+        remaining_weight_value = (
+            item.get("item_remaining_weight")
+            if item.get("item_remaining_weight") is not None
+            else item.get("remaining_weight")
+        )
+        if remaining_weight_value is None:
+            remaining_weight = max(0.0, total_weight - paid_weight)
+        else:
+            remaining_weight = max(0.0, float(remaining_weight_value or 0))
+
+        return paid_amount, remaining_amount, remaining_weight
+
     def _print_top_level_product_versement(self, details: dict):
         client_name = details.get("client_name") or "Passager"
         items_for_pdf = []
@@ -1692,16 +1731,23 @@ class DailySalesActions:
             total_weight = float(item.get("total_weight") or 0)
             paid_weight = float(item.get("paid_weight") or 0)
             total_amount = float(item.get("total_amount") or 0)
+            paid_amount, remaining_amount, remaining_weight = self._versement_item_pdf_amounts(item)
             item_kind = str(item.get("item_kind") or "").upper()
             is_weight = total_weight > 0 or item_kind == "WEIGHT"
             items_for_pdf.append({
                 "name": item.get("description") or item.get("item_name") or "Article",
+                "barcode": item.get("item_barcode") or item.get("barcode"),
+                "inventory_id": item.get("inventory_id"),
                 "item_type": "WEIGHT" if is_weight else "QTY",
                 "cart_sold_weight": total_weight,
                 "cart_sold_qty": 1,
                 "cart_line_total": total_amount,
-                "allocated_payment": min(total_amount, float(details.get("paid_amount") or 0)),
+                "allocated_payment": paid_amount,
+                "item_paid_amount": paid_amount,
                 "item_paid_weight": paid_weight,
+                "item_remaining_amount": remaining_amount,
+                "item_remaining_weight": remaining_weight,
+                "status": item.get("status"),
             })
             if not is_weight:
                 total_quantity += 1

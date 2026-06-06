@@ -821,18 +821,95 @@ class ReceiptGenerator:
         
         show_code = pdf_cfg["display"].get("show_item_code_column", True)
         code_format = pdf_cfg["display"].get("item_code_format", "Code-Barres")
+        th_code_detail = f'<th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Code</th>' if show_code else ""
         
         # استخراج أسماء وباركودات المنتجات الافتراضية
         default_names = " / ".join([str(i.get('item_name') or i.get('name') or 'Article').strip() for i in items]) if items else "Article"
         default_barcodes = " / ".join([str(i.get('barcode') or i.get('inventory_barcode') or '').strip() for i in items if str(i.get('barcode') or i.get('inventory_barcode') or '').strip()]) if items else "N/A"
 
-        # بناء جدول سجل الدفعات (وهو الجدول الوحيد الآن)
+        items_detail_html = ""
+        if items:
+            for item in items:
+                item_name = escape(str(item.get('item_name') or item.get('name') or item.get('description') or 'Article').strip())
+                item_barcode = str(item.get('barcode') or item.get('inventory_barcode') or item.get('item_barcode') or '').strip()
+                total_item_weight = _safe_float(
+                    item.get('cart_sold_weight')
+                    or item.get('total_weight')
+                    or item.get('sold_weight')
+                    or item.get('weight')
+                    or 0
+                )
+                total_item_amount = _safe_float(
+                    item.get('cart_line_total')
+                    or item.get('total_amount')
+                    or item.get('sold_price')
+                    or 0
+                )
+                paid_item_weight = _safe_float(item.get('item_paid_weight') or item.get('paid_weight') or 0)
+                paid_amount_value = (
+                    item.get('item_paid_amount')
+                    if item.get('item_paid_amount') is not None
+                    else item.get('allocated_payment')
+                )
+                if paid_amount_value is None and total_item_weight > 0:
+                    paid_item_amount = total_item_amount * min(max(paid_item_weight, 0.0), total_item_weight) / total_item_weight
+                else:
+                    paid_item_amount = _safe_float(paid_amount_value)
+                paid_item_amount = min(max(paid_item_amount, 0.0), total_item_amount) if total_item_amount > 0 else max(paid_item_amount, 0.0)
+                remaining_amount_value = (
+                    item.get('item_remaining_amount')
+                    if item.get('item_remaining_amount') is not None
+                    else item.get('remaining_amount')
+                )
+                if remaining_amount_value is None:
+                    remaining_item_amount = max(0.0, total_item_amount - paid_item_amount)
+                else:
+                    remaining_item_amount = max(0.0, _safe_float(remaining_amount_value))
+                remaining_weight_value = (
+                    item.get('item_remaining_weight')
+                    if item.get('item_remaining_weight') is not None
+                    else item.get('remaining_weight')
+                )
+                if remaining_weight_value is None:
+                    remaining_item_weight = max(0.0, total_item_weight - paid_item_weight)
+                else:
+                    remaining_item_weight = max(0.0, _safe_float(remaining_weight_value))
+
+                code_td_item = ""
+                if show_code:
+                    code_content = escape(item_barcode)
+                    if code_format == "Code-Barres" and item_barcode:
+                        b64_prod = PdfHelper.get_base64_barcode(item_barcode, height=4)
+                        if b64_prod:
+                            code_content = (
+                                f"<img src='{b64_prod}' width='{bc_w}' height='{bc_h}'/>"
+                                f"<br><span style='font-size:{int(f_norm*0.8)}px;'>{escape(item_barcode)}</span>"
+                            )
+                    code_td_item = f"<td style='text-align:center; padding:5px; border-bottom:1px solid #eee;'>{code_content}</td>"
+
+                items_detail_html += f"""
+                <tr>
+                    <td style="padding:6px 5px; border-bottom:1px solid #eee; font-size:{int(f_norm*0.9)}px; color:#2c3e50; font-weight:bold;">{item_name}</td>
+                    {code_td_item}
+                    <td style="padding:6px 5px; border-bottom:1px solid #eee; text-align:center;">{total_item_weight:.3f} g</td>
+                    <td style="padding:6px 5px; border-bottom:1px solid #eee; text-align:right;">{total_item_amount:,.2f} {currency}</td>
+                    <td style="padding:6px 5px; border-bottom:1px solid #eee; text-align:right; color:{c_grn}; font-weight:bold;">{paid_item_amount:,.2f} {currency}</td>
+                    <td style="padding:6px 5px; border-bottom:1px solid #eee; text-align:center; color:#2980b9;">{paid_item_weight:.3f} g</td>
+                    <td style="padding:6px 5px; border-bottom:1px solid #eee; text-align:right; color:{c_red}; font-weight:bold;">{remaining_item_amount:,.2f} {currency}</td>
+                    <td style="padding:6px 5px; border-bottom:1px solid #eee; text-align:center; color:{c_red}; font-weight:bold;">{remaining_item_weight:.3f} g</td>
+                </tr>
+                """
+        else:
+            cols = 8 if show_code else 7
+            items_detail_html = f"<tr><td colspan='{cols}' style='text-align:center; font-style:italic; padding:10px;'>Aucun article</td></tr>"
+
+        # بناء جدول سجل الدفعات
         versements_html = ""
         total_paid = 0.0; total_paid_weight = 0.0
         
         if data.get('versements'):
             for v in data['versements']:
-                date_val = v['payment_date']
+                date_val = v.get('payment_date') or v.get('activity_date') or v.get('date') or datetime.now()
                 date_str = date_val.strftime("%Y-%m-%d %H:%M") if hasattr(date_val, 'strftime') else str(date_val)
                 amount = _safe_float(v.get('amount'))
                 weight = _safe_float(v.get('weight', v.get('purchased_weight', 0)))
@@ -932,6 +1009,21 @@ class ReceiptGenerator:
                         <div style="margin-top:5px; font-weight:bold; font-size:{f_norm}px;">Client: {customer_name}</div>
                     </td>
                 </tr>
+            </table>
+
+            <h4 style="margin: 0 0 6px 0; font-size: {f_th}px; color: #2c3e50; text-transform: uppercase;">Détail des produits réservés</h4>
+            <table width="100%" style="border-collapse: collapse; margin-bottom: 15px;">
+                <tr>
+                    <th style="text-align:left; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Article</th>
+                    {th_code_detail}
+                    <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Poids total</th>
+                    <th style="text-align:right; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Montant total</th>
+                    <th style="text-align:right; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Montant payé</th>
+                    <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Poids payé</th>
+                    <th style="text-align:right; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Reste montant</th>
+                    <th style="text-align:center; background-color:{c_th}; padding:8px 5px; border-bottom:2px solid #333;">Reste poids</th>
+                </tr>
+                {items_detail_html}
             </table>
 
             <h4 style="margin: 0 0 6px 0; font-size: {f_th}px; color: #2c3e50; text-transform: uppercase;">Versements sur produit</h4>
