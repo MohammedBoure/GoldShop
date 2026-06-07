@@ -271,7 +271,7 @@ class SaleReader:
                             cat.name AS category_name,
                             mt.name AS metal_name,
                             mt.name AS metal_type_name,
-                            mt.purity_value AS metal_purity,
+                            mt.purity_value AS inventory_metal_purity,
                             mt.invoice_display_name AS metal_invoice_name,
                             sp.name AS supplier_name,
                             loc.name AS location_name,

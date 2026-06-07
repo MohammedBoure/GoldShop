@@ -1257,7 +1257,7 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
                 "item_name": "Bague Lotus",
                 "category_name": "Bagues",
                 "metal_invoice_name": "Or",
-                "metal_purity": 750,
+                "inventory_metal_purity": 750,
                 "supplier_name": "Atelier Nord",
                 "sold_weight": 2.0,
                 "sold_price": 20000,

@@ -169,6 +169,7 @@ def _product_line(item: dict) -> str:
     )
     purity = _format_purity(
         item.get("metal_purity")
+        or item.get("inventory_metal_purity")
         or item.get("metal_purity_at_sale")
         or item.get("purity_value")
         or item.get("purity")

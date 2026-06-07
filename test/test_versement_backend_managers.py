@@ -1251,6 +1251,8 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertIn("AS item_remaining_amount", item_query)
         self.assertIn("cat.name AS category_name", item_query)
         self.assertIn("mt.invoice_display_name AS metal_invoice_name", item_query)
+        self.assertIn("mt.purity_value AS inventory_metal_purity", item_query)
+        self.assertNotIn("mt.purity_value AS metal_purity", item_query)
         self.assertIn("sp.name AS supplier_name", item_query)
         self.assertIn("loc.name AS location_name", item_query)
         self.assertIn("inv.barcode AS barcode", item_query)
