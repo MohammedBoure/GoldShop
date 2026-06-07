@@ -1510,15 +1510,12 @@ class ClientVersementWorkflowMixin:
                         WHEN item_type = 'WEIGHT' THEN GREATEST(0, remaining_weight - %s)
                         ELSE remaining_weight
                     END,
-                    status = CASE
-                        WHEN item_type = 'WEIGHT' AND GREATEST(0, remaining_weight - %s) <= 0.005
-                            THEN 'Sold'
-                        ELSE 'Partially_Sold'
-                    END
+                    status = 'Partially_Sold',
+                    reserved_for_client_id = COALESCE(reserved_for_client_id, %s)
                 WHERE id = %s
             """, (
                 float(paid_weight_dec),
-                float(paid_weight_dec),
+                versement.get("client_id"),
                 inventory_id,
             ))
 
@@ -1591,20 +1588,10 @@ class ClientVersementWorkflowMixin:
                         WHEN item_type = 'WEIGHT' THEN GREATEST(0, remaining_weight - %s)
                         ELSE remaining_weight
                     END,
-                    status = CASE
-                        WHEN item_type = 'WEIGHT' AND GREATEST(0, remaining_weight - %s) <= 0.005
-                            THEN 'Sold'
-                        ELSE 'Partially_Sold'
-                    END,
-                    reserved_for_client_id = IF(
-                        item_type = 'WEIGHT' AND GREATEST(0, remaining_weight - %s) <= 0.005,
-                        NULL,
-                        COALESCE(reserved_for_client_id, %s)
-                    )
+                    status = 'Partially_Sold',
+                    reserved_for_client_id = COALESCE(reserved_for_client_id, %s)
                 WHERE id = %s
             """, (
-                paid_weight_to_reserve,
-                paid_weight_to_reserve,
                 paid_weight_to_reserve,
                 client_id,
                 inventory_id,

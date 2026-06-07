@@ -495,6 +495,38 @@ class SaleWriter:
                         updated_at = NOW()
                     WHERE id = %s
                 """, (sale_item_id, item.get("id")))
+                cursor.execute("""
+                    UPDATE Inventory
+                    SET remaining_quantity = CASE
+                            WHEN item_type = 'PIECE' THEN GREATEST(0, COALESCE(remaining_quantity, 0) - 1)
+                            ELSE remaining_quantity
+                        END,
+                        status = CASE
+                            WHEN item_type = 'WEIGHT' AND COALESCE(remaining_weight, 0) <= 0.005
+                                THEN 'Sold'
+                            WHEN item_type = 'PIECE' AND GREATEST(0, COALESCE(remaining_quantity, 0) - 1) <= 0
+                                THEN 'Sold'
+                            ELSE 'Partially_Sold'
+                        END,
+                        sold_at = CASE
+                            WHEN (
+                                (item_type = 'WEIGHT' AND COALESCE(remaining_weight, 0) <= 0.005)
+                                OR (item_type = 'PIECE' AND GREATEST(0, COALESCE(remaining_quantity, 0) - 1) <= 0)
+                            )
+                                THEN COALESCE(sold_at, NOW())
+                            ELSE sold_at
+                        END,
+                        sold_price = CASE
+                            WHEN (
+                                (item_type = 'WEIGHT' AND COALESCE(remaining_weight, 0) <= 0.005)
+                                OR (item_type = 'PIECE' AND GREATEST(0, COALESCE(remaining_quantity, 0) - 1) <= 0)
+                            )
+                                THEN COALESCE(sold_price, %s)
+                            ELSE sold_price
+                        END,
+                        reserved_for_client_id = NULL
+                    WHERE id = %s
+                """, (item_amount, inventory_id))
 
             cursor.execute("""
                 UPDATE ClientVersements

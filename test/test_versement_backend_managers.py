@@ -73,6 +73,45 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertNotIn("INSERT INTO ClientPayments", queries)
         self.assertEqual(conn.commits, 1)
 
+    def test_product_versement_item_reserves_inventory_without_sold_status(self):
+        cursor = ScriptedCursor(
+            responses=[
+                [],
+                {"versement_sequence": 5},
+            ],
+            lastrowid=41,
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        versement_id = manager.create_versement(
+            client_id=9,
+            versement_type="VERSEMENT_PRODUIT",
+            total_amount=1000,
+            total_weight=5,
+            items=[{
+                "inventory_id": 1200,
+                "item_kind": "WEIGHT",
+                "description": "Ring",
+                "total_amount": 1000,
+                "total_weight": 5,
+                "paid_weight": 5,
+            }],
+            initial_payment_amount=0,
+        )
+
+        inventory_query, inventory_params = next(
+            (query, params)
+            for query, params in cursor.executed
+            if "UPDATE Inventory" in query
+        )
+        self.assertEqual(versement_id, 41)
+        self.assertIn("status = 'Partially_Sold'", inventory_query)
+        self.assertNotIn("THEN 'Sold'", inventory_query)
+        self.assertIn("reserved_for_client_id = COALESCE(reserved_for_client_id, %s)", inventory_query)
+        self.assertEqual(inventory_params, (5.0, 9, 1200))
+        self.assertEqual(conn.commits, 1)
+
     def test_create_free_versement_creates_top_level_document_and_internal_payment(self):
         cursor = ScriptedCursor(
             responses=[
@@ -119,6 +158,43 @@ class VersementBackendManagerTests(unittest.TestCase):
             if "INSERT INTO ClientVersementPayments" in query
         )
         self.assertEqual(payment_insert_params[2], 750.0)
+        self.assertEqual(conn.commits, 1)
+
+    def test_later_product_versement_payment_keeps_inventory_partially_sold_until_facture(self):
+        cursor = ScriptedCursor(
+            responses=[{
+                "id": 41,
+                "client_id": 9,
+                "versement_type": "VERSEMENT_PRODUIT",
+                "status": "OPEN",
+                "total_amount": 1000,
+                "paid_amount": 500,
+                "total_weight": 5,
+                "paid_weight": 2.5,
+            }],
+            lastrowid=77,
+        )
+        conn = FakeConnection(cursor)
+        manager = ClientPaymentManager(FakeDB(conn))
+
+        payment_id = manager.add_versement_payment(
+            41,
+            500,
+            paid_weight=2.5,
+            inventory_id=1200,
+            user_id=4,
+        )
+
+        inventory_query, inventory_params = next(
+            (query, params)
+            for query, params in cursor.executed
+            if "UPDATE Inventory" in query
+        )
+        self.assertEqual(payment_id, 77)
+        self.assertIn("status = 'Partially_Sold'", inventory_query)
+        self.assertNotIn("THEN 'Sold'", inventory_query)
+        self.assertIn("reserved_for_client_id = COALESCE(reserved_for_client_id, %s)", inventory_query)
+        self.assertEqual(inventory_params, (2.5, 9, 1200))
         self.assertEqual(conn.commits, 1)
 
     def test_later_payment_goes_inside_same_versement_without_new_document_number(self):
@@ -1116,6 +1192,14 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertIn("ClientFactureDocumentSequence", queries)
         self.assertNotIn("ClientVersementDocumentSequence", queries)
         self.assertNotIn("ClientVersementReceiptSequence", queries)
+        inventory_query, inventory_params = next(
+            (query, params)
+            for query, params in cursor.executed
+            if "UPDATE Inventory" in query
+        )
+        self.assertIn("THEN 'Sold'", inventory_query)
+        self.assertIn("reserved_for_client_id = NULL", inventory_query)
+        self.assertEqual(inventory_params, (1000.0, 3))
         self.assertEqual(conn.commits, 1)
 
     def test_completed_versement_reuses_existing_source_facture(self):
