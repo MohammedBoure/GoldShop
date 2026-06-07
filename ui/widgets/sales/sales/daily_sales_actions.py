@@ -604,7 +604,19 @@ class DailySalesActions:
             rows = self._normal_sale_activity_rows(rows)
             if client_filter:
                 needle = client_filter.lower()
-                rows = [row for row in rows if needle in str(row.get('client_name') or 'Passager').lower()]
+                search_fields = (
+                    "client_name",
+                    "document_number",
+                    "display_number",
+                    "receipt_number",
+                    "operation_number",
+                    "facture_number",
+                    "versement_number",
+                )
+                rows = [
+                    row for row in rows
+                    if any(needle in str(row.get(field) or "").lower() for field in search_fields)
+                ]
             return rows[offset:offset + limit]
 
         client_clause = ""
@@ -909,7 +921,19 @@ class DailySalesActions:
             rows = self._normal_sale_activity_rows(rows)
             if client_filter:
                 needle = client_filter.lower()
-                rows = [row for row in rows if needle in str(row.get('client_name') or 'Passager').lower()]
+                search_fields = (
+                    "client_name",
+                    "document_number",
+                    "display_number",
+                    "receipt_number",
+                    "operation_number",
+                    "facture_number",
+                    "versement_number",
+                )
+                rows = [
+                    row for row in rows
+                    if any(needle in str(row.get(field) or "").lower() for field in search_fields)
+                ]
             return rows[offset:offset + limit]
 
         for sale in sales:

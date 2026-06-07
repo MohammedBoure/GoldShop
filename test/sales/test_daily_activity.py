@@ -320,6 +320,95 @@ class DailySalesActivityTests(unittest.TestCase):
         )
         self.assertEqual(rows, [{"id": 2, "client_name": "Aya Ben"}])
 
+    def test_fallback_activity_search_matches_official_document_numbers(self):
+        sales = SimpleNamespace(
+            db=None,
+            get_all_sales=Mock(return_value=[
+                {"id": 1, "client_name": "Lina", "document_number": "F-000101"},
+                {"id": 2, "client_name": "Nadia", "display_number": "V-000041"},
+                {"id": 3, "client_name": "Samir", "receipt_number": "V-000044"},
+            ]),
+        )
+        actions = DailySalesActions()
+        actions.manager = SimpleNamespace(sales=sales, db=None)
+
+        facture_rows = actions._fetch_sales_activity(
+            "2026-05-01 07:00:00",
+            "2026-05-24 20:00:00",
+            client_filter="F-000101",
+            limit=10,
+            offset=0,
+        )
+        versement_rows = actions._fetch_sales_activity(
+            "2026-05-01 07:00:00",
+            "2026-05-24 20:00:00",
+            client_filter="V-000041",
+            limit=10,
+            offset=0,
+        )
+
+        self.assertEqual([row["id"] for row in facture_rows], [1])
+        self.assertEqual([row["id"] for row in versement_rows], [2])
+
+    def test_sql_activity_search_preserves_facture_and_versement_numbers(self):
+        cursor = ScriptedCursor(
+            responses=[
+                [{
+                    "id": 101,
+                    "source_id": 101,
+                    "sale_id": 101,
+                    "client_name": "Lina",
+                    "activity_document_type": "FACTURE",
+                    "document_type": "FACTURE",
+                    "document_number": "F-000101",
+                    "activity_date": "2026-06-07 10:00:00",
+                    "sale_date": "2026-06-07 10:00:00",
+                    "paid_amount": 15000,
+                    "remaining_weight": 0,
+                }],
+                [{
+                    "id": 41,
+                    "source_id": 41,
+                    "versement_id": 41,
+                    "client_name": "Nadia",
+                    "activity_document_type": "VERSEMENT",
+                    "document_type": "VERSEMENT",
+                    "versement_type": "VERSEMENT_PRODUIT",
+                    "document_number": "V-000041",
+                    "document_sequence": 41,
+                    "activity_date": "2026-06-07 11:00:00",
+                    "sale_date": "2026-06-07 11:00:00",
+                    "paid_amount": 20000,
+                    "paid_weight": 2,
+                    "remaining_amount": 30000,
+                    "remaining_weight": 3,
+                }],
+            ]
+        )
+        actions = DailySalesActions()
+        actions.manager = SimpleNamespace(sales=SimpleNamespace(db=FakeDB(FakeConnection(cursor))))
+
+        facture_rows = actions._fetch_sales_activity(
+            "2026-06-07 00:00:00",
+            "2026-06-07 23:59:59",
+            client_filter="F-000101",
+            limit=51,
+            offset=0,
+        )
+        versement_rows = actions._fetch_sales_activity(
+            "2026-06-07 00:00:00",
+            "2026-06-07 23:59:59",
+            client_filter="V-000041",
+            limit=51,
+            offset=0,
+        )
+
+        self.assertEqual(facture_rows[0]["display_number"], "F-000101")
+        self.assertEqual(versement_rows[0]["display_number"], "V-000041")
+        self.assertTrue(versement_rows[0]["has_product_versement"])
+        self.assertEqual(cursor.executed[0][1][-6:], ("%F-000101%", "%F-000101%", "%F-000101%", "%F-000101%", 51, 0))
+        self.assertEqual(cursor.executed[1][1][-6:], ("%V-000041%", "%V-000041%", "%V-000041%", "%V-000041%", 51, 0))
+
     def test_fallback_activity_rows_exclude_legacy_credit_sources(self):
         sales = SimpleNamespace(
             db=None,
@@ -578,6 +667,80 @@ class DailySalesActivityTests(unittest.TestCase):
         self.assertEqual(view.loaded_sales_count, 2)
         self.assertEqual(view.loaded_sales_page_sizes, [2])
         self.assertTrue(view.has_next_sales_page)
+
+    def test_lazy_search_reset_restarts_offset_and_discards_previous_batches(self):
+        class Value:
+            def toString(self, _format):
+                return "2026-05-01 00:00:00"
+
+        class Text:
+            def __init__(self):
+                self.value = ""
+
+            def text(self):
+                return self.value
+
+        class Table:
+            def __init__(self):
+                self.rows = 0
+
+            def setUpdatesEnabled(self, _enabled):
+                pass
+
+            def setRowCount(self, rows):
+                self.rows = rows
+
+            def setRowHeight(self, _row, _height):
+                pass
+
+            def scrollToTop(self):
+                pass
+
+        class Label:
+            def setText(self, text):
+                self.value = text
+
+        rendered = []
+
+        def fetch_page(**kwargs):
+            if kwargs["client_filter"] == "F-000010":
+                return [{"id": 10, "document_number": "F-000010"}]
+            if kwargs["offset"] == 0:
+                return [{"id": 5}, {"id": 4}, {"id": 3}]
+            if kwargs["offset"] == 2:
+                return [{"id": 3}, {"id": 2}]
+            return []
+
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.is_loading_sales = False
+        view.current_page = 0
+        view.page_size = 2
+        view.has_next_sales_page = True
+        view.period_start = Value()
+        view.period_end = Value()
+        view.search_client = Text()
+        view.lbl_results = Label()
+        view.btn_previous_page = Mock()
+        view.btn_next_page = Mock()
+        view.table = Table()
+        view.loaded_sales_count = 0
+        view.loaded_sales_page_sizes = []
+        view._fetch_sales_activity = Mock(side_effect=fetch_page)
+        view._fill_row = Mock(side_effect=lambda row, sale, _client: rendered.append((row, sale["id"])))
+
+        DailySalesActions.load_sales(view)
+        DailySalesActions.load_next_sales_page(view)
+        view.search_client.value = "F-000010"
+        DailySalesActions.load_sales(view, reset=True)
+
+        self.assertEqual([call.kwargs["offset"] for call in view._fetch_sales_activity.call_args_list], [0, 2, 0])
+        self.assertEqual([call.kwargs["client_filter"] for call in view._fetch_sales_activity.call_args_list], ["", "", "F-000010"])
+        self.assertEqual(rendered, [(0, 5), (1, 4), (2, 3), (3, 2), (0, 10)])
+        self.assertEqual(view.loaded_sales_count, 1)
+        self.assertEqual(view.loaded_sales_page_sizes, [1])
+        self.assertEqual(view.current_page, 0)
+        self.assertEqual(view.table.rows, 1)
+        self.assertFalse(view.has_next_sales_page)
 
     def test_previous_page_removes_last_lazy_loaded_batch(self):
         actions = SimpleNamespace(

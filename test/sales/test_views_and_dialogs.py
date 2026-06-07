@@ -11,7 +11,16 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QDateTime, Qt
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QAbstractItemView, QDialog, QMessageBox, QPushButton, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QAbstractItemView,
+    QDialog,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QWidget,
+)
 
 try:
     import qtawesome  # noqa: F401
@@ -206,6 +215,33 @@ class DailySalesUIBehaviorTests(QtWidgetTestCase):
         self.assertFalse(hasattr(view, "btn_next_page"))
         self.assertTrue(hasattr(view, "btn_direct_pdf_print"))
         self.assertTrue(view.btn_direct_pdf_print.isCheckable())
+
+    def test_document_filter_and_search_controls_reload_first_page(self):
+        class View(QDialog, DailySalesUI):
+            def __init__(self):
+                super().__init__()
+                self.load_calls = []
+
+            def load_sales(self, reset=True):
+                self.load_calls.append(reset)
+
+            def _on_row_double_clicked(self, *_args):
+                pass
+
+            def show_virtual_keyboard(self):
+                pass
+
+        view = View()
+        self.addCleanup(view.deleteLater)
+
+        view.init_ui()
+        filters = [view.combo_document_filter.itemData(index) for index in range(view.combo_document_filter.count())]
+        view.combo_document_filter.setCurrentIndex(filters.index("FACTURE"))
+        view.search_client.setText("F-000042")
+        view.search_client.returnPressed.emit()
+
+        self.assertEqual(filters, ["ALL", "FACTURE", "VERSEMENT_PRODUIT", "VERSEMENT_LIBRE", "CREDIT_CLIENT"])
+        self.assertEqual(view.load_calls, [True, True])
 
 
 class DailySalesDialogBehaviorTests(QtWidgetTestCase):
@@ -683,6 +719,185 @@ class DailySalesDialogBehaviorTests(QtWidgetTestCase):
         self.assertIn("Imprimer Bon de Versement", versement_tooltips)
         self.assertIn("Annuler / corriger un paiement du versement", versement_tooltips)
         self.assertFalse(any("Imprimer Facture" in tooltip for tooltip in versement_tooltips))
+
+    def test_daily_sales_fill_row_renders_facture_and_versement_documents(self):
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.table = QTableWidget(0, 10)
+        self.addCleanup(view.table.deleteLater)
+        view.print_sale = MagicMock()
+        view.print_versement_receipt = MagicMock()
+        view.show_payment_history = MagicMock()
+        view.show_versement_history = MagicMock()
+        view.show_free_versement_history = MagicMock()
+        view._print_versement_action_receipt = MagicMock()
+        view.show_versement_reversal_action = MagicMock()
+        view.withdraw_free_versement = MagicMock()
+        view.retour_sale = MagicMock()
+        view.manager = SimpleNamespace(
+            client_payments=SimpleNamespace(reverse_versement_payment=MagicMock())
+        )
+        view.table.setRowCount(3)
+        sale_date = datetime.datetime(2026, 6, 7, 9, 30)
+        rows = [
+            {
+                "id": 101,
+                "activity_document_type": "FACTURE",
+                "document_type": "FACTURE",
+                "document_number": "F-000101",
+                "client_id": 8,
+                "sale_date": sale_date,
+                "total_amount": 10000,
+                "final_amount": 9000,
+                "paid_amount": 9000,
+                "remaining_weight": 0,
+            },
+            {
+                "id": 41,
+                "source_id": 41,
+                "versement_id": 41,
+                "activity_document_type": "VERSEMENT",
+                "document_type": "VERSEMENT",
+                "document_number": "V-000041",
+                "versement_type": "VERSEMENT_PRODUIT",
+                "client_id": 8,
+                "sale_date": sale_date,
+                "total_amount": 50000,
+                "final_amount": 50000,
+                "paid_amount": 20000,
+                "remaining_amount": 30000,
+                "remaining_weight": 3,
+            },
+            {
+                "id": 44,
+                "source_id": 44,
+                "versement_id": 44,
+                "activity_document_type": "VERSEMENT",
+                "document_type": "VERSEMENT",
+                "document_number": "V-000044",
+                "versement_type": "VERSEMENT_LIBRE",
+                "client_id": 8,
+                "sale_date": sale_date,
+                "total_amount": 7000,
+                "final_amount": 7000,
+                "paid_amount": 7000,
+                "remaining_amount": 2500,
+                "used_amount": 4500,
+                "remaining_weight": 0,
+            },
+        ]
+
+        for row_index, row in enumerate(rows):
+            DailySalesActions._fill_row(view, row_index, row, "Aya")
+
+        self.assertEqual(view.table.item(0, 0).text(), "F-000101\nFacture")
+        self.assertIn("Totalit", view.table.item(0, 7).text())
+        self.assertEqual(view.table.item(1, 0).text(), "V-000041\nVersement produit")
+        self.assertIn("Pay", view.table.item(1, 7).text())
+        self.assertEqual(view.table.item(1, 8).text(), "3.000 g")
+        self.assertEqual(view.table.item(2, 0).text(), "V-000044\nVersement libre")
+        self.assertIn("Solde libre", view.table.item(2, 8).text())
+
+        facture_tooltips = [button.toolTip() for button in view.table.cellWidget(0, 9).findChildren(QPushButton)]
+        product_tooltips = [button.toolTip() for button in view.table.cellWidget(1, 9).findChildren(QPushButton)]
+        free_tooltips = [button.toolTip() for button in view.table.cellWidget(2, 9).findChildren(QPushButton)]
+        self.assertIn("Imprimer Facture (A4/A5)", facture_tooltips)
+        self.assertIn("Details du versement et de ses paiements", product_tooltips)
+        self.assertIn("Annuler / corriger un paiement du versement", product_tooltips)
+        self.assertIn("Retirer / restituer ce versement libre", free_tooltips)
+
+    def test_daily_sales_row_double_click_routes_to_document_details(self):
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.table = QTableWidget(3, 10)
+        self.addCleanup(view.table.deleteLater)
+        view._show_sale_details = MagicMock()
+        view.show_versement_history = MagicMock()
+        view.show_free_versement_history = MagicMock()
+
+        facture_item = QTableWidgetItem("F-000101")
+        facture_item.setData(Qt.UserRole, 101)
+        facture_item.setData(Qt.UserRole + 1, "FACTURE")
+        view.table.setItem(0, 0, facture_item)
+        versement_item = QTableWidgetItem("V-000041")
+        versement_item.setData(Qt.UserRole, 41)
+        versement_item.setData(Qt.UserRole + 1, "VERSEMENT")
+        versement_item.setData(Qt.UserRole + 3, 41)
+        view.table.setItem(1, 0, versement_item)
+        free_item = QTableWidgetItem("V-000044")
+        free_item.setData(Qt.UserRole, 44)
+        free_item.setData(Qt.UserRole + 1, "VERSEMENT_LIBRE")
+        free_item.setData(Qt.UserRole + 2, 8)
+        view.table.setItem(2, 0, free_item)
+
+        DailySalesActions._on_row_double_clicked(view, 0, 0)
+        DailySalesActions._on_row_double_clicked(view, 1, 0)
+        DailySalesActions._on_row_double_clicked(view, 2, 0)
+        DailySalesActions._on_row_double_clicked(view, 0, 9)
+
+        view._show_sale_details.assert_called_once_with(101)
+        view.show_versement_history.assert_called_once_with(41)
+        view.show_free_versement_history.assert_called_once_with(8)
+
+    def test_daily_sales_direct_actions_block_without_permissions(self):
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.manager = SimpleNamespace(
+            client_payments=SimpleNamespace(reverse_versement_payment=MagicMock()),
+            sales=SimpleNamespace(get_versement_details=MagicMock()),
+        )
+        view.has_permission = lambda _key: False
+
+        with (
+            patch("ui.widgets.sales.sales.daily_sales_actions.PaymentHistoryDialog") as history_dialog,
+            patch("ui.widgets.sales.sales.daily_sales_actions.QMessageBox.warning") as warning,
+        ):
+            DailySalesActions.show_payment_history(view, 101)
+            DailySalesActions.show_versement_history(view, 41)
+            DailySalesActions.show_free_versement_history(view, 8)
+            DailySalesActions.show_versement_reversal_action(view, 41)
+            DailySalesActions.print_versement_document_receipt(view, 41)
+
+        self.assertEqual(warning.call_count, 5)
+        history_dialog.assert_not_called()
+        view.manager.sales.get_versement_details.assert_not_called()
+
+    def test_daily_sales_versement_buttons_disable_each_denied_permission(self):
+        sale = {
+            "id": 44,
+            "source_id": 44,
+            "versement_id": 44,
+            "activity_document_type": "VERSEMENT",
+            "document_type": "VERSEMENT",
+            "versement_type": "VERSEMENT_LIBRE",
+            "client_id": 8,
+            "remaining_amount": 2500,
+            "paid_amount": 7000,
+        }
+        view = type("DailySalesViewDouble", (DailySalesActions,), {})()
+        view.manager = SimpleNamespace(
+            client_payments=SimpleNamespace(reverse_versement_payment=MagicMock())
+        )
+        view.has_permission = lambda key: key == PERM_VERSEMENT_VIEW
+        view.show_versement_history = MagicMock()
+        view._print_versement_action_receipt = MagicMock()
+        view.show_versement_reversal_action = MagicMock()
+        view.withdraw_free_versement = MagicMock()
+
+        widget = DailySalesActions._build_action_buttons(view, sale)
+        self.addCleanup(widget.deleteLater)
+        buttons = {button.property("permission_key"): button for button in widget.findChildren(QPushButton)}
+
+        self.assertTrue(buttons[PERM_VERSEMENT_VIEW].isEnabled())
+        self.assertFalse(buttons[PERM_VERSEMENT_PRINT].isEnabled())
+        self.assertFalse(buttons[PERM_VERSEMENT_REVERSE_PAYMENT].isEnabled())
+        self.assertFalse(buttons[PERM_VERSEMENT_WITHDRAW_FREE].isEnabled())
+        self.assertIn("Acces refuse", buttons[PERM_VERSEMENT_PRINT].toolTip())
+        buttons[PERM_VERSEMENT_VIEW].click()
+        buttons[PERM_VERSEMENT_PRINT].click()
+        buttons[PERM_VERSEMENT_REVERSE_PAYMENT].click()
+        buttons[PERM_VERSEMENT_WITHDRAW_FREE].click()
+        view.show_versement_history.assert_called_once_with(44)
+        view._print_versement_action_receipt.assert_not_called()
+        view.show_versement_reversal_action.assert_not_called()
+        view.withdraw_free_versement.assert_not_called()
 
     def test_daily_sales_reversal_action_opens_payment_history_reversal_flow(self):
         view = type("DailySalesViewDouble", (DailySalesActions,), {})()
@@ -1270,6 +1485,71 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.assertIn("total 25,000.00 DA / 0.598 g", dialog.payments_title.text())
         self.assertFalse(dialog.lbl_empty.isVisible())
 
+    def test_facture_from_versement_history_filters_and_shows_all_product_payments(self):
+        details = {
+            "id": 332,
+            "client_name": "Aya",
+            "document_number": "F-000012",
+            "source_versement_id": 5,
+            "final_amount": 35000,
+            "paid_amount": 35000,
+            "remaining_amount": 0,
+            "remaining_weight": 0,
+            "payment_status": "Paid",
+            "payments_history": [
+                {
+                    "id": 16,
+                    "operation_number": "V-000005",
+                    "payment_document_type": "PAIEMENT_VERSEMENT",
+                    "payment_date": datetime.datetime(2026, 6, 7, 11, 59),
+                    "amount": 20000,
+                    "amount_base": 20000,
+                    "paid_weight": 2.0,
+                    "metal_rate_reference": 10000,
+                    "note": "Paiement initial",
+                },
+                {
+                    "id": 17,
+                    "operation_number": "V-000005",
+                    "document_type": "VERSEMENT_PRODUIT",
+                    "payment_type": "PAIEMENT_FACTURE",
+                    "payment_date": datetime.datetime(2026, 6, 8, 9, 30),
+                    "amount": 15000,
+                    "weight": 1.25,
+                    "note": "Solde",
+                },
+                {
+                    "id": 18,
+                    "document_type": "VERSEMENT_LIBRE",
+                    "payment_type": "VERSEMENT_LIBRE",
+                    "amount": 5000,
+                },
+                {
+                    "id": 19,
+                    "document_type": "CREDIT_CLIENT",
+                    "payment_type": "LEGACY_CLIENT_CREDIT",
+                    "amount": 3000,
+                },
+            ],
+        }
+        manager = SimpleNamespace(sales=SimpleNamespace(get_sale_details=MagicMock(return_value=details)))
+
+        dialog = PaymentHistoryDialog(332, manager)
+        self.addCleanup(dialog.close)
+
+        self.assertEqual(dialog.table.rowCount(), 2)
+        self.assertEqual(dialog.table.item(0, 0).text(), "V-000005\nPaiement #16")
+        self.assertEqual(dialog.table.item(0, 2).text(), "Paiement du versement")
+        self.assertEqual(dialog.table.item(0, 4).text(), "2.000 g")
+        self.assertEqual(dialog.table.item(0, 5).text(), "10,000.00 DA/g")
+        self.assertEqual(dialog.table.item(1, 0).text(), "V-000005\nPaiement #17")
+        self.assertEqual(dialog.table.item(1, 2).text(), "Versement sur produit")
+        self.assertEqual(dialog.table.item(1, 4).text(), "1.250 g")
+        self.assertEqual(dialog.table.item(1, 5).text(), "12,000.00 DA/g")
+        self.assertIn("total 35,000.00 DA / 3.250 g", dialog.payments_title.text())
+        self.assertTrue(dialog.btn_print.isEnabled())
+        self.assertFalse(dialog.btn_add_versement.isEnabled())
+
     def test_missing_sale_details_opens_empty_history_instead_of_crashing(self):
         manager = SimpleNamespace(sales=SimpleNamespace(get_sale_details=lambda _sale_id: None))
 
@@ -1664,6 +1944,61 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.assertEqual(dialog.btn_reverse_payment.property("permission_key"), PERM_VERSEMENT_REVERSE_PAYMENT)
         self.assertEqual(dialog.btn_settle_versement.property("permission_key"), PERM_VERSEMENT_REGULARISE_FACTURE)
         self.assertEqual(dialog.btn_create_facture.property("permission_key"), PERM_VERSEMENT_CREATE_FACTURE)
+
+    def test_payment_history_versement_actions_respect_parent_permissions(self):
+        class PermissionParent(QWidget):
+            def has_permission(self, _key):
+                return False
+
+        payment = {
+            "id": 77,
+            "payment_document_type": "PAIEMENT_VERSEMENT",
+            "amount_base": 12500,
+            "paid_weight": 2.5,
+            "source_type": "CASH",
+            "payment_method": "CASH",
+        }
+        details = {
+            "id": 41,
+            "client_id": 8,
+            "client_name": "Aya",
+            "document_number": "V-000041",
+            "versement_type": "VERSEMENT_PRODUIT",
+            "status": "PAID",
+            "total_amount": 12500,
+            "paid_amount": 12500,
+            "remaining_amount": 0,
+            "total_weight": 2.5,
+            "paid_weight": 2.5,
+            "remaining_weight": 0,
+            "payments_history": [payment],
+        }
+        parent = PermissionParent()
+        self.addCleanup(parent.deleteLater)
+        manager = SimpleNamespace(
+            sales=SimpleNamespace(get_versement_details=MagicMock(return_value=details)),
+            client_payments=SimpleNamespace(reverse_versement_payment=MagicMock()),
+        )
+
+        dialog = PaymentHistoryDialog(None, manager, parent=parent, versement_id=41)
+        self.addCleanup(dialog.close)
+
+        self.assertFalse(dialog.btn_add_versement.isEnabled())
+        self.assertFalse(dialog.btn_print.isEnabled())
+        self.assertFalse(dialog.btn_reverse_payment.isEnabled())
+        self.assertFalse(dialog.btn_create_facture.isVisible())
+        with (
+            patch("ui.widgets.sales.sales.payment_history_dialog.QMessageBox.warning") as warning,
+            patch("ui.widgets.sales.sales.payment_history_dialog.VersementPaymentReversalDialog") as reversal_dialog,
+        ):
+            dialog._open_add_versement_dialog()
+            dialog.print_receipt_via_parent()
+            dialog._create_facture_from_versement()
+            dialog._open_reverse_versement_payment_dialog()
+
+        self.assertEqual(warning.call_count, 4)
+        reversal_dialog.assert_not_called()
+        manager.client_payments.reverse_versement_payment.assert_not_called()
 
     def test_final_internal_versement_payment_offers_facture_creation(self):
         from database.system_logger import active_user_id
