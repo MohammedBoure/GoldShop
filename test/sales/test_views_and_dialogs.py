@@ -1234,6 +1234,42 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.assertEqual(dialog.table.item(0, 1).text(), "2026-05-24 13:15")
         self.assertIn("Vente #00321", dialog.windowTitle())
 
+    def test_facture_from_product_versement_displays_source_payments(self):
+        payment = {
+            "id": 16,
+            "operation_number": "V-000006",
+            "payment_document_type": "PAIEMENT_VERSEMENT",
+            "payment_date": datetime.datetime(2026, 6, 7, 11, 59),
+            "amount": 25000,
+            "amount_base": 25000,
+            "paid_weight": 0.598,
+            "metal_rate_reference": 41806.02,
+            "note": "Creer un versement #5",
+        }
+        details = {
+            "id": 332,
+            "client_name": "Aya",
+            "document_number": "F-000012",
+            "source_versement_id": 5,
+            "final_amount": 58910.38,
+            "paid_amount": 58910.38,
+            "remaining_amount": 0,
+            "remaining_weight": 0,
+            "payment_status": "Paid",
+            "payments_history": [payment],
+        }
+        manager = SimpleNamespace(sales=SimpleNamespace(get_sale_details=MagicMock(return_value=details)))
+
+        dialog = PaymentHistoryDialog(332, manager)
+        self.addCleanup(dialog.close)
+
+        self.assertEqual(dialog.table.rowCount(), 1)
+        self.assertEqual(dialog.table.item(0, 0).text(), "V-000006\nPaiement #16")
+        self.assertEqual(dialog.table.item(0, 2).text(), "Paiement du versement")
+        self.assertEqual(dialog.table.item(0, 4).text(), "0.598 g")
+        self.assertIn("total 25,000.00 DA / 0.598 g", dialog.payments_title.text())
+        self.assertFalse(dialog.lbl_empty.isVisible())
+
     def test_missing_sale_details_opens_empty_history_instead_of_crashing(self):
         manager = SimpleNamespace(sales=SimpleNamespace(get_sale_details=lambda _sale_id: None))
 

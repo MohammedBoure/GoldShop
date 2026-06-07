@@ -160,6 +160,41 @@ class SaleReader:
                 """, (sale_id,))
                 sale['payments_history'] = self._normalize_operation_numbers(cursor.fetchall())
 
+                source_versement_id = sale.get("source_versement_id")
+                if source_versement_id:
+                    cursor.execute("""
+                        SELECT
+                            cvp.id,
+                            cvp.versement_id,
+                            v.versement_number AS operation_number,
+                            v.versement_number AS receipt_number,
+                            'VERSEMENT' AS document_type,
+                            'PAIEMENT_VERSEMENT' AS payment_document_type,
+                            cvp.payment_date,
+                            COALESCE(cvp.amount_base, cvp.amount, 0) AS amount,
+                            cvp.amount_base,
+                            cvp.amount AS native_amount,
+                            cvp.currency_id,
+                            cvp.payment_method,
+                            cvp.source_type,
+                            cvp.paid_weight,
+                            cvp.paid_weight AS weight,
+                            cvp.metal_rate_reference,
+                            cvp.notes AS note,
+                            cvp.notes,
+                            cvp.money_transaction_id,
+                            mt.id AS cash_transaction_id,
+                            mt.transaction_type AS cash_transaction_type
+                        FROM ClientVersementPayments cvp
+                        JOIN ClientVersements v ON v.id = cvp.versement_id
+                        LEFT JOIN MoneyTransactions mt ON mt.id = cvp.money_transaction_id
+                        WHERE cvp.versement_id = %s
+                        ORDER BY cvp.payment_date ASC, cvp.id ASC
+                    """, (source_versement_id,))
+                    source_payments = cursor.fetchall() or []
+                    sale["payments_history"].extend(source_payments)
+                    sale["source_versement_payments_history"] = source_payments
+
                 return sale
         except Exception as e:
             logger.error(f"Erreur get_sale_details: {e}")

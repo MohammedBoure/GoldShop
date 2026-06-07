@@ -322,6 +322,38 @@ class SaleReaderTests(unittest.TestCase):
         self.assertEqual(sale["items"][0]["inventory_id"], 12)
         self.assertEqual(sale["payments_history"][0]["operation_number"], "VRS-000027")
 
+    def test_sale_details_for_facture_from_versement_includes_source_payments(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {"id": 332, "client_name": "Aya", "source_versement_id": 5},
+                [{"inventory_id": 12, "item_name": "Chain"}],
+                [],
+                [{
+                    "id": 16,
+                    "versement_id": 5,
+                    "operation_number": "V-000006",
+                    "payment_document_type": "PAIEMENT_VERSEMENT",
+                    "payment_date": "2026-06-07 11:59:37",
+                    "amount": 25000,
+                    "amount_base": 25000,
+                    "paid_weight": 0.598,
+                    "metal_rate_reference": 41806.02,
+                    "note": "Creer un versement #5",
+                }],
+            ]
+        )
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        sale = reader.get_sale_details(332)
+
+        queries = "\n".join(q for q, _ in cursor.executed)
+        self.assertIn("FROM ClientVersementPayments cvp", queries)
+        self.assertEqual(cursor.executed[-1][1], (5,))
+        self.assertEqual(sale["payments_history"][0]["payment_document_type"], "PAIEMENT_VERSEMENT")
+        self.assertEqual(sale["payments_history"][0]["operation_number"], "V-000006")
+        self.assertEqual(sale["payments_history"][0]["paid_weight"], 0.598)
+        self.assertEqual(sale["source_versement_payments_history"][0]["id"], 16)
+
     def test_sale_details_returns_none_if_header_does_not_exist(self):
         reader = SaleReader(FakeDB(FakeConnection(ScriptedCursor(responses=[None]))))
         self.assertIsNone(reader.get_sale_details(8))
