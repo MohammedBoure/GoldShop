@@ -10,7 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QTableWidgetItem
+from PySide6.QtWidgets import QApplication, QTableWidget, QTableWidgetItem, QTabWidget
 
 try:
     import qtawesome  # noqa: F401
@@ -20,7 +20,12 @@ except ModuleNotFoundError:
     sys.modules["qtawesome"] = qtawesome
 
 from test.support import FakeConnection, FakeDB, ScriptedCursor
-from ui.widgets.history.achievements_tab import AchievementsTab
+from ui.widgets.history.achievements_tab import (
+    AchievementsTab,
+    SaleDetailsDialog,
+    _payment_amount_text,
+    _versement_type_label,
+)
 from ui.widgets.history.global_history_view import GlobalHistoryView
 from ui.widgets.history.sales_history import SalesHistoryTab
 from ui.widgets.history.session_history import SessionHistoryTab
@@ -259,6 +264,72 @@ class SalesHistoryLogicTests(unittest.TestCase):
         self.assertIn("2.500", view.lbl_tot_weight.setText.call_args.args[0])
         self.assertIn("50.00 DA", view.lbl_tot_money.setText.call_args.args[0])
 
+    def test_sales_rows_classify_payment_statuses_and_activity_filters(self):
+        sales = [
+            {
+                "id": 31,
+                "sale_date": "2026-05-20",
+                "client_name": "Paid Client",
+                "final_amount": 100,
+                "total_cost": 60,
+                "paid_amount": 100,
+                "remaining_amount": 0,
+                "payment_status": "Paid",
+            },
+            {
+                "id": 32,
+                "sale_date": "2026-05-20",
+                "client_name": "Partial Client",
+                "final_amount": 100,
+                "total_cost": 60,
+                "paid_amount": 25,
+                "remaining_amount": 75,
+                "payment_status": "Partial",
+            },
+            {
+                "id": 33,
+                "sale_date": "2026-05-20",
+                "client_name": "Unpaid Client",
+                "final_amount": 100,
+                "total_cost": 60,
+                "paid_amount": 0,
+                "remaining_amount": 100,
+                "payment_status": "Unpaid",
+            },
+        ]
+        cursor = ScriptedCursor(
+            responses=[
+                {"w": 0},
+                {"w": 6},
+                [],
+                sales,
+            ]
+        )
+        view = SimpleNamespace(
+            date_from=string_date_widget("2026-05-01"),
+            date_to=string_date_widget("2026-05-31"),
+            inp_search=text_widget(""),
+            manager=SimpleNamespace(db=FakeDB(FakeConnection(cursor))),
+            lbl_tot_weight=MagicMock(),
+            lbl_tot_money=MagicMock(),
+            table_sales=TableStore(columns=8),
+            table_items=TableStore(columns=7),
+            table_payments=TableStore(columns=3),
+        )
+
+        SalesHistoryTab.load_sales(view)
+
+        queries = "\n".join(query for query, _params in cursor.executed)
+        self.assertIn("OR cvp_activity.sale_id IS NOT NULL", queries)
+        self.assertIn("COALESCE(cvp.source_type, '') <> 'CORRECTION'", queries)
+        self.assertIn("COALESCE(cvp.payment_method, '') <> 'REVERSAL'", queries)
+        self.assertEqual(view.table_sales.rowCount(), 3)
+        self.assertEqual(view.table_sales.item(0, 7).text(), "Pay\u00e9")
+        self.assertEqual(view.table_sales.item(1, 7).text(), "Partiel")
+        self.assertEqual(view.table_sales.item(2, 7).text(), "Non Pay\u00e9")
+        self.assertEqual(view.table_sales.item(1, 4).text(), "10.00")
+        self.assertEqual(view.table_sales.item(2, 4).text(), "0.00")
+
     def test_open_specific_sale_expands_date_window_and_selects_matching_row(self):
         row_item = QTableWidgetItem("31")
         row_item.setData(Qt.UserRole, 31)
@@ -336,6 +407,17 @@ class SalesHistoryLogicTests(unittest.TestCase):
 
 
 class AchievementsLogicTests(QtWidgetTestCase):
+    def test_payment_amount_and_type_helpers_classify_history_rows(self):
+        self.assertEqual(_versement_type_label("VERSEMENT_PRODUIT"), "Versement sur produit")
+        self.assertEqual(_versement_type_label("VERSEMENT_LIBRE"), "Versement libre")
+        self.assertEqual(_versement_type_label("CREDIT_CLIENT"), "Cr\u00e9dit client")
+        self.assertEqual(_versement_type_label("CUSTOM_TYPE"), "CUSTOM TYPE")
+
+        self.assertEqual(_payment_amount_text(2.5, "OR", 10000)[0], "2.500g OR (\u2248 25,000.00 DA)")
+        foreign_text, foreign_base = _payment_amount_text(100, "EUR", 150, paid_weight=0.75)
+        self.assertEqual(foreign_text, "100.00 EUR (\u2248 15,000.00 DA) / 0.750 g")
+        self.assertEqual(foreign_base, 15000)
+
     def test_summary_filters_client_and_shows_sales_and_versements_separately(self):
         sale = {
             "id": 21,
@@ -394,6 +476,88 @@ class AchievementsLogicTests(QtWidgetTestCase):
         self.assertIn("500.00 DA", view.lbl_tot_recette.text())
         self.assertIn("70.00 DA", view.lbl_tot_versements.text())
 
+    def test_summary_search_filters_sales_and_versements_by_client_name(self):
+        sales = [
+            {
+                "id": 21,
+                "sale_date": datetime.datetime(2026, 5, 20, 12, 0),
+                "final_amount": 500,
+                "total_cost": 300,
+                "total_weight": 2,
+                "discount": 0,
+                "client_name": "Aya",
+                "username": "Admin",
+            },
+            {
+                "id": 22,
+                "sale_date": datetime.datetime(2026, 5, 20, 12, 30),
+                "final_amount": 900,
+                "total_cost": 600,
+                "total_weight": 4,
+                "discount": 0,
+                "client_name": "Zed",
+                "username": "Admin",
+            },
+        ]
+        versements = [
+            {
+                "date": datetime.datetime(2026, 5, 20, 13, 0),
+                "client": "Aya",
+                "amount": 70,
+                "paid_weight": 0,
+                "type": "VERSEMENT_LIBRE",
+                "notes": "V-000010",
+                "curr_code": "DZD",
+                "rate": 1,
+            },
+            {
+                "date": datetime.datetime(2026, 5, 20, 14, 0),
+                "client": "Zed",
+                "amount": 200,
+                "paid_weight": 0,
+                "type": "VERSEMENT_PRODUIT",
+                "notes": "V-000011",
+                "curr_code": "DZD",
+                "rate": 1,
+            },
+        ]
+        cursor = ScriptedCursor(
+            responses=[
+                {"tot_oc": 0},
+                {"tot_tpe": 0},
+                {"tot_frais": 0},
+                sales,
+                {"s_tpe": 0},
+                [{"amount": 500, "code": "DZD", "exchange_rate": 1}],
+                [{
+                    "inventory_id": 2,
+                    "barcode": "B1",
+                    "product_name": "Ring",
+                    "initial_cost": 250,
+                    "total_cost": 300,
+                    "sold_weight": 2,
+                    "sold_price": 500,
+                    "cost_price": 300,
+                    "category_name": "Rings",
+                }],
+                versements,
+            ]
+        )
+        view = AchievementsTab(SimpleNamespace(db=FakeDB(FakeConnection(cursor))))
+        view.inp_search.blockSignals(True)
+        view.inp_search.setText("aya")
+        view.inp_search.blockSignals(False)
+
+        view.load_data()
+
+        self.assertEqual(view.tree.topLevelItemCount(), 1)
+        self.assertIn("Aya", view.tree.topLevelItem(0).text(0))
+        self.assertNotIn("Zed", view.tree.topLevelItem(0).text(0))
+        self.assertEqual(view.table_versements.rowCount(), 1)
+        self.assertEqual(view.table_versements.item(0, 1).text(), "Aya")
+        self.assertIn("70.00 DA", view.lbl_tot_versements.text())
+        self.assertNotIn("200.00 DA", view.lbl_tot_versements.text())
+
     def test_summary_includes_top_level_versement_payments(self):
         versements = [
             {
@@ -450,6 +614,96 @@ class AchievementsLogicTests(QtWidgetTestCase):
         self.assertEqual(view.table_versements.item(1, 2).text(), "0.00 DA / 1.250 g")
         self.assertIn("125.00 DA", view.lbl_tot_versements.text())
 
+    def test_summary_classifies_history_rows_and_keeps_linked_references_visible(self):
+        versements = [
+            {
+                "date": datetime.datetime(2026, 5, 20, 15, 0),
+                "client": "Aya",
+                "amount": 30000,
+                "paid_weight": 1.5,
+                "type": "VERSEMENT_PRODUIT",
+                "notes": "V-000041 | Facture F-000006 | paiement final",
+                "curr_code": "DZD",
+                "rate": 1,
+            },
+            {
+                "date": datetime.datetime(2026, 5, 20, 14, 0),
+                "client": "Aya",
+                "amount": 5000,
+                "paid_weight": 0,
+                "type": "VERSEMENT_LIBRE",
+                "notes": "V-000040 | acompte libre",
+                "curr_code": "DZD",
+                "rate": 1,
+            },
+            {
+                "date": datetime.datetime(2026, 5, 20, 13, 0),
+                "client": "Aya",
+                "amount": 2500,
+                "paid_weight": 0,
+                "type": "CREDIT_CLIENT",
+                "notes": "CC-000003",
+                "curr_code": "DZD",
+                "rate": 1,
+            },
+        ]
+        cursor = ScriptedCursor(
+            responses=[
+                {"tot_oc": 0},
+                {"tot_tpe": 0},
+                {"tot_frais": 0},
+                [],
+                versements,
+            ]
+        )
+        view = AchievementsTab(SimpleNamespace(db=FakeDB(FakeConnection(cursor))))
+
+        view.load_data()
+
+        self.assertEqual(view.table_versements.rowCount(), 3)
+        self.assertEqual(view.table_versements.item(0, 3).text(), "Versement sur produit")
+        self.assertEqual(view.table_versements.item(1, 3).text(), "Versement libre")
+        self.assertEqual(view.table_versements.item(2, 3).text(), "Cr\u00e9dit client")
+        self.assertEqual(view.table_versements.item(0, 2).text(), "30,000.00 DA / 1.500 g")
+        self.assertIn("V-000041", view.table_versements.item(0, 4).text())
+        self.assertIn("Facture F-000006", view.table_versements.item(0, 4).text())
+        self.assertIn("CC-000003", view.table_versements.item(2, 4).text())
+
+    def test_summary_active_history_query_excludes_cancelled_and_reversed_versements(self):
+        active_row = {
+            "date": datetime.datetime(2026, 5, 20, 15, 0),
+            "client": "Aya",
+            "amount": 30000,
+            "paid_weight": 1.5,
+            "type": "VERSEMENT_PRODUIT",
+            "notes": "V-000041 | Facture F-000006",
+            "curr_code": "DZD",
+            "rate": 1,
+        }
+
+        def versement_response(query, _params):
+            self.assertIn("COALESCE(v.status, 'OPEN') NOT IN ('CANCELLED', 'ABANDONED')", query)
+            self.assertIn("COALESCE(cvp.source_type, '') <> 'CORRECTION'", query)
+            self.assertIn("COALESCE(cvp.payment_method, '') <> 'REVERSAL'", query)
+            self.assertIn("cvp_reversal.notes LIKE CONCAT('%REVERSAL_OF_CVP:'", query)
+            return [active_row]
+
+        cursor = ScriptedCursor(
+            responses=[
+                {"tot_oc": 0},
+                {"tot_tpe": 0},
+                {"tot_frais": 0},
+                [],
+                versement_response,
+            ]
+        )
+        view = AchievementsTab(SimpleNamespace(db=FakeDB(FakeConnection(cursor))))
+
+        view.load_data()
+
+        self.assertEqual(view.table_versements.rowCount(), 1)
+        self.assertIn("V-000041", view.table_versements.item(0, 4).text())
+
     def test_summary_uses_official_facture_numbers_for_linked_versements(self):
         cursor = ScriptedCursor(
             responses=[
@@ -471,6 +725,69 @@ class AchievementsLogicTests(QtWidgetTestCase):
         self.assertIn("CONCAT('F-', LPAD(s_source.facture_sequence, 6, '0'))", queries)
         self.assertNotIn("CONCAT('Facture #', s_linked.id)", queries)
         self.assertNotIn("CONCAT('Facture #', s_source.id)", queries)
+
+    def test_sale_details_dialog_displays_sale_and_linked_versement_payments(self):
+        sale_info = {
+            "id": 42,
+            "sale_date": datetime.datetime(2026, 5, 20, 12, 0),
+            "payment_status": "Paid",
+            "client_name": "Aya",
+            "phone": "0550",
+            "total_weight": 2.5,
+            "total_amount": 75000,
+            "discount": 5000,
+            "final_amount": 70000,
+            "paid_amount": 70000,
+        }
+        items = [
+            {
+                "barcode": "BAG-001",
+                "product_name": "Bague 18K",
+                "sold_weight": 2.5,
+                "quantity": 1,
+                "sold_price": 70000,
+                "cost_price": 50000,
+            }
+        ]
+        transactions = [
+            {
+                "transaction_date": datetime.datetime(2026, 5, 20, 12, 5),
+                "curr_code": "DZD",
+                "amount": 40000,
+                "exchange_rate": 1,
+            }
+        ]
+        acomptes = [
+            {
+                "payment_date": datetime.datetime(2026, 5, 20, 10, 0),
+                "amount": 30000,
+                "paid_weight": 1.5,
+                "payment_type": "VERSEMENT_PRODUIT",
+                "document_type": "VERSEMENT",
+                "notes": "V-000041 | Facture F-000006 | paiement final",
+                "receipt_number": "V-000041",
+                "versement_operation_id": 41,
+            }
+        ]
+        cursor = ScriptedCursor(responses=[sale_info, items, transactions, acomptes])
+        manager = SimpleNamespace(db=FakeDB(FakeConnection(cursor)))
+
+        dialog = SaleDetailsDialog(42, manager)
+        self.addCleanup(dialog.close)
+
+        tabs = dialog.findChild(QTabWidget)
+        self.assertIsNotNone(tabs)
+        items_table = tabs.widget(0)
+        cash_table = tabs.widget(1)
+        payments_table = tabs.widget(2)
+        self.assertIsInstance(items_table, QTableWidget)
+        self.assertEqual(items_table.item(0, 0).text(), "BAG-001")
+        self.assertEqual(items_table.item(0, 1).text(), "Bague 18K")
+        self.assertEqual(cash_table.item(0, 1).text(), "DZD")
+        self.assertEqual(payments_table.item(0, 1).text(), "Versement sur produit")
+        self.assertEqual(payments_table.item(0, 2).text(), "30,000.00 DA / 1.500 g")
+        self.assertIn("V-000041", payments_table.item(0, 3).text())
+        self.assertIn("Facture F-000006", payments_table.item(0, 3).text())
 
 
 class ReportsViewLogicTests(unittest.TestCase):
