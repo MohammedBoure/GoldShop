@@ -35,7 +35,8 @@ $criticalModules = @(
     "test.sales.test_processing",
     "test.application.test_security_and_permissions",
     "test.application.test_facades_and_logging",
-    "test.interface.test_settings"
+    "test.interface.test_settings",
+    "test.interface.test_settings_tab_widget"
 )
 
 $criticalReportInclude = @(
