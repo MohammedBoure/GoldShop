@@ -25,6 +25,7 @@ if ($LASTEXITCODE -ne 0) {
 $criticalModules = @(
     "test.test_versement_backend_managers",
     "test.test_versement_numbering_policy",
+    "test.pos.test_inventory_loader",
     "test.pos.test_payment_logic",
     "test.pos.test_payment_dialogs",
     "test.sales.test_daily_activity",
