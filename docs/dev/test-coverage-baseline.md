@@ -29,7 +29,21 @@ Optional commands:
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_coverage.ps1 -Html
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_coverage.ps1 -FailUnder 65
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_coverage.ps1 -EnforceGates
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run_coverage.ps1 -Scope Live
 ```
 
-The coverage settings live in `.coveragerc`. Generated coverage data and HTML reports should not be committed.
+`-EnforceGates` enables the gradual coverage gate. It is opt-in for now so day-to-day development can keep using the baseline command while the remaining low-coverage areas are raised.
+
+Current gate thresholds:
+
+| Target | Minimum |
+| --- | ---: |
+| Overall report | 65% |
+| `database/client_payment_manager/*` | 78% |
+| `database/sales_manager/*` | 82% |
+| `ui/tools/print_functions.py` | 45% |
+
+The gate uses the same report scope as the command. For example, `-Scope Critical -EnforceGates` checks the critical report, while `-Scope AllNonLive -EnforceGates` checks the broad non-live report.
+
+The coverage settings live in `.coveragerc`, and the gradual gate thresholds live in `scripts/check_coverage_gates.py`. Generated coverage data and HTML reports should not be committed.

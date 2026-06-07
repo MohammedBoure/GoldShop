@@ -1,5 +1,6 @@
 param(
     [switch]$Html,
+    [switch]$EnforceGates,
     [ValidateSet("Critical", "AllNonLive", "Live")]
     [string]$Scope = "Critical",
     [int]$FailUnder = 0
@@ -53,6 +54,30 @@ $criticalReportInclude = @(
     "web/security.py"
 )
 
+function Invoke-CoverageGates {
+    param(
+        [string]$JsonPath
+    )
+
+    $jsonArgs = @("-m", "coverage", "json", "-o", $JsonPath)
+    if ($Scope -eq "Critical") {
+        $jsonArgs += "--include=$($criticalReportInclude -join ',')"
+    }
+
+    $jsonOutput = & $python @jsonArgs
+    $jsonExit = $LASTEXITCODE
+    $jsonOutput | ForEach-Object { Write-Host $_ }
+    if ($jsonExit -ne 0) {
+        return $jsonExit
+    }
+
+    $gateChecker = Join-Path $scriptDir "check_coverage_gates.py"
+    $gateOutput = & $python $gateChecker $JsonPath
+    $checkerExit = $LASTEXITCODE
+    $gateOutput | ForEach-Object { Write-Host $_ }
+    return $checkerExit
+}
+
 function Get-TestModules {
     param([string]$SelectedScope)
 
@@ -104,6 +129,14 @@ if ($FailUnder -gt 0) {
 & $python @reportArgs
 $reportExit = $LASTEXITCODE
 
+$gateExit = 0
+if ($EnforceGates -and $testExit -eq 0 -and $reportExit -eq 0) {
+    $runtimeDir = Join-Path $repoRoot "runtime"
+    New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
+    $gateJsonPath = Join-Path $runtimeDir "coverage-gates-$Scope.json"
+    $gateExit = Invoke-CoverageGates -JsonPath $gateJsonPath
+}
+
 if ($Html) {
     & $python -m coverage html
     if ($LASTEXITCODE -eq 0) {
@@ -114,4 +147,7 @@ if ($Html) {
 if ($testExit -ne 0) {
     exit $testExit
 }
-exit $reportExit
+if ($reportExit -ne 0) {
+    exit $reportExit
+}
+exit $gateExit
