@@ -37,6 +37,7 @@ $criticalModules = @(
     "test.application.test_facades_and_logging",
     "test.interface.test_settings",
     "test.interface.test_settings_tab_widget",
+    "test.interface.test_pdf_printer_tab_widget",
     "test.interface.test_users_management_view"
 )
 
