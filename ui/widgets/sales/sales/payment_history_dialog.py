@@ -11,6 +11,7 @@ import re
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFont
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -24,8 +25,10 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QStyledItemDelegate,
     QTableWidget,
     QTableWidgetItem,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -74,6 +77,24 @@ CREDIT_SOURCE_TYPES = {
     "LEGACY_OPENING_BALANCE",
 }
 VERSEMENT_PAYMENT_REVERSAL_MARKER = "REVERSAL_OF_CVP:"
+
+
+class ReadOnlyTableTextDelegate(QStyledItemDelegate):
+    """Open a selectable read-only text editor on double click."""
+
+    def createEditor(self, parent, option, index):
+        editor = QTextEdit(parent)
+        editor.setReadOnly(True)
+        editor.setFrameShape(QFrame.NoFrame)
+        editor.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
+        return editor
+
+    def setEditorData(self, editor, index):
+        editor.setPlainText(str(index.data(Qt.DisplayRole) or ""))
+        editor.selectAll()
+
+    def setModelData(self, editor, model, index):
+        return
 
 
 def _log_payment_history_event(level: str, message: str, **context) -> None:
@@ -127,7 +148,14 @@ def _product_line(item: dict) -> str:
     name = (
         _clean_text(item.get("item_name"))
         or _clean_text(item.get("name"))
+        or _clean_text(item.get("description"))
         or "Article"
+    )
+    description = _clean_text(item.get("description"))
+    barcode = (
+        _clean_text(item.get("item_barcode"))
+        or _clean_text(item.get("barcode"))
+        or _clean_text(item.get("code"))
     )
     category = (
         _clean_text(item.get("category_name"))
@@ -149,8 +177,16 @@ def _product_line(item: dict) -> str:
         _clean_text(item.get("supplier_name"))
         or _clean_text(item.get("supplier"))
     )
+    location = (
+        _clean_text(item.get("location_name"))
+        or _clean_text(item.get("location"))
+    )
 
     parts = [name]
+    if barcode:
+        parts.append(f"Code: {barcode}")
+    if description and description != name:
+        parts.append(f"Description: {description}")
     if category:
         parts.append(f"Catégorie: {category}")
     if metal or purity:
@@ -158,6 +194,8 @@ def _product_line(item: dict) -> str:
         parts.append(f"Métal/Titre: {metal_text}")
     if supplier:
         parts.append(f"Fournisseur: {supplier}")
+    if location:
+        parts.append(f"Emplacement: {location}")
     return " | ".join(parts)
 
 
@@ -1135,10 +1173,13 @@ class PaymentHistoryDialog(QDialog):
         self.items_title.setObjectName("sectionTitle")
         layout.addWidget(self.items_title)
 
+        self._read_only_text_delegate = ReadOnlyTableTextDelegate(self)
+
         self.items_table = QTableWidget(0, 6)
         self.items_table.setHorizontalHeaderLabels(["Article", "Poids", "Prix", "Payé", "Reste", "Etat"])
         self.items_table.verticalHeader().setVisible(False)
-        self.items_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.items_table.setItemDelegate(self._read_only_text_delegate)
+        self.items_table.setEditTriggers(QAbstractItemView.DoubleClicked)
         apply_touch_table_defaults(self.items_table)
         items_header = self.items_table.horizontalHeader()
         items_header.setSectionResizeMode(0, QHeaderView.Stretch)
@@ -1153,9 +1194,10 @@ class PaymentHistoryDialog(QDialog):
         self.table = QTableWidget(0, 7)
         self.table.setHorizontalHeaderLabels(["N° Opération", "Date", "Type", "Montant", "Poids Équiv.", "Prix/g paiement", "Observation"])
         self.table.verticalHeader().setVisible(False)
-        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.setItemDelegate(self._read_only_text_delegate)
+        self.table.setEditTriggers(QAbstractItemView.DoubleClicked)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
-        self.table.setFocusPolicy(Qt.NoFocus)
+        self.table.setFocusPolicy(Qt.StrongFocus)
         apply_touch_table_defaults(self.table)
 
         header = self.table.horizontalHeader()
@@ -1503,7 +1545,7 @@ class PaymentHistoryDialog(QDialog):
                 total_weight = float(item.get("total_weight") or 0)
                 paid_weight = float(item.get("paid_weight") or 0)
                 paid_amount, remaining_amount, remaining_weight = self._versement_item_amounts(item)
-                self._set_item_cell(row, 0, item.get("description") or item.get("item_name") or "Versement")
+                self._set_item_cell(row, 0, _product_line(item))
                 self._set_item_cell(row, 1, f"{total_weight:.3f} g" if total_weight > 0 else "-")
                 self._set_item_cell(row, 2, f"{float(item.get('total_amount') or 0):,.2f} DA")
                 paid_text = f"{paid_amount:,.2f} DA\n{paid_weight:.3f} g" if total_weight > 0 else f"{paid_amount:,.2f} DA"

@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QDateTime, Qt
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QAbstractItemView, QDialog, QMessageBox, QPushButton, QWidget
 
 try:
     import qtawesome  # noqa: F401
@@ -1281,6 +1281,54 @@ class PaymentHistoryDialogBehaviorTests(QtWidgetTestCase):
         self.assertIn("Bagues", article_text)
         self.assertIn("750", article_text)
         self.assertIn("Atelier Nord", article_text)
+
+    def test_versement_history_displays_full_item_metadata_and_selectable_cells(self):
+        details = {
+            "id": 41,
+            "client_id": 8,
+            "client_name": "Aya",
+            "document_number": "V-000041",
+            "versement_type": "VERSEMENT_PRODUIT",
+            "total_amount": 50000,
+            "paid_amount": 20000,
+            "remaining_amount": 30000,
+            "total_weight": 5,
+            "paid_weight": 2,
+            "remaining_weight": 3,
+            "status": "OPEN",
+            "items": [{
+                "description": "Reservation mariage",
+                "item_name": "Bague Lotus",
+                "item_barcode": "BR-007",
+                "category_name": "Bagues",
+                "metal_invoice_name": "Or",
+                "metal_purity": 750,
+                "supplier_name": "Atelier Nord",
+                "location_name": "Vitrine A",
+                "total_weight": 5,
+                "paid_weight": 2,
+                "total_amount": 50000,
+                "item_paid_amount": 20000,
+                "item_remaining_amount": 30000,
+                "remaining_weight": 3,
+            }],
+            "payments_history": [],
+        }
+        manager = SimpleNamespace(sales=SimpleNamespace(get_versement_details=MagicMock(return_value=details)))
+
+        dialog = PaymentHistoryDialog(None, manager, versement_id=41)
+        self.addCleanup(dialog.close)
+
+        article_text = dialog.items_table.item(0, 0).text()
+        self.assertIn("Bague Lotus", article_text)
+        self.assertIn("Code: BR-007", article_text)
+        self.assertIn("Reservation mariage", article_text)
+        self.assertIn("Bagues", article_text)
+        self.assertIn("750", article_text)
+        self.assertIn("Atelier Nord", article_text)
+        self.assertIn("Vitrine A", article_text)
+        self.assertTrue(dialog.items_table.editTriggers() & QAbstractItemView.DoubleClicked)
+        self.assertTrue(dialog.table.editTriggers() & QAbstractItemView.DoubleClicked)
 
     def test_sale_versement_entry_does_not_offer_free_deposit_mode(self):
         details = {

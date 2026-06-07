@@ -262,6 +262,19 @@ class SaleReader:
                             cvi.*,
                             inv.name AS item_name,
                             inv.barcode AS item_barcode,
+                            inv.barcode AS barcode,
+                            inv.item_type,
+                            inv.weight,
+                            inv.quantity,
+                            inv.selling_price,
+                            inv.status AS inventory_status,
+                            cat.name AS category_name,
+                            mt.name AS metal_name,
+                            mt.name AS metal_type_name,
+                            mt.purity_value AS metal_purity,
+                            mt.invoice_display_name AS metal_invoice_name,
+                            sp.name AS supplier_name,
+                            loc.name AS location_name,
                             COALESCE(
                                 (
                                     SELECT SUM(COALESCE(cvp_item.amount_base, cvp_item.amount, 0))
@@ -283,6 +296,10 @@ class SaleReader:
                             ) AS item_paid_amount
                         FROM ClientVersementItems cvi
                         LEFT JOIN Inventory inv ON inv.id = cvi.inventory_id
+                        LEFT JOIN Categories cat ON inv.category_id = cat.id
+                        LEFT JOIN MetalTypes mt ON inv.metal_type_id = mt.id
+                        LEFT JOIN Suppliers sp ON inv.supplier_id = sp.id
+                        LEFT JOIN StorageLocations loc ON inv.location_id = loc.id
                         WHERE cvi.versement_id = %s
                     ) AS versement_items
                     ORDER BY versement_items.id ASC

@@ -1249,6 +1249,11 @@ class VersementBackendManagerTests(unittest.TestCase):
         self.assertIn("cvp_item.inventory_id = cvi.inventory_id", item_query)
         self.assertIn("AS item_paid_amount", item_query)
         self.assertIn("AS item_remaining_amount", item_query)
+        self.assertIn("cat.name AS category_name", item_query)
+        self.assertIn("mt.invoice_display_name AS metal_invoice_name", item_query)
+        self.assertIn("sp.name AS supplier_name", item_query)
+        self.assertIn("loc.name AS location_name", item_query)
+        self.assertIn("inv.barcode AS barcode", item_query)
 
     def test_reader_returns_product_versement_with_active_items_without_payments(self):
         cursor = ScriptedCursor(responses=[
