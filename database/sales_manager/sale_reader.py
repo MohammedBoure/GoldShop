@@ -786,7 +786,8 @@ class SaleReader:
                         "AND COALESCE(vo.created_at, cp.payment_date) < DATE_ADD(%s, INTERVAL 1 DAY)"
                     )
                     versement_filters.append(
-                        "v.opened_at >= %s AND v.opened_at < DATE_ADD(%s, INTERVAL 1 DAY)"
+                        "COALESCE(cvp_last.last_payment_date, v.opened_at) >= %s "
+                        "AND COALESCE(cvp_last.last_payment_date, v.opened_at) < DATE_ADD(%s, INTERVAL 1 DAY)"
                     )
                     sale_params.extend([start_date, end_date])
                     payment_params.extend([start_date, end_date])
@@ -963,7 +964,7 @@ class SaleReader:
                             NULL AS receipt_sequence,
                             v.client_id AS client_id,
                             c.name AS Nom,
-                            v.opened_at AS Dates,
+                            COALESCE(cvp_last.last_payment_date, v.opened_at) AS Dates,
                             COALESCE(
                                 (
                                     SELECT GROUP_CONCAT(
@@ -1027,6 +1028,28 @@ class SaleReader:
                             v.notes AS Observation
                         FROM ClientVersements v
                         LEFT JOIN Clients c ON c.id = v.client_id
+                        LEFT JOIN (
+                            SELECT
+                                cvp_latest.versement_id,
+                                MAX(cvp_latest.payment_date) AS last_payment_date
+                            FROM ClientVersementPayments cvp_latest
+                            WHERE (
+                                  GREATEST(COALESCE(cvp_latest.amount_base, 0), COALESCE(cvp_latest.amount, 0)) > 0.05
+                                  OR COALESCE(cvp_latest.paid_weight, 0) > 0.005
+                              )
+                              AND COALESCE(cvp_latest.source_type, '') <> 'CORRECTION'
+                              AND COALESCE(cvp_latest.payment_method, '') <> 'REVERSAL'
+                              AND NOT EXISTS (
+                                  SELECT 1
+                                  FROM ClientVersementPayments cvp_latest_reversal
+                                  WHERE cvp_latest_reversal.versement_id = cvp_latest.versement_id
+                                    AND cvp_latest_reversal.source_type = 'CORRECTION'
+                                    AND cvp_latest_reversal.payment_method = 'REVERSAL'
+                                    AND cvp_latest_reversal.notes LIKE CONCAT('%REVERSAL_OF_CVP:', cvp_latest.id, '%')
+                                  LIMIT 1
+                              )
+                            GROUP BY cvp_latest.versement_id
+                        ) cvp_last ON cvp_last.versement_id = v.id
                         LEFT JOIN Sales s_linked ON s_linked.id = v.linked_sale_id
                         LEFT JOIN Sales s_source ON s_source.id = (
                             SELECT s2.id

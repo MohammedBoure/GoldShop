@@ -979,7 +979,41 @@ class ClientExcelTabTests(QtWidgetTestCase):
         self.assertEqual(tab.tbl.item(0, 11).text(), "4.00")
         self.assertEqual(tab.tbl.item(0, 12).text(), "Ouvert")
         self.assertFalse(bool(tab.tbl.item(0, 0).data(tab.ROLE_SALE_ID)))
+        self.assertEqual(tab.tbl.item(0, 0).data(tab.ROLE_VERSEMENT_ID), 41)
         self.assertFalse(ClientExcelTab._is_product_versement({"document_type": "FACTURE"}))
+
+    def test_top_level_versement_row_opens_payment_history_by_versement_id(self):
+        tab, manager = self.make_tab()
+        row = {
+            "id": 41,
+            "document_type": "VERSEMENT",
+            "document_number": "V-000041",
+            "client_id": 8,
+            "client_name": "Aya",
+            "opened_at": datetime.datetime(2026, 5, 25, 9, 15),
+            "versement_type": "VERSEMENT_PRODUIT",
+            "status": "OPEN",
+            "notes": "Bague reservee",
+            "total_amount": Decimal("1000.00"),
+            "paid_amount": Decimal("250.00"),
+            "remaining_amount": Decimal("750.00"),
+            "total_weight": Decimal("5.000"),
+            "paid_weight": Decimal("1.000"),
+            "remaining_weight": Decimal("4.000"),
+        }
+
+        tab.tbl.setSortingEnabled(False)
+        tab._append_data_to_table([row])
+        tab.tbl.selectRow(0)
+        tab.tbl.setCurrentCell(0, 0)
+        tab._on_selection_changed()
+
+        self.assertTrue(tab.btn_sale_payments.isEnabled())
+        with patch("ui.widgets.sales.sales.payment_history_dialog.PaymentHistoryDialog") as dialog:
+            tab._open_selected_document()
+
+        dialog.assert_called_once_with(None, manager, parent=tab, versement_id=41)
+        dialog.return_value.exec.assert_called_once_with()
 
     def test_register_renders_weight_versement_items_and_filter(self):
         tab, manager = self.make_tab()

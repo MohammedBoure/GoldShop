@@ -388,6 +388,24 @@ class SaleReaderTests(unittest.TestCase):
         self.assertIn("v.available_amount", query)
         self.assertIn("AND document_type = 'VERSEMENT'", query)
 
+    def test_transaction_listing_dates_top_level_versements_by_last_visible_payment(self):
+        cursor = ScriptedCursor(responses=[[], []])
+        reader = SaleReader(FakeDB(FakeConnection(cursor)))
+
+        reader.get_excel_style_transactions_paginated(
+            payment_type="VERSEMENT",
+            start_date="2026-06-01",
+            end_date="2026-06-07",
+        )
+
+        query, params = cursor.executed[-1]
+        self.assertIn("MAX(cvp_latest.payment_date) AS last_payment_date", query)
+        self.assertIn("COALESCE(cvp_last.last_payment_date, v.opened_at) AS Dates", query)
+        self.assertIn("COALESCE(cvp_last.last_payment_date, v.opened_at) >= %s", query)
+        self.assertIn("cvp_latest_reversal.notes LIKE CONCAT('%REVERSAL_OF_CVP:'", query)
+        self.assertIn("AND document_type = 'VERSEMENT'", query)
+        self.assertEqual(list(params[-2:]), ["2026-06-01", "2026-06-07"])
+
     def test_transaction_listing_supports_document_and_availability_filters(self):
         cursor = ScriptedCursor(responses=[[]])
         reader = SaleReader(FakeDB(FakeConnection(cursor)))

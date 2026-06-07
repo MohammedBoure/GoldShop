@@ -756,8 +756,24 @@ class AchievementsTab(QWidget):
                             ' | ',
                             NULLIF(v.versement_number, ''),
                             CASE
-                                WHEN s_linked.id IS NOT NULL THEN CONCAT('Facture #', s_linked.id)
-                                WHEN s_source.id IS NOT NULL THEN CONCAT('Facture #', s_source.id)
+                                WHEN s_linked.id IS NOT NULL THEN CONCAT(
+                                    'Facture ',
+                                    COALESCE(
+                                        CASE WHEN NULLIF(s_linked.facture_number, '') LIKE 'F-%' THEN s_linked.facture_number END,
+                                        CASE WHEN COALESCE(s_linked.facture_sequence, 0) > 0 THEN CONCAT('F-', LPAD(s_linked.facture_sequence, 6, '0')) END,
+                                        NULLIF(s_linked.facture_number, ''),
+                                        CONCAT('#', LPAD(s_linked.id, 5, '0'))
+                                    )
+                                )
+                                WHEN s_source.id IS NOT NULL THEN CONCAT(
+                                    'Facture ',
+                                    COALESCE(
+                                        CASE WHEN NULLIF(s_source.facture_number, '') LIKE 'F-%' THEN s_source.facture_number END,
+                                        CASE WHEN COALESCE(s_source.facture_sequence, 0) > 0 THEN CONCAT('F-', LPAD(s_source.facture_sequence, 6, '0')) END,
+                                        NULLIF(s_source.facture_number, ''),
+                                        CONCAT('#', LPAD(s_source.id, 5, '0'))
+                                    )
+                                )
                                 ELSE NULL
                             END,
                             NULLIF(cvp.notes, '')

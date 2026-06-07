@@ -94,6 +94,7 @@ class ClientExcelTab(QWidget):
     ROLE_LEGACY_SOURCE_REF = Qt.UserRole + 5
     ROLE_LEGACY_BATCH_ID = Qt.UserRole + 6
     ROLE_LEGACY_DESCRIPTION = Qt.UserRole + 7
+    ROLE_VERSEMENT_ID = Qt.UserRole + 8
     COLUMN_MIN_WIDTHS = {
         0: 130,
         1: 145,
@@ -375,6 +376,7 @@ class ClientExcelTab(QWidget):
         if not no_item:
             return
         sale_id = no_item.data(self.ROLE_SALE_ID)
+        versement_id = no_item.data(self.ROLE_VERSEMENT_ID)
         is_legacy_credit = bool(no_item.data(self.ROLE_IS_LEGACY_CREDIT))
         
         menu = QMenu(self)
@@ -394,6 +396,11 @@ class ClientExcelTab(QWidget):
                 qta.icon("fa5s.list-ul", color="#0f8f83"),
                 "Voir facture et paiements",
             )
+        elif versement_id:
+            action_sale_payments = menu.addAction(
+                qta.icon("fa5s.list-ul", color="#0f8f83"),
+                "Voir versement et paiements",
+            )
         action_correct = None
         if self.can_correct_sales and sale_id and not is_legacy_credit:
             menu.addSeparator()
@@ -406,7 +413,10 @@ class ClientExcelTab(QWidget):
         elif action_source_info and action == action_source_info:
             self._show_legacy_source_info(no_item)
         elif action_sale_payments and action == action_sale_payments:
-            self._open_sale_payments(sale_id)
+            if sale_id:
+                self._open_sale_payments(sale_id)
+            else:
+                self._open_versement_payments(versement_id)
         elif action_correct and action == action_correct:
             self._open_correction_dialog(sale_id)
 
@@ -812,6 +822,9 @@ class ClientExcelTab(QWidget):
             sale_id = t.get('sale_id')
             if record_type == 'SALE' and not sale_id and not is_credit_document:
                 sale_id = t.get('NO')
+            versement_id = t.get('versement_id') or t.get('source_versement_id') or t.get('source_id')
+            if not versement_id and document_type == 'VERSEMENT':
+                versement_id = t.get('id')
 
             it_no = _register_item(t.get('NO', ''))
             it_no.setData(self.ROLE_CLIENT_ID, t.get('client_id'))
@@ -822,6 +835,7 @@ class ClientExcelTab(QWidget):
             it_no.setData(self.ROLE_LEGACY_SOURCE_REF, t.get('legacy_source_ref'))
             it_no.setData(self.ROLE_LEGACY_BATCH_ID, t.get('legacy_import_batch_id'))
             it_no.setData(self.ROLE_LEGACY_DESCRIPTION, t.get('legacy_description'))
+            it_no.setData(self.ROLE_VERSEMENT_ID, versement_id)
             self.tbl.setItem(row, 0, it_no)
 
             payment_count = int(t.get('payment_count') or 0)
@@ -1049,7 +1063,9 @@ class ClientExcelTab(QWidget):
     def _on_selection_changed(self):
         has_selection = len(self.tbl.selectedItems()) > 0
         self.btn_details.setEnabled(has_selection)
-        self.btn_sale_payments.setEnabled(bool(self._selected_sale_id()))
+        self.btn_sale_payments.setEnabled(
+            bool(self._selected_sale_id() or self._selected_versement_id())
+        )
 
     def _selected_no_item(self):
         current_row = self.tbl.currentRow()
@@ -1066,6 +1082,10 @@ class ClientExcelTab(QWidget):
     def _selected_sale_id(self):
         no_item = self._selected_no_item()
         return no_item.data(self.ROLE_SALE_ID) if no_item is not None else None
+
+    def _selected_versement_id(self):
+        no_item = self._selected_no_item()
+        return no_item.data(self.ROLE_VERSEMENT_ID) if no_item is not None else None
 
     def _selected_is_legacy_credit(self):
         no_item = self._selected_no_item()
@@ -1102,6 +1122,10 @@ class ClientExcelTab(QWidget):
     def _open_selected_sale_payments(self):
         sale_id = self._selected_sale_id()
         if not sale_id:
+            versement_id = self._selected_versement_id()
+            if versement_id:
+                self._open_versement_payments(versement_id)
+                return
             if self._selected_is_legacy_credit():
                 QMessageBox.information(
                     self,
@@ -1114,7 +1138,7 @@ class ClientExcelTab(QWidget):
         self._open_sale_payments(sale_id)
 
     def _open_selected_document(self, _row=None, _column=None):
-        if self._selected_sale_id():
+        if self._selected_sale_id() or self._selected_versement_id():
             self._open_selected_sale_payments()
         else:
             self._open_selected_client_details()
@@ -1122,6 +1146,10 @@ class ClientExcelTab(QWidget):
     def _open_sale_payments(self, sale_id):
         from ui.widgets.sales.sales.payment_history_dialog import PaymentHistoryDialog
         PaymentHistoryDialog(int(sale_id), self.manager, parent=self).exec()
+
+    def _open_versement_payments(self, versement_id):
+        from ui.widgets.sales.sales.payment_history_dialog import PaymentHistoryDialog
+        PaymentHistoryDialog(None, self.manager, parent=self, versement_id=int(versement_id)).exec()
 
     def _open_selected_client_details(self):
         no_item = self._selected_no_item()

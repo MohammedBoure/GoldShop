@@ -450,6 +450,28 @@ class AchievementsLogicTests(QtWidgetTestCase):
         self.assertEqual(view.table_versements.item(1, 2).text(), "0.00 DA / 1.250 g")
         self.assertIn("125.00 DA", view.lbl_tot_versements.text())
 
+    def test_summary_uses_official_facture_numbers_for_linked_versements(self):
+        cursor = ScriptedCursor(
+            responses=[
+                {"tot_oc": 0},
+                {"tot_tpe": 0},
+                {"tot_frais": 0},
+                [],
+                [],
+            ]
+        )
+        view = AchievementsTab(SimpleNamespace(db=FakeDB(FakeConnection(cursor))))
+
+        view.load_data()
+
+        queries = "\n".join(query for query, _params in cursor.executed)
+        self.assertIn("s_linked.facture_number", queries)
+        self.assertIn("s_source.facture_number", queries)
+        self.assertIn("CONCAT('F-', LPAD(s_linked.facture_sequence, 6, '0'))", queries)
+        self.assertIn("CONCAT('F-', LPAD(s_source.facture_sequence, 6, '0'))", queries)
+        self.assertNotIn("CONCAT('Facture #', s_linked.id)", queries)
+        self.assertNotIn("CONCAT('Facture #', s_source.id)", queries)
+
 
 class ReportsViewLogicTests(unittest.TestCase):
     def test_report_combines_sales_repairs_and_expenses_into_net_result(self):
