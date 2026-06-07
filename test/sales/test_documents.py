@@ -1,13 +1,102 @@
 import os
+import json
 import tempfile
 import unittest
 import datetime
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, mock_open, patch
 
 from database.versement_operations import ensure_versement_operation
 from test.support import ScriptedCursor
 from ui.tools import invoice_generator
 from ui.tools import print_functions
+
+
+class _FakeFontMetrics:
+    def __init__(self, font):
+        try:
+            size = int(font.pixelSize())
+        except Exception:
+            size = 12
+        self._size = size if size > 0 else 12
+
+    def horizontalAdvance(self, text):
+        return max(1, len(str(text))) * max(4, self._size // 2)
+
+    def height(self):
+        return self._size + 4
+
+    def ascent(self):
+        return self._size
+
+
+class _RecordingPainter:
+    def __init__(self):
+        self.texts = []
+        self.images = []
+        self.lines = []
+        self.font = None
+        self.begun = False
+        self.ended = False
+        self.scales = []
+
+    def begin(self, _printer):
+        self.begun = True
+        return True
+
+    def end(self):
+        self.ended = True
+
+    def scale(self, x_scale, y_scale):
+        self.scales.append((x_scale, y_scale))
+
+    def setFont(self, font):
+        self.font = font
+
+    def fontMetrics(self):
+        return _FakeFontMetrics(self.font)
+
+    def setPen(self, _pen):
+        pass
+
+    def drawText(self, *args):
+        if args:
+            self.texts.append(str(args[-1]))
+
+    def drawImage(self, *args):
+        self.images.append(args)
+
+    def drawLine(self, *args):
+        self.lines.append(args)
+
+
+class _FakePageRect:
+    def width(self):
+        return 600
+
+
+class _FakePrinter:
+    def __init__(self):
+        self.name = None
+
+    def setPrinterName(self, name):
+        self.name = name
+
+    def isValid(self):
+        return True
+
+    def pageRect(self, _unit):
+        return _FakePageRect()
+
+
+class _FakeQPrinterFactory:
+    PrinterResolution = 1
+    DevicePixel = 2
+
+    def __init__(self, printer):
+        self.printer = printer
+
+    def __call__(self, _resolution):
+        return self.printer
 
 
 class InvoicePdfIdentityTests(unittest.TestCase):
@@ -1217,6 +1306,280 @@ class VersementDocumentNumberTests(unittest.TestCase):
             print_functions._thermal_document_numbers({"id": 12}, "Versement"),
             ("00012", "", ""),
         )
+
+
+class ThermalReceiptRenderingTests(unittest.TestCase):
+    def _base_config(self, **overrides):
+        config = {
+            "center_x": 288,
+            "margin": 20,
+            "font_title": 28,
+            "font_normal": 20,
+            "store_name": "Gold Shop",
+            "activity": "Bijouterie",
+            "address": "Alger",
+            "phone": "021",
+            "mobile": "0550",
+            "footer_text": "Merci",
+            "page_width": 576,
+            "barcode_height": 42,
+            "show_barcode": True,
+            "show_item_barcode": False,
+            "show_weight": True,
+            "show_history": True,
+        }
+        config.update(overrides)
+        return config
+
+    def _render_thermal(self, data, doc_type, **config_overrides):
+        painter = _RecordingPainter()
+        barcode_values = []
+
+        def fake_barcode(value, _width, _height, with_text=False):
+            barcode_values.append(str(value))
+            return object()
+
+        with patch.object(print_functions, "generate_barcode_image", side_effect=fake_barcode), patch.object(
+            print_functions,
+            "generate_qr_image",
+            return_value=object(),
+        ):
+            height = print_functions._draw_thermal_receipt(
+                painter,
+                576,
+                data,
+                self._base_config(**config_overrides),
+                doc_type,
+            )
+
+        return painter, "\n".join(painter.texts), barcode_values, height
+
+    def test_thermal_facture_renders_official_number_and_payment_history(self):
+        painter, text, barcode_values, height = self._render_thermal(
+            {
+                "sale_id": 321,
+                "facture_number": "F-000006",
+                "client_name": "Sami",
+                "currency": "DA",
+                "items": [
+                    {
+                        "barcode": "ART-001",
+                        "name": "Bague 18K",
+                        "cart_sold_weight": 4.5,
+                        "cart_line_total": 90000,
+                        "custom_note": "Reservee puis facturee",
+                    }
+                ],
+                "total_brut": 90000,
+                "discount": 5000,
+                "net": 85000,
+                "total_weight": 4.5,
+                "paid_weight_equiv": 4.5,
+                "remainder_weight": 0,
+                "payments_history": [{"payment_date": "2026-06-07 10:00", "amount": 50000}],
+                "printed_at": datetime.datetime(2026, 6, 7, 11, 30),
+                "amount_in_words": "quatre-vingt cinq mille dinars",
+            },
+            "Facture",
+        )
+
+        self.assertEqual(barcode_values[0], "F-000006")
+        self.assertIn("F-000006", text)
+        self.assertIn("FACTURE", text)
+        self.assertIn("Client : Sami", text)
+        self.assertIn("Bague 18K", text)
+        self.assertIn("Historique des versements sur produit", text)
+        self.assertIn("2026-06-07", text)
+        self.assertGreater(height, 0)
+        self.assertTrue(painter.images)
+
+    def test_thermal_product_versement_renders_vrs_barcode_and_multi_product_rows(self):
+        painter, text, barcode_values, _height = self._render_thermal(
+            {
+                "sale_id": 321,
+                "facture_number": "F-000006",
+                "client_name": "Aya",
+                "currency": "DA",
+                "total_price": 80000,
+                "total_weight": 8,
+                "total_paid": 30000,
+                "exact_paid_weight": 3,
+                "remaining_weight": 5,
+                "items": [
+                    {
+                        "name": "Produit A",
+                        "cart_sold_weight": 5,
+                        "cart_line_total": 50000,
+                        "item_paid_weight": 2,
+                        "item_paid_amount": 20000,
+                        "item_remaining_weight": 3,
+                        "item_remaining_amount": 30000,
+                    },
+                    {
+                        "name": "Produit B",
+                        "cart_sold_weight": 3,
+                        "cart_line_total": 30000,
+                        "item_paid_weight": 1,
+                        "item_paid_amount": 10000,
+                        "item_remaining_weight": 2,
+                        "item_remaining_amount": 20000,
+                    },
+                ],
+                "versements": [
+                    {
+                        "operation_number": "VRS-000007",
+                        "payment_date": "2026-06-07 10:00",
+                        "amount": 20000,
+                        "paid_weight": 2,
+                        "metal_rate_reference": 10000,
+                    },
+                    {
+                        "operation_number": "VRS-000007",
+                        "payment_date": "2026-06-07 10:10",
+                        "amount": 10000,
+                        "paid_weight": 1,
+                        "metal_rate_reference": 10000,
+                    },
+                ],
+            },
+            "Versement",
+        )
+
+        self.assertEqual(barcode_values[0], "VRS-000007")
+        self.assertIn("BON DE VERSEMENT PRODUIT", text)
+        self.assertIn("F-000006", text)
+        self.assertIn("VRS-000007", text)
+        self.assertIn("Details produits", text)
+        self.assertIn("Produit A", text)
+        self.assertIn("Produit B", text)
+        self.assertIn("3.00 Gr", text)
+        self.assertIn("2.00 Gr", text)
+        self.assertIn("80,000.00 DA", text)
+        self.assertIn("10,000", text)
+        self.assertGreaterEqual(len(painter.lines), 1)
+
+    def test_thermal_free_credit_and_rapid_receipts_render_distinct_templates(self):
+        _painter, free_text, free_barcodes, _height = self._render_thermal(
+            {
+                "client_name": "Nadia",
+                "currency": "DA",
+                "versements": [
+                    {
+                        "operation_number": "VRS-000011",
+                        "document_type": "VERSEMENT_LIBRE",
+                        "payment_date": "2026-06-07 09:00",
+                        "amount": 7000,
+                        "used_amount": 2000,
+                        "remaining_amount": 5000,
+                    }
+                ],
+            },
+            "Versement",
+        )
+        self.assertEqual(free_barcodes[0], "VRS-000011")
+        self.assertIn("BON DE VERSEMENT LIBRE", free_text)
+        self.assertIn("Disponible :", free_text)
+        self.assertIn("5,000.00 DA", free_text)
+
+        _painter, credit_text, credit_barcodes, _height = self._render_thermal(
+            {
+                "receipt_number": "CC-000008",
+                "client_name": "Nadia",
+                "currency": "DA",
+                "payments": [
+                    {
+                        "payment_date": "2026-06-07",
+                        "amount": 3000,
+                        "remaining_amount": 12000,
+                        "note": "reglement",
+                    }
+                ],
+            },
+            "CreditClient",
+        )
+        self.assertEqual(credit_barcodes[0], "CC-000008")
+        self.assertIn("REGLEMENT CREDIT CLIENT", credit_text)
+        self.assertIn("Reglement credit client", credit_text)
+
+        _painter, rapid_text, _rapid_barcodes, _height = self._render_thermal(
+            {
+                "operationType": "Achat casse",
+                "itemName": "OR casse",
+                "weight": 2.75,
+            },
+            "Rapide",
+            show_barcode=False,
+        )
+        self.assertIn("Achat casse", rapid_text)
+        self.assertIn("OR casse", rapid_text)
+        self.assertIn("*** Paiement Comptant ***", rapid_text)
+
+    def test_thermal_config_theme_and_public_print_execution_are_covered(self):
+        config_payload = json.dumps(
+            {
+                "thermal_config": {
+                    "printer_name": "Legacy",
+                    "store_name": "Default",
+                    "active_theme": "ticket",
+                    "themes": {
+                        "ticket": {
+                            "printer_name": "Thermal-80",
+                            "store_name": "Theme Shop",
+                        }
+                    },
+                }
+            }
+        )
+        with patch.object(print_functions.os.path, "exists", return_value=True), patch(
+            "builtins.open",
+            mock_open(read_data=config_payload),
+        ):
+            config = print_functions.get_thermal_config()
+
+        self.assertEqual(config["printer_name"], "Thermal-80")
+        self.assertEqual(config["store_name"], "Theme Shop")
+        self.assertIn("themes", config)
+        self.assertEqual(print_functions._thermal_safe_float("not-a-number", default=7), 7.0)
+        self.assertTrue(print_functions._thermal_qr_is_disabled("DESACTIVE"))
+
+        printer = _FakePrinter()
+        painter = _RecordingPainter()
+        with patch.object(print_functions, "get_thermal_config", return_value=self._base_config(printer_name="Thermal-80")), patch.object(
+            print_functions,
+            "QPrinter",
+            _FakeQPrinterFactory(printer),
+        ), patch.object(
+            print_functions,
+            "QPainter",
+            return_value=painter,
+        ), patch.object(
+            print_functions,
+            "generate_barcode_image",
+            return_value=object(),
+        ):
+            result = print_functions.print_thermal_facture(
+                {
+                    "sale_id": 9,
+                    "facture_number": "F-000009",
+                    "client_name": "Client",
+                    "items": [],
+                    "net": 0,
+                }
+            )
+
+        self.assertEqual(result, 1)
+        self.assertEqual(printer.name, "Thermal-80")
+        self.assertTrue(painter.begun)
+        self.assertTrue(painter.ended)
+        self.assertTrue(painter.scales)
+
+        self.assertEqual(print_functions.print_thermal_facture({}, calculate_only=True), 0)
+        self.assertEqual(print_functions.print_thermal_bon_versement({"id": 1}, calculate_only=True), 0)
+        self.assertEqual(print_functions.print_thermal_credit_client({}, calculate_only=True), 0)
+        self.assertEqual(print_functions.print_jewelry_transaction({}, calculate_only=True), 0)
+        with patch.object(print_functions, "_execute_qpainter_print", return_value=1) as execute:
+            self.assertEqual(print_functions.print_jewelry_transaction({"operationType": "Test"}), 1)
+            execute.assert_called_once_with({"operationType": "Test"}, "Rapide")
 
 
 if __name__ == "__main__":
