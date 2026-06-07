@@ -7,6 +7,8 @@ dist/
 data/
 venv/
 app.log*
+.coverage
+htmlcov/
 .env
 config.json
 inventory_last_state.json

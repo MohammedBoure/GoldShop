@@ -95,7 +95,11 @@ class SystemLoggerTests(unittest.TestCase):
                 self.assertFalse(failed(object()))
             finally:
                 system_logger.active_user_id.reset(token)
-            self.assertTrue(succeeded(object()))
+            anonymous_token = system_logger.active_user_id.set(None)
+            try:
+                self.assertTrue(succeeded(object()))
+            finally:
+                system_logger.active_user_id.reset(anonymous_token)
 
         insert_log.assert_not_called()
 

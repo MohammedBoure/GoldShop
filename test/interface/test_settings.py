@@ -456,17 +456,18 @@ class SettingsTabLogicTests(unittest.TestCase):
         stylesheet = build_application_stylesheet(ensure_ui_customization(config))
         messages = []
         previous_handler = qInstallMessageHandler(lambda _mode, _context, message: messages.append(message))
-        widgets = [QLineEdit(), QComboBox(), QDoubleSpinBox(), QSpinBox(), QWidget()]
+        root = QWidget()
+        widgets = [QLineEdit(root), QComboBox(root), QDoubleSpinBox(root), QSpinBox(root), QWidget(root)]
 
         try:
-            self.app.setStyleSheet(stylesheet)
+            root.setStyleSheet(stylesheet)
             for widget in widgets:
                 widget.setStyleSheet(stylesheet)
+            self.app.processEvents()
         finally:
-            self.app.setStyleSheet("")
-            for widget in widgets:
-                widget.deleteLater()
             qInstallMessageHandler(previous_handler)
+            root.setStyleSheet("")
+            root.deleteLater()
 
         self.assertFalse([message for message in messages if "stylesheet" in message.lower()])
 
