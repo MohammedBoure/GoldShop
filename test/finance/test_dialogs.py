@@ -1,17 +1,21 @@
+import os
 import sys
 import types
 import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
 
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 try:
     import qtawesome  # noqa: F401
 except ModuleNotFoundError:
     qtawesome = types.ModuleType("qtawesome")
-    qtawesome.icon = lambda *_args, **_kwargs: None
+    qtawesome.icon = lambda *_args, **_kwargs: QIcon()
     sys.modules["qtawesome"] = qtawesome
 
 from ui.widgets.finance.transaction_dialog import TransactionDialog
@@ -311,6 +315,270 @@ class MetalSelectionLogicTests(unittest.TestCase):
         dialog.accept.assert_not_called()
 
 
+class TransferDialogWidgetTestCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.icon_patch = patch(
+            "ui.widgets.finance.transfer_dialog.qta.icon",
+            return_value=QIcon(),
+        )
+        self.icon_patch.start()
+        self.addCleanup(self.icon_patch.stop)
+
+    def make_manager(self):
+        manager = SimpleNamespace(
+            treasury=MagicMock(),
+            treasury_metals=MagicMock(),
+            currencies=MagicMock(),
+        )
+        manager.treasury.get_all_locations.return_value = [
+            {"id": 4, "type": "CASH", "name": "Desk"},
+            {"id": 9, "type": "SAFE", "name": "Safe"},
+        ]
+        manager.currencies.get_all_currencies.return_value = [
+            {"id": 1, "code": "DZD"},
+            {"id": 2, "code": "OR"},
+            {"id": 7, "code": "OC"},
+        ]
+        manager.treasury_metals.get_available_metals.return_value = []
+        return manager
+
+    def make_transfer_dialog(self):
+        manager = self.make_manager()
+        dialog = TransferDialog(manager)
+        self.addCleanup(dialog.close)
+        return dialog, manager
+
+
+class MetalSelectionDialogWidgetTests(TransferDialogWidgetTestCase):
+    def test_real_metal_selection_dialog_renders_rows_and_accepts_checked_pieces(self):
+        manager = self.make_manager()
+        manager.treasury_metals.get_available_metals.return_value = [
+            {
+                "id": 11,
+                "added_at": "2026-06-08 10:15",
+                "gross_weight": 5.0,
+                "loss_weight": 0.2,
+                "net_weight": 4.8,
+                "purity": 750,
+                "is_assayed": True,
+                "description": "bracelet",
+            },
+            {
+                "id": 12,
+                "added_at": "2026-06-08 11:20",
+                "gross_weight": 2.0,
+                "loss_weight": 0.0,
+                "net_weight": 2.0,
+                "purity": 0,
+                "is_assayed": False,
+                "description": "raw",
+            },
+        ]
+
+        dialog = MetalSelectionDialog(manager, 4, 2, "OR")
+        self.addCleanup(dialog.close)
+
+        self.assertEqual(dialog.table.rowCount(), 2)
+        self.assertEqual(dialog.table.item(0, 4).text(), "4.800 g")
+        self.assertIn("Confirm", dialog.table.item(0, 6).text())
+        self.assertIn("Estim", dialog.table.item(1, 6).text())
+        self.assertEqual(dialog.table.item(0, 7).toolTip(), "bracelet")
+
+        dialog.toggle_row_selection(0, 1)
+        self.assertEqual(dialog.table.item(0, 0).checkState(), Qt.Checked)
+        dialog.toggle_row_selection(0, 1)
+        self.assertEqual(dialog.table.item(0, 0).checkState(), Qt.Unchecked)
+        dialog.toggle_row_selection(0, 0)
+        self.assertEqual(dialog.table.item(0, 0).checkState(), Qt.Unchecked)
+        dialog.table.item(0, 0).setCheckState(Qt.Checked)
+
+        dialog.accept_selection()
+
+        self.assertEqual(dialog.selected_ids, [11])
+        self.assertAlmostEqual(dialog.total_weight, 4.8)
+        self.assertEqual(dialog.result(), QDialog.Accepted)
+
+    def test_real_metal_selection_dialog_warns_when_no_piece_is_checked(self):
+        manager = self.make_manager()
+        manager.treasury_metals.get_available_metals.return_value = [{
+            "id": 11,
+            "added_at": "2026-06-08",
+            "gross_weight": 5,
+            "loss_weight": 0,
+            "net_weight": 5,
+            "purity": 750,
+            "is_assayed": True,
+            "description": "",
+        }]
+        dialog = MetalSelectionDialog(manager, 4, 2, "OR")
+        self.addCleanup(dialog.close)
+
+        with patch("ui.widgets.finance.transfer_dialog.QMessageBox.warning") as warning:
+            dialog.accept_selection()
+
+        warning.assert_called_once()
+        self.assertNotEqual(dialog.result(), QDialog.Accepted)
+
+
+class TransferDialogWidgetTests(TransferDialogWidgetTestCase):
+    def test_real_transfer_dialog_loads_refs_shows_keyboard_and_closes_it_on_accept_reject(self):
+        dialog, _manager = self.make_transfer_dialog()
+
+        self.assertEqual(dialog.combo_from.currentData(), 4)
+        self.assertEqual(dialog.combo_to.currentData(), 9)
+        self.assertEqual(dialog.combo_curr.count(), 3)
+        self.assertTrue(dialog.btn_select_metals.isHidden())
+
+        dialog.show()
+        QApplication.processEvents()
+        self.assertEqual(dialog.y(), 0)
+
+        keyboard = MagicMock()
+        keyboard.isVisible.return_value = True
+        with patch(
+            "ui.widgets.finance.transfer_dialog.VirtualKeyboardDialog",
+            return_value=keyboard,
+        ):
+            dialog.show_virtual_keyboard()
+            dialog.close_keyboard()
+            dialog.show_virtual_keyboard()
+            dialog.reject()
+
+        keyboard.show.assert_called()
+        keyboard.raise_.assert_called()
+        keyboard.close.assert_called()
+        self.assertEqual(dialog.result(), QDialog.Rejected)
+
+    def test_real_add_to_queue_inserts_cash_and_removes_row_from_button(self):
+        dialog, _manager = self.make_transfer_dialog()
+        dialog.spin_amount.setValue(1250)
+
+        dialog.add_to_queue()
+
+        self.assertEqual(dialog.table.rowCount(), 1)
+        self.assertEqual(dialog.transfers_queue[0]["movement_kind"], "AMOUNT")
+        self.assertEqual(dialog.table.item(0, 0).text(), "1,250.00")
+
+        dialog.table.cellWidget(0, 2).click()
+
+        self.assertEqual(dialog.table.rowCount(), 0)
+        self.assertEqual(dialog.transfers_queue, [])
+
+        dialog._add_item_to_table(100, 1, "DZD")
+        dialog._add_item_to_table(2.5, 2, "OR", metal_ids=[21])
+        dialog.remove_from_queue(0)
+        self.assertEqual(dialog.table.rowCount(), 1)
+        self.assertEqual(dialog.transfers_queue[0]["currency_code"], "OR")
+        dialog.table.cellWidget(0, 2).click()
+        self.assertEqual(dialog.table.rowCount(), 0)
+
+    def test_real_add_to_queue_rejects_duplicate_cash_after_skipping_other_currencies(self):
+        dialog, _manager = self.make_transfer_dialog()
+        dialog.transfers_queue = [
+            {"currency_id": 2, "amount": 1.0, "metal_ids": []},
+            {"currency_id": 1, "amount": 20.0, "metal_ids": []},
+        ]
+        dialog.spin_amount.setValue(50)
+
+        with patch("ui.widgets.finance.transfer_dialog.QMessageBox.warning") as warning:
+            dialog.add_to_queue()
+
+        warning.assert_called_once()
+        self.assertEqual(len(dialog.transfers_queue), 2)
+
+    def test_real_metal_queue_distinguishes_direct_weight_and_physical_pieces(self):
+        dialog, _manager = self.make_transfer_dialog()
+        dialog.combo_curr.setCurrentIndex(dialog.combo_curr.findText("OR"))
+        dialog.spin_amount.setValue(2.75)
+
+        dialog.add_to_queue()
+        dialog._add_item_to_table(4.5, 2, "OR", metal_ids=[11, 12])
+
+        self.assertEqual(dialog.spin_amount.decimals(), 3)
+        self.assertEqual(dialog.spin_amount.suffix(), " g")
+        self.assertFalse(dialog.btn_select_metals.isHidden())
+        self.assertEqual(dialog.transfers_queue[0]["movement_kind"], "DIRECT_METAL")
+        self.assertEqual(dialog.transfers_queue[1]["movement_kind"], "PIECES")
+        self.assertIn("direct", dialog.table.item(0, 1).text())
+        self.assertIn("2 pi", dialog.table.item(1, 1).text())
+
+    def test_real_add_all_balances_reports_duplicate_or_backend_failure(self):
+        dialog, manager = self.make_transfer_dialog()
+        dialog.transfers_queue = [{"currency_id": 1, "amount": 20, "metal_ids": []}]
+        manager.treasury.get_all_balances.return_value = [
+            {"id": 4, "balances": [{"code": "DZD", "amount": 120}]}
+        ]
+
+        with patch("ui.widgets.finance.transfer_dialog.QMessageBox.information") as information:
+            dialog.add_all_balances_to_queue()
+
+        information.assert_called_once()
+        self.assertEqual(dialog.table.rowCount(), 0)
+
+        manager.treasury.get_all_balances.side_effect = RuntimeError("offline")
+        with patch("ui.widgets.finance.transfer_dialog.QMessageBox.warning") as warning:
+            dialog.add_all_balances_to_queue()
+
+        warning.assert_called_once()
+
+    def test_real_add_all_balances_queues_dict_balances_and_metal_pieces(self):
+        dialog, manager = self.make_transfer_dialog()
+        manager.treasury.get_all_balances.return_value = [
+            {"id": 4, "balances": {"DZD": 200, "OR": 3.2, "OC": 1.4}}
+        ]
+        manager.treasury_metals.get_available_metals.side_effect = [
+            [{"id": 31, "net_weight": 3.0}],
+            [],
+        ]
+
+        dialog.add_all_balances_to_queue()
+
+        self.assertEqual(dialog.table.rowCount(), 3)
+        self.assertEqual(dialog.transfers_queue[0]["currency_code"], "DZD")
+        self.assertEqual(dialog.transfers_queue[1]["metal_ids"], [31])
+        self.assertEqual(dialog.transfers_queue[2]["movement_kind"], "DIRECT_METAL")
+
+    def test_real_do_batch_transfer_validates_empty_identical_cancel_failure_and_success(self):
+        dialog, manager = self.make_transfer_dialog()
+
+        with patch("ui.widgets.finance.transfer_dialog.QMessageBox.warning") as warning:
+            dialog.do_batch_transfer()
+        warning.assert_called_once()
+
+        dialog._add_item_to_table(120, 1, "DZD")
+        dialog.combo_to.setCurrentIndex(dialog.combo_to.findData(4))
+        with patch("ui.widgets.finance.transfer_dialog.QMessageBox.warning") as warning:
+            dialog.do_batch_transfer()
+        warning.assert_called_once()
+        manager.treasury.process_batch_transfer.assert_not_called()
+
+        dialog.combo_to.setCurrentIndex(dialog.combo_to.findData(9))
+        with patch("ui.widgets.finance.transfer_dialog.confirm_finance_summary", return_value=False):
+            dialog.do_batch_transfer()
+        manager.treasury.process_batch_transfer.assert_not_called()
+
+        manager.treasury.process_batch_transfer.return_value = (False, "blocked")
+        with (
+            patch("ui.widgets.finance.transfer_dialog.confirm_finance_summary", return_value=True),
+            patch("ui.widgets.finance.transfer_dialog.QMessageBox.critical") as critical,
+        ):
+            dialog.do_batch_transfer()
+        critical.assert_called_once()
+
+        manager.treasury.process_batch_transfer.return_value = (True, "ok")
+        with patch("ui.widgets.finance.transfer_dialog.confirm_finance_summary", return_value=True):
+            dialog.do_batch_transfer()
+
+        transfers = manager.treasury.process_batch_transfer.call_args.args[0]
+        self.assertEqual(transfers[0]["from_id"], 4)
+        self.assertEqual(transfers[0]["to_id"], 9)
+        self.assertEqual(dialog.result(), QDialog.Accepted)
+
+
 class TransferHarness:
     load_data = TransferDialog.load_data
     on_curr_changed = TransferDialog.on_curr_changed
@@ -320,6 +588,7 @@ class TransferHarness:
     open_metal_selection = TransferDialog.open_metal_selection
     add_all_balances_to_queue = TransferDialog.add_all_balances_to_queue
     add_to_queue = TransferDialog.add_to_queue
+    remove_from_queue = TransferDialog.remove_from_queue
     do_batch_transfer = TransferDialog.do_batch_transfer
 
     def __init__(self):
@@ -545,6 +814,21 @@ class TransferDialogLogicTests(unittest.TestCase):
 
         warning.assert_called_once()
         dialog.manager.treasury.process_batch_transfer.assert_not_called()
+
+    def test_remove_from_queue_ignores_stale_disconnect_errors(self):
+        dialog = TransferHarness()
+        dialog.transfers_queue = [{"currency_id": 1}, {"currency_id": 2}]
+        stale_button = MagicMock()
+        stale_button.clicked.disconnect.side_effect = RuntimeError("already disconnected")
+        dialog.table = MagicMock()
+        dialog.table.rowCount.return_value = 1
+        dialog.table.cellWidget.return_value = stale_button
+
+        dialog.remove_from_queue(0)
+
+        self.assertEqual(dialog.transfers_queue, [{"currency_id": 2}])
+        dialog.table.removeRow.assert_called_once_with(0)
+        stale_button.clicked.connect.assert_called_once()
 
 
 if __name__ == "__main__":
