@@ -187,6 +187,322 @@ class CashBoxViewTests(QtWidgetTestCase):
         )
         view.refresh_all_data.assert_called_once_with()
 
+    def test_transaction_details_dialog_renders_and_centers_on_show(self):
+        dialog = self.keep_widget(cashbox_module.TransactionDetailsDialog("<b>cash note</b>"))
+
+        self.assertIn("cash note", dialog.text_edit.toHtml())
+        self.assertGreater(dialog.width(), 0)
+        self.assertGreater(dialog.height(), 0)
+
+        dialog.show()
+        QApplication.processEvents()
+        self.assertTrue(dialog.isVisible())
+
+    def test_row_click_opens_details_dialog_with_transaction_payload(self):
+        view, manager = self.make_view()
+        manager.cash_box.get_history.return_value = [{
+            "id": 42,
+            "transaction_date": "2026-05-25 09:00",
+            "transaction_type": "TRANSFER_OUT",
+            "location_id": 3,
+            "currency_id": 1,
+            "currency_code": "DZD",
+            "amount": -12.5,
+            "description": "",
+        }]
+        view.load_combos()
+
+        with patch.object(cashbox_module, "TransactionDetailsDialog") as dialog_cls:
+            view.on_row_clicked(0, 0)
+
+        html = dialog_cls.call_args.args[0]
+        self.assertIn("42", html)
+        self.assertIn("Transfert", html)
+        self.assertIn("Aucune note", html)
+        dialog_cls.return_value.exec.assert_called_once_with()
+
+    def test_all_locations_selected_sum_balance_for_specific_currency(self):
+        view, manager = self.make_view()
+        manager.cash_box.get_balance.side_effect = [100, 150]
+        manager.cash_box.get_history.return_value = []
+        view.load_combos()
+        view.combo_filter_loc.blockSignals(True)
+        view.combo_filter_curr.blockSignals(True)
+        view.combo_filter_loc.setCurrentIndex(0)
+        view.combo_filter_curr.setCurrentIndex(1)
+        view.combo_filter_loc.blockSignals(False)
+        view.combo_filter_curr.blockSignals(False)
+
+        view.refresh_all_data()
+
+        self.assertEqual(view.card_balance.lbl_value.text(), "250.00 DA")
+        self.assertEqual(
+            [call.kwargs for call in manager.cash_box.get_balance.call_args_list[-2:]],
+            [
+                {"location_id": 2, "currency_id": 1},
+                {"location_id": 3, "currency_id": 1},
+            ],
+        )
+        self.assertIsNone(manager.cash_box.get_history.call_args.kwargs["location_id"])
+
+    def test_load_combos_tolerates_reference_failures(self):
+        manager = finance_manager()
+        manager.treasury.get_all_locations.side_effect = RuntimeError("locations offline")
+        manager.currencies.get_all_currencies.side_effect = RuntimeError("currencies offline")
+        with patch.object(cashbox_module, "defer_initial_load"):
+            view = self.keep_widget(CashBoxView(manager))
+
+        with patch("builtins.print") as print_mock:
+            view.load_combos()
+
+        self.assertEqual(view.combo_filter_loc.count(), 1)
+        self.assertEqual(view.combo_filter_curr.count(), 1)
+        print_mock.assert_called()
+
+    def test_fonte_category_lookup_uses_existing_adds_or_returns_none(self):
+        view, manager = self.make_view()
+        manager.expense_categories.get_all.return_value = [{"id": 8, "name": "Perte fonte"}]
+        self.assertEqual(view._get_fonte_category_id(), 8)
+
+        manager.expense_categories.get_all.return_value = []
+        manager.expense_categories.add_category.return_value = 12
+        self.assertEqual(view._get_fonte_category_id(), 12)
+
+        view.manager.expense_categories = SimpleNamespace(
+            get_all=MagicMock(return_value=[{"id": 15, "name": "Autre"}])
+        )
+        self.assertEqual(view._get_fonte_category_id(), 15)
+
+        view.manager.expense_categories = manager.expense_categories
+        manager.expense_categories.get_all.side_effect = RuntimeError("category offline")
+        with patch("builtins.print"):
+            self.assertIsNone(view._get_fonte_category_id())
+
+    def test_manual_metal_in_registers_physical_piece_and_cash_movement(self):
+        view, manager = self.make_view()
+        view.refresh_all_data = MagicMock()
+        manager.treasury.add_treasury_metal.return_value = 88
+        accepted = MagicMock()
+        accepted.exec.return_value = True
+        accepted.get_data.return_value = {
+            "location_id": 2,
+            "currency_id": 4,
+            "amount": 6.5,
+            "desc": "raw gold",
+            "client_id": 14,
+            "is_metal": True,
+            "metal_gross_weight": 7.0,
+            "metal_loss_weight": 0.5,
+            "metal_purity": 750,
+            "is_assayed": True,
+            "is_fonte": False,
+        }
+
+        with patch.object(cashbox_module, "TransactionDialog", return_value=accepted):
+            view.add_manual_transaction("IN")
+
+        manager.treasury.add_treasury_metal.assert_called_once_with(
+            location_id=2,
+            currency_id=4,
+            gross_weight=7.0,
+            loss_weight=0.5,
+            purity=750,
+            is_assayed=True,
+            description="raw gold",
+        )
+        manager.cash_box.add_transaction.assert_called_once_with(
+            location_id=2,
+            currency_id=4,
+            amount=6.5,
+            transaction_type="DEPOSIT",
+            description="raw gold",
+            client_id=14,
+        )
+        view.refresh_all_data.assert_called_once_with()
+
+    def test_manual_metal_in_failure_does_not_post_cash(self):
+        view, manager = self.make_view()
+        view.refresh_all_data = MagicMock()
+        manager.treasury.add_treasury_metal.return_value = None
+        accepted = MagicMock()
+        accepted.exec.return_value = True
+        accepted.get_data.return_value = {
+            "location_id": 2,
+            "currency_id": 4,
+            "amount": 6.5,
+            "desc": "raw gold",
+            "client_id": None,
+            "is_metal": True,
+            "is_assayed": False,
+            "is_fonte": False,
+        }
+
+        with patch.object(cashbox_module, "TransactionDialog", return_value=accepted), \
+                patch.object(QMessageBox, "warning") as warning:
+            view.add_manual_transaction("IN")
+
+        warning.assert_called_once()
+        manager.cash_box.add_transaction.assert_not_called()
+        view.refresh_all_data.assert_not_called()
+
+    def test_manual_assayed_metal_out_consumes_selected_pieces_then_posts_withdrawal(self):
+        view, manager = self.make_view()
+        view.refresh_all_data = MagicMock()
+        accepted = MagicMock()
+        accepted.exec.return_value = True
+        accepted.get_data.return_value = {
+            "location_id": 2,
+            "currency_id": 4,
+            "amount": 4.25,
+            "desc": "send pieces",
+            "client_id": 9,
+            "is_metal": True,
+            "is_assayed": True,
+            "selected_metal_ids": [5, 6],
+            "is_fonte": False,
+        }
+
+        with patch.object(cashbox_module, "TransactionDialog", return_value=accepted):
+            view.add_manual_transaction("OUT")
+
+        manager.treasury.consume_metal.assert_any_call(5)
+        manager.treasury.consume_metal.assert_any_call(6)
+        manager.cash_box.add_transaction.assert_called_once_with(
+            location_id=2,
+            currency_id=4,
+            amount=-4.25,
+            transaction_type="WITHDRAWAL",
+            description="send pieces",
+            client_id=9,
+        )
+        view.refresh_all_data.assert_called_once_with()
+
+    def test_manual_unassayed_metal_out_stops_when_stock_is_insufficient(self):
+        view, manager = self.make_view()
+        view.refresh_all_data = MagicMock()
+        manager.treasury.withdraw_unassayed_metal.return_value = (False, "stock insuffisant")
+        accepted = MagicMock()
+        accepted.exec.return_value = True
+        accepted.get_data.return_value = {
+            "location_id": 2,
+            "currency_id": 7,
+            "amount": 3.0,
+            "desc": "raw output",
+            "client_id": None,
+            "is_metal": True,
+            "is_assayed": False,
+            "is_fonte": False,
+        }
+
+        with patch.object(cashbox_module, "TransactionDialog", return_value=accepted), \
+                patch.object(QMessageBox, "warning") as warning:
+            view.add_manual_transaction("OUT")
+
+        manager.treasury.withdraw_unassayed_metal.assert_called_once_with(
+            location_id=2,
+            currency_id=7,
+            weight_to_withdraw=3.0,
+        )
+        warning.assert_called_once()
+        manager.cash_box.add_transaction.assert_not_called()
+        view.refresh_all_data.assert_not_called()
+
+    def test_fonte_in_posts_gross_deposit_and_loss_expense(self):
+        view, manager = self.make_view()
+        view.refresh_all_data = MagicMock()
+        manager.expense_categories.get_all.return_value = [{"id": 19, "name": "Fonte"}]
+        manager.expenses.add_expense.return_value = 44
+        accepted = MagicMock()
+        accepted.exec.return_value = True
+        accepted.get_data.return_value = {
+            "location_id": 2,
+            "currency_id": 4,
+            "amount": 8.5,
+            "brut": 10.0,
+            "perte": 1.5,
+            "desc": "atelier",
+            "client_id": 6,
+            "is_metal": False,
+            "is_fonte": True,
+        }
+
+        with patch.object(cashbox_module, "TransactionDialog", return_value=accepted):
+            view.add_manual_transaction("IN")
+
+        manager.expenses.add_expense.assert_called_once_with(
+            1.5, 19, "Perte de Fonte: Brut 10.000g -> Net 8.500g",
+            "OPERATIONAL", "Atelier", 2, 4,
+        )
+        calls = manager.cash_box.add_transaction.call_args_list
+        self.assertEqual(calls[0].kwargs["amount"], 10.0)
+        self.assertEqual(calls[0].kwargs["transaction_type"], "DEPOSIT")
+        self.assertEqual(calls[1].kwargs["amount"], -1.5)
+        self.assertEqual(calls[1].kwargs["related_expense_id"], 44)
+        view.refresh_all_data.assert_called_once_with()
+
+    def test_fonte_out_posts_net_withdrawal_and_loss_expense(self):
+        view, manager = self.make_view()
+        view.refresh_all_data = MagicMock()
+        manager.expense_categories.get_all.return_value = [{"id": 19, "name": "Fonte"}]
+        manager.expenses.add_expense.return_value = 45
+        accepted = MagicMock()
+        accepted.exec.return_value = True
+        accepted.get_data.return_value = {
+            "location_id": 3,
+            "currency_id": 4,
+            "amount": 8.5,
+            "brut": 10.0,
+            "perte": 1.5,
+            "desc": "atelier out",
+            "client_id": 7,
+            "is_metal": False,
+            "is_fonte": True,
+        }
+
+        with patch.object(cashbox_module, "TransactionDialog", return_value=accepted):
+            view.add_manual_transaction("OUT")
+
+        calls = manager.cash_box.add_transaction.call_args_list
+        self.assertEqual(calls[0].kwargs["amount"], -8.5)
+        self.assertEqual(calls[0].kwargs["transaction_type"], "WITHDRAWAL")
+        self.assertEqual(calls[1].kwargs["amount"], -1.5)
+        self.assertEqual(calls[1].kwargs["related_expense_id"], 45)
+        view.refresh_all_data.assert_called_once_with()
+
+    def test_manual_transaction_exception_shows_critical_without_refresh(self):
+        view, manager = self.make_view()
+        view.refresh_all_data = MagicMock()
+        manager.cash_box.add_transaction.side_effect = RuntimeError("db down")
+        accepted = MagicMock()
+        accepted.exec.return_value = True
+        accepted.get_data.return_value = {
+            "location_id": 2,
+            "currency_id": 1,
+            "amount": 75,
+            "desc": "deposit",
+            "client_id": None,
+            "is_metal": False,
+            "is_fonte": False,
+        }
+
+        with patch.object(cashbox_module, "TransactionDialog", return_value=accepted), \
+                patch.object(QMessageBox, "critical") as critical:
+            view.add_manual_transaction("IN")
+
+        critical.assert_called_once()
+        view.refresh_all_data.assert_not_called()
+
+    def test_transfer_dialog_refreshes_after_accepted_transfer(self):
+        view, manager = self.make_view()
+        view.refresh_all_data = MagicMock()
+        accepted = MagicMock()
+        accepted.exec.return_value = True
+
+        with patch.object(cashbox_module, "TransferDialog", return_value=accepted):
+            view.open_transfer_dialog()
+
+        view.refresh_all_data.assert_called_once_with()
+
 
 class BalanceDetailsDialogTests(QtWidgetTestCase):
     def test_assayed_and_unassayed_metal_totals_and_conversion_are_displayed(self):
