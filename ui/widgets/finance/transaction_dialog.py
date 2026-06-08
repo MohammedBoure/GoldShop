@@ -3,7 +3,7 @@
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QFormLayout,
     QMessageBox, QComboBox, QDoubleSpinBox, QLabel, QFrame,
-    QTextEdit, QCheckBox, QApplication, QAbstractSpinBox, QLayout, QWidget
+    QTextEdit, QCheckBox, QApplication, QAbstractSpinBox, QWidget
 )
 from PySide6.QtCore import Qt
 import qtawesome as qta
@@ -234,10 +234,7 @@ class TransactionDialog(QDialog):
 
         def add_row_styled(label_text, widget_or_layout):
             lbl = QLabel(label_text); lbl.setStyleSheet(lbl_style)
-            if isinstance(widget_or_layout, QLayout):
-                self.form.addRow(lbl, widget_or_layout)
-            else:
-                self.form.addRow(lbl, widget_or_layout)
+            self.form.addRow(lbl, widget_or_layout)
 
         add_row_styled("Client (Optionnel):", self.client_container) # 🟢 استخدام الحاوية الجديدة
         add_row_styled("Emplacement:", self.combo_loc)

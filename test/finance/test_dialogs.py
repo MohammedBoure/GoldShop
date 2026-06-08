@@ -9,7 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton
 
 try:
     import qtawesome  # noqa: F401
@@ -229,6 +229,368 @@ class TransactionDialogLogicTests(unittest.TestCase):
         dialog.lbl_converted_info.setVisible.assert_called_once_with(True)
         dialog.spin_amount.setReadOnly.assert_called_once_with(True)
         dialog.calculate_net_weight.assert_called_once_with()
+
+
+class _FakeClientCursor:
+    def __init__(self, row=None):
+        self.row = row or {"name": "Aya"}
+        self.executed = []
+
+    def execute(self, query, params=None):
+        self.executed.append((query, params))
+
+    def fetchone(self):
+        return self.row
+
+
+class _FakeClientConnection:
+    def __init__(self, cursor):
+        self._cursor = cursor
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def cursor(self, dictionary=False):
+        self.dictionary = dictionary
+        return self._cursor
+
+
+class TransactionDialogWidgetTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.icon_patch = patch(
+            "ui.widgets.finance.transaction_dialog.qta.icon",
+            return_value=QIcon(),
+        )
+        self.icon_patch.start()
+        self.addCleanup(self.icon_patch.stop)
+
+    def make_manager(self):
+        cursor = _FakeClientCursor()
+        manager = SimpleNamespace(
+            treasury=MagicMock(),
+            currencies=MagicMock(),
+            treasury_metals=MagicMock(),
+            db=SimpleNamespace(
+                get_db_connection=MagicMock(return_value=_FakeClientConnection(cursor))
+            ),
+        )
+        manager._client_cursor = cursor
+        manager.treasury.get_all_locations.return_value = [
+            {"id": 2, "type": "CASH", "name": "Desk"},
+            {"id": 5, "type": "SAFE", "name": "Safe"},
+        ]
+        manager.currencies.get_all_currencies.return_value = [
+            {"id": 1, "code": "DZD"},
+            {"id": 4, "code": "OR"},
+            {"id": 5, "code": "ARG"},
+            {"id": 7, "code": "OC"},
+            {"id": 9, "code": "USD"},
+        ]
+        manager.treasury_metals.get_available_metals.return_value = []
+        return manager
+
+    def make_dialog(self, t_type="IN", default_loc_id=None, default_curr_id=None):
+        manager = self.make_manager()
+        dialog = TransactionDialog(
+            manager,
+            t_type=t_type,
+            default_loc_id=default_loc_id,
+            default_curr_id=default_curr_id,
+        )
+        self.addCleanup(dialog.close)
+        return dialog, manager
+
+    def test_load_defaults_reports_configuration_errors(self):
+        dialog = TransactionDialog.__new__(TransactionDialog)
+
+        with (
+            patch("os.path.exists", return_value=True),
+            patch("builtins.open", side_effect=OSError("bad config")),
+            patch("builtins.print") as print_mock,
+        ):
+            TransactionDialog._load_defaults(dialog)
+
+        self.assertEqual(dialog.default_gold_purity, 730.0)
+        self.assertEqual(dialog.default_silver_purity, 925.0)
+        print_mock.assert_called_once()
+
+    def set_currency(self, dialog, currency_id):
+        index = dialog.combo_currency.findData(currency_id)
+        self.assertGreaterEqual(index, 0)
+        dialog.combo_currency.setCurrentIndex(index)
+        QApplication.processEvents()
+
+    def test_real_dialog_loads_defaults_refs_and_positions_at_top(self):
+        dialog, _manager = self.make_dialog(default_loc_id=5, default_curr_id=4)
+
+        self.assertEqual(dialog.combo_loc.currentData(), 5)
+        self.assertEqual(dialog.combo_currency.currentData(), 4)
+        self.assertTrue(dialog.is_metal)
+        self.assertEqual(dialog.spin_titre_out.value(), dialog.default_gold_purity)
+
+        dialog.show()
+        QApplication.processEvents()
+        self.assertEqual(dialog.y(), 0)
+
+    def test_real_dialog_handles_reference_load_failures_without_crashing(self):
+        manager = self.make_manager()
+        manager.treasury.get_all_locations.side_effect = RuntimeError("locations offline")
+        manager.currencies.get_all_currencies.side_effect = RuntimeError("currencies offline")
+
+        dialog = TransactionDialog(manager)
+        self.addCleanup(dialog.close)
+
+        self.assertEqual(dialog.combo_loc.count(), 0)
+        self.assertEqual(dialog.combo_currency.count(), 0)
+
+    def test_real_keyboard_and_numpad_open_and_close(self):
+        dialog, _manager = self.make_dialog()
+        keyboard = MagicMock()
+        keyboard.isVisible.return_value = True
+
+        with patch(
+            "ui.widgets.finance.transaction_dialog.VirtualKeyboardDialog",
+            return_value=keyboard,
+        ):
+            dialog.show_virtual_keyboard()
+            dialog.show_virtual_keyboard()
+            dialog.close_keyboard()
+
+        keyboard.show.assert_called()
+        keyboard.raise_.assert_called()
+        keyboard.close.assert_called_once_with()
+
+        with patch("ui.widgets.finance.transaction_dialog.VirtualNumpad") as numpad_type:
+            dialog.open_numpad(dialog.spin_amount, "Montant")
+
+        numpad_type.assert_called_once_with(
+            "Montant",
+            mode="direct",
+            target_widget=dialog.spin_amount,
+            parent=dialog,
+        )
+        numpad_type.return_value.exec.assert_called_once_with()
+
+        row = dialog.create_numpad_row(dialog.spin_perte, "Perte")
+        button = row.itemAt(1).widget()
+        self.assertIsInstance(button, QPushButton)
+        with patch.object(dialog, "open_numpad") as open_numpad:
+            button.click()
+        open_numpad.assert_called_once_with(dialog.spin_perte, "Perte")
+
+    def test_real_accept_and_reject_close_keyboard(self):
+        dialog, _manager = self.make_dialog()
+        keyboard = MagicMock()
+        keyboard.isVisible.return_value = True
+        dialog.vkb = keyboard
+
+        dialog.accept()
+        keyboard.close.assert_called_once_with()
+        self.assertEqual(dialog.result(), QDialog.Accepted)
+
+        dialog2, _manager2 = self.make_dialog()
+        keyboard2 = MagicMock()
+        keyboard2.isVisible.return_value = True
+        dialog2.vkb = keyboard2
+        dialog2.reject()
+        keyboard2.close.assert_called_once_with()
+        self.assertEqual(dialog2.result(), QDialog.Rejected)
+
+    def test_real_client_selection_sets_and_clears_client(self):
+        dialog, manager = self.make_dialog()
+        selection = MagicMock()
+        selection.exec.return_value = True
+        selection.selected_client_id = 44
+
+        with patch(
+            "ui.widgets.finance.transaction_dialog.ClientSelectionDialog",
+            return_value=selection,
+        ):
+            dialog.open_client_selection()
+
+        self.assertEqual(dialog.selected_client_id, 44)
+        self.assertIn("Aya", dialog.lbl_selected_client.text())
+        self.assertFalse(dialog.btn_clear_client.isHidden())
+        manager.db.get_db_connection.assert_called_once()
+        self.assertEqual(manager._client_cursor.executed[0][1], (44,))
+
+        dialog.clear_client_selection()
+
+        self.assertIsNone(dialog.selected_client_id)
+        self.assertIn("Aucun", dialog.lbl_selected_client.text())
+        self.assertTrue(dialog.btn_clear_client.isHidden())
+
+    def test_real_client_selection_tolerates_lookup_errors_and_cancel(self):
+        dialog, manager = self.make_dialog()
+        selection = MagicMock()
+        selection.exec.return_value = True
+        selection.selected_client_id = 45
+        manager.db.get_db_connection.side_effect = RuntimeError("db down")
+
+        with (
+            patch("ui.widgets.finance.transaction_dialog.ClientSelectionDialog", return_value=selection),
+            patch("builtins.print") as print_mock,
+        ):
+            dialog.open_client_selection()
+
+        self.assertEqual(dialog.selected_client_id, 45)
+        print_mock.assert_called_once()
+
+        cancelled = MagicMock()
+        cancelled.exec.return_value = False
+        with patch(
+            "ui.widgets.finance.transaction_dialog.ClientSelectionDialog",
+            return_value=cancelled,
+        ):
+            dialog.open_client_selection()
+
+        self.assertEqual(dialog.selected_client_id, 45)
+
+    def test_real_context_changes_for_cash_gold_silver_and_direct_oc(self):
+        dialog, _manager = self.make_dialog(t_type="OUT", default_curr_id=4)
+        dialog.chk_assayed.setChecked(True)
+        dialog.on_context_change()
+
+        self.assertTrue(dialog.is_metal)
+        self.assertFalse(dialog.lbl_table.isHidden())
+        self.assertFalse(dialog.btn_select_metals.isHidden())
+        self.assertTrue(dialog.amount_container.isHidden())
+
+        self.set_currency(dialog, 7)
+        self.assertTrue(dialog._is_direct_weight_withdrawal())
+        self.assertTrue(dialog.chk_assayed.isHidden())
+        self.assertFalse(dialog.amount_container.isHidden())
+        self.assertTrue(dialog.btn_select_metals.isHidden())
+        self.assertEqual(dialog.spin_amount.suffix(), " g")
+
+        self.set_currency(dialog, 5)
+        self.assertEqual(dialog.spin_titre_out.value(), dialog.default_silver_purity)
+
+        self.set_currency(dialog, 1)
+        self.assertFalse(dialog.is_metal)
+        self.assertEqual(dialog.spin_amount.suffix(), " DA")
+        self.assertFalse(dialog.spin_amount.isReadOnly())
+
+        self.set_currency(dialog, 9)
+        self.assertEqual(dialog.spin_amount.suffix(), "")
+
+    def test_real_in_metal_fonte_calculates_and_resets_style_when_disabled(self):
+        dialog, _manager = self.make_dialog(t_type="IN", default_curr_id=4)
+        dialog.chk_casse.setChecked(True)
+        dialog.spin_poids_brut.setValue(10)
+        dialog.spin_perte.setValue(2)
+        dialog.spin_titre_out.setValue(365)
+
+        self.assertTrue(dialog.spin_amount.isReadOnly())
+        self.assertAlmostEqual(dialog.spin_amount.value(), 8.0)
+        expected = (8.0 * 365.0) / dialog.default_gold_purity
+        self.assertIn(f"{expected:.3f}", dialog.lbl_converted_info.text())
+
+        dialog.chk_casse.setChecked(False)
+
+        self.assertFalse(dialog.spin_amount.isReadOnly())
+        self.assertTrue(dialog.lbl_converted_info.isHidden())
+
+    def test_real_open_metal_selection_updates_selected_piece_display(self):
+        dialog, _manager = self.make_dialog(t_type="OUT", default_curr_id=4)
+        dialog.chk_assayed.setChecked(True)
+        selector = MagicMock()
+        selector.exec.return_value = True
+        selector.selected_ids = [8, 9]
+        selector.total_weight = 6.75
+
+        with patch(
+            "ui.widgets.finance.transaction_dialog.MetalSelectionDialog",
+            return_value=selector,
+        ):
+            dialog.open_metal_selection()
+
+        self.assertEqual(dialog.selected_metal_ids, [8, 9])
+        self.assertEqual(dialog.selected_metal_weight, 6.75)
+        self.assertIn("2 Pi", dialog.btn_select_metals.text())
+
+    def test_real_validate_rejects_zero_amount_and_cancelled_confirmation(self):
+        dialog, _manager = self.make_dialog(t_type="IN", default_curr_id=1)
+        dialog.spin_amount.setValue(0)
+
+        with patch("ui.widgets.finance.transaction_dialog.QMessageBox.warning") as warning:
+            dialog.validate_and_accept()
+
+        warning.assert_called_once()
+        self.assertNotEqual(dialog.result(), QDialog.Accepted)
+
+        dialog.spin_amount.setValue(25)
+        with patch(
+            "ui.widgets.finance.transaction_dialog.confirm_finance_summary",
+            return_value=False,
+        ) as confirm:
+            dialog.validate_and_accept()
+
+        confirm.assert_called_once()
+        self.assertNotEqual(dialog.result(), QDialog.Accepted)
+
+    def test_real_validate_accepts_and_get_data_for_cash_and_fonte(self):
+        dialog, _manager = self.make_dialog(t_type="IN", default_curr_id=1)
+        dialog.spin_amount.setValue(500)
+        dialog.txt_desc.setPlainText("cash in")
+
+        with patch(
+            "ui.widgets.finance.transaction_dialog.confirm_finance_summary",
+            return_value=True,
+        ) as confirm:
+            dialog.validate_and_accept()
+
+        confirm.assert_called_once()
+        self.assertEqual(dialog.result(), QDialog.Accepted)
+        cash_data = dialog.get_data()
+        self.assertEqual(cash_data["amount"], 500)
+        self.assertFalse(cash_data["is_metal"])
+        self.assertEqual(cash_data["desc"], "cash in")
+
+        fonte, _manager2 = self.make_dialog(t_type="IN", default_curr_id=4)
+        fonte.chk_assayed.setChecked(True)
+        fonte.chk_casse.setChecked(True)
+        fonte.spin_poids_brut.setValue(10)
+        fonte.spin_perte.setValue(2)
+        fonte.spin_titre_out.setValue(365)
+        fonte.txt_desc.setPlainText("lot")
+
+        data = fonte.get_data()
+
+        self.assertTrue(data["is_fonte"])
+        self.assertEqual(data["metal_gross_weight"], 10)
+        self.assertEqual(data["metal_loss_weight"], 2)
+        self.assertEqual(data["metal_purity"], 365)
+        self.assertIn("Fonte", data["desc"])
+        self.assertIn("lot", data["desc"])
+
+    def test_real_get_data_for_assayed_piece_out_and_direct_oc_out(self):
+        dialog, _manager = self.make_dialog(t_type="OUT", default_curr_id=4)
+        dialog.chk_assayed.setChecked(True)
+        dialog.selected_metal_ids = [21, 22]
+        dialog.selected_metal_weight = 4.5
+
+        data = dialog.get_data()
+
+        self.assertEqual(data["selected_metal_ids"], [21, 22])
+        self.assertEqual(data["amount"], 4.5)
+        self.assertNotIn("is_fonte", data)
+
+        oc_dialog, _manager2 = self.make_dialog(t_type="OUT", default_curr_id=7)
+        oc_dialog.spin_amount.setValue(2.25)
+
+        oc_data = oc_dialog.get_data()
+
+        self.assertTrue(oc_data["direct_metal_withdrawal"])
+        self.assertEqual(oc_data["amount"], 2.25)
+        self.assertNotIn("selected_metal_ids", oc_data)
 
 
 class CurrencyCombo:
