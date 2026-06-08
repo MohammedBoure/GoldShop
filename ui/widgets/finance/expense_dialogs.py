@@ -361,7 +361,7 @@ class ExpenseDialog(QDialog):
             self.spin_amount.blockSignals(False)
 
     def populate_data(self):
-        self.spin_amount.setValue(float(self.edit_data['amount']))
+        amount = float(self.edit_data['amount'])
 
         idx_type = self.combo_type.findText(self.edit_data['expense_type'])
         if idx_type >= 0: self.combo_type.setCurrentIndex(idx_type)
@@ -374,6 +374,8 @@ class ExpenseDialog(QDialog):
 
         idx_curr = self.combo_currency.findData(self.edit_data.get('currency_id'))
         if idx_curr >= 0: self.combo_currency.setCurrentIndex(idx_curr)
+
+        self.spin_amount.setValue(amount)
 
         self.inp_beneficiary.setText(self.edit_data.get('beneficiary_name', ''))
         self.txt_desc.setPlainText(self.edit_data.get('description', ''))

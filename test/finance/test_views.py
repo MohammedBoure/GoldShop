@@ -1,6 +1,8 @@
 import math
+import json
 import os
 import sys
+import tempfile
 import types
 import unittest
 from types import SimpleNamespace
@@ -468,6 +470,20 @@ class ExpenseValidationHarness:
 
 
 class ExpenseDialogValidationTests(QtWidgetTestCase):
+    def make_manager(self, currencies=None, locations=None, categories=None):
+        manager = finance_manager()
+        manager.currencies.get_all_currencies.return_value = (
+            [{"id": 1, "code": "DZD"}] if currencies is None else currencies
+        )
+        manager.treasury.get_all_locations.return_value = (
+            [{"id": 2, "name": "Caisse", "type": "REGISTER"}] if locations is None else locations
+        )
+        manager.expense_categories.get_all.return_value = (
+            [{"id": 5, "name": "Loyer"}] if categories is None else categories
+        )
+        manager.treasury_metals.get_available_metals.return_value = []
+        return manager
+
     def test_zero_nonfinite_and_missing_location_are_refused(self):
         invalid_cases = (
             (0, 2),
@@ -510,6 +526,163 @@ class ExpenseDialogValidationTests(QtWidgetTestCase):
 
         confirm.assert_called_once()
         self.assertNotEqual(dialog.result(), QDialog.Accepted)
+
+    def test_expense_dialog_loads_default_purities_from_config_file(self):
+        original_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as directory:
+            os.chdir(directory)
+            try:
+                with open("config.json", "w", encoding="utf-8") as handle:
+                    json.dump({"default_gold_purity": 916, "default_silver_purity": 800}, handle)
+
+                dialog = self.keep_widget(ExpenseDialog(self.make_manager()))
+            finally:
+                os.chdir(original_cwd)
+
+        self.assertEqual(dialog.default_gold_purity, 916)
+        self.assertEqual(dialog.default_silver_purity, 800)
+
+    def test_keyboard_numpad_and_reject_close_virtual_keyboard(self):
+        dialog = self.keep_widget(ExpenseDialog(self.make_manager()))
+
+        keyboard = MagicMock()
+        with patch("ui.widgets.finance.expense_dialogs.VirtualKeyboardDialog", return_value=keyboard):
+            dialog.show_virtual_keyboard()
+        keyboard.show.assert_called_once_with()
+        keyboard.raise_.assert_called_once_with()
+
+        keyboard.isVisible.return_value = True
+        with patch("ui.widgets.finance.expense_dialogs.VirtualNumpad") as numpad_type:
+            pad = MagicMock()
+            numpad_type.return_value = pad
+            dialog.open_numpad(dialog.spin_amount, "Montant test")
+
+        keyboard.close.assert_called_once_with()
+        numpad_type.assert_called_once_with("Montant test", mode="direct", target_widget=dialog.spin_amount, parent=dialog)
+        pad.exec.assert_called_once_with()
+
+        keyboard.isVisible.return_value = True
+        dialog.reject()
+        self.assertGreaterEqual(keyboard.close.call_count, 2)
+
+    def test_real_valid_expense_accepts_after_confirmation_and_returns_payload(self):
+        dialog = self.keep_widget(ExpenseDialog(self.make_manager()))
+        dialog.spin_amount.setValue(125.5)
+        dialog.inp_beneficiary.setText("Sonelgaz")
+        dialog.txt_desc.setPlainText("Facture electricite")
+        dialog.chk_deduct_cash.setChecked(False)
+
+        with patch("ui.widgets.finance.expense_dialogs.confirm_finance_summary", return_value=True) as confirm:
+            dialog.accept_dialog()
+
+        confirm.assert_called_once()
+        self.assertEqual(dialog.result(), QDialog.Accepted)
+        payload = dialog.get_data()
+        self.assertEqual(payload["amount"], 125.5)
+        self.assertEqual(payload["currency_id"], 1)
+        self.assertEqual(payload["location_id"], 2)
+        self.assertEqual(payload["category_id"], 5)
+        self.assertEqual(payload["beneficiary"], "Sonelgaz")
+        self.assertEqual(payload["desc"], "Facture electricite")
+        self.assertFalse(payload["deduct_cash"])
+        self.assertFalse(payload["is_metal"])
+        self.assertEqual(payload["metal_ids"], [])
+
+    def test_edit_data_populates_fields_and_disables_cash_deduction(self):
+        edit_data = {
+            "amount": 42.75,
+            "expense_type": "ZAKAT",
+            "expense_category_id": 7,
+            "location_id": 3,
+            "currency_id": 4,
+            "beneficiary_name": "Beneficiaire",
+            "description": "Ancienne depense",
+        }
+        manager = self.make_manager(
+            currencies=[{"id": 1, "code": "DZD"}, {"id": 4, "code": "OR"}],
+            locations=[
+                {"id": 2, "name": "Caisse", "type": "REGISTER"},
+                {"id": 3, "name": "Coffre", "type": "SAFE"},
+            ],
+            categories=[{"id": 5, "name": "Loyer"}, {"id": 7, "name": "Fonte"}],
+        )
+
+        dialog = self.keep_widget(ExpenseDialog(manager, edit_data=edit_data))
+
+        self.assertEqual(dialog.spin_amount.value(), 42.75)
+        self.assertEqual(dialog.combo_type.currentText(), "ZAKAT")
+        self.assertEqual(dialog.combo_category.currentData(), 7)
+        self.assertEqual(dialog.combo_location.currentData(), 3)
+        self.assertEqual(dialog.combo_currency.currentData(), 4)
+        self.assertEqual(dialog.inp_beneficiary.text(), "Beneficiaire")
+        self.assertEqual(dialog.txt_desc.toPlainText(), "Ancienne depense")
+        self.assertFalse(dialog.chk_deduct_cash.isChecked())
+        self.assertFalse(dialog.chk_deduct_cash.isEnabled())
+        self.assertFalse(dialog.btn_select_metals.isEnabled())
+
+    def test_metal_currency_requires_selection_and_calculates_equivalent_weight(self):
+        manager = self.make_manager(
+            currencies=[{"id": 4, "code": "OR"}],
+            locations=[{"id": 2, "name": "Coffre", "type": "SAFE"}],
+            categories=[{"id": 5, "name": "Fonte"}],
+        )
+        manager.treasury_metals.get_available_metals.return_value = [
+            {"id": 10, "net_weight": 5, "purity": 750},
+            {"id": 11, "net_weight": 3, "purity": 375},
+            {"id": 12, "net_weight": 9, "purity": 999},
+        ]
+        dialog = self.keep_widget(ExpenseDialog(manager))
+        dialog.default_gold_purity = 750.0
+
+        self.assertTrue(dialog.is_metal)
+        self.assertFalse(dialog.numpad_widget.isVisible())
+        self.assertTrue(dialog.spin_amount.isReadOnly())
+        with patch("ui.widgets.finance.expense_dialogs.QMessageBox.warning") as warning:
+            dialog.accept_dialog()
+        warning.assert_called_once()
+
+        selector = MagicMock()
+        selector.exec.return_value = True
+        selector.selected_ids = [10, 11]
+        with patch("ui.widgets.finance.expense_dialogs.MetalSelectionDialog", return_value=selector):
+            dialog.open_metal_selection()
+
+        self.assertEqual(dialog.selected_metal_ids, [10, 11])
+        self.assertEqual(dialog.selected_metal_weight, 8)
+        self.assertAlmostEqual(dialog.selected_equiv_weight, 6.5)
+        self.assertAlmostEqual(dialog.spin_amount.value(), 6.5)
+        self.assertIn("2 Pi", dialog.btn_select_metals.text())
+
+        with patch("ui.widgets.finance.expense_dialogs.confirm_finance_summary", return_value=True):
+            dialog.accept_dialog()
+        self.assertEqual(dialog.result(), QDialog.Accepted)
+
+    def test_metal_selection_warns_without_location_and_uses_silver_purity_for_arg(self):
+        manager = self.make_manager(
+            currencies=[{"id": 6, "code": "ARG"}],
+            locations=[],
+            categories=[{"id": 5, "name": "Fonte"}],
+        )
+        dialog = self.keep_widget(ExpenseDialog(manager))
+
+        with patch("ui.widgets.finance.expense_dialogs.QMessageBox.warning") as warning:
+            dialog.open_metal_selection()
+        warning.assert_called_once()
+
+        dialog.combo_location.addItem("Coffre", 2)
+        manager.treasury_metals.get_available_metals.return_value = [
+            {"id": 20, "net_weight": 9.25, "purity": 925},
+            {"id": 21, "net_weight": 10, "purity": 800},
+        ]
+        selector = MagicMock()
+        selector.exec.return_value = True
+        selector.selected_ids = [20]
+        with patch("ui.widgets.finance.expense_dialogs.MetalSelectionDialog", return_value=selector):
+            dialog.open_metal_selection()
+
+        self.assertEqual(dialog.selected_metal_ids, [20])
+        self.assertAlmostEqual(dialog.selected_equiv_weight, 9.25)
+        self.assertAlmostEqual(dialog.spin_amount.value(), 9.25)
 
 
 class ExpensesViewTests(QtWidgetTestCase):
