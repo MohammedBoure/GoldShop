@@ -1644,3 +1644,18 @@ class ClientVersementWorkflowMixin:
             WHERE id = %s
         """, (float(min(amount_needed, remaining)), source_payment_id))
         return True
+    def get_versement_remaining(self, versement_id: int) -> Optional[float]:
+        try:
+            with self.db.get_db_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("""
+                    SELECT total_amount - COALESCE(paid_amount, 0) as remaining
+                    FROM ClientVersements
+                    WHERE id = %s
+                """, (versement_id,))
+                row = cursor.fetchone()
+                if row:
+                    return float(row[0] if isinstance(row, (tuple, list)) else row['remaining'])
+        except Exception as e:
+            logging.error(f"Error getting remaining for versement {versement_id}: {e}")
+        return None

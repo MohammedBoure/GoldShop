@@ -9,7 +9,6 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 
-# استيراد واجهة الطباعة وأداة الطباعة المباشرة
 from ui.dialogs.printer_label import LabelPrintPreviewDialog, LocalLabelPrinter 
 
 
@@ -20,7 +19,6 @@ class SaleDetailsDialog(QDialog):
         self.details = details
         self.setWindowTitle(f"🔍 Détails de la Vente #{details.get('id', 0):05d}")
         
-        # 🟢 قمنا بزيادة عرض النافذة لتتسع للمعلومات الإضافية بشكل مريح
         self.resize(1050, 550) 
         
         self.setStyleSheet("""
@@ -46,7 +44,6 @@ class SaleDetailsDialog(QDialog):
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(15)
 
-        # --- Header Info ---
         info_layout = QHBoxLayout()
         client_name = self.details.get('client_name') or 'Passager'
         date_str = str(self.details.get('sale_date', ''))
@@ -56,11 +53,9 @@ class SaleDetailsDialog(QDialog):
         info_layout.addStretch()
         layout.addLayout(info_layout)
 
-        # --- Items Table ---
         items = self.details.get('items', [])
         self.table = QTableWidget(len(items), 6)
         
-        # 🟢 تحديث أسماء الأعمدة
         self.table.setHorizontalHeaderLabels(["Code-barres", "Article & Détails", "Type", "Qté / Poids", "Sous-Total", "Actions"])
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
@@ -78,7 +73,6 @@ class SaleDetailsDialog(QDialog):
             sold_qty = item.get('sold_quantity') or 1
             sold_price = float(item.get('sold_price') or 0)
 
-            # 🟢 جلب البيانات الكاملة من المخزون وتجهيزها للعرض
             full_data = None
             details_str = ""
             if inv_id:
@@ -87,10 +81,8 @@ class SaleDetailsDialog(QDialog):
                     cat = full_data.get('category_name') or "N/A"
                     metal = full_data.get('metal_type_name') or "N/A"
                     supp = full_data.get('supplier_name') or "N/A"
-                    # دمج الصنف، العيار، والمورد في سطر واحد
                     details_str = f"Cat: {cat}  |  Métal: {metal}  |  Fourn: {supp}"
 
-            # دمج اسم المنتج مع تفاصيله ليظهر في سطرين داخل الخلية
             display_name = f"{name}\n{details_str}" if details_str else name
 
             txt_barcode = QLineEdit(str(barcode))
@@ -102,14 +94,12 @@ class SaleDetailsDialog(QDialog):
             item_name_widget = QTableWidgetItem(display_name)
             item_name_widget.setFont(QFont("Arial", 10, QFont.Bold if not details_str else QFont.Normal))
 
-            # 🟢 إعداد عمود الأزرار (أكشن)
             action_widget = QWidget()
             action_layout = QHBoxLayout(action_widget)
             action_layout.setContentsMargins(5, 0, 5, 0)
             action_layout.setSpacing(8)
             action_layout.setAlignment(Qt.AlignCenter)
 
-            # زر التفاصيل الشاملة
             btn_info = QPushButton("ℹ️")
             btn_info.setFixedSize(35, 35)
             btn_info.setCursor(Qt.PointingHandCursor)
@@ -117,7 +107,6 @@ class SaleDetailsDialog(QDialog):
             btn_info.setStyleSheet("background-color: #3498db; color: white; border-radius: 4px; font-size: 15px;")
             btn_info.clicked.connect(lambda chk=False, data=full_data, item_inv=item: self.show_full_item_info(data, item_inv))
 
-            # زر الطباعة الفردي
             btn_print_single = QPushButton("🖨️")
             btn_print_single.setFixedSize(35, 35)
             btn_print_single.setCursor(Qt.PointingHandCursor)
@@ -135,12 +124,10 @@ class SaleDetailsDialog(QDialog):
             self.table.setItem(row, 4, QTableWidgetItem(f"{sold_price:,.2f} DA"))
             self.table.setCellWidget(row, 5, action_widget)
             
-            # زيادة ارتفاع السطر ليتسع للنص المزدوج
             self.table.setRowHeight(row, 55)  
 
         layout.addWidget(self.table)
 
-        # --- Summary ---
         summary_layout = QVBoxLayout()
         summary_layout.setAlignment(Qt.AlignRight)
         net = float(self.details.get('final_amount') or 0)

@@ -17,21 +17,19 @@ class POSCartManager:
     def add_item_to_cart_logic(self, item):
         cart_item = dict(item)
         item_type = cart_item.get('item_type', 'WEIGHT')
-
+        
         # إذا كان المنتج محجوزاً لعميل محدد، نحدّث العميل الحالي تلقائياً
         reserved_client_id = cart_item.get('reserved_for_client_id')
         if reserved_client_id and str(reserved_client_id) != '1':
             client_id_int = int(reserved_client_id)
             self.load_clients(keep_client_id=client_id_int, is_reserved_auto=True)
             
-            # جلب بيانات العميل بالكامل لفتح النافذة الخاصة به
             client_data = next(
                 (c for c in self.clients_data if c['id'] == client_id_int),
                 None
             )
             client_name = client_data['name'] if client_data else "Inconnu"
             
-            # إنشاء نافذة تنبيه مخصصة مع زرين
             msg_box = QMessageBox(self)
             msg_box.setWindowTitle("Produit Réservé")
             msg_box.setText(f"Ce produit est réservé pour le client : {client_name}.")
@@ -42,82 +40,65 @@ class POSCartManager:
             
             msg_box.exec()
             
-            # إذا ضغط المستخدم على زر عرض التفاصيل
             if msg_box.clickedButton() == btn_details and client_data:
                 try:
-                    # بناءً على التعليق الموجود داخل الملف الذي أرسلته
                     from ui.widgets.finance.customer_detail_dialog import CustomerDetailDialog
                 except ImportError:
-                    # كمسار احتياطي بناءً على ما كتبته في رسالتك
                     from ui.dialogs.customer_detail_dialog import CustomerDetailDialog
-                    
                 dlg = CustomerDetailDialog(client_data, self.manager, self)
                 dlg.exec()
-
+        
         if item_type == 'WEIGHT':
-            rem_qty    = int(cart_item.get('remaining_quantity') or cart_item.get('quantity') or 1)
+            # استخدام البيانات الحالية للمنتج لحساب السعر (وليس exact_remaining_debt القديم)
+            rem_weight = float(cart_item.get('remaining_weight') or cart_item.get('weight') or 0.0)
             unit_weight = float(cart_item.get('weight') or 0.0)
-            rem_weight  = float(cart_item.get('remaining_weight') or cart_item.get('weight') or 0.0)
-            paid_weight = float(cart_item.get('paid_weight') or cart_item.get('purchased_weight') or 0.0)
-            original_weight = float(
-                cart_item.get('original_sold_weight')
-                or cart_item.get('item_total_weight')
-                or cart_item.get('total_weight')
-                or cart_item.get('weight')
-                or unit_weight
-                or rem_weight
-                or 0.0
-            )
-            if cart_item.get('status') == 'Partially_Sold':
-                original_weight = max(original_weight, rem_weight + paid_weight, rem_weight)
-
-            metal_cost   = float(cart_item.get('metal_cost_per_gram') or 0)
-            labor        = float(cart_item.get('labor_cost_per_gram') or 0)
-            margin       = float(cart_item.get('profit_margin') or 0)
-            margin_type  = cart_item.get('margin_type', 'FIXED')
-
+            original_weight = float(cart_item.get('original_sold_weight') or cart_item.get('total_weight') or unit_weight or rem_weight)
+            
+            # جلب التكاليف والهامش الحالية
+            metal_cost = float(cart_item.get('metal_cost_per_gram') or 0)
+            labor = float(cart_item.get('labor_cost_per_gram') or 0)
+            margin = float(cart_item.get('profit_margin') or 0)
+            margin_type = cart_item.get('margin_type', 'FIXED')
+            
             if margin_type == 'PERCENTAGE':
                 profit_per_gram = (metal_cost + labor) * (margin / 100.0)
             else:
                 profit_per_gram = margin
-
-            # استخراج السعر الجديد للغرام الواحد
+            
             unit_price_per_gram = metal_cost + labor + profit_per_gram
-            price_per_piece     = unit_price_per_gram * unit_weight
-
-            if cart_item.get('status') == 'Partially_Sold':
-                if 'exact_remaining_debt' in cart_item:
-                    cart_item['cart_line_total'] = float(cart_item.get('exact_remaining_debt') or 0.0)
-                else:
-                    cart_item['cart_line_total'] = unit_price_per_gram * rem_weight
-                    cart_item['exact_remaining_debt'] = cart_item['cart_line_total']
-            else:
-                # إذا كان متاحاً بالكامل
-                cart_item['cart_line_total'] = unit_price_per_gram * rem_weight
-                
-            cart_item['cart_max_qty']      = rem_qty
-            cart_item['cart_max_weight']   = rem_weight
-            cart_item['cart_sold_qty']     = 1
-            cart_item['cart_unit_weight']  = unit_weight
+            price_per_piece = unit_price_per_gram * unit_weight
+            
+            # حساب الإجمالي باستخدام السعر الحالي
+            cart_item['cart_line_total'] = unit_price_per_gram * rem_weight
+            
+            cart_item['cart_max_qty'] = 1
+            cart_item['cart_max_weight'] = rem_weight
+            cart_item['cart_sold_qty'] = 1
+            cart_item['cart_unit_weight'] = unit_weight
             cart_item['cart_original_weight'] = original_weight
-            cart_item['cart_sold_weight']  = rem_weight
-            cart_item['cart_unit_price']   = price_per_piece
-
+            cart_item['cart_sold_weight'] = rem_weight
+            cart_item['cart_unit_price'] = price_per_piece
+            
+            # إزالة أي أثر للسعر القديم
+            if 'exact_remaining_debt' in cart_item:
+                del cart_item['exact_remaining_debt']
+                
         else:  # UNIT
-            rem_q      = int(cart_item.get('remaining_quantity') or cart_item.get('quantity') or 1)
+            rem_q = int(cart_item.get('remaining_quantity') or cart_item.get('quantity') or 1)
             actual_qty = 1 if rem_q > 0 else 0
-
-            if cart_item.get('status') == 'Partially_Sold' and 'exact_remaining_debt' in cart_item:
-                unit_price = cart_item['exact_remaining_debt']
-            else:
-                unit_price = float(cart_item.get('selling_price') or 0.0)
-
-            cart_item['cart_max_qty']     = rem_q
-            cart_item['cart_sold_qty']    = actual_qty
+            
+            # استخدام سعر البيع الحالي
+            unit_price = float(cart_item.get('selling_price') or 0.0)
+            
+            cart_item['cart_max_qty'] = rem_q
+            cart_item['cart_sold_qty'] = actual_qty
             cart_item['cart_sold_weight'] = 0.0
-            cart_item['cart_unit_price']  = unit_price
-            cart_item['cart_line_total']  = unit_price * actual_qty
-
+            cart_item['cart_unit_price'] = unit_price
+            cart_item['cart_line_total'] = unit_price * actual_qty
+            
+            if 'exact_remaining_debt' in cart_item:
+                del cart_item['exact_remaining_debt']
+        
         self.cart_items.append(cart_item)
         self.refresh_cart()
 

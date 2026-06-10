@@ -33,28 +33,53 @@ class InventoryQueryMixin:
             return None
 
     def get_item_by_barcode(self, barcode: str) -> Optional[Dict]:
+        """
+        Récupère un article par son code-barres.
+        Assure la lecture des données les plus récentes en utilisant une nouvelle connexion.
+        """
+        conn = None
+        cursor = None
         try:
-            with self.db.get_db_connection() as conn:
-                cursor = conn.cursor(dictionary=True)
-                query = """
-                    SELECT i.*, 
-                           c.name as category_name, 
-                           mt.name as metal_type_name,
-                           mt.purity_value as metal_purity,
-                           cl.name as reserved_client_name,
-                           s.name as supplier_name  -- 🟢 تمت الإضافة
-                    FROM Inventory i
-                    LEFT JOIN Categories c ON i.category_id = c.id
-                    LEFT JOIN MetalTypes mt ON i.metal_type_id = mt.id
-                    LEFT JOIN Clients cl ON i.reserved_for_client_id = cl.id
-                    LEFT JOIN Suppliers s ON i.supplier_id = s.id -- 🟢 تمت الإضافة
-                    WHERE i.barcode = %s
-                """
-                cursor.execute(query, (barcode,))
-                return cursor.fetchone()
+            # Utiliser une connexion brute (non poolée) pour éviter les restes de résultats
+            conn = self.db.get_raw_connection()
+            cursor = conn.cursor(dictionary=True)
+            
+            # Désactiver l'autocommit pour être sûr
+            conn.autocommit = True
+            
+            query = """
+                SELECT i.*, 
+                    c.name as category_name, 
+                    mt.name as metal_type_name,
+                    mt.purity_value as metal_purity,
+                    cl.name as reserved_client_name,
+                    s.name as supplier_name
+                FROM Inventory i
+                LEFT JOIN Categories c ON i.category_id = c.id
+                LEFT JOIN MetalTypes mt ON i.metal_type_id = mt.id
+                LEFT JOIN Clients cl ON i.reserved_for_client_id = cl.id
+                LEFT JOIN Suppliers s ON i.supplier_id = s.id
+                WHERE i.barcode = %s
+            """
+            cursor.execute(query, (barcode,))
+            result = cursor.fetchone()
+            
+            # Consommer tous les résultats restants pour éviter "Unread result"
+            try:
+                while cursor.nextset():
+                    pass
+            except:
+                pass
+            
+            return result
         except Exception as e:
             logging.error(f"Erreur lors de la recherche par code-barres {barcode}: {e}")
             return None
+        finally:
+            if cursor:
+                cursor.close()
+            if conn:
+                conn.close()
 
     def get_inventory_items(self, status: str = "Available", category_id: int = None, search_text: str = None) -> List[Dict]:
         try:

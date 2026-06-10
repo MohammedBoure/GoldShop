@@ -10,7 +10,7 @@ from typing import Dict, List, Tuple
 from ui.tools.virtual_keyboard import VirtualKeyboardDialog
 from ._payment_calculator import PaymentCalculator, PaymentState
 from ._ui_builder import PaymentUiBuilder
-
+from database.system_logger import active_user_id
 
 class MultiCurrencyPaymentDialog(QDialog):
     """
@@ -44,6 +44,7 @@ class MultiCurrencyPaymentDialog(QDialog):
         self.currencies        = currencies
         self.client_id         = client_id
         self.cart_items        = cart_items or []
+        self.has_partially_sold = any(item.get('status') == 'Partially_Sold' for item in self.cart_items)
         self.available_deposits = available_deposits or []
         self.wallet_balance    = sum(float(d['remaining_amount']) for d in self.available_deposits)
         self.wallet_weight_balance = self._wallet_weight_balance(self.available_deposits)
@@ -637,6 +638,21 @@ class MultiCurrencyPaymentDialog(QDialog):
             return
 
         preview = MultiCurrencyPaymentDialog._document_preview(self, state)
+
+        # حالة خاصة: السلة تحتوي فقط على منتجات مدفوعة جزئياً وتم دفع كامل المبلغ
+        if self.has_partially_sold and state.is_fully_paid and not state.has_change:
+            self.btn_main_action.setText("✅ Créer la facture finale du versement")
+            self.btn_main_action.setStyleSheet(
+                "background-color: #8e44ad; color: white; border-radius: 8px;"
+                "font-size: 16px; font-weight: bold;"
+            )
+            self.btn_main_action.setEnabled(True)
+            self.btn_force_paid.hide()
+            self._create_facture_mode = True
+            return
+        else:
+            self._create_facture_mode = False
+
         if not state.is_fully_paid:
             self.btn_main_action.setText(preview["action"])
             self.btn_main_action.setStyleSheet(
@@ -644,10 +660,11 @@ class MultiCurrencyPaymentDialog(QDialog):
                 "font-size: 15px; font-weight: bold;"
             )
             self.btn_main_action.setEnabled(True)
-            self.btn_force_paid.setText(
-                f"Transformer le reste en remise\n(+{state.remaining:,.0f} DA)"
-            )
-            self.btn_force_paid.show()
+            if self.has_partially_sold:
+                self.btn_force_paid.hide()
+            else:
+                self.btn_force_paid.setText(f"Transformer le reste en remise\n(+{state.remaining:,.0f} DA)")
+                self.btn_force_paid.show()
 
         elif state.has_change:
             self.btn_main_action.setText(preview["action"])
@@ -856,6 +873,58 @@ class MultiCurrencyPaymentDialog(QDialog):
     def handle_finish(self):
         self.calculate_current_state()
 
+        if getattr(self, '_create_facture_mode', False):
+            # التأكد من أن العناصر جاهزة مع التوزيع الصحيح للوزن
+            # إعادة حساب الحالة الحالية
+            self.calculate_current_state()
+            
+            # تحضير توزيع الدفعة الأخيرة (حتى لو كانت كاملة)
+            # نحتاج إلى استدعاء _prepare_cart_allocations مرة أخرى
+            # ولكن يجب أن يتم ذلك بدون إنشاء Versement جديد
+            
+            # استخراج المبلغ الإجمالي المدفوع (الدفعة الأخيرة فقط؟ لا، الكل)
+            total_paid = self.total_paid_dzd + self.wallet_used
+            # لا توجد خصومات إضافية هنا
+            extra_discount = 0.0
+            remaining = self.net_to_pay_base - total_paid
+            
+            # توزيع الدفعة الأخيرة على بنود السلة
+            if not self._prepare_cart_allocations(total_paid, extra_discount, remaining):
+                return
+            if not self._ensure_weighted_wallet_conversion():
+                return
+            
+            # الآن cart_items تحوي allocated_paid_weight الصحيحة
+            versement_ids = set()
+            for item in self.cart_items:
+                if item.get('status') != 'Partially_Sold':
+                    QMessageBox.warning(self, "Erreur", "Tous les articles doivent être des versements produit.")
+                    return
+                vid = item.get('client_versement_id')
+                if not vid:
+                    QMessageBox.warning(self, "Erreur", "Article sans versement associé.")
+                    return
+                versement_ids.add(vid)
+            if len(versement_ids) != 1:
+                QMessageBox.warning(self, "Erreur", "Plusieurs versements différents dans le panier.")
+                return
+
+            versement_id = next(iter(versement_ids))
+            
+            # استدعاء الدالة مع تمرير cart_items
+            success, sale_id = self.manager.sales.create_facture_from_versement(
+                versement_id,
+                user_id=active_user_id.get(),
+                cart_items=self.cart_items   # <-- إضافة هذا المعامل
+            )
+            if success:
+                QMessageBox.information(self, "Succès", f"Facture créée avec succès. N° {sale_id}")
+                self.accept()
+            else:
+                QMessageBox.critical(self, "Erreur", f"Impossible de créer la facture: {sale_id}")
+            return
+
+        # باقي الكود الأصلي للدفع العادي
         extra_discount = self.calculator.extra_discount_for_force_paid(
             self.total_paid_dzd, self.wallet_used
         ) if self.is_forced_paid else 0.0
@@ -873,7 +942,7 @@ class MultiCurrencyPaymentDialog(QDialog):
         if not self._confirm_final_payment(extra_discount):
             return
 
-        # Save updated exchange rates
+        # حفظ أسعار الصرف المحدثة
         try:
             for i, curr in enumerate(self.currencies):
                 rate_spin = self._get_rate_spinbox(i)
@@ -887,7 +956,6 @@ class MultiCurrencyPaymentDialog(QDialog):
             print(f"Erreur lors de la sauvegarde du taux: {e}")
 
         self.accept()
-
     def handle_force_paid(self):
         self.is_forced_paid = True
         self.handle_finish()

@@ -1,4 +1,4 @@
-# Inventory Count UI
+#  Count UI
 
 This package contains the physical inventory count screen and its supporting UI pieces.
 

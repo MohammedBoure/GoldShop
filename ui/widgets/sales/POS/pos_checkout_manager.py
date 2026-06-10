@@ -70,15 +70,24 @@ class POSCheckoutManager:
             return
         if not self.verify_session_active():
             return
+        if getattr(self, "_checkout_in_progress", False):
+            logger.warning("Ignored re-entrant POS quick checkout request.")
+            return
+        self._checkout_in_progress = True
+        try:
+            return self._quick_checkout_dzd_impl()
+        finally:
+            self._checkout_in_progress = False
 
+    def _quick_checkout_dzd_impl(self):
         client_id = self.get_valid_client_id()
         if client_id is None:
             QMessageBox.warning(self, "Attention", "Veuillez sélectionner un client valide.")
             return
 
-        total_brut   = sum(float(item.get('cart_line_total') or 0) for item in self.cart_items)
+        total_brut = sum(float(item.get('cart_line_total') or 0) for item in self.cart_items)
         discount_val = self.calculated_discount_amount
-        net          = max(0, total_brut - discount_val)
+        net = max(0, total_brut - discount_val)
         total_weight = sum(float(item.get('cart_sold_weight') or 0) for item in self.cart_items)
 
         msg = QMessageBox(self)
@@ -98,7 +107,7 @@ class POSCheckoutManager:
         btn_yes = msg.addButton("✅ Oui, Valider", QMessageBox.AcceptRole)
         btn_yes.setCursor(Qt.PointingHandCursor)
         apply_touch_button_defaults(btn_yes, primary=True)
-        btn_no  = msg.addButton("❌ Non, Annuler", QMessageBox.RejectRole)
+        btn_no = msg.addButton("❌ Non, Annuler", QMessageBox.RejectRole)
         btn_no.setCursor(Qt.PointingHandCursor)
         apply_touch_button_defaults(btn_no)
         msg.exec()
@@ -110,11 +119,14 @@ class POSCheckoutManager:
         discount_ratio = (net / total_brut) if total_brut > 0 else 1.0
 
         for item in self.cart_items:
-            item['allocated_payment']    = float(item.get('cart_line_total', 0)) * discount_ratio
-            item['item_status']          = "LIVRÉ"
-            item['item_discount_ratio']  = discount_ratio
+            item['allocated_payment'] = float(item.get('cart_line_total', 0)) * discount_ratio
+            item['item_status'] = "LIVRÉ"
+            item['item_discount_ratio'] = discount_ratio
 
-        new_items, reserved_items = self._split_new_reserved()
+        new_items, reserved_temp = self._split_new_reserved()
+        new_items_extra, reserved_items = self._fix_orphan_reserved_items(reserved_temp)
+        new_items.extend(new_items_extra)
+
         if (
             self._reserved_items_require_versement_permission(reserved_items)
             and not self._has_versement_add_permission()
@@ -142,6 +154,14 @@ class POSCheckoutManager:
                     if not self._has_versement_add_permission():
                         success = self._reject_versement_permission_denied()
                         break
+
+                    # 🟢 تصحيح alloc_pay إذا تجاوز المتبقي من الـ Versement
+                    if item.get('client_versement_id'):
+                        remaining = self.manager.client_payments.get_versement_remaining(item['client_versement_id'])
+                        if remaining is not None and alloc_pay > remaining + 0.01:
+                            alloc_pay = remaining
+                            item['allocated_payment'] = alloc_pay
+
                     old_sale_id = item.get('original_sale_id') or (
                         None if item.get('client_versement_id') else self.get_old_sale_id(item['id'])
                     )
@@ -205,15 +225,24 @@ class POSCheckoutManager:
             return
         if not self.verify_session_active():
             return
+        if getattr(self, "_checkout_in_progress", False):
+            logger.warning("Ignored re-entrant POS checkout request.")
+            return
+        self._checkout_in_progress = True
+        try:
+            return self._checkout_impl()
+        finally:
+            self._checkout_in_progress = False
 
+    def _checkout_impl(self):
         client_id = self.get_valid_client_id()
         if client_id is None:
             QMessageBox.warning(self, "Attention", "Veuillez sélectionner un client valide.")
             return
 
-        total_brut   = sum(float(item.get('cart_line_total') or 0) for item in self.cart_items)
+        total_brut = sum(float(item.get('cart_line_total') or 0) for item in self.cart_items)
         discount_val = self.calculated_discount_amount
-        net          = max(0, total_brut - discount_val)
+        net = max(0, total_brut - discount_val)
 
         avail_deps = self._available_free_balances(client_id)
         currencies = self.manager.currencies.get_all_currencies()
@@ -239,10 +268,10 @@ class POSCheckoutManager:
             return
 
         total_paid = physical_paid_dzd + wallet_used
-        final_net  = max(0, net - extra_discount)
+        final_net = max(0, net - extra_discount)
 
-        discount_ratio   = (final_net / total_brut) if total_brut > 0 else 1.0
-        is_full_payment  = total_paid >= (final_net - 0.1)
+        discount_ratio = (final_net / total_brut) if total_brut > 0 else 1.0
+        is_full_payment = total_paid >= (final_net - 0.1)
         dialog_wallet_plan = getattr(dlg, 'weighted_wallet_plan', None)
         wallet_plan = (
             dialog_wallet_plan
@@ -259,14 +288,13 @@ class POSCheckoutManager:
             if is_full_payment:
                 item['allocated_payment'] = net_item_price
                 item['allocated_paid_weight'] = item_weight
-                item['item_status']       = "LIVRÉ"
+                item['item_status'] = "LIVRÉ"
             else:
                 alloc_pay = float(item.get('allocated_payment', 0))
                 if alloc_pay > net_item_price:
                     alloc_pay = net_item_price
                     item['allocated_payment'] = net_item_price
                 item['item_status'] = "LIVRÉ" if alloc_pay >= (net_item_price - 0.05) else "RÉSERVÉ"
-
                 if is_weight_item and 'allocated_paid_weight' not in item:
                     ratio = (alloc_pay / net_item_price) if net_item_price > 0 else 0.0
                     item['allocated_paid_weight'] = round(min(item_weight, item_weight * ratio), 3)
@@ -274,18 +302,18 @@ class POSCheckoutManager:
         if wallet_plan['weighted_amount'] > 0:
             dialog_conversions = getattr(dlg, 'weighted_wallet_conversions', None)
             if dialog_conversions:
-                self._apply_weighted_wallet_conversion_result(
-                    self.cart_items,
-                    wallet_plan,
-                    dialog_conversions,
-                )
+                self._apply_weighted_wallet_conversion_result(self.cart_items, wallet_plan, dialog_conversions)
             elif not self._confirm_weighted_wallet_conversion(wallet_plan):
                 self.inp_barcode.setFocus()
                 return
         if wallet_used > 0:
             self._assign_wallet_sources_to_items(self.cart_items, wallet_plan)
 
-        new_items, reserved_items = self._split_new_reserved()
+        # تقسيم السلة مع معالجة المنتجات اليتيمة
+        new_items, reserved_temp = self._split_new_reserved()
+        new_items_extra, reserved_items = self._fix_orphan_reserved_items(reserved_temp)
+        new_items.extend(new_items_extra)
+
         if (
             self._reserved_items_require_versement_permission(reserved_items)
             and not self._has_versement_add_permission()
@@ -299,10 +327,7 @@ class POSCheckoutManager:
 
         if new_items:
             paid_for_new = sum(float(i.get('allocated_payment', 0)) for i in new_items)
-            net_for_new = sum(
-                float(i.get('cart_line_total', 0)) * discount_ratio
-                for i in new_items
-            )
+            net_for_new = sum(float(i.get('cart_line_total', 0)) * discount_ratio for i in new_items)
             new_sale_is_fully_paid = paid_for_new >= (net_for_new - 0.05)
             if new_sale_is_fully_paid:
                 success, sale_id = self.manager.sales.create_sale_transaction(
@@ -321,15 +346,11 @@ class POSCheckoutManager:
                     self._reject_versement_permission_denied()
                     self.inp_barcode.setFocus()
                     return
-                else:
-                    versement_id = self._create_versement_for_new_items(
-                        client_id,
-                        new_items,
-                        discount_ratio,
-                        payments_dict,
-                    )
-                    success = bool(versement_id)
-                    sale_id = None
+                versement_id = self._create_versement_for_new_items(
+                    client_id, new_items, discount_ratio, payments_dict,
+                )
+                success = bool(versement_id)
+                sale_id = None
         else:
             new_sale_is_fully_paid = False
 
@@ -340,6 +361,14 @@ class POSCheckoutManager:
                     if not self._has_versement_add_permission():
                         success = self._reject_versement_permission_denied()
                         break
+
+                    # 🟢 تصحيح alloc_pay إذا تجاوز المتبقي من الـ Versement
+                    if item.get('client_versement_id'):
+                        remaining = self.manager.client_payments.get_versement_remaining(item['client_versement_id'])
+                        if remaining is not None and alloc_pay > remaining + 0.01:
+                            alloc_pay = remaining
+                            item['allocated_payment'] = alloc_pay
+
                     old_sale_id = item.get('original_sale_id') or (
                         None if item.get('client_versement_id') else self.get_old_sale_id(item['id'])
                     )
@@ -353,17 +382,20 @@ class POSCheckoutManager:
                         if not success:
                             break
                     else:
-                        success = self._reject_missing_reserved_payment_target(item)
-                        break
+                        # محاولة إنشاء versement جديد للمنتج اليتيم
+                        if hasattr(self, '_ensure_versement_for_orphan_item'):
+                            success = self._ensure_versement_for_orphan_item(client_id, item, alloc_pay, 0)
+                        else:
+                            success = False
+                        if not success:
+                            success = self._reject_missing_reserved_payment_target(item)
+                            break
 
         if success:
+            # تسجيل حركات الصندوق
             change_to_return = max(0.0, total_paid - final_net)
-
             cashbox_buckets = self._cashbox_document_buckets(
-                new_items,
-                reserved_items,
-                sale_id,
-                new_sale_is_fully_paid,
+                new_items, reserved_items, sale_id, new_sale_is_fully_paid,
             )
             self._record_cashbox_payments(payments_dict, cashbox_buckets, client_id)
 
@@ -1296,3 +1328,82 @@ class POSCheckoutManager:
         self.refresh_cart()
         self.load_clients(keep_client_id=keep_client_id)
         self.inp_barcode.setFocus()
+
+
+    def _fix_orphan_reserved_items(self, reserved_items):
+        """
+        تحويل المنتجات المحجوزة التي ليس لها versement ولا sale قديم
+        إلى منتجات عادية (Available) وبيعها بسعر اليوم.
+        """
+        fixed_new_items = []
+        fixed_reserved_items = []
+        for item in reserved_items:
+            has_client_versement = bool(item.get('client_versement_id'))
+            old_sale_id = self.get_old_sale_id(item['id']) if not has_client_versement else None
+            
+            if not has_client_versement and not old_sale_id:
+                logger.warning(
+                    f"Orphan reserved item {item.get('id')} converted to normal sale. "
+                    "No client_versement_id or legacy sale found."
+                )
+                # تغيير الحالة مؤقتاً ليتم التعامل معه كمنتج عادي
+                item['status'] = 'Available'
+                # التأكد من أن الكمية/الوزن المتبقي صحيح
+                if item.get('item_type') == 'WEIGHT':
+                    item['remaining_weight'] = item.get('cart_sold_weight', 0)
+                    item['remaining_quantity'] = 1
+                else:
+                    item['remaining_quantity'] = item.get('cart_sold_qty', 1)
+                    item['remaining_weight'] = 0.0
+                # إزالة أي مفاتيح قديمة تسبب مشاكل
+                item.pop('exact_remaining_debt', None)
+                item.pop('client_versement_id', None)
+                fixed_new_items.append(item)
+            else:
+                fixed_reserved_items.append(item)
+        return fixed_new_items, fixed_reserved_items
+
+    def _ensure_versement_for_orphan_item(self, client_id, item, amount_paid, paid_weight):
+        """
+        إنشاء versement produit جديد لمنتج محجوز بدون versement ولا legacy sale.
+        """
+        if not self._has_versement_permission(PERM_VERSEMENT_ADD):
+            return False
+
+        total_amount = float(item.get('cart_line_total') or 0) * float(item.get('item_discount_ratio') or 1.0)
+        total_weight = float(item.get('cart_sold_weight') or 0)
+        
+        # بناء payload للعنصر
+        is_weight = item.get('item_type', 'WEIGHT') == 'WEIGHT'
+        item_kind = 'WEIGHT' if is_weight else 'PRODUCT'
+        payload_item = {
+            'inventory_id': item.get('id') or item.get('inventory_id'),
+            'item_kind': item_kind,
+            'description': item.get('name') or item.get('product_name') or 'Article',
+            'total_amount': total_amount,
+            'total_weight': total_weight,
+            'paid_weight': 0.0,
+            'metal_type_id': item.get('metal_type_id'),
+            'metal_purity': self._item_purity(item),
+            'metal_rate_reference': (
+                round(total_amount / total_weight, 2) if total_weight > 0 else float(item.get('metal_cost_per_gram') or 0)
+            ),
+            'notes': 'Versement cree automatiquement pour orphelin',
+        }
+        
+        versement_id = self.manager.client_payments.create_versement(
+            client_id=client_id,
+            versement_type='VERSEMENT_PRODUIT',
+            total_amount=total_amount,
+            total_weight=total_weight,
+            items=[payload_item],
+            initial_payment_amount=0.0,
+            currency_id=1,
+            user_id=self.session_info['user_id'],
+            notes='Versement cree automatiquement pour orphelin',
+        )
+        if versement_id:
+            item['client_versement_id'] = versement_id
+            logger.info(f"Created new product versement {versement_id} for orphan item {item.get('id')}")
+            return True
+        return False

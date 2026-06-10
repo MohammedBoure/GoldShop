@@ -344,107 +344,64 @@ class SaleWriter:
         finally:
             if conn: conn.close()
 
-    def create_facture_from_versement(self, versement_id: int, user_id: int = None):
-        """Create a final FACTURE from a completed top-level VERSEMENT."""
+    def create_facture_from_versement(self, versement_id: int, user_id: int = None, cart_items: List[Dict] = None):
+        """
+        Create a final FACTURE from a completed top-level VERSEMENT.
+        If cart_items is provided, they will be used as the final sale items
+        (with allocated_payment and allocated_paid_weight already computed).
+        """
         conn = None
         try:
             conn = self.db.get_raw_connection()
             conn.start_transaction()
             cursor = conn.cursor(dictionary=True)
 
-            cursor.execute("""
-                SELECT *
-                FROM ClientVersements
-                WHERE id = %s
-                FOR UPDATE
-            """, (versement_id,))
+            # 1. قراءة الـ Versement
+            cursor.execute("SELECT * FROM ClientVersements WHERE id = %s FOR UPDATE", (versement_id,))
             versement = cursor.fetchone()
             if not versement:
                 conn.rollback()
                 return False, "Versement introuvable."
-            if versement.get("linked_sale_id"):
-                linked_sale_id = versement.get("linked_sale_id")
-                cursor.execute("""
-                    SELECT id, source_versement_id
-                    FROM Sales
-                    WHERE id = %s
-                    FOR UPDATE
-                """, (linked_sale_id,))
-                linked_sale = cursor.fetchone()
-                if linked_sale:
-                    existing_source_id = linked_sale.get("source_versement_id")
-                    if existing_source_id and int(existing_source_id) != int(versement_id):
-                        conn.rollback()
-                        return False, "La facture liee appartient deja a un autre versement."
-                    if not existing_source_id:
-                        cursor.execute("""
-                            UPDATE Sales
-                            SET source_versement_id = %s
-                            WHERE id = %s
-                        """, (versement_id, linked_sale_id))
-                    cursor.execute("""
-                        UPDATE ClientVersements
-                        SET linked_sale_id = %s,
-                            status = 'INVOICED',
-                            invoiced_at = COALESCE(invoiced_at, NOW()),
-                            updated_at = NOW()
-                        WHERE id = %s
-                    """, (linked_sale_id, versement_id))
-                    conn.commit()
-                    return True, linked_sale_id
-                cursor.execute("""
-                    UPDATE ClientVersements
-                    SET linked_sale_id = NULL,
-                        status = CASE WHEN status = 'INVOICED' THEN 'PAID' ELSE status END,
-                        invoiced_at = NULL,
-                        updated_at = NOW()
-                    WHERE id = %s
-                """, (versement_id,))
-            if str(versement.get("versement_type") or "").upper() == VERSEMENT_LIBRE:
-                conn.rollback()
-                return False, "Un versement libre ne cree pas de facture directement."
 
+            # 2. جلب جميع دفعات الـ Versement الصالحة
             cursor.execute("""
-                SELECT id
-                FROM Sales
-                WHERE source_versement_id = %s
-                ORDER BY sale_date DESC, id DESC
-                LIMIT 1
-                FOR UPDATE
+                SELECT *
+                FROM ClientVersementPayments
+                WHERE versement_id = %s
+                AND (
+                    GREATEST(COALESCE(amount_base, 0), COALESCE(amount, 0)) > 0.05
+                    OR COALESCE(paid_weight, 0) > 0.005
+                )
+                AND COALESCE(source_type, '') NOT IN ('CORRECTION', 'REVERSAL')
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM ClientVersementPayments rev
+                    WHERE rev.versement_id = ClientVersementPayments.versement_id
+                        AND rev.source_type = 'CORRECTION'
+                        AND rev.payment_method = 'REVERSAL'
+                        AND rev.notes LIKE CONCAT('%REVERSAL_OF_CVP:', ClientVersementPayments.id, '%')
+                )
+                ORDER BY payment_date ASC, id ASC
             """, (versement_id,))
-            existing_sale = cursor.fetchone()
-            if existing_sale:
-                existing_sale_id = existing_sale.get("id")
-                cursor.execute("""
-                    UPDATE ClientVersements
-                    SET linked_sale_id = %s,
-                        status = 'INVOICED',
-                        invoiced_at = COALESCE(invoiced_at, NOW()),
-                        updated_at = NOW()
-                    WHERE id = %s
-                """, (existing_sale_id, versement_id))
-                conn.commit()
-                return True, existing_sale_id
+            versement_payments = cursor.fetchall() or []
+
+            total_paid_amount = 0.0
+            total_paid_weight = 0.0
+            for p in versement_payments:
+                total_paid_amount += float(p.get("amount_base") or p.get("amount") or 0)
+                total_paid_weight += float(p.get("paid_weight") or 0)
 
             total_amount = float(versement.get("total_amount") or 0)
-            paid_amount = float(versement.get("paid_amount") or 0)
             total_weight = float(versement.get("total_weight") or 0)
-            paid_weight = float(versement.get("paid_weight") or 0)
-            amount_is_complete = paid_amount >= (total_amount - 0.05)
-            weight_is_complete = total_weight <= 0.005 or paid_weight >= (total_weight - 0.005)
-            if not (amount_is_complete and weight_is_complete):
+
+            if total_paid_amount < total_amount - 0.05 or total_paid_weight < total_weight - 0.005:
                 conn.rollback()
                 return False, "Le versement n'est pas encore complet."
 
-            cursor.execute("""
-                SELECT *
-                FROM ClientVersementItems
-                WHERE versement_id = %s
-                ORDER BY id ASC
-            """, (versement_id,))
-            items = cursor.fetchall() or []
+            # 3. إنشاء الفاتورة
             total_cost = 0.0
             total_facon = max(0.0, total_amount)
+
             cursor.execute("""
                 INSERT INTO Sales (
                     client_id, total_weight, total_cost, total_amount, discount, total_facon,
@@ -458,80 +415,163 @@ class SaleWriter:
                 total_amount,
                 total_facon,
                 total_amount,
-                total_amount,
-                total_weight,
+                total_paid_amount,
+                total_paid_weight,
                 versement_id,
             ))
             sale_id = cursor.lastrowid
+
+            from database.versement_operations import ensure_facture_number
             facture_sequence, facture_number = ensure_facture_number(cursor, sale_id)
             if not facture_number:
                 conn.rollback()
-                return False, "Unable to reserve facture number."
+                return False, "Impossible de générer un numéro de facture."
 
-            for item in items:
-                inventory_id = item.get("inventory_id")
-                if not inventory_id:
+            # 4. إضافة عناصر الفاتورة
+            #    إذا تم تمرير cart_items، استخدمها (تحتوي على التوزيع الصحيح للوزن)
+            #    وإلا استخدم ClientVersementItems القديمة
+            if cart_items:
+                # استخدام cart_items الواردة من النافذة (محسوبة مسبقاً)
+                for item in cart_items:
+                    inv_id = item.get('id') or item.get('inventory_id')
+                    if not inv_id:
+                        continue
+                    sold_price = float(item.get('cart_line_total', 0))
+                    sold_weight = float(item.get('cart_sold_weight', 0))
+                    item_paid_weight = float(item.get('allocated_paid_weight', 0))
+                    if sold_weight > 0 and item_paid_weight > sold_weight + 0.001:
+                        item_paid_weight = sold_weight  # sécurité
+                    is_delivered = item_paid_weight >= sold_weight - 0.001
+
+                    cursor.execute("""
+                        INSERT INTO SaleItems
+                        (sale_id, inventory_id, sold_price, sold_weight, cost_price,
+                        metal_rate_at_sale, item_paid_weight, is_delivered, delivery_date)
+                        VALUES (%s, %s, %s, %s, 0, %s, %s, %s, NOW())
+                    """, (
+                        sale_id,
+                        inv_id,
+                        sold_price,
+                        sold_weight,
+                        float(item.get('metal_cost_per_gram', 0)),
+                        item_paid_weight,
+                        is_delivered,
+                    ))
+
+                    # تحديث المخزون بناءً على الوزن المدفوع فقط
+                    cursor.execute("""
+                        UPDATE Inventory
+                        SET remaining_weight = GREATEST(0, remaining_weight - %s),
+                            remaining_quantity = CASE
+                                WHEN item_type = 'WEIGHT' AND remaining_weight - %s <= 0.005 THEN 0
+                                WHEN item_type = 'PIECE' THEN GREATEST(0, remaining_quantity - 1)
+                                ELSE remaining_quantity
+                            END,
+                            status = CASE
+                                WHEN item_type = 'WEIGHT' AND remaining_weight - %s <= 0.005 THEN 'Sold'
+                                WHEN item_type = 'PIECE' AND remaining_quantity - 1 <= 0 THEN 'Sold'
+                                ELSE 'Partially_Sold'
+                            END,
+                            sold_at = IF(
+                                (item_type = 'WEIGHT' AND remaining_weight - %s <= 0.005) OR
+                                (item_type = 'PIECE' AND remaining_quantity - 1 <= 0),
+                                COALESCE(sold_at, NOW()),
+                                sold_at
+                            ),
+                            sold_price = IF(
+                                (item_type = 'WEIGHT' AND remaining_weight - %s <= 0.005) OR
+                                (item_type = 'PIECE' AND remaining_quantity - 1 <= 0),
+                                COALESCE(sold_price, %s),
+                                sold_price
+                            ),
+                            reserved_for_client_id = NULL
+                        WHERE id = %s
+                    """, (item_paid_weight, item_paid_weight, item_paid_weight, item_paid_weight,
+                        item_paid_weight, sold_price, inv_id))
+
+            else:
+                # Fallback: استخدم ClientVersementItems كما في الكود القديم
+                cursor.execute("""
+                    SELECT *
+                    FROM ClientVersementItems
+                    WHERE versement_id = %s
+                    ORDER BY id ASC
+                """, (versement_id,))
+                items = cursor.fetchall() or []
+                for item in items:
+                    inv_id = item.get("inventory_id")
+                    if not inv_id:
+                        continue
+                    item_amount = float(item.get("total_amount") or 0)
+                    item_weight = float(item.get("total_weight") or 0)
+                    cursor.execute("""
+                        INSERT INTO SaleItems
+                        (sale_id, inventory_id, sold_price, sold_weight, cost_price,
+                        metal_rate_at_sale, item_paid_weight, is_delivered, delivery_date)
+                        VALUES (%s, %s, %s, %s, 0, %s, %s, TRUE, NOW())
+                    """, (
+                        sale_id,
+                        inv_id,
+                        item_amount,
+                        item_weight,
+                        float(item.get("metal_rate_reference") or 0),
+                        item_weight,
+                    ))
+                    cursor.execute("""
+                        UPDATE Inventory
+                        SET status = 'Sold',
+                            remaining_weight = 0,
+                            remaining_quantity = 0,
+                            sold_at = COALESCE(sold_at, NOW()),
+                            sold_price = COALESCE(sold_price, %s),
+                            reserved_for_client_id = NULL
+                        WHERE id = %s
+                    """, (item_amount, inv_id))
+
+            # 5. تحويل كل دفعة إلى ClientPayment مرتبط بالفاتورة الجديدة (نفس الكود القديم)
+            from database.versement_operations import ensure_versement_operation, ensure_client_payment_receipt
+            for payment in versement_payments:
+                pay_amount = float(payment.get("amount_base") or payment.get("amount") or 0)
+                pay_weight = float(payment.get("paid_weight") or 0)
+                if pay_amount <= 0.005 and pay_weight <= 0.005:
                     continue
-                item_amount = float(item.get("total_amount") or 0)
-                item_weight = float(item.get("total_weight") or 0)
+                operation_id = ensure_versement_operation(
+                    cursor,
+                    client_id=versement.get("client_id"),
+                    sale_id=sale_id,
+                    payment_type='PAIEMENT_FACTURE',
+                )
+                receipt_sequence, receipt_number = ensure_client_payment_receipt(cursor, 'FACTURE')
                 cursor.execute("""
-                    INSERT INTO SaleItems
-                    (sale_id, inventory_id, sold_price, sold_weight, cost_price,
-                     metal_rate_at_sale, item_paid_weight, is_delivered, delivery_date)
-                    VALUES (%s, %s, %s, %s, 0, %s, %s, TRUE, NOW())
+                    INSERT INTO ClientPayments
+                    (client_id, sale_id, versement_operation_id, amount, used_amount,
+                    payment_type, document_type, receipt_sequence, receipt_number,
+                    notes, metal_rate_at_payment, purchased_weight, user_id)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """, (
+                    versement.get("client_id"),
                     sale_id,
-                    inventory_id,
-                    item_amount,
-                    item_weight,
-                    float(item.get("metal_rate_reference") or 0),
-                    item_weight,
+                    operation_id,
+                    pay_amount,
+                    pay_amount,
+                    'PAIEMENT_FACTURE',
+                    'FACTURE',
+                    receipt_sequence,
+                    receipt_number,
+                    f"Paiement reporté du versement #{versement_id} (ID paiement {payment.get('id')})",
+                    float(payment.get("metal_rate_reference") or 0),
+                    pay_weight,
+                    user_id,
                 ))
-                sale_item_id = cursor.lastrowid
-                cursor.execute("""
-                    UPDATE ClientVersementItems
-                    SET sale_item_id = %s,
-                        status = 'DELIVERED',
-                        updated_at = NOW()
-                    WHERE id = %s
-                """, (sale_item_id, item.get("id")))
-                cursor.execute("""
-                    UPDATE Inventory
-                    SET remaining_quantity = CASE
-                            WHEN item_type = 'PIECE' THEN GREATEST(0, COALESCE(remaining_quantity, 0) - 1)
-                            ELSE remaining_quantity
-                        END,
-                        status = CASE
-                            WHEN item_type = 'WEIGHT' AND COALESCE(remaining_weight, 0) <= 0.005
-                                THEN 'Sold'
-                            WHEN item_type = 'PIECE' AND GREATEST(0, COALESCE(remaining_quantity, 0) - 1) <= 0
-                                THEN 'Sold'
-                            ELSE 'Partially_Sold'
-                        END,
-                        sold_at = CASE
-                            WHEN (
-                                (item_type = 'WEIGHT' AND COALESCE(remaining_weight, 0) <= 0.005)
-                                OR (item_type = 'PIECE' AND GREATEST(0, COALESCE(remaining_quantity, 0) - 1) <= 0)
-                            )
-                                THEN COALESCE(sold_at, NOW())
-                            ELSE sold_at
-                        END,
-                        sold_price = CASE
-                            WHEN (
-                                (item_type = 'WEIGHT' AND COALESCE(remaining_weight, 0) <= 0.005)
-                                OR (item_type = 'PIECE' AND GREATEST(0, COALESCE(remaining_quantity, 0) - 1) <= 0)
-                            )
-                                THEN COALESCE(sold_price, %s)
-                            ELSE sold_price
-                        END,
-                        reserved_for_client_id = NULL
-                    WHERE id = %s
-                """, (item_amount, inventory_id))
 
+            # 6. إغلاق الـ Versement
             cursor.execute("""
                 UPDATE ClientVersements
                 SET linked_sale_id = %s,
-                    status = 'INVOICED',
+                    status = 'PAID',
+                    paid_amount = total_amount,
+                    paid_weight = total_weight,
+                    completed_at = NOW(),
                     invoiced_at = NOW(),
                     updated_at = NOW()
                 WHERE id = %s
@@ -539,18 +579,16 @@ class SaleWriter:
 
             conn.commit()
             return True, sale_id
+
         except Exception as e:
             if conn:
                 conn.rollback()
-            logger.error(f"Erreur create_facture_from_versement: {e}")
+            logger.error(f"Erreur create_facture_from_versement: {e}", exc_info=True)
             return False, str(e)
         finally:
             if conn:
                 conn.close()
-
-    # ══════════════════════════════════════════════════════════════
-    # حذف فاتورة
-    # ══════════════════════════════════════════════════════════════
+                
     def delete_sale(self, sale_id: int) -> bool:
         conn = None
         try:

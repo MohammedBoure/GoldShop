@@ -245,6 +245,153 @@ class POSCheckoutHelperTests(unittest.TestCase):
         self.assertEqual(cash_kwargs["related_sale_id"], 55)
         harness.reset_pos.assert_called_once_with(keep_client_id=3)
 
+    def test_quick_dzd_full_checkout_ignores_reentrant_request_before_reset(self):
+        class AcceptingMessage:
+            Question = 1
+            AcceptRole = 2
+            RejectRole = 3
+
+            def __init__(self, parent=None):
+                self._accepted = MagicMock()
+
+            def setWindowTitle(self, *_args):
+                pass
+
+            def setText(self, *_args):
+                pass
+
+            def setIcon(self, *_args):
+                pass
+
+            def addButton(self, _text, role):
+                button = MagicMock()
+                if role == self.AcceptRole:
+                    self._accepted = button
+                return button
+
+            def exec(self):
+                return None
+
+            def clickedButton(self):
+                return self._accepted
+
+        harness = CheckoutLogicHarness()
+        harness.cart_items = [{
+            "id": 4,
+            "name": "Ring",
+            "status": "Available",
+            "item_type": "WEIGHT",
+            "cart_line_total": 100.0,
+            "cart_sold_weight": 5.0,
+            "cart_sold_qty": 1,
+        }]
+        harness.calculated_discount_amount = 0.0
+        harness.session_info = {"id": 10, "location_id": 2, "user_id": 7}
+        harness.inp_barcode = MagicMock()
+        harness.verify_session_active = MagicMock(return_value=True)
+        harness.get_valid_client_id = MagicMock(return_value=3)
+        harness.reset_pos = MagicMock()
+
+        def create_sale_once(**_kwargs):
+            harness.quick_checkout_dzd()
+            return True, 55
+
+        harness.manager = SimpleNamespace(
+            client_payments=SimpleNamespace(
+                create_versement=MagicMock(),
+                add_versement_payment=MagicMock(),
+            ),
+            sales=SimpleNamespace(create_sale_transaction=MagicMock(side_effect=create_sale_once)),
+            cash_box=SimpleNamespace(add_transaction=MagicMock()),
+        )
+
+        with (
+            patch("ui.widgets.sales.POS.pos_checkout_manager.QMessageBox", AcceptingMessage),
+            patch("ui.widgets.sales.POS.pos_checkout_manager.apply_touch_button_defaults", side_effect=lambda button, **_kwargs: button),
+        ):
+            harness.quick_checkout_dzd()
+
+        harness.manager.sales.create_sale_transaction.assert_called_once()
+        harness.manager.client_payments.create_versement.assert_not_called()
+        harness.manager.client_payments.add_versement_payment.assert_not_called()
+        harness.manager.cash_box.add_transaction.assert_called_once()
+        harness.reset_pos.assert_called_once_with(keep_client_id=3)
+
+    def test_quick_dzd_full_checkout_treats_available_item_as_facture_even_with_stale_versement_fields(self):
+        class AcceptingMessage:
+            Question = 1
+            AcceptRole = 2
+            RejectRole = 3
+
+            def __init__(self, parent=None):
+                self._accepted = MagicMock()
+
+            def setWindowTitle(self, *_args):
+                pass
+
+            def setText(self, *_args):
+                pass
+
+            def setIcon(self, *_args):
+                pass
+
+            def addButton(self, _text, role):
+                button = MagicMock()
+                if role == self.AcceptRole:
+                    self._accepted = button
+                return button
+
+            def exec(self):
+                return None
+
+            def clickedButton(self):
+                return self._accepted
+
+        harness = CheckoutLogicHarness()
+        harness.cart_items = [{
+            "id": 4,
+            "name": "Ring",
+            "status": "Available",
+            "client_versement_id": 41,
+            "original_sale_id": 77,
+            "item_type": "WEIGHT",
+            "cart_line_total": 100.0,
+            "cart_sold_weight": 5.0,
+            "cart_sold_qty": 1,
+        }]
+        harness.calculated_discount_amount = 0.0
+        harness.session_info = {"id": 10, "location_id": 2, "user_id": 7}
+        harness.inp_barcode = MagicMock()
+        harness.verify_session_active = MagicMock(return_value=True)
+        harness.get_valid_client_id = MagicMock(return_value=3)
+        harness._apply_versement_to_old_sale = MagicMock()
+        harness.get_old_sale_id = MagicMock()
+        harness.reset_pos = MagicMock()
+        harness.manager = SimpleNamespace(
+            client_payments=SimpleNamespace(
+                create_versement=MagicMock(),
+                add_versement_payment=MagicMock(),
+            ),
+            sales=SimpleNamespace(create_sale_transaction=MagicMock(return_value=(True, 55))),
+            cash_box=SimpleNamespace(add_transaction=MagicMock()),
+        )
+
+        with (
+            patch("ui.widgets.sales.POS.pos_checkout_manager.QMessageBox", AcceptingMessage),
+            patch("ui.widgets.sales.POS.pos_checkout_manager.apply_touch_button_defaults", side_effect=lambda button, **_kwargs: button),
+        ):
+            harness.quick_checkout_dzd()
+
+        harness.manager.sales.create_sale_transaction.assert_called_once()
+        harness._apply_versement_to_old_sale.assert_not_called()
+        harness.get_old_sale_id.assert_not_called()
+        harness.manager.client_payments.create_versement.assert_not_called()
+        harness.manager.client_payments.add_versement_payment.assert_not_called()
+        cash_kwargs = harness.manager.cash_box.add_transaction.call_args.kwargs
+        self.assertEqual(cash_kwargs["transaction_type"], "SALE")
+        self.assertEqual(cash_kwargs["client_operation_type"], "FACTURE_VENTE")
+        self.assertEqual(cash_kwargs["related_sale_id"], 55)
+
     def test_quick_dzd_reserved_checkout_uses_existing_versement_without_legacy_sale(self):
         class AcceptingMessage:
             Question = 1
