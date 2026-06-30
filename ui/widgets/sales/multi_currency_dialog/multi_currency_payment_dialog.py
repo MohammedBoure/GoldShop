@@ -960,14 +960,12 @@ class MultiCurrencyPaymentDialog(QDialog):
         self.is_forced_paid = True
         self.handle_finish()
 
-    # ------------------------------------------------------------------
-    # Public result accessor
-    # ------------------------------------------------------------------
-
     def get_result(self) -> Tuple[Dict, float, float, float]:
         """Retourne (payments, total_paid_dzd, extra_discount, wallet_used)."""
         self.calculate_current_state()
         extra_discount = self.calculator.extra_discount_for_force_paid(
             self.total_paid_dzd, self.wallet_used
         ) if self.is_forced_paid else 0.0
+        
+        # نرجع 4 قيم فقط كما يتوقع النظام
         return self.payments, self.total_paid_dzd, extra_discount, self.wallet_used

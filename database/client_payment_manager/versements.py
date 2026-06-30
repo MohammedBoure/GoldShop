@@ -1647,15 +1647,21 @@ class ClientVersementWorkflowMixin:
     def get_versement_remaining(self, versement_id: int) -> Optional[float]:
         try:
             with self.db.get_db_connection() as conn:
-                cursor = conn.cursor()
+                # 🟢 إضافة buffered=True لتجنب خطأ Unread result found
+                cursor = conn.cursor(dictionary=True, buffered=True)
                 cursor.execute("""
                     SELECT total_amount - COALESCE(paid_amount, 0) as remaining
                     FROM ClientVersements
                     WHERE id = %s
                 """, (versement_id,))
+                
                 row = cursor.fetchone()
+                cursor.fetchall()  # تنظيف أي نتائج متبقية في الذاكرة
+                cursor.close()     # إغلاق المؤشر
+                
                 if row:
-                    return float(row[0] if isinstance(row, (tuple, list)) else row['remaining'])
+                    return float(row['remaining'])
         except Exception as e:
+            import logging
             logging.error(f"Error getting remaining for versement {versement_id}: {e}")
         return None

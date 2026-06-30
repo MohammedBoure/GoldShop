@@ -148,35 +148,78 @@ class POSCheckoutManager:
             )
 
         if success and reserved_items:
+            print(f"\n[DEBUG POS] --- DÉBUT TRAITEMENT DES PAIEMENTS RÉSERVÉS ({len(reserved_items)} articles) ---")
             for item in reserved_items:
                 alloc_pay = float(item.get('allocated_payment', 0))
+                versement_id = item.get('client_versement_id')
+
                 if alloc_pay > 0 or item.get('item_discount_ratio', 1.0) < 1.0:
                     if not self._has_versement_add_permission():
                         success = self._reject_versement_permission_denied()
                         break
 
-                    # 🟢 تصحيح alloc_pay إذا تجاوز المتبقي من الـ Versement
-                    if item.get('client_versement_id'):
-                        remaining = self.manager.client_payments.get_versement_remaining(item['client_versement_id'])
-                        if remaining is not None and alloc_pay > remaining + 0.01:
-                            alloc_pay = remaining
+                    remaining_balance = None
+                    if versement_id:
+                        remaining_balance = self.manager.client_payments.get_versement_remaining(versement_id)
+                        print(f"[DEBUG POS] Reste à payer pour le versement {versement_id} (depuis BD) = {remaining_balance}")
+                        
+                        if remaining_balance is not None:
+                            # 🟢 التعديل المطلوب: إجبار الدفعة لتكون مساوية للمتبقي بالدينار تماماً
+                            # لضمان غلق العربون (Versement) وتحويله لفاتورة مهما كان سعر السلة
+                            alloc_pay = remaining_balance
                             item['allocated_payment'] = alloc_pay
+                            print(f"[DEBUG POS] Correction forcée de alloc_pay à {alloc_pay} DZD pour clôturer")
 
-                    old_sale_id = item.get('original_sale_id') or (
-                        None if item.get('client_versement_id') else self.get_old_sale_id(item['id'])
-                    )
-                    if old_sale_id or item.get('client_versement_id'):
+                    old_sale_id = item.get('original_sale_id') or (None if versement_id else self.get_old_sale_id(item.get('id') or item.get('inventory_id')))
+                    
+                    if versement_id:
+                        print(f"[DEBUG POS] Paiement direct sur Versement ID: {versement_id}")
+                        payment_id = self.manager.client_payments.add_versement_payment(
+                            versement_id=versement_id,
+                            amount=alloc_pay,
+                            paid_weight=item.get('allocated_paid_weight', 0),
+                            currency_id=1,
+                            user_id=self.session_info['user_id'],
+                            inventory_id=item.get('id') or item.get('inventory_id'),
+                            notes="Paiement POS sur Versement (Clôture)",
+                            cash_transaction=None
+                        )
+                        success = bool(payment_id) and success
+                        
+                        if success:
+                            new_remaining_balance = self.manager.client_payments.get_versement_remaining(versement_id)
+                            print(f"[DEBUG POS] Nouveau reste après paiement: {new_remaining_balance}")
+                            
+                            if new_remaining_balance is not None and new_remaining_balance <= 0.05:
+                                print(f"[DEBUG POS] >>> DÉCLENCHEMENT create_facture_from_versement pour {versement_id} <<<")
+                                ok, fact_id = self.manager.sales.create_facture_from_versement(versement_id, user_id=self.session_info['user_id'])
+                                if ok:
+                                    print(f"[DEBUG POS] SUCCÈS ! Facture {fact_id} créée.")
+                                    try:
+                                        QMessageBox.information(self, "Facture Finalisée", f"Paiement complet ! Le versement a été transformé en facture finale #{fact_id:05d}")
+                                    except: pass
+                                else:
+                                    print(f"[DEBUG POS] ÉCHEC de la création de facture: {fact_id}")
+                            else:
+                                print(f"[DEBUG POS] Paiement partiel. Pas de création de facture.")
+                                
+                    elif old_sale_id:
                         item['_old_sale_id'] = old_sale_id
-                        success = bool(
-                            self._apply_versement_to_old_sale(client_id, item, alloc_pay, old_sale_id)
-                        ) and success
+                        print(f"[DEBUG POS] Exécution de _apply_versement_to_old_sale pour old_sale_id {old_sale_id}...")
+                        success = bool(self._apply_versement_to_old_sale(client_id, item, alloc_pay, old_sale_id)) and success
                         if not sale_id:
                             sale_id = old_sale_id
-                        if not success:
-                            break
+                            
                     else:
-                        success = self._reject_missing_reserved_payment_target(item)
-                        break
+                        print(f"[DEBUG POS] ERREUR: Article orphelin sans cible de paiement !")
+                        if hasattr(self, '_ensure_versement_for_orphan_item'):
+                            success = self._ensure_versement_for_orphan_item(client_id, item, alloc_pay, 0)
+                        else:
+                            success = False
+                            
+                        if not success:
+                            success = self._reject_missing_reserved_payment_target(item)
+                            break
 
         if success:
             new_cash_total = sum(float(i.get('allocated_payment', 0)) for i in new_items)
@@ -355,38 +398,76 @@ class POSCheckoutManager:
             new_sale_is_fully_paid = False
 
         if success and reserved_items:
+            print(f"\n[DEBUG POS] --- DÉBUT TRAITEMENT DES PAIEMENTS RÉSERVÉS ({len(reserved_items)} articles) ---")
             for item in reserved_items:
                 alloc_pay = float(item.get('allocated_payment', 0))
+                versement_id = item.get('client_versement_id')
+                
+                print(f"[DEBUG POS] Traitement Article ID {item.get('id')}: alloc_pay = {alloc_pay}, versement_id = {versement_id}")
+
                 if alloc_pay > 0 or item.get('item_discount_ratio', 1.0) < 1.0:
                     if not self._has_versement_add_permission():
                         success = self._reject_versement_permission_denied()
                         break
 
-                    # 🟢 تصحيح alloc_pay إذا تجاوز المتبقي من الـ Versement
-                    if item.get('client_versement_id'):
-                        remaining = self.manager.client_payments.get_versement_remaining(item['client_versement_id'])
-                        if remaining is not None and alloc_pay > remaining + 0.01:
-                            alloc_pay = remaining
+                    remaining_balance = None
+                    if versement_id:
+                        remaining_balance = self.manager.client_payments.get_versement_remaining(versement_id)
+                        print(f"[DEBUG POS] Reste à payer pour le versement {versement_id} (depuis BD) = {remaining_balance}")
+                        
+                        if remaining_balance is not None and alloc_pay > remaining_balance + 0.01:
+                            alloc_pay = remaining_balance
                             item['allocated_payment'] = alloc_pay
+                            print(f"[DEBUG POS] Correction de alloc_pay à {alloc_pay}")
 
-                    old_sale_id = item.get('original_sale_id') or (
-                        None if item.get('client_versement_id') else self.get_old_sale_id(item['id'])
-                    )
-                    if old_sale_id or item.get('client_versement_id'):
+                    old_sale_id = item.get('original_sale_id') or (None if versement_id else self.get_old_sale_id(item.get('id') or item.get('inventory_id')))
+                    
+                    # 🟢 تم تطبيق التصحيح هنا أيضاً ليعمل مع نافذة الدفع متعدد العملات
+                    if versement_id:
+                        print(f"[DEBUG POS] Paiement direct sur Versement ID: {versement_id}")
+                        payment_id = self.manager.client_payments.add_versement_payment(
+                            versement_id=versement_id,
+                            amount=alloc_pay,
+                            paid_weight=item.get('allocated_paid_weight', 0),
+                            currency_id=1,
+                            user_id=self.session_info['user_id'],
+                            inventory_id=item.get('id') or item.get('inventory_id'),
+                            notes="Paiement POS sur Versement",
+                            cash_transaction=None
+                        )
+                        success = bool(payment_id) and success
+                        
+                        if success:
+                            new_remaining_balance = self.manager.client_payments.get_versement_remaining(versement_id)
+                            print(f"[DEBUG POS] Nouveau reste après paiement: {new_remaining_balance}")
+                            
+                            if new_remaining_balance is not None and new_remaining_balance <= 0.05:
+                                print(f"[DEBUG POS] >>> DÉCLENCHEMENT create_facture_from_versement pour {versement_id} <<<")
+                                ok, fact_id = self.manager.sales.create_facture_from_versement(versement_id, user_id=self.session_info['user_id'])
+                                if ok:
+                                    print(f"[DEBUG POS] SUCCÈS ! Facture {fact_id} créée.")
+                                    try:
+                                        QMessageBox.information(self, "Facture Finalisée", f"Paiement complet ! Le versement a été transformé en facture finale #{fact_id:05d}")
+                                    except: pass
+                                else:
+                                    print(f"[DEBUG POS] ÉCHEC de la création de facture: {fact_id}")
+                            else:
+                                print(f"[DEBUG POS] Paiement partiel. Pas de création de facture.")
+                                
+                    elif old_sale_id:
                         item['_old_sale_id'] = old_sale_id
-                        success = bool(
-                            self._apply_versement_to_old_sale(client_id, item, alloc_pay, old_sale_id)
-                        ) and success
+                        print(f"[DEBUG POS] Exécution de _apply_versement_to_old_sale pour old_sale_id {old_sale_id}...")
+                        success = bool(self._apply_versement_to_old_sale(client_id, item, alloc_pay, old_sale_id)) and success
                         if not sale_id:
                             sale_id = old_sale_id
-                        if not success:
-                            break
+                            
                     else:
-                        # محاولة إنشاء versement جديد للمنتج اليتيم
+                        print(f"[DEBUG POS] ERREUR: Article orphelin sans cible de paiement !")
                         if hasattr(self, '_ensure_versement_for_orphan_item'):
                             success = self._ensure_versement_for_orphan_item(client_id, item, alloc_pay, 0)
                         else:
                             success = False
+                            
                         if not success:
                             success = self._reject_missing_reserved_payment_target(item)
                             break
@@ -429,11 +510,42 @@ class POSCheckoutManager:
 
         self.inp_barcode.setFocus()
 
-    # ================================================================ helpers
     def _split_new_reserved(self):
         new_items, reserved_items = [], []
         for item in self.cart_items:
-            (reserved_items if item.get('status') == 'Partially_Sold' else new_items).append(item)
+            inv_id = item.get('id') or item.get('inventory_id')
+            
+            if not item.get('client_versement_id') and inv_id:
+                try:
+                    with self.manager.db.get_db_connection() as conn:
+                        cursor = conn.cursor(dictionary=True, buffered=True) 
+                        cursor.execute("""
+                            SELECT vi.versement_id 
+                            FROM ClientVersementItems vi
+                            JOIN ClientVersements v ON vi.versement_id = v.id
+                            WHERE vi.inventory_id = %s AND v.status != 'PAID'
+                            ORDER BY vi.id DESC LIMIT 1
+                        """, (inv_id,))
+                        
+                        # 🟢 قراءة كل النتائج وإغلاق المؤشر فوراً لمنع أي Unread result
+                        rows = cursor.fetchall()
+                        res = rows[0] if rows else None
+                        cursor.close()
+                        
+                        if res:
+                            item['client_versement_id'] = res['versement_id']
+                            print(f"[DEBUG POS] 🔍 VERSEMENT TROUVÉ ! Article {inv_id} lié au versement {res['versement_id']}")
+                except Exception as e:
+                    print(f"[DEBUG POS] ERREUR DB: {e}")
+
+            status = str(item.get('status') or '').strip().upper()
+            if (status in ('PARTIALLY_SOLD', 'RESERVED', 'RÉSERVÉ', 'HELD') 
+                or item.get('client_versement_id') 
+                or item.get('original_sale_id')):
+                reserved_items.append(item)
+            else:
+                new_items.append(item)
+                
         return new_items, reserved_items
 
     def _available_free_balances(self, client_id):
@@ -1331,43 +1443,49 @@ class POSCheckoutManager:
 
 
     def _fix_orphan_reserved_items(self, reserved_items):
-        """
-        تحويل المنتجات المحجوزة التي ليس لها versement ولا sale قديم
-        إلى منتجات عادية (Available) وبيعها بسعر اليوم.
-        """
         fixed_new_items = []
         fixed_reserved_items = []
         for item in reserved_items:
+            inv_id = item.get('id') or item.get('inventory_id')
+            barcode = item.get('barcode', '') 
+
+            if not item.get('client_versement_id') and inv_id:
+                try:
+                    with self.manager.db.get_db_connection() as conn:
+                        cursor = conn.cursor(buffered=True)
+                        cursor.execute("SET SESSION query_cache_type = OFF")
+                        cursor.execute("SELECT 1 FROM Inventory WHERE id = %s FOR UPDATE", (inv_id,))
+                        cursor.fetchall() 
+                        cursor.close() # 🟢 إغلاق إجباري للمؤشر كان مفقوداً هنا!
+                        conn.commit()
+                except Exception as e:
+                    print(f"[DEBUG POS] ERREUR SQL lors de la recherche du versement: {e}")
+
             has_client_versement = bool(item.get('client_versement_id'))
-            old_sale_id = self.get_old_sale_id(item['id']) if not has_client_versement else None
-            
+            old_sale_id = self.get_old_sale_id(inv_id) if not has_client_versement else None
+
             if not has_client_versement and not old_sale_id:
-                logger.warning(
-                    f"Orphan reserved item {item.get('id')} converted to normal sale. "
-                    "No client_versement_id or legacy sale found."
-                )
-                # تغيير الحالة مؤقتاً ليتم التعامل معه كمنتج عادي
                 item['status'] = 'Available'
-                # التأكد من أن الكمية/الوزن المتبقي صحيح
                 if item.get('item_type') == 'WEIGHT':
                     item['remaining_weight'] = item.get('cart_sold_weight', 0)
                     item['remaining_quantity'] = 1
                 else:
                     item['remaining_quantity'] = item.get('cart_sold_qty', 1)
                     item['remaining_weight'] = 0.0
-                # إزالة أي مفاتيح قديمة تسبب مشاكل
                 item.pop('exact_remaining_debt', None)
                 item.pop('client_versement_id', None)
                 fixed_new_items.append(item)
             else:
                 fixed_reserved_items.append(item)
+                
         return fixed_new_items, fixed_reserved_items
 
     def _ensure_versement_for_orphan_item(self, client_id, item, amount_paid, paid_weight):
         """
         إنشاء versement produit جديد لمنتج محجوز بدون versement ولا legacy sale.
         """
-        if not self._has_versement_permission(PERM_VERSEMENT_ADD):
+        # 🟢 تم تصحيح اسم دالة الصلاحيات هنا
+        if not self._has_versement_add_permission():
             return False
 
         total_amount = float(item.get('cart_line_total') or 0) * float(item.get('item_discount_ratio') or 1.0)

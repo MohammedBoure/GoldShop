@@ -59,7 +59,8 @@ class CurrencyManager:
         """التحقق وإضافة الدينار والذهب كعملات أساسية في النظام تلقائياً"""
         try:
             with self.db.get_db_connection() as conn:
-                cursor = conn.cursor()
+                # 🟢 التعديل الأهم: إضافة buffered=True لتجنب تعليق الاتصال
+                cursor = conn.cursor(buffered=True)
                 
                 # 1. التأكد من وجود الدينار (العملة المرجعية)
                 cursor.execute("SELECT id FROM Currencies WHERE code='DZD'")
@@ -68,6 +69,7 @@ class CurrencyManager:
                         INSERT INTO Currencies (code, name, symbol, exchange_rate, is_base) 
                         VALUES ('DZD', 'Dinar Algérien', 'DA', 1.0000, TRUE)
                     """)
+                cursor.fetchall() # 🟢 تنظيف الذاكرة للاستعلام القادم
                 
                 # 2. التأكد من وجود الذهب كعملة (Or Global)
                 cursor.execute("SELECT id FROM Currencies WHERE code='OR'")
@@ -76,10 +78,13 @@ class CurrencyManager:
                         INSERT INTO Currencies (code, name, symbol, exchange_rate, is_base) 
                         VALUES ('OR', 'Or (Global)', 'g', 12000.0000, FALSE)
                     """)
+                cursor.fetchall()
 
                 cursor.execute("UPDATE Currencies SET is_active = TRUE WHERE code IN ('DZD', 'OR')")
                 
                 conn.commit()
+                cursor.close() 
+                
                 logging.info("✅ Devises par défaut (DZD, OR) vérifiées et chargées.")
         except Exception as e:
             logging.error(f"❌ Erreur lors de la vérification des devises: {e}")
